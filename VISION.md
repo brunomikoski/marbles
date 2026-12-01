@@ -9,9 +9,12 @@ On the founder's 4K screen the Windows 11 taskbar leaves about 1,200 and 980 log
 
 ## Why it wins
 
+One bullet per pillar (`PRODUCT.md`, "Pillars").
+
+- **It does what it looks like it does.** Anything that looks clickable, draggable or answerable is, and every word is plain.
 - **It looks and moves better.** The free rivals look like stock Fluent, gamer neon or Task Manager graphs. Smart Dock follows one design system with real springs and glass.
-- **Agents can drive it.** Any agent, script or tool can run the `dock` command or post to the local inbox. A command line works from every agent and every shell with nothing to install, and the test suite uses the same commands.
-- **It stays light.** Native Rust drawing through the Windows compositor, with no browser engine. The memory target is under 20 MB; it is not measured on the full app yet.
+- **Anyone can extend it.** Any agent, script or tool can run the `dock` command or post to the local inbox, with nothing to install. A user asks their own AI client for a new island and the guidelines decide how it looks.
+- **It stays light.** Native Rust drawing through the Windows compositor, with no browser engine. Nobody closes it to play a game or render a video. The memory target is under 20 MB; it is not measured on the full app yet.
 
 ## Where it is going
 

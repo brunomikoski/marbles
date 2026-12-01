@@ -42,16 +42,53 @@ The beautiful one: the design-first taskbar widget bar for Windows, with motion 
 - A platform with house rules, like Apple's: users customise a little, but every integration shows through the same kinds of island, presentations, parts and tones, written in `GUIDELINES.md`. Each integration is a module behind one interface; the core never knows a source's specifics.
 - Three kinds of island: a Main island holding calm widgets (calendar, Claude usage, BTC price, euro in reais), own islands for integrations that can need the user (Claude Code), and activity islands for tasks with a start and an end (Unity recompiling, a DaVinci Resolve render, a local video generation). A business dashboard cycling through numbers all day is a widget with pages.
 - Accounts and profiles (planned): one sign-in keeps connections and setups; each PC picks a profile, so a home laptop and a work laptop differ without being set up twice.
-- Undecided: product name ("Magic Taskbar" advised against as too close to Magic Dock), price, distribution (Microsoft Store or direct).
+- Undecided: product name (founder's favourite on 2026-12-01: Marbles; marbles.com and marbles.app are taken, marbleswin.com, .app and .dev were unregistered; trademark not checked. Rest of the shortlist: Perlage, Parison, Ahem, Taskbar Bubbles; advised against: "Magic Taskbar" and "Magic Bubbles" as too close to Magic Dock, "Dynamic Bubbles" for an Android Dynamic Bubble app and Apple's Dynamic Island), price, distribution (Microsoft Store or direct).
 
 ## Evidence on Hand
 
 None yet: no users, testimonials, benchmarks or press. Memory and CPU figures are targets until measured; never present them as results.
 
-## Product Principles
+## Pillars
 
-1. Beauty is the product: every pixel of a 48 px strip is considered, and motion explains every state change.
-2. Glance first, detail on demand.
-3. Never in the way: never cover a taskbar button, never steal focus, step aside for fullscreen.
-4. Light by construction: animation runs in the compositor; idle means near-zero CPU.
-5. Open to agents: anything a widget can show, an agent can push.
+Four pillars, set by the founder on 2026-12-01. Every feature, integration and pull request answers to all four. When two pull against each other, find the design that keeps both; if there is none, UX wins.
+
+### 1. UX first
+
+If it looks doable, it is doable. Simple to use, and human.
+
+- Anything that looks like it can be clicked, dragged, resized, dismissed or answered can be. No decorative controls, no dead ends.
+- Glance first, detail on demand: the strip reads in under a second; detail opens on hover or click.
+- Human words: "Claude needs you", "in 12m", "done in 4m". Never an event name, an error code or a raw value.
+- Never in the way: never cover a taskbar button, never steal focus, step aside for fullscreen.
+- Check: someone who has never seen the dock does the thing without reading anything.
+
+### 2. Eye candy
+
+Smooth, animated and pretty. This is how we stand out from every free rival.
+
+- Beauty is the product: every pixel of a 48 px strip is considered.
+- Every state change moves: springs for size and position, crossfades for content. Nothing pops in, jumps or flickers.
+- Motion holds the display's refresh rate. A dropped frame is a bug.
+- Integrations get the look for free: they hand over statuses and the dock draws them, so an island someone else built is as pretty as ours.
+- Check: a visual change is not done until it has been seen, in a `dock shot` or on screen.
+
+### 3. Expandable
+
+By us and by our users. A user asks their own AI client ("show my render progress", "show my shop's sales today") and gets a working island by following `GUIDELINES.md`.
+
+- Each integration is a module behind one interface; the core never knows a source's specifics.
+- Open to agents: anything a widget can show, an agent or script can push through the `dock` command and the local inbox, with nothing to install.
+- The rules decide the look, so a user-built island still looks like ours. A need the rules cannot express changes `GUIDELINES.md` first, then the code.
+- Our own integrations get no private shortcut that a user's integration could not use.
+- Check: a new integration needs no change to the dock's core.
+
+### 4. Blazing fast
+
+Light, and smart about every call and update. Nobody should ever close the dock to play a game or render a video.
+
+- Idle means near-zero CPU: events over polling, and a timer only where no event exists. Spike measured under 0.001% idle CPU (2 to 4 ms per 30 s) once both polls became events; the only idle timer left is a 5 s z-order check, because Windows has no event for it.
+- Memory target under 20 MB private. Spike measured 7.5 to 8.6 MB with software text rendering.
+- Animation runs in the compositor; text re-renders only when it changes.
+- Hidden means still: during a fullscreen game or app the dock draws nothing and pauses calm widgets' network calls, keeps listening to the inbox, and catches up when it shows again.
+- Smart calls: one fetch per source shared by every island that shows it, at most once a minute unless the user asks for more, backing off on errors. Updates faster than once a second merge. The dock enforces these limits; integrations do not have to.
+- Check: run a game or a render with the dock open, then closed. The frame rate and render time do not change.

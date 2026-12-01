@@ -13,9 +13,20 @@ Run these from `spike/`.
 - Full check before a release, on a Windows desktop: `cargo test --release -- --include-ignored`. It starts its own test docks on port 47831, so the real dock can keep running.
 - Drive a running dock: `./target/release/dock.exe help`. Commands: `state`, `send`, `card open|close`, `press`, `shot`, `quit`.
 
+## Pillars
+
+Every change answers to the four pillars in `PRODUCT.md`. Before calling work done, check each one:
+
+1. **UX first:** whatever looks doable is doable, in plain human words.
+2. **Eye candy:** every state change animates smoothly, and you have seen it.
+3. **Expandable:** a user's own AI client could build the same thing through `GUIDELINES.md`, the `dock` CLI and the inbox, with no core change.
+4. **Blazing fast:** no new polling where an event exists, nothing drawn while hidden, and calls shared, capped and merged by the dock.
+
+Say in the pull request which pillar the change serves and what it costs the others.
+
 ## Read first
 
-- `PRODUCT.md`: who it is for, positioning, principles.
+- `PRODUCT.md`: who it is for, positioning, the four pillars.
 - `VISION.md`: where it is going and what it will not do.
 - `GUIDELINES.md`: the platform rules every integration follows. The dock enforces them, not the integrations.
 - `DESIGN.md`: the visual system.

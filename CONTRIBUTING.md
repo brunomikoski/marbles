@@ -26,6 +26,7 @@ Names are short and lowercase with hyphens: `feature/card-hover-glow`, `bugfix/t
 - Target `develop` (or `main` for a release or hotfix branch).
 - CI must pass: release build, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
 - Say what changed and how you checked it. For anything visible, attach a `dock shot` capture.
+- Say which pillar (`PRODUCT.md`: UX first, eye candy, expandable, blazing fast) the change serves and what it costs the others: new polling, new memory, a new call per minute.
 - Add a line to `CHANGELOG.md` under Unreleased when a user would notice the change.
 
 ## Tests
