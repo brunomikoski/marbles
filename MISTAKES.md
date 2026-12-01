@@ -2,6 +2,11 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## A UI Automation handler corrupted the heap
+
+Two docks died with heap corruption (0xc0000374 in ntdll) seconds after a taskbar change. windows-rs 0.61 generates `HandlePropertyChangedEvent` with the `VARIANT` passed by value and drops it, so `VariantClear` frees UI Automation's bounding-rectangle array a second time.
+**Rule:** never implement a COM callback that takes a `VARIANT` by value with windows-rs `#[implement]`. Use a WinEvent if one covers the change; otherwise write that callback's vtable by hand with a raw pointer.
+
 ## Swept another session's work into a commit
 
 Two agent sessions edited one checkout at the same time, and `git add -A` would have committed the other session's half-done files.
@@ -35,12 +40,12 @@ An ExpressionAnimation copies scalar parameters when it starts, so a window-widt
 ## The island covered the tray
 
 The taskbar gap was only measured again when the taskbar moved, so a wider tray (the Do Not Disturb bell) slid under the island.
-**Rule:** measure the gap again on a timer, and apply the result only when it changes.
+**Rule:** measure the gap again whenever a taskbar child window moves (`EVENT_OBJECT_LOCATIONCHANGE` on `MSTaskSwWClass`, `ReBarWindow32` or `TrayNotifyWnd`), once per burst, and apply the result only when it changes. Never on a timer.
 
 ## The taskbar rose above the island
 
 The taskbar sometimes moves above other topmost windows with no click at all.
-**Rule:** a 250 ms check walks the z-order and raises the island again, and logs each drop.
+**Rule:** walk the z-order 300 ms after every foreground change and taskbar event, and every 5 s as a fallback, because Windows raises no event when another window moves above ours. Raise the island again and log each drop with the check that caught it.
 
 ## The exe would not start on a clean Windows
 

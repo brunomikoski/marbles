@@ -14,3 +14,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 - A card that lists every Claude Code session across projects. It opens on hover; a click on a row jumps to that session.
 - A native island in the taskbar gap: glass capsule, spring motion, quiet mode, hidden for fullscreen apps, every taskbar edge.
 - HTML motion mock and the product, design and platform docs.
+
+### Changed
+
+- The dock follows taskbar changes and stays above the taskbar through Windows events instead of polling. Idle CPU dropped from about 160 ms to 2 to 4 ms every 30 s, and while a fullscreen app runs the dock runs no timers at all.

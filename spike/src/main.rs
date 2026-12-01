@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::core::{w, Interface, Result, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -46,7 +46,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW,
-    GetCursorPos, GetMessageW, GetWindow, KillTimer, LoadCursorW, LoadIconW, PostQuitMessage, RegisterClassExW,
+    GetCursorPos, GetMessageW, GetWindow, IsChild, KillTimer, LoadCursorW, LoadIconW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu,
     TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HWND_TOPMOST,
     IDC_ARROW, IDI_APPLICATION, MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, OBJID_WINDOW,
@@ -93,8 +93,12 @@ const CLOSE_MS: u32 = 400;
 const LINGER_MS: u32 = 6000;
 const HIDE_MS: u32 = 160;
 const LAYOUT_DEBOUNCE_MS: u32 = 300;
-const WATCH_MS: u32 = 1500;
-const TOP_MS: u32 = 250;
+const WATCH_QUIET_MS: u32 = 200;
+const WATCH_MAX: Duration = Duration::from_millis(1000);
+const TOP_SOON_MS: u32 = 300;
+// Windows raises no event when another window moves above ours, and the taskbar sometimes rises with no click,
+// so this slow check backs up the checks that follow every foreground and taskbar event.
+const TOP_FALLBACK_MS: u32 = 5000;
 const SETTLE_MS: u32 = 700;
 const WAKE_SLACK_MS: u32 = 20;
 const TIMER_MAX_MS: u128 = 0x7FFF_FFFF;
@@ -165,6 +169,8 @@ struct App {
     shown: bool,
     paused: bool,
     drops: u32,
+    nudged: Option<Instant>,
+    top_after: u32,
     _target: DesktopWindowTarget,
 }
 
@@ -184,6 +190,8 @@ impl App {
                     self.shown = false;
                     self.over_island = false;
                     self.close_card()?;
+                    self.stop(WAKE_TIMER);
+                    self.stop(TOP_TIMER);
                     note!("hidden: fullscreen={} slot={:?} bar={rect:?}", self.fullscreen, self.slot);
                 }
                 return Ok(());
@@ -204,6 +212,8 @@ impl App {
         if !self.shown {
             self.shown = true;
             note!("shown at {r:?}");
+            self.check_top(TOP_FALLBACK_MS);
+            return self.refresh();
         }
         Ok(())
     }
@@ -269,7 +279,22 @@ impl App {
         self.follow()
     }
 
+    fn nudge(&mut self) -> Result<()> {
+        self.check_top(TOP_SOON_MS);
+        if self.fullscreen {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let first = *self.nudged.get_or_insert(now);
+        if now - first >= WATCH_MAX {
+            return Ok(());
+        }
+        unsafe { SetTimer(Some(self.hwnd), WATCH_TIMER, WATCH_QUIET_MS, None) };
+        Ok(())
+    }
+
     fn watch(&mut self) -> Result<()> {
+        self.nudged = None;
         if self.fullscreen {
             return Ok(());
         }
@@ -301,15 +326,7 @@ impl App {
         let source = &self.sources[self.showing];
         let id = source.id().to_string();
         let choice = choose(&content.items, source.idle(now), self.turn);
-        match self.sources.iter().filter_map(|source| source.wake(now)).min() {
-            Some(after) => {
-                let delay = after.as_millis().min(TIMER_MAX_MS) as u32 + WAKE_SLACK_MS;
-                unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, delay, None) };
-            }
-            None => unsafe {
-                let _ = KillTimer(Some(self.hwnd), WAKE_TIMER);
-            },
-        }
+        let wake = self.sources.iter().filter_map(|source| source.wake(now)).min();
         let asking: Vec<String> =
             content.items.iter().filter(|item| item.status.tone == Tone::Attention).map(|item| item.key.clone()).collect();
         let arrived = asking.iter().any(|key| !self.asking.contains(key));
@@ -317,6 +334,17 @@ impl App {
         self.cycling = choice.rotating;
         self.current = choice.key;
         self.sync_rotation();
+        if !self.shown {
+            self.stop(WAKE_TIMER);
+            return Ok(());
+        }
+        match wake {
+            Some(after) => {
+                let delay = after.as_millis().min(TIMER_MAX_MS) as u32 + WAKE_SLACK_MS;
+                unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, delay, None) };
+            }
+            None => self.stop(WAKE_TIMER),
+        }
         if self.card.open {
             let held = self.card.holds();
             self.card.show(content)?;
@@ -434,7 +462,7 @@ impl App {
 
     fn sync_rotation(&mut self) {
         let held = self.over_island || self.card.open;
-        self.rotate(self.cycling && !held);
+        self.rotate(self.cycling && self.shown && !held);
     }
 
     fn rotate(&mut self, on: bool) {
@@ -600,12 +628,23 @@ impl App {
         self.refresh()
     }
 
+    fn check_top(&mut self, after: u32) {
+        if !self.shown {
+            return;
+        }
+        self.top_after = after;
+        unsafe { SetTimer(Some(self.hwnd), TOP_TIMER, after, None) };
+    }
+
     fn keep_on_top(&mut self) -> Result<()> {
+        let after = self.top_after;
+        self.stop(TOP_TIMER);
+        self.check_top(TOP_FALLBACK_MS);
         if !self.shown || !self.below_taskbar() {
             return Ok(());
         }
         self.drops += 1;
-        note!("island was below the taskbar: re-raised (drop {})", self.drops);
+        note!("island was below the taskbar: re-raised (drop {}, {after} ms check)", self.drops);
         self.raise()
     }
 
@@ -675,7 +714,10 @@ impl App {
                 self.turn = self.turn.wrapping_add(1);
                 self.refresh()
             }
-            WATCH_TIMER => self.watch(),
+            WATCH_TIMER => {
+                self.stop(id);
+                self.watch()
+            }
             TOP_TIMER => self.keep_on_top(),
             _ => Ok(()),
         }
@@ -692,6 +734,9 @@ impl App {
             ABN_FULLSCREENAPP => {
                 note!("fullscreen app: {on}");
                 self.fullscreen = on;
+                if !on {
+                    self.watch()?;
+                }
                 self.follow()
             }
             ABN_POSCHANGED | ABN_STATECHANGE => {
@@ -936,13 +981,24 @@ fn hook_bar(bar: &Taskbar) -> HWINEVENTHOOK {
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
     if event == EVENT_SYSTEM_FOREGROUND {
-        with_app(|app| app.raise());
+        with_app(|app| {
+            app.check_top(TOP_SOON_MS);
+            app.raise()
+        });
         return;
     }
     if object != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 {
         return;
     }
-    with_app(|app| if hwnd == app.bar.hwnd { app.follow() } else { Ok(()) });
+    with_app(|app| {
+        if hwnd == app.bar.hwnd {
+            return app.follow();
+        }
+        if !unsafe { IsChild(app.bar.hwnd, hwnd) }.as_bool() {
+            return Ok(());
+        }
+        app.nudge()
+    });
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -1178,6 +1234,8 @@ fn run() -> Result<()> {
             shown: false,
             paused: false,
             drops: 0,
+            nudged: None,
+            top_after: TOP_FALLBACK_MS,
             _target: target,
         })
     });
@@ -1186,10 +1244,6 @@ fn run() -> Result<()> {
         app.place(status)?;
         app.refresh()
     });
-    unsafe {
-        SetTimer(Some(hwnd), WATCH_TIMER, WATCH_MS, None);
-        SetTimer(Some(hwnd), TOP_TIMER, TOP_MS, None);
-    }
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
