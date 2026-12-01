@@ -1,0 +1,230 @@
+use windows::core::{w, Interface, Result};
+use windows::Foundation::Size;
+use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
+use windows::UI::Composition::{CompositionDrawingSurface, CompositionGraphicsDevice, Compositor};
+use windows::Win32::Foundation::{HMODULE, POINT};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_SIZE_F};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
+    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND, D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+};
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
+};
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::WinRT::Composition::{ICompositionDrawingSurfaceInterop, ICompositorInterop};
+use windows_numerics::{Matrix3x2, Vector2};
+
+const GAP: f32 = 7.0;
+const ICON: f32 = 16.0;
+const LINE: f32 = 20.0;
+
+#[derive(Clone, Copy)]
+pub struct Rgba(pub f32, pub f32, pub f32, pub f32);
+
+impl Rgba {
+    fn d2d(self) -> D2D1_COLOR_F {
+        D2D1_COLOR_F { r: self.0, g: self.1, b: self.2, a: self.3 }
+    }
+}
+
+pub enum Item {
+    Mark(Rgba),
+    Check(Rgba),
+    Ring { value: f32, track: Rgba, fill: Rgba },
+    Text { text: &'static str, bold: bool, color: Rgba },
+    Slot(f32),
+}
+
+pub struct Line {
+    pub surface: CompositionDrawingSurface,
+    pub width: f32,
+    pub height: f32,
+    pub slot_x: f32,
+}
+
+pub struct Painter {
+    factory: ID2D1Factory1,
+    dwrite: IDWriteFactory,
+    device: CompositionGraphicsDevice,
+    regular: IDWriteTextFormat,
+    bold: IDWriteTextFormat,
+    round: ID2D1StrokeStyle,
+    scale: f32,
+}
+
+impl Painter {
+    pub fn new(compositor: &Compositor, scale: f32) -> Result<Self> {
+        unsafe {
+            let mut d3d = None;
+            D3D11CreateDevice(
+                None,
+                if std::env::args().any(|a| a == "gpu") { D3D_DRIVER_TYPE_HARDWARE } else { D3D_DRIVER_TYPE_WARP },
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut d3d),
+                None,
+                None,
+            )?;
+            let dxgi: IDXGIDevice = d3d.unwrap().cast()?;
+            let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let d2d = factory.CreateDevice(&dxgi)?;
+            let device = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&d2d)?;
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let format = |weight: DWRITE_FONT_WEIGHT| {
+                dwrite.CreateTextFormat(
+                    w!("Segoe UI Variable Text"),
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    13.0 * scale,
+                    w!("en-us"),
+                )
+            };
+            let regular = format(DWRITE_FONT_WEIGHT_NORMAL)?;
+            let bold = format(DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+            let round = factory.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES1 {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    dashCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 10.0,
+                    dashStyle: D2D1_DASH_STYLE_SOLID,
+                    dashOffset: 0.0,
+                    transformType: D2D1_STROKE_TRANSFORM_TYPE_NORMAL,
+                },
+                None,
+            )?;
+            Ok(Self { factory, dwrite, device, regular, bold, round: round.into(), scale })
+        }
+    }
+
+    pub fn line(&self, items: &[Item], height: f32) -> Result<Line> {
+        let s = self.scale;
+        let mut parts = Vec::with_capacity(items.len());
+        for item in items {
+            let part = match item {
+                Item::Text { text, bold, .. } => {
+                    let (layout, width, h) = self.layout(text, *bold)?;
+                    (width, Some((layout, h)))
+                }
+                Item::Slot(w) => (w * s, None),
+                _ => (ICON * s, None),
+            };
+            parts.push(part);
+        }
+        let content: f32 = parts.iter().map(|p| p.0).sum::<f32>() + GAP * s * (items.len() as f32 - 1.0);
+        let width = content.ceil();
+        unsafe {
+            let surface = self.device.CreateDrawingSurface(
+                Size { Width: width, Height: height },
+                DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                DirectXAlphaMode::Premultiplied,
+            )?;
+            let interop: ICompositionDrawingSurfaceInterop = surface.cast()?;
+            let mut offset = POINT::default();
+            let dc: ID2D1DeviceContext = interop.BeginDraw(None, &mut offset)?;
+            dc.SetTransform(&Matrix3x2::translation(offset.x as f32, offset.y as f32));
+            dc.Clear(Some(&D2D1_COLOR_F::default()));
+            dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let mid = height / 2.0;
+            let mut x = ((width - content) / 2.0).round();
+            let mut slot_x = 0.0;
+            for (item, (part_width, layout)) in items.iter().zip(&parts) {
+                match item {
+                    Item::Mark(c) => self.mark(&dc, x, mid, *c)?,
+                    Item::Check(c) => self.check(&dc, x, mid, *c)?,
+                    Item::Ring { value, track, fill } => self.ring(&dc, x, mid, *value, *track, *fill)?,
+                    Item::Text { color, .. } => {
+                        let (layout, h) = layout.as_ref().unwrap();
+                        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+                        dc.DrawTextLayout(Vector2::new(x, (mid - h / 2.0).round()), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    }
+                    Item::Slot(_) => slot_x = x,
+                }
+                x += part_width + GAP * s;
+            }
+            interop.EndDraw()?;
+            Ok(Line { surface, width, height, slot_x })
+        }
+    }
+
+    pub fn line_height(&self) -> f32 {
+        (LINE * self.scale).ceil()
+    }
+
+    fn layout(&self, text: &str, bold: bool) -> Result<(IDWriteTextLayout, f32, f32)> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let format = if bold { &self.bold } else { &self.regular };
+        unsafe {
+            let layout = self.dwrite.CreateTextLayout(&wide, format, 4096.0, 4096.0)?;
+            let typography = self.dwrite.CreateTypography()?;
+            typography.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            layout.SetTypography(&typography, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok((layout, metrics.widthIncludingTrailingWhitespace, metrics.height))
+        }
+    }
+
+    unsafe fn mark(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        for (a, b) in [((8.0, 2.2), (8.0, 13.8)), ((2.98, 5.1), (13.02, 10.9)), ((2.98, 10.9), (13.02, 5.1))] {
+            dc.DrawLine(p(a.0, a.1), p(b.0, b.1), &brush, 2.3 * k, &self.round);
+        }
+        Ok(())
+    }
+
+    unsafe fn check(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        dc.DrawLine(p(3.4, 8.6), p(6.4, 11.6), &brush, 2.2 * k, &self.round);
+        dc.DrawLine(p(6.4, 11.6), p(12.6, 4.4), &brush, 2.2 * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn ring(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, value: f32, track: Rgba, fill: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 18.0;
+        let c = Vector2::new(x + 9.0 * k, mid);
+        let r = 6.8 * k;
+        let width = 2.4 * k;
+        let ellipse = D2D1_ELLIPSE { point: c, radiusX: r, radiusY: r };
+        dc.DrawEllipse(&ellipse, &dc.CreateSolidColorBrush(&track.d2d(), None)?, width, None);
+        let brush = dc.CreateSolidColorBrush(&fill.d2d(), None)?;
+        if value >= 0.999 {
+            dc.DrawEllipse(&ellipse, &brush, width, None);
+            return Ok(());
+        }
+        let angle = (-90.0 + 360.0 * value).to_radians();
+        let geometry = self.factory.CreatePathGeometry()?;
+        let sink = geometry.Open()?;
+        sink.BeginFigure(Vector2::new(c.X, c.Y - r), D2D1_FIGURE_BEGIN_HOLLOW);
+        let arc_size = if value > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL };
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: Vector2::new(c.X + r * angle.cos(), c.Y + r * angle.sin()),
+            size: D2D_SIZE_F { width: r, height: r },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: arc_size,
+        });
+        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        sink.Close()?;
+        dc.DrawGeometry(&geometry, &brush, width, &self.round);
+        Ok(())
+    }
+}

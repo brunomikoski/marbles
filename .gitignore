@@ -1,0 +1,14 @@
+target/
+
+# The founder's own desktop: wallpaper, taskbar capture and screenshots of the mock on it
+mock/assets/wallpaper.jpg
+mock/assets/taskbar.png
+.impeccable/review/
+
+# Tool and machine files
+.gemini/
+.claude/settings.local.json
+.impeccable/hook.cache.json
+
+# Sandbox test output
+spike/sandbox/out/
