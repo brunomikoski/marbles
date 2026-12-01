@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
+
 use crate::draw::Rgba;
 use crate::inbox::Reply;
 
@@ -159,6 +161,10 @@ pub trait Integration {
     fn gone(&self, _: Instant) -> bool {
         false
     }
+    fn save(&self, _: Instant) -> Value {
+        Value::Null
+    }
+    fn restore(&mut self, _: &Value, _: Instant) {}
 }
 
 fn clip(text: &str) -> String {

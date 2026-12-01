@@ -6,6 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- A Claude Code session that ends its turn with a question shows "waiting for you" in amber and stays on the dock until you reply. The card shows the question. Both Claude Desktop's closing question and a last line ending in "?" count.
 - Put your own island on the dock: post an activity, an own island or a widget to `island/<id>` (`dock send island/<id> @file.json`). The dock checks every rule in `GUIDELINES.md` and refuses with a plain reason, merges updates faster than once a second, and shows the island while it is the most urgent one. See "Build an island" in `GUIDELINES.md`.
 - `dock` command-line tool for agents, scripts and tests: `state`, `send`, `card open|close`, `press`, `shot` and `quit`. `SMART_DOCK_PORT` runs a test dock beside the real one.
 - Unit tests, end-to-end tests that drive a real dock through `dock`, and CI on every push and pull request to `main` and `develop`.
@@ -20,6 +21,11 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 - The dock follows taskbar changes and stays above the taskbar through Windows events instead of polling. Idle CPU dropped from about 160 ms to 2 to 4 ms every 30 s, and while a fullscreen app runs the dock runs no timers at all.
 - The card rises out of the island as one glass shape joined by a neck, and sinks back into it when it closes, with the motion mock's springs. It springs to its new size when rows come and go, and the island's colour crossfades between states.
 - The island and its card cast a soft shadow, and their text blurs in and out as it changes, as in the motion mock.
+
+### Fixed
+
+- Claude Code sessions stay on the dock when the dock restarts. Before, a session that had finished or was waiting for you dropped off until its next event. Sessions whose Claude process has ended don't come back, and a prompt's command or file content is never written to disk.
+- A new Claude Desktop session shows its conversation name within seconds. Before, it showed its folder name until its first turn ended. A session's folder name also no longer changes when it moves to a subfolder.
 
 ### Security
 

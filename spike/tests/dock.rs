@@ -156,6 +156,39 @@ fn a_desktop_question_is_answered_from_the_cli() {
     assert_eq!(reply["hookSpecificOutput"]["decision"]["updatedInput"]["answers"]["Ship tonight?"], "Ship it");
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_finished_session_is_still_there_after_a_restart() {
+    let live = format!("{DESKTOP}{}", std::process::id());
+    let done = |s: &Value| s["items"][0]["status"]["texts"][1].as_str().is_some_and(|t| t.starts_with("done"));
+    {
+        let dock = Dock::start();
+        dock.send(&live, hook("UserPromptSubmit", json!({})));
+        dock.send(&live, hook("Stop", json!({})));
+        dock.wait_for("the finished session", done);
+    }
+    let dock = Dock::start();
+    let state = dock.state();
+    assert!(done(&state), "the session is back after a restart: {state}");
+    assert_eq!(state["items"][0]["source"], "Desktop");
+    dock.send(&live, hook("SessionEnd", json!({})));
+    dock.wait_for("the session to end", |s| s["items"].as_array().is_some_and(Vec::is_empty));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_closing_question_waits_until_the_next_prompt() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "All green.\n\nCommit both fixes?" })));
+    let state = dock.wait_for("the waiting row", |s| s["items"][0]["status"]["tone"] == "Attention");
+    assert_eq!(state["items"][0]["status"]["texts"], json!(["match-defense", "waiting for you"]));
+    assert_eq!(state["items"][0]["ask"]["text"], "Commit both fixes?");
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    dock.wait_for("the row to work again", |s| s["items"][0]["busy"] == true);
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+}
+
 fn dock_send_blocking(body: Value) -> String {
     dock(PORT, &["send", ASK], Some(&body.to_string())).out
 }

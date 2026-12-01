@@ -24,6 +24,10 @@ const ANSWERED_NOTICES: [&str; 2] = ["elicitation_complete", "elicitation_respon
 const QUESTION_TOOL: &str = "AskUserQuestion";
 const ASK_LIMIT: usize = 160;
 const PLAN_TOOL: &str = "mcp__ccd_turn__update_plan";
+const WRAP_TOOL: &str = "mcp__ccd_turn__wrap_up";
+const QUESTION_MARKS: [char; 2] = ['?', '\u{ff1f}'];
+const MARKUP: [char; 5] = ['*', '_', '>', '#', '-'];
+const WAITING: &str = "waiting for you";
 const TODO_TOOL: &str = "TodoWrite";
 const TITLE_MARK: &[u8] = b"\"type\":\"custom-title\"";
 const TITLE_REACH: [u64; 3] = [64 << 10, 1 << 20, 4 << 20];
@@ -33,6 +37,16 @@ enum Mark {
     Waiting,
     Active,
     Done,
+}
+
+impl Mark {
+    fn name(self) -> &'static str {
+        match self {
+            Mark::Waiting => "pending",
+            Mark::Active => "in_progress",
+            Mark::Done => "completed",
+        }
+    }
 }
 
 struct Step {
@@ -56,6 +70,15 @@ impl Origin {
             Origin::Cli => "CLI",
             Origin::Desktop => "Desktop",
             Origin::Routine => "Routine",
+        }
+    }
+
+    fn named(tag: &str) -> Origin {
+        match tag {
+            "CLI" => Origin::Cli,
+            "Desktop" => Origin::Desktop,
+            "Routine" => Origin::Routine,
+            _ => Origin::Unknown,
         }
     }
 }
@@ -111,6 +134,7 @@ struct Session {
     asking: HashSet<String>,
     pending: Option<Pending>,
     prompted: Option<Instant>,
+    question: Option<String>,
     finished: Option<Finished>,
     failed: bool,
 }
@@ -203,7 +227,7 @@ struct Finished {
 
 impl Session {
     fn learn(&mut self, input: &Value, meta: &Meta) {
-        if let Some(cwd) = input["cwd"].as_str() {
+        if let Some(cwd) = input["cwd"].as_str().filter(|_| self.project.is_empty()) {
             self.project = project(cwd);
         }
         if let Some(path) = input["transcript_path"].as_str() {
@@ -231,8 +255,8 @@ impl Session {
         self.title.clone()
     }
 
-    fn read_title(&mut self) {
-        if let Some(title) = read_title(&self.transcript) {
+    fn read_title(&mut self, reach: &[u64]) {
+        if let Some(title) = read_title(&self.transcript, reach) {
             self.title = title;
         }
     }
@@ -314,6 +338,12 @@ impl Session {
                 vec![Part::Glyph(Glyph::Spark, ORANGE), title, Part::Detail(working(now - at))],
             ));
         }
+        if self.question.is_some() {
+            return Some(Status::new(
+                Tone::Attention,
+                vec![Part::Glyph(Glyph::Spark, ORANGE), title, Part::Detail(WAITING.into()), Part::Beacon],
+            ));
+        }
         let finished = self.finished.filter(|f| now < f.at + KEPT)?;
         let tone = if now < finished.at + LIT { Tone::Success } else { Tone::Calm };
         let detail = match finished.took {
@@ -321,6 +351,17 @@ impl Session {
             None => "done".to_string(),
         };
         Some(Status::new(tone, vec![Part::Glyph(Glyph::Check, GREEN), title, Part::Detail(detail)]))
+    }
+
+    fn ask(&self) -> Option<Ask> {
+        if let Some(pending) = self.pending.as_ref().filter(|_| !self.asking.is_empty()) {
+            return Some(pending.ask());
+        }
+        if self.prompted.is_some() {
+            return None;
+        }
+        let question = self.question.as_deref().filter(|q| !q.is_empty())?;
+        Some(Ask { text: cut(question, ASK_LIMIT), options: Vec::new() })
     }
 
     fn action(&self) -> Action {
@@ -331,6 +372,46 @@ impl Session {
             return Action::Focus(self.pid);
         }
         Action::None
+    }
+
+    fn save(&self, stamp: &impl Fn(Instant) -> u64) -> Value {
+        let plan: Vec<Value> = self.plan.iter().map(|s| json!({ "content": s.text, "status": s.mark.name() })).collect();
+        let finished = self.finished.map(|f| json!({ "at": stamp(f.at), "took": f.took.map(|t| t.as_secs()) }));
+        json!({
+            "project": self.project,
+            "title": self.title,
+            "transcript": self.transcript,
+            "plan": plan,
+            "origin": self.origin.tag(),
+            "host": self.host,
+            "pid": self.pid,
+            "asking": self.asking,
+            "waiting": self.question.is_some(),
+            "finished": finished,
+            "failed": self.failed,
+        })
+    }
+
+    fn restore(saved: &Value, back: &impl Fn(&Value) -> Option<Instant>) -> Session {
+        let finished = &saved["finished"];
+        let mut session = Session {
+            project: text(saved, "project").to_string(),
+            title: text(saved, "title").to_string(),
+            transcript: text(saved, "transcript").to_string(),
+            plan: Vec::new(),
+            doing: None,
+            origin: Origin::named(text(saved, "origin")),
+            host: text(saved, "host").to_string(),
+            pid: saved["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).unwrap_or(0),
+            asking: saved["asking"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
+            pending: None,
+            prompted: None,
+            question: saved["waiting"].as_bool().unwrap_or(false).then(String::new),
+            finished: back(&finished["at"]).map(|at| Finished { at, took: finished["took"].as_u64().map(Duration::from_secs) }),
+            failed: saved["failed"].as_bool().unwrap_or(false),
+        };
+        session.follow(PLAN_TOOL, &json!({ "items": saved["plan"] }));
+        session
     }
 }
 
@@ -365,16 +446,22 @@ impl Claude {
         let session = self.sessions.entry(id.to_string()).or_default();
         session.learn(event, meta);
         if fresh || matches!(name, "SessionStart" | "UserPromptSubmit" | "Stop") {
-            session.read_title();
+            session.read_title(&TITLE_REACH);
+        } else if session.title.is_empty() {
+            session.read_title(&TITLE_REACH[..1]);
         }
         match name {
             "PreToolUse" => {
                 if session.prompted.is_none() {
                     session.prompted = Some(now);
                     session.finished = None;
+                    session.question = None;
                 }
                 if let Some(doing) = current(tool, &event["tool_input"]) {
                     session.doing = Some(doing);
+                }
+                if tool == WRAP_TOOL {
+                    session.question = event["tool_input"]["ask"].as_str().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
                 }
             }
             "PostToolUse" => session.follow(tool, &event["tool_input"]),
@@ -407,6 +494,7 @@ impl Claude {
             "UserPromptSubmit" => {
                 session.asking.clear();
                 session.prompted = Some(now);
+                session.question = None;
                 session.finished = None;
                 session.failed = false;
             }
@@ -433,15 +521,26 @@ impl Claude {
                 session.asking.clear();
                 let took = session.prompted.take().map(|at| now - at);
                 session.finished = Some(Finished { at: now, took });
+                if session.question.is_none() {
+                    session.question = asked(text(event, "last_assistant_message"));
+                }
             }
             "StopFailure" => {
                 session.asking.clear();
                 session.prompted = None;
+                session.question = None;
                 session.failed = text(event, "error") != "rate_limit";
             }
             _ => {}
         }
-        let summary = format!("{} {:?} pid={} asking={}", session.project, session.origin, session.pid, session.asking.len());
+        let summary = format!(
+            "{} {:?} pid={} asking={} waiting={}",
+            session.project,
+            session.origin,
+            session.pid,
+            session.asking.len(),
+            session.question.is_some()
+        );
         match (name, text(event, "error")) {
             ("Stop", _) => self.limited = false,
             ("StopFailure", "rate_limit") => self.limited = true,
@@ -567,16 +666,14 @@ impl Integration for Claude {
             if !session.live() {
                 continue;
             }
-            let busy = session.prompted.is_some();
-            let ask = session.pending.as_ref().filter(|_| !session.asking.is_empty()).map(Pending::ask);
             items.push(Item {
                 key: id.clone(),
                 status,
-                busy,
+                busy: session.prompted.is_some(),
                 source: session.origin.tag(),
                 name: session.name(),
                 activity: session.activity(),
-                ask,
+                ask: session.ask(),
             });
         }
         items
@@ -655,7 +752,7 @@ impl Integration for Claude {
                 let next = Duration::from_secs((elapsed.as_secs() / MINUTE + 1) * MINUTE);
                 waits.push(next - elapsed);
             }
-            let watched = session.prompted.is_some() || !session.asking.is_empty();
+            let watched = session.prompted.is_some() || !session.asking.is_empty() || session.question.is_some();
             if watched && session.pid != 0 {
                 waits.push(LIVENESS);
             }
@@ -667,6 +764,29 @@ impl Integration for Claude {
             .filter(|w| w.resets > epoch)
             .map(|w| Duration::from_secs(w.resets - epoch + 1));
         waits.into_iter().chain(resets).min()
+    }
+
+    fn save(&self, now: Instant) -> Value {
+        let epoch = clock::epoch();
+        let stamp = |at: Instant| epoch.saturating_sub(now.saturating_duration_since(at).as_secs());
+        let sessions: Map<String, Value> = self.sessions.iter().map(|(id, s)| (id.clone(), s.save(&stamp))).collect();
+        json!({ "sessions": sessions })
+    }
+
+    fn restore(&mut self, state: &Value, now: Instant) {
+        let epoch = clock::epoch();
+        let back = |at: &Value| at.as_u64().and_then(|at| now.checked_sub(Duration::from_secs(epoch.saturating_sub(at))));
+        for (id, saved) in state["sessions"].as_object().into_iter().flatten() {
+            let session = Session::restore(saved, &back);
+            if session.pid == 0 {
+                continue;
+            }
+            if !session.live() {
+                continue;
+            }
+            self.sessions.insert(id.clone(), session);
+        }
+        note!("claude restored {} sessions", self.sessions.len());
     }
 }
 
@@ -721,10 +841,10 @@ fn mark(status: &str) -> Mark {
     }
 }
 
-fn read_title(path: &str) -> Option<String> {
+fn read_title(path: &str, reaches: &[u64]) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
-    for reach in TITLE_REACH {
+    for &reach in reaches {
         let reach = reach.min(size);
         let mut buffer = vec![0; reach as usize];
         file.seek(SeekFrom::Start(size - reach)).ok()?;
@@ -740,6 +860,15 @@ fn read_title(path: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn asked(message: &str) -> Option<String> {
+    let line = message.lines().rev().map(str::trim).find(|line| !line.is_empty())?;
+    let bare = line.trim_matches(|c: char| MARKUP.contains(&c) || c.is_whitespace());
+    if !bare.ends_with(QUESTION_MARKS) {
+        return None;
+    }
+    Some(bare.to_string())
 }
 
 fn cut(text: &str, limit: usize) -> String {
@@ -928,7 +1057,30 @@ mod tests {
         event(&mut claude, hook("UserPromptSubmit", json!({ "transcript_path": path.to_string_lossy() })));
         assert_eq!(only(&claude).name, "Magic taskbar");
         let _ = std::fs::remove_file(&path);
-        assert_eq!(read_title(&path.to_string_lossy()), None);
+        assert_eq!(read_title(&path.to_string_lossy(), &TITLE_REACH), None);
+    }
+
+    #[test]
+    fn a_title_written_after_the_first_prompt_shows_at_the_next_tool() {
+        let path = std::env::temp_dir().join(format!("smart-dock-late-title-{}.jsonl", std::process::id()));
+        std::fs::write(&path, "{\"type\":\"user\",\"message\":{\"content\":\"hello\"}}\n").unwrap();
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({ "transcript_path": path.to_string_lossy() })));
+        assert_eq!(only(&claude).name, "match-defense");
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, b"{\"type\":\"custom-title\",\"customTitle\":\"Tower balance pass\"}\n").unwrap();
+        drop(file);
+        event(&mut claude, hook("PreToolUse", json!({ "tool_name": "Read" })));
+        assert_eq!(only(&claude).name, "Tower balance pass");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_folder_name_stays_when_the_shell_changes_directory() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        event(&mut claude, hook("PreToolUse", json!({ "tool_name": "Read", "cwd": "D:/Projects/Personal/match-defense/src" })));
+        assert_eq!(only(&claude).name, "match-defense");
     }
 
     #[test]
@@ -983,6 +1135,107 @@ mod tests {
         let answer = send(&mut claude, &format!("ask?{CLI}"), question());
         assert!(answer.recv().is_err(), "the reply is dropped at once");
         assert!(only(&claude).ask.unwrap().options.is_empty());
+    }
+
+    fn restarted(claude: &Claude) -> Claude {
+        let mut fresh = Claude::default();
+        fresh.restore(&claude.save(Instant::now()), Instant::now());
+        fresh
+    }
+
+    #[test]
+    fn a_finished_session_survives_a_restart() {
+        let mut claude = Claude::default();
+        let live = format!("event?{DESKTOP}{}", std::process::id());
+        send(&mut claude, &live, hook("UserPromptSubmit", json!({})));
+        let items = json!([{ "content": "Write the fix", "status": "in_progress" }]);
+        send(&mut claude, &live, hook("PostToolUse", json!({ "tool_name": PLAN_TOOL, "tool_input": { "items": items } })));
+        send(&mut claude, &live, hook("Stop", json!({})));
+        let mut unknown_pid = hook("Stop", json!({}));
+        unknown_pid["session_id"] = json!("s2");
+        event(&mut claude, unknown_pid);
+
+        let mut claude = restarted(&claude);
+        let item = only(&claude);
+        assert_eq!(item.source, "Desktop");
+        assert_eq!(texts(&item), ["match-defense", "done in 0s"]);
+        send(&mut claude, &live, hook("PreToolUse", json!({ "tool_name": "Read" })));
+        assert_eq!(only(&claude).activity.as_deref(), Some("1/1 \u{b7} Write the fix"));
+    }
+
+    #[test]
+    fn a_waiting_permission_survives_a_restart() {
+        let mut claude = Claude::default();
+        let body = hook("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build" } }));
+        let _held = send(&mut claude, &format!("ask?{DESKTOP}{}", std::process::id()), body);
+        let item = only(&restarted(&claude));
+        assert_eq!(item.status.tone, Tone::Attention);
+        assert!(item.ask.is_none(), "a prompt's tool input is never written to disk");
+    }
+
+    #[test]
+    fn a_session_whose_process_ended_is_not_restored() {
+        let mut claude = Claude::default();
+        send(&mut claude, &format!("event?{DESKTOP}{}", u32::MAX), hook("Stop", json!({})));
+        assert!(restarted(&claude).sessions.is_empty());
+    }
+
+    #[test]
+    fn a_closing_question_waits_for_you_until_you_answer() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        event(&mut claude, hook("Stop", json!({ "last_assistant_message": "Both fixes work.\n\n**Commit both fixes to `main`?**\n" })));
+        let item = only(&claude);
+        assert_eq!(item.status.tone, Tone::Attention);
+        assert_eq!(texts(&item), ["match-defense", WAITING]);
+        assert_eq!(item.ask.as_ref().map(|a| a.text.as_str()), Some("Commit both fixes to `main`?"));
+        assert!(item.ask.unwrap().options.is_empty(), "there is nothing to press: you answer in the session");
+        let later = claude.items(Instant::now() + KEPT + Duration::from_secs(60));
+        assert_eq!(later[0].status.tone, Tone::Attention, "a question does not expire like a finished turn");
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        assert_eq!(only(&claude).status.tone, Tone::Calm);
+    }
+
+    #[test]
+    fn a_desktop_wrap_up_question_waits_for_you() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        let wrap = json!({ "recap": "Nothing pushed yet.", "ask": "Push both commits", "actions": [{ "label": "Push both" }] });
+        event(&mut claude, hook("PreToolUse", json!({ "tool_name": WRAP_TOOL, "tool_input": wrap })));
+        assert!(only(&claude).busy, "still working until the turn ends");
+        event(&mut claude, hook("Stop", json!({ "last_assistant_message": "I haven't pushed yet." })));
+        let item = only(&claude);
+        assert_eq!(texts(&item), ["match-defense", WAITING]);
+        assert_eq!(item.ask.unwrap().text, "Push both commits");
+    }
+
+    #[test]
+    fn a_turn_that_asks_nothing_is_done() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        let wrap = json!({ "recap": "Committed 905fcc8." });
+        event(&mut claude, hook("PreToolUse", json!({ "tool_name": WRAP_TOOL, "tool_input": wrap })));
+        event(&mut claude, hook("Stop", json!({ "last_assistant_message": "Did it work? Yes: all 52 tests pass." })));
+        assert_eq!(only(&claude).status.tone, Tone::Success);
+    }
+
+    #[test]
+    fn a_new_turn_without_a_prompt_clears_the_question() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("Stop", json!({ "last_assistant_message": "Ship it?" })));
+        event(&mut claude, hook("PreToolUse", json!({ "tool_name": "Read" })));
+        event(&mut claude, hook("Stop", json!({ "last_assistant_message": "Shipped." })));
+        assert_eq!(only(&claude).status.tone, Tone::Success);
+    }
+
+    #[test]
+    fn a_waiting_question_survives_a_restart() {
+        let mut claude = Claude::default();
+        let live = format!("event?{DESKTOP}{}", std::process::id());
+        send(&mut claude, &live, hook("Stop", json!({ "last_assistant_message": "Ship it?" })));
+        let item = only(&restarted(&claude));
+        assert_eq!(texts(&item), ["match-defense", WAITING]);
+        assert!(item.ask.is_none(), "the question's text is never written to disk");
     }
 
     #[test]

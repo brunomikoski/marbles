@@ -62,6 +62,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, ContainerVisual};
 
+use serde_json::{Map, Value};
+
 use card::{Card, Content, Hit};
 use draw::Painter;
 use gap::{Gap, Scanner};
@@ -111,18 +113,50 @@ const MENU_PAUSE: usize = 2;
 const MENU_LOG: usize = 3;
 const MENU_QUIT: usize = 4;
 const MENU_SOURCE: usize = 100;
+const LOG_FILE: &str = "log";
+const STATE_FILE: &str = "state.json";
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
-fn log_path() -> Option<PathBuf> {
+fn data_path(kind: &str) -> Option<PathBuf> {
     let name = match std::env::var("SMART_DOCK_PORT") {
-        Ok(port) => format!("island-spike.{port}.log"),
-        Err(_) => "island-spike.log".to_string(),
+        Ok(port) => format!("island-spike.{port}.{kind}"),
+        Err(_) => format!("island-spike.{kind}"),
     };
     std::env::current_exe().ok().map(|exe| exe.with_file_name(name))
+}
+
+fn restore(sources: &mut [Box<dyn Integration>]) {
+    let Some(path) = data_path(STATE_FILE) else {
+        return;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(state) = serde_json::from_str::<Value>(&text) else {
+        note!("state file unreadable, starting empty");
+        return;
+    };
+    let now = Instant::now();
+    for source in sources.iter_mut() {
+        let saved = &state[source.id()];
+        source.restore(saved, now);
+    }
+}
+
+fn save(sources: &[Box<dyn Integration>]) {
+    let Some(path) = data_path(STATE_FILE) else {
+        return;
+    };
+    let now = Instant::now();
+    let state: Map<String, Value> =
+        sources.iter().map(|s| (s.id().to_string(), s.save(now))).filter(|(_, saved)| !saved.is_null()).collect();
+    if let Err(e) = std::fs::write(path, Value::Object(state).to_string()) {
+        note!("state not saved: {e}");
+    }
 }
 
 fn write_note(text: String) {
@@ -130,7 +164,7 @@ fn write_note(text: String) {
     let ms = START.get_or_init(Instant::now).elapsed().as_millis();
     let line = format!("{ms:>7} {text}\n");
     eprint!("{line}");
-    let Some(path) = log_path() else {
+    let Some(path) = data_path(LOG_FILE) else {
         return;
     };
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
@@ -971,7 +1005,7 @@ unsafe fn track_menu(hwnd: HWND, state: &MenuState) -> Result<usize> {
 }
 
 fn open_log() {
-    let Some(path) = log_path() else {
+    let Some(path) = data_path(LOG_FILE) else {
         return;
     };
     unsafe {
@@ -1183,8 +1217,9 @@ fn run() -> Result<()> {
     let hwnd = create_window(w!("IslandSpike"), Some(wndproc), owned.then_some(bar.hwnd), WINDOW_EX_STYLE(0))?;
     let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None, WINDOW_EX_STYLE(0))?;
 
-    let sources: Vec<Box<dyn Integration>> =
+    let mut sources: Vec<Box<dyn Integration>> =
         vec![Box::new(Claude::default()), Box::new(Demo::new()), Box::new(Sim::default())];
+    restore(&mut sources);
     let active = if std::env::args().any(|a| a == "demo") { 1 } else { 0 };
     let inbox = match inbox::start(hwnd, INBOX_MSG) {
         Ok(receiver) => {
@@ -1283,7 +1318,9 @@ fn run() -> Result<()> {
             std::thread::sleep(FRAME);
         }
     }
-    APP.with(|cell| cell.borrow_mut().take());
+    if let Some(app) = APP.with(|cell| cell.borrow_mut().take()) {
+        save(&app.sources);
+    }
     note!("exit");
     Ok(())
 }
