@@ -93,14 +93,6 @@ impl Taskbar {
         Ok(found.map(|g| Gap { start: g.start - origin, end: g.end - origin }))
     }
 
-    pub fn window_size(&self, rect: &RECT, length: i32) -> (i32, i32) {
-        if self.horizontal() {
-            (length, rect.bottom - rect.top)
-        } else {
-            (rect.right - rect.left, length)
-        }
-    }
-
     pub fn place(&self, rect: &RECT, along: i32, length: i32) -> RECT {
         if self.horizontal() {
             RECT { left: rect.left + along, top: rect.top, right: rect.left + along + length, bottom: rect.bottom }

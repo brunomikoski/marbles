@@ -6,7 +6,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
 };
 use windows::UI::Color;
-use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionColorBrush, CompositionObject, CompositionRoundedRectangleGeometry,
     Compositor, ContainerVisual, ShapeVisual,
@@ -14,10 +13,9 @@ use windows::UI::Composition::{
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::{self, Painter, Rgba};
-use crate::glass::{argb, color, ms, Glass, Motion};
+use crate::glass::{argb, color, ms, Motion};
 use crate::island::{draw_part, DARK, INK, INK2, LIMIT_RED, TRACK};
 use crate::status::{Ask, Glyph, Item, Part, Tone};
-use crate::taskbar::Edge;
 
 const MIN_WIDTH: f32 = 280.0;
 const ASK_WIDTH: f32 = 340.0;
@@ -27,9 +25,8 @@ const SPACE: f32 = 4.0;
 const ROW: f32 = 34.0;
 const FOOT: f32 = 8.0;
 const GUTTER: f32 = 20.0;
-const RADIUS: f32 = 18.0;
+const RADIUS: f32 = 24.0;
 const INSET: f32 = 6.0;
-const GAP: f32 = 8.0;
 const DOT: f32 = 7.0;
 const DOT_SLOT: f32 = 16.0;
 const TEXT_GAP: f32 = 7.0;
@@ -92,11 +89,10 @@ struct Planned {
 pub struct Card {
     hwnd: HWND,
     comp: Compositor,
-    root: ContainerVisual,
     motion: Motion,
     painter: Rc<Painter>,
     scale: f32,
-    glass: Glass,
+    holder: ContainerVisual,
     glow: ShapeVisual,
     glow_shape: CompositionRoundedRectangleGeometry,
     sheet: Option<ContainerVisual>,
@@ -106,29 +102,19 @@ pub struct Card {
     hot: Option<usize>,
     hot_button: Option<usize>,
     size: Vector2,
-    anchor: Option<(RECT, Edge, RECT)>,
     pub open: bool,
-    _target: DesktopWindowTarget,
 }
 
 impl Card {
-    pub fn new(
-        comp: &Compositor,
-        hwnd: HWND,
-        target: DesktopWindowTarget,
-        root: ContainerVisual,
-        painter: Rc<Painter>,
-        scale: f32,
-    ) -> Result<Self> {
-        let (glass, glow, glow_shape) = dress(comp, &root, scale)?;
+    pub fn new(comp: &Compositor, hwnd: HWND, painter: Rc<Painter>, scale: f32) -> Result<Self> {
+        let (holder, glow, glow_shape) = dress(comp, scale)?;
         Ok(Self {
             hwnd,
             comp: comp.clone(),
-            root,
             motion: Motion::new(comp)?,
             painter,
             scale,
-            glass,
+            holder,
             glow,
             glow_shape,
             sheet: None,
@@ -138,9 +124,7 @@ impl Card {
             hot: None,
             hot_button: None,
             size: Vector2::new(0.0, 0.0),
-            anchor: None,
             open: false,
-            _target: target,
         })
     }
 
@@ -148,13 +132,21 @@ impl Card {
         self.hwnd
     }
 
+    pub fn holder(&self) -> &ContainerVisual {
+        &self.holder
+    }
+
+    pub fn size(&self) -> Vector2 {
+        self.size
+    }
+
     pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32) -> Result<()> {
         self.open = false;
         self.hide();
-        let (glass, glow, glow_shape) = dress(&self.comp, &self.root, scale)?;
+        let (holder, glow, glow_shape) = dress(&self.comp, scale)?;
         self.painter = painter;
         self.scale = scale;
-        self.glass = glass;
+        self.holder = holder;
         self.glow = glow;
         self.glow_shape = glow_shape;
         self.sheet = None;
@@ -229,11 +221,11 @@ impl Card {
         }
         let height = (y + (FOOT * s).round()).ceil();
 
-        let children = self.glass.body.Children()?;
+        let children = self.holder.Children()?;
         if let Some(old) = self.sheet.take() {
             children.Remove(&old)?;
         }
-        children.InsertBelow(&sheet, &self.glass.rim)?;
+        children.InsertAtTop(&sheet)?;
         self.sheet = Some(sheet);
         self.rows = rows;
         self.buttons = buttons;
@@ -246,12 +238,8 @@ impl Card {
         self.glow.SetSize(glow)?;
         self.glow_shape.SetSize(glow)?;
         self.size = Vector2::new(width, height);
-        self.root.SetSize(self.size)?;
-        self.glass.body.SetSize(self.size)?;
+        self.holder.SetSize(self.size)?;
         self.content = Some(content);
-        if self.open {
-            self.position()?;
-        }
         Ok(())
     }
 
@@ -291,35 +279,24 @@ impl Card {
         Ok(y + height + (ASK_FOOT * s).round())
     }
 
-    pub fn open_at(&mut self, island: RECT, edge: Edge, monitor: RECT) -> Result<()> {
-        self.anchor = Some((island, edge, monitor));
-        if self.open {
-            return self.position();
-        }
+    pub fn open_at(&mut self, rect: RECT) -> Result<()> {
         self.open = true;
-        let body = &self.glass.body;
-        for property in [h!("Opacity"), h!("Scale.X"), h!("Scale.Y")] {
-            body.StopAnimation(property)?;
+        unsafe {
+            SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
         }
-        body.SetOpacity(0.0)?;
-        body.SetScale(Vector3::new(0.94, 0.94, 1.0))?;
-        self.position()?;
-        let target: CompositionObject = body.cast()?;
-        self.motion.fade(&target, 1.0, 160, 0)?;
-        self.motion.spring(&target, h!("Scale.X"), 1.0, 0.42, 0.8)?;
-        self.motion.spring(&target, h!("Scale.Y"), 1.0, 0.42, 0.8)
     }
 
-    pub fn close(&mut self) -> Result<()> {
-        if !self.open {
-            return Ok(());
-        }
+    pub fn close(&mut self) {
         self.open = false;
         self.hot = None;
-        let target: CompositionObject = self.glass.body.cast()?;
-        self.motion.fade(&target, 0.0, 120, 0)?;
-        self.motion.spring(&target, h!("Scale.X"), 0.97, 0.3, 1.0)?;
-        self.motion.spring(&target, h!("Scale.Y"), 0.97, 0.3, 1.0)
     }
 
     pub fn hide(&self) {
@@ -388,33 +365,6 @@ impl Card {
 
     fn index(&self, y: f32) -> Option<usize> {
         self.rows.iter().position(|row| y >= row.top && y < row.top + row.height)
-    }
-
-    fn position(&self) -> Result<()> {
-        let Some((island, edge, monitor)) = self.anchor else {
-            return Ok(());
-        };
-        let w = self.size.X as i32;
-        let h = self.size.Y as i32;
-        let gap = (GAP * self.scale).round() as i32;
-        let cx = (island.left + island.right) / 2;
-        let cy = (island.top + island.bottom) / 2;
-        let (x, y) = match edge {
-            Edge::Bottom => (cx - w / 2, island.top - gap - h),
-            Edge::Top => (cx - w / 2, island.bottom + gap),
-            Edge::Left => (island.right + gap, cy - h / 2),
-            Edge::Right => (island.left - gap - w, cy - h / 2),
-        };
-        let x = x.clamp(monitor.left + gap, (monitor.right - gap - w).max(monitor.left + gap));
-        let y = y.clamp(monitor.top + gap, (monitor.bottom - gap - h).max(monitor.top + gap));
-        let pivot = match edge {
-            Edge::Bottom => (cx - x, h),
-            Edge::Top => (cx - x, 0),
-            Edge::Left => (0, cy - y),
-            Edge::Right => (w, cy - y),
-        };
-        self.glass.body.SetCenterPoint(Vector3::new(pivot.0 as f32, pivot.1 as f32, 0.0))?;
-        unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW) }
     }
 
     fn header(&self, parts: &[Part]) -> Result<Option<draw::Line>> {
@@ -563,9 +513,8 @@ fn state(item: &Item) -> (Rgba, bool) {
     }
 }
 
-fn dress(comp: &Compositor, root: &ContainerVisual, scale: f32) -> Result<(Glass, ShapeVisual, CompositionRoundedRectangleGeometry)> {
-    root.Children()?.RemoveAll()?;
-    let glass = Glass::new(comp, (RADIUS * scale).round(), scale, argb(170, 22, 22, 26))?;
+fn dress(comp: &Compositor, scale: f32) -> Result<(ContainerVisual, ShapeVisual, CompositionRoundedRectangleGeometry)> {
+    let holder = comp.CreateContainerVisual()?;
     let shape = comp.CreateRoundedRectangleGeometry()?;
     let r = ((RADIUS - INSET) * scale).round();
     shape.SetCornerRadius(Vector2::new(r, r))?;
@@ -574,9 +523,8 @@ fn dress(comp: &Compositor, root: &ContainerVisual, scale: f32) -> Result<(Glass
     let glow = comp.CreateShapeVisual()?;
     glow.Shapes()?.Append(&fill)?;
     glow.SetOpacity(0.0)?;
-    glass.body.Children()?.InsertBelow(&glow, &glass.rim)?;
-    root.Children()?.InsertAtTop(&glass.body)?;
-    Ok((glass, glow, shape))
+    holder.Children()?.InsertAtTop(&glow)?;
+    Ok((holder, glow, shape))
 }
 
 #[cfg(test)]

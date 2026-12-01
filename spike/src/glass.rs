@@ -1,70 +1,26 @@
-use windows::core::{h, Interface, Result, HSTRING};
-use windows::Foundation::{IReference, PropertyValue, TimeSpan};
+use windows::core::{h, implement, Interface, Result, GUID, HSTRING, PCWSTR};
+use windows::Foundation::{IPropertyValue, IReference, PropertyValue, TimeSpan};
+use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
+use windows::Win32::Foundation::E_INVALIDARG;
+use windows::Win32::Graphics::Direct2D::Common::D2D1_BORDER_MODE_SOFT;
+use windows::Win32::Graphics::Direct2D::{
+    CLSID_D2D1GaussianBlur, D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED, D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION,
+};
+use windows::Win32::System::WinRT::Graphics::Direct2D::{
+    IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
+    GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT,
+};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionBrush, CompositionEasingFunction, CompositionObject, Compositor, ContainerVisual, ShapeVisual,
-    SpriteVisual,
+    CompositionEasingFunction, CompositionEffectBrush, CompositionEffectFactory, CompositionEffectSourceParameter,
+    CompositionObject, Compositor,
 };
+use windows_collections::IIterable;
 use windows_numerics::Vector2;
 
 use crate::draw::Rgba;
 
 const TEMPO: f32 = 0.72;
-
-pub struct Glass {
-    pub body: ContainerVisual,
-    pub rim: ShapeVisual,
-    comp: Compositor,
-}
-
-impl Glass {
-    pub fn new(comp: &Compositor, radius: f32, scale: f32, shade: Color) -> Result<Self> {
-        let body = comp.CreateContainerVisual()?;
-        let shape = comp.CreateRoundedRectangleGeometry()?;
-        shape.SetCornerRadius(Vector2::new(radius, radius))?;
-        bind_size(comp, &shape.cast()?, &body, 0.0)?;
-        body.SetClip(&comp.CreateGeometricClipWithGeometry(&shape)?)?;
-
-        let thickness = scale.max(1.0).round();
-        let rim_shape = comp.CreateRoundedRectangleGeometry()?;
-        let inner = radius - thickness / 2.0;
-        rim_shape.SetCornerRadius(Vector2::new(inner, inner))?;
-        rim_shape.SetOffset(Vector2::new(thickness / 2.0, thickness / 2.0))?;
-        bind_size(comp, &rim_shape.cast()?, &body, thickness)?;
-        let stroke = comp.CreateLinearGradientBrush()?;
-        stroke.SetStartPoint(Vector2::new(0.0, 0.0))?;
-        stroke.SetEndPoint(Vector2::new(0.0, 1.0))?;
-        for (offset, alpha) in [(0.0, 150u8), (0.5, 26), (1.0, 46)] {
-            stroke.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(offset, argb(alpha, 255, 255, 255))?)?;
-        }
-        let rim_line = comp.CreateSpriteShapeWithGeometry(&rim_shape)?;
-        rim_line.SetStrokeBrush(&stroke)?;
-        rim_line.SetStrokeThickness(thickness)?;
-        let rim = comp.CreateShapeVisual()?;
-        rim.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
-        rim.Shapes()?.Append(&rim_line)?;
-        body.Children()?.InsertAtTop(&rim)?;
-
-        let glass = Self { body, rim, comp: comp.clone() };
-        glass.layer(&comp.CreateHostBackdropBrush()?.cast()?)?;
-        glass.layer(&comp.CreateColorBrushWithColor(shade)?.cast()?)?;
-        let sheen = comp.CreateLinearGradientBrush()?;
-        sheen.SetStartPoint(Vector2::new(0.0, 0.0))?;
-        sheen.SetEndPoint(Vector2::new(0.0, 1.0))?;
-        sheen.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(0.0, argb(30, 255, 255, 255))?)?;
-        sheen.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(0.55, argb(0, 255, 255, 255))?)?;
-        glass.layer(&sheen.cast()?)?;
-        Ok(glass)
-    }
-
-    pub fn layer(&self, brush: &CompositionBrush) -> Result<SpriteVisual> {
-        let v = self.comp.CreateSpriteVisual()?;
-        v.SetBrush(brush)?;
-        v.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
-        self.body.Children()?.InsertBelow(&v, &self.rim)?;
-        Ok(v)
-    }
-}
 
 pub struct Motion {
     comp: Compositor,
@@ -80,11 +36,15 @@ impl Motion {
     }
 
     pub fn fade(&self, target: &CompositionObject, to: f32, duration: u32, delay: u32) -> Result<()> {
+        self.glide(target, h!("Opacity"), to, duration, delay)
+    }
+
+    pub fn glide(&self, target: &CompositionObject, property: &HSTRING, to: f32, duration: u32, delay: u32) -> Result<()> {
         let a = self.comp.CreateScalarKeyFrameAnimation()?;
         a.InsertKeyFrameWithEasingFunction(1.0, to, &self.ease)?;
         a.SetDuration(ms(duration))?;
         a.SetDelayTime(ms(delay))?;
-        target.StartAnimation(h!("Opacity"), &a)
+        target.StartAnimation(property, &a)
     }
 
     pub fn spring(&self, target: &CompositionObject, property: &HSTRING, to: f32, response: f32, damping: f32) -> Result<()> {
@@ -97,19 +57,89 @@ impl Motion {
     }
 }
 
-fn bind_size(comp: &Compositor, target: &CompositionObject, host: &ContainerVisual, inset: f32) -> Result<()> {
-    let size = comp.CreateExpressionAnimationWithExpression(h!("host.Size - Vector2(inset, inset)"))?;
-    size.SetReferenceParameter(h!("host"), host)?;
-    size.SetScalarParameter(h!("inset"), inset)?;
-    target.StartAnimation(h!("Size"), &size)
+pub const BLUR_AMOUNT: &HSTRING = h!("Blur.BlurAmount");
+
+pub struct Blur {
+    factory: CompositionEffectFactory,
+}
+
+impl Blur {
+    pub fn new(comp: &Compositor) -> Result<Self> {
+        let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(h!("source"))?.cast()?;
+        let effect: IGraphicsEffect = GaussianBlur { source }.into();
+        let animated = IIterable::<HSTRING>::from(vec![BLUR_AMOUNT.clone()]);
+        Ok(Self { factory: comp.CreateEffectFactoryWithProperties(&effect, &animated)? })
+    }
+
+    pub fn brush(&self, amount: f32) -> Result<CompositionEffectBrush> {
+        let brush = self.factory.CreateBrush()?;
+        brush.Properties()?.InsertScalar(BLUR_AMOUNT, amount)?;
+        Ok(brush)
+    }
+}
+
+// Composition reads effects through Win2D's interop interface; this is Win2D's GaussianBlurEffect without Win2D.
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct GaussianBlur {
+    source: IGraphicsEffectSource,
+}
+
+impl IGraphicsEffect_Impl for GaussianBlur_Impl {
+    fn Name(&self) -> Result<HSTRING> {
+        Ok(HSTRING::from("Blur"))
+    }
+
+    fn SetName(&self, _: &HSTRING) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl IGraphicsEffectSource_Impl for GaussianBlur_Impl {}
+
+impl IGraphicsEffectD2D1Interop_Impl for GaussianBlur_Impl {
+    fn GetEffectId(&self) -> Result<GUID> {
+        Ok(CLSID_D2D1GaussianBlur)
+    }
+
+    fn GetNamedPropertyMapping(&self, name: &PCWSTR, index: *mut u32, mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> Result<()> {
+        if unsafe { name.to_string() }.ok().as_deref() != Some("BlurAmount") {
+            return Err(E_INVALIDARG.into());
+        }
+        unsafe {
+            *index = D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32;
+            *mapping = GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT;
+        }
+        Ok(())
+    }
+
+    fn GetPropertyCount(&self) -> Result<u32> {
+        Ok(3)
+    }
+
+    fn GetProperty(&self, index: u32) -> Result<IPropertyValue> {
+        let value = match index {
+            0 => PropertyValue::CreateSingle(0.0)?,
+            1 => PropertyValue::CreateUInt32(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED.0 as u32)?,
+            2 => PropertyValue::CreateUInt32(D2D1_BORDER_MODE_SOFT.0 as u32)?,
+            _ => return Err(E_INVALIDARG.into()),
+        };
+        value.cast()
+    }
+
+    fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
+        if index != 0 {
+            return Err(E_INVALIDARG.into());
+        }
+        Ok(self.source.clone())
+    }
+
+    fn GetSourceCount(&self) -> Result<u32> {
+        Ok(1)
+    }
 }
 
 pub fn ms(value: u32) -> TimeSpan {
     TimeSpan { Duration: value as i64 * 10_000 }
-}
-
-pub fn rgb(r: u8, g: u8, b: u8) -> Color {
-    argb(255, r, g, b)
 }
 
 pub fn argb(a: u8, r: u8, g: u8, b: u8) -> Color {

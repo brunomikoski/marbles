@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Island control panel</title>
+<style>
+:root{
+  --bg:#0e1015;
+  --card:#171a21;
+  --card-2:#1e222b;
+  --ink:rgba(255,255,255,.94);
+  --ink-2:rgba(235,235,245,.66);
+  --ink-3:rgba(235,235,245,.36);
+  --hair:rgba(255,255,255,.08);
+  --fill:rgba(255,255,255,.06);
+  --fill-2:rgba(255,255,255,.12);
+  --attention:#FFB21A;
+  --success:#32D74B;
+  --alert:#FF6961;
+  --calm:rgba(235,235,245,.5);
+  --ui:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Cascadia Code",Consolas,monospace;
+  --spring:cubic-bezier(.3,1.32,.4,1);
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:13px/1.4 var(--ui);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;padding:20px 24px 32px}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:6px}
+h1{margin:0;font:600 18px/24px var(--display)}
+.conn{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:14px;background:var(--card);color:var(--ink-2)}
+.conn i{width:8px;height:8px;border-radius:50%;background:var(--ink-3)}
+.conn.up i{background:var(--success)}
+.conn.down i{background:var(--alert)}
+.conn.up b{color:var(--ink)}
+.port{display:flex;align-items:center;gap:6px;color:var(--ink-2)}
+.port[hidden]{display:none}
+.port input{width:70px;height:28px;padding:0 8px;border:0;border-radius:8px;background:var(--card);text-align:center}
+.lead{margin:0 0 18px;color:var(--ink-2);max-width:900px}
+.lead b{color:var(--ink);font-weight:600}
+kbd{display:inline-block;padding:0 6px;border-radius:5px;background:var(--fill-2);font:600 11.5px/18px var(--ui);color:var(--ink)}
+code{font:12px var(--mono);color:var(--ink)}
+
+.grid{display:grid;grid-template-columns:minmax(300px,1fr) minmax(340px,1.25fr) minmax(320px,1.1fr);gap:16px;align-items:start}
+.grid.low{grid-template-columns:1.3fr 1fr;margin-top:16px}
+@media (max-width:1180px){.grid,.grid.low{grid-template-columns:1fr}}
+section.box{background:var(--card);border-radius:16px;padding:16px}
+.box h2{display:flex;align-items:center;gap:8px;margin:0 0 2px;font:600 14px/20px var(--display)}
+.box h2 .grow{flex:1}
+.box .sub{margin:0 0 14px;color:var(--ink-2);font-size:12px}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:10px;background:var(--fill-2);color:var(--ink-2);font:600 11px/1 var(--ui);letter-spacing:.02em}
+
+.field{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.field label{width:64px;color:var(--ink-2);flex:none}
+.field input[type=text],.field input:not([type]),.field select{flex:1;min-width:0;height:30px;padding:0 10px;border:0;border-radius:9px;background:var(--card-2)}
+.field input[type=range]{flex:1;accent-color:#fff}
+.field output{width:40px;text-align:right;font-weight:600}
+.seg{display:flex;flex:1;padding:2px;border-radius:10px;background:var(--card-2)}
+.seg button{flex:1;height:26px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--ink-2);cursor:pointer;transition:background-color .15s,color .15s}
+.seg button[aria-pressed=true]{background:var(--fill-2);color:var(--ink)}
+
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border:0;border-radius:15px;background:var(--card-2);cursor:pointer;white-space:nowrap;transition:background-color .15s,transform .3s var(--spring),box-shadow .15s}
+.chip:hover{background:var(--fill-2)}
+.chip:active{transform:scale(.95);transition-duration:.08s}
+.chip[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.85)}
+.chip i{width:7px;height:7px;border-radius:50%;background:var(--calm);flex:none}
+.chip i.attention{background:var(--attention)}
+.chip i.success{background:var(--success)}
+.chip i.alert{background:var(--alert)}
+.chip i.busy{background:#fff}
+.chip.ghost{background:transparent;box-shadow:inset 0 0 0 1px var(--hair)}
+.chip.ghost:hover{background:var(--fill)}
+.group + .group{margin-top:14px}
+.group h3{display:flex;align-items:center;gap:8px;margin:0 0 8px;font:600 13px/18px var(--ui)}
+.group h3 .sw{width:10px;height:10px;border-radius:3px}
+.group h3 .note{color:var(--ink-2);font-weight:400;font-size:12px}
+.waiting{margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(255,178,26,.12);color:var(--attention);font-size:12px}
+.waiting[hidden]{display:none}
+
+.parts{display:grid;grid-template-columns:96px 1fr;gap:6px;margin-bottom:10px}
+.parts select,.parts input{height:28px;padding:0 8px;border:0;border-radius:8px;background:var(--card-2);min-width:0}
+.row2{display:flex;gap:8px;margin-bottom:10px}
+.row2 .field{flex:1;margin:0}
+.check{display:flex;align-items:center;gap:6px;color:var(--ink-2);cursor:pointer}
+.check input{accent-color:#fff}
+.items{display:flex;flex-direction:column;gap:4px;margin:10px 0}
+.items:empty::before{content:"No items: the island shows the idle status.";color:var(--ink-3);font-size:12px}
+.it{display:flex;align-items:center;gap:8px;height:30px;padding:0 6px 0 10px;border-radius:9px;background:var(--card-2)}
+.it i{width:7px;height:7px;border-radius:50%;background:var(--calm);flex:none}
+.it i.attention{background:var(--attention)}.it i.success{background:var(--success)}.it i.alert{background:var(--alert)}.it i.busy{background:#fff}
+.it span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it span em{font-style:normal;color:var(--ink-2)}
+.x{width:22px;height:22px;border:0;border-radius:11px;background:transparent;color:var(--ink-2);cursor:pointer}
+.x:hover{background:var(--fill-2);color:var(--ink)}
+.actions{display:flex;flex-wrap:wrap;gap:6px}
+.btn{height:30px;padding:0 14px;border:0;border-radius:15px;background:var(--fill-2);font-weight:600;cursor:pointer;transition:transform .3s var(--spring),background-color .15s}
+.btn:hover{background:rgba(255,255,255,.18)}
+.btn:active{transform:scale(.95);transition-duration:.08s}
+.btn.solid{background:#fff;color:#000}
+.btn.solid:hover{background:#e6e6eb}
+
+#log{height:260px;overflow:auto;font:12px/18px var(--mono);color:var(--ink-2)}
+#log div{display:flex;gap:10px;white-space:nowrap}
+#log time{color:var(--ink-3)}
+#log .ok{color:var(--success)}
+#log .bad{color:var(--alert)}
+#log .wait{color:var(--attention)}
+#log .p{color:var(--ink)}
+#json{height:260px;margin:0;overflow:auto;font:12px/17px var(--mono);color:var(--ink-2);white-space:pre}
+</style>
+</head>
+<body>
+<header>
+  <h1>Island control panel</h1>
+  <div class="conn" id="conn"><i></i><span id="conn-text">Checking the island app…</span></div>
+  <label class="port">Port <input id="port" inputmode="numeric" aria-label="Inbox port"></label>
+</header>
+<p class="lead">Drives the real island through its inbox. Open it from the running island at <code>http://127.0.0.1:47821/panel</code>. <b>Claude Code</b> sends fake hook events to the real Claude source. <b>Bubbles</b> and <b>Custom status</b> go to the Simulator source: right-click the island and pick <kbd>Simulator</kbd> to see them. The spike has one island, so one source shows at a time.</p>
+
+<div class="grid">
+  <section class="box" id="claude">
+    <h2>Claude Code <span class="tag">REAL SOURCE</span></h2>
+    <p class="sub">Same payloads as <code>fake-claude.sh</code>. Each project is its own session.</p>
+    <div class="field"><label for="project">Project</label><input id="project" value="superlativos" list="projects"></div>
+    <datalist id="projects"><option value="superlativos"><option value="tavola"><option value="smart-dock"><option value="wiki"><option value="galleon-deck"></datalist>
+    <div class="field"><label>Origin</label><div class="seg" id="origin"><button data-v="cli" aria-pressed="true">CLI</button><button data-v="desktop">Desktop</button><button data-v="routine">Routine</button></div></div>
+    <div class="group">
+      <h3>Session steps</h3>
+      <div class="chips" id="steps"></div>
+      <div class="waiting" id="waiting" hidden>Held: answer the permission on the island card. The request stays open until you click a button there.</div>
+    </div>
+    <div class="group">
+      <h3>Usage <span class="note">status line, 5-hour window</span></h3>
+      <div class="field"><label for="usage">5h used</label><input type="range" id="usage" min="0" max="100" value="62"><output id="usage-v">62%</output></div>
+      <div class="chips"><button class="chip" id="send-usage"><i></i>Send usage</button><button class="chip" data-usage="86"><i class="alert"></i>86% (red ring)</button><button class="chip" data-usage="100"><i class="alert"></i>100%</button></div>
+    </div>
+    <div class="group">
+      <h3>Scenarios</h3>
+      <div class="chips" id="scenarios"></div>
+    </div>
+  </section>
+
+  <section class="box" id="bubbles">
+    <h2>Bubbles <span class="tag">SIMULATOR</span><span class="grow"></span><button class="chip ghost" id="sim-clear">Clear</button></h2>
+    <p class="sub">One click sends a whole bubble state. Glyphs other than the spark and the check draw as the spark until the dock gets them.</p>
+    <div id="presets"></div>
+  </section>
+
+  <section class="box" id="custom">
+    <h2>Custom status <span class="tag">SIMULATOR</span></h2>
+    <p class="sub">Build any status. The dock enforces GUIDELINES.md on it (four parts, two texts, 18 characters, beacon only on Attention).</p>
+    <div class="field"><label>Tone</label><div class="seg" id="tone"><button data-v="calm" aria-pressed="true">Calm</button><button data-v="attention">Attention</button><button data-v="success">Success</button><button data-v="alert">Alert</button></div></div>
+    <div class="parts" id="parts"></div>
+    <div class="row2">
+      <div class="field"><label for="c-source">Tag</label><select id="c-source"><option value="">none</option><option>CLI</option><option>Desktop</option><option>Routine</option><option>Work</option><option>Personal</option><option>Local</option></select></div>
+      <label class="check"><input type="checkbox" id="c-busy"> Busy</label>
+    </div>
+    <div class="field"><label for="c-name">Name</label><input id="c-name" placeholder="Item name (optional)"></div>
+    <div class="field"><label for="c-activity">Activity</label><input id="c-activity" placeholder="What it is doing now (optional)"></div>
+    <div class="field"><label for="c-ask">Ask</label><input id="c-ask" placeholder="Question text (card buttons)"></div>
+    <div class="field"><label for="c-options">Options</label><input id="c-options" placeholder="Allow, Deny"></div>
+    <div class="actions"><button class="btn solid" id="c-add">Add item</button><button class="btn" id="c-idle">Set as idle</button><button class="btn" id="c-reset">Clear items</button></div>
+    <div class="items" id="c-items"></div>
+    <div class="field"><label for="c-title">Card title</label><select id="c-title"></select></div>
+    <div class="field"><label for="c-head">Header</label><input id="c-head" placeholder="Right side of the card header, e.g. 7d 41%"></div>
+    <div class="field"><label for="c-meter">Meter</label><select id="c-meter"><option value="">none</option><option value="usage">Usage ring</option><option value="progress">Progress ring</option></select><input id="c-meter-v" type="range" min="0" max="100" value="62" aria-label="Meter value"></div>
+    <div class="actions"><button class="btn solid" id="c-send">Send to island</button></div>
+  </section>
+</div>
+
+<div class="grid low">
+  <section class="box"><h2>Sent</h2><p class="sub">Newest first, with the island's reply after the arrow.</p><div id="log"></div></section>
+  <section class="box"><h2>Last simulator state</h2><p class="sub">Exactly what went to <code>/sim/state</code>.</p><pre id="json"></pre></section>
+</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pct = v => Math.round(v * 100) + '%';
+const clock = () => new Date().toLocaleTimeString('en-GB', {timeZone: 'Europe/Lisbon', hour: '2-digit', minute: '2-digit'});
+const GREEN = '#32D74B';
+const TITLES = ['Simulator', 'Grok', 'Slack', 'Unity', 'DaVinci render', 'Calendar', 'Clock', 'Bitcoin', 'Euro in reais'];
+const RANK = {attention: 0, alert: 1, success: 2};
+
+const store = {
+  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch {} },
+};
+const served = location.protocol.startsWith('http');
+let port = served ? +location.port : +(new URLSearchParams(location.search).get('port') || store.get('island-port') || 47821);
+let live = null;
+let liveTimer = 0;
+let activeChip = null;
+
+function log(path, text, cls) {
+  const line = document.createElement('div');
+  line.innerHTML = `<time>${new Date().toLocaleTimeString('en-GB')}</time><span class="p">${esc(path)}</span><span class="${cls}">${esc(text)}</span>`;
+  $('#log').prepend(line);
+  while ($('#log').children.length > 120) $('#log').lastChild.remove();
+  return line.lastChild;
+}
+
+function setConn(up) {
+  $('#conn').className = 'conn ' + (up ? 'up' : 'down');
+  $('#conn-text').innerHTML = up
+    ? `Island app reachable on <b>127.0.0.1:${port}</b>`
+    : `Island app not reachable on 127.0.0.1:${port}. Start it with <code>cargo run --release</code>`;
+}
+
+async function post(path, body, quiet) {
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  const url = served ? `/${path}` : `http://127.0.0.1:${port}/${path}`;
+  try {
+    const response = await fetch(url, {method: 'POST', mode: served ? 'same-origin' : 'no-cors', body: text});
+    setConn(true);
+    return {ok: true, reply: served ? (await response.text()).trim() : ''};
+  } catch {
+    setConn(false);
+    if (!quiet) log(path.split('?')[0], 'not reached', 'bad');
+    return {ok: false, reply: ''};
+  }
+}
+
+async function send(path, body, label) {
+  const {ok, reply} = await post(path, body);
+  if (ok) log(path.split('?')[0], ['sent', label, reply && `→ ${reply}`].filter(Boolean).join(' · '), 'ok');
+}
+
+/* Claude Code: fake hook events for the real source */
+let origin = 'cli';
+const project = () => ($('#project').value.trim() || 'superlativos').replace(/[^\w.-]/g, '-');
+function query(name, from = origin) {
+  if (from === 'desktop') return `entry=claude-desktop&host=local_fake-${name}&attended=1`;
+  if (from === 'routine') return `entry=claude-desktop&host=local_fake-${name}&attended=0`;
+  return 'entry=cli&attended=1';
+}
+function hook(name, step, extra = {}, route = 'event', from = origin) {
+  const body = {hook_event_name: step, session_id: `fake-${name}`, cwd: `D:/Projects/Personal/${name}`, ...extra};
+  return send(`claude/${route}?${query(name, from)}`, body, `${step} ${name}`);
+}
+const STEPS = [
+  ['Prompt', 'busy', name => hook(name, 'UserPromptSubmit', {prompt: 'x'})],
+  ['Ask permission', 'attention', name => hook(name, 'PermissionRequest', {tool_name: 'Bash', tool_input: {command: 'cargo build --release'}})],
+  ['Ask question', 'attention', name => hook(name, 'PreToolUse', {tool_name: 'AskUserQuestion', tool_input: {questions: [{question: 'Ship the control panel today?', header: 'Ship', multiSelect: false, options: [{label: 'Ship it', description: ''}, {label: 'Not yet', description: ''}]}]}})],
+  ['Ask and hold', 'attention', name => held(name)],
+  ['Answer', 'busy', name => hook(name, 'PostToolUse', {tool_name: 'Bash', tool_use_id: 't1'})],
+  ['Stop (done)', 'success', name => hook(name, 'Stop', {stop_hook_active: false})],
+  ['Fail', 'alert', name => hook(name, 'StopFailure', {error: 'server_error'})],
+  ['Limit', 'alert', name => hook(name, 'StopFailure', {error: 'rate_limit'})],
+  ['End', '', name => hook(name, 'SessionEnd', {reason: 'other'})],
+];
+async function held(name) {
+  const body = {hook_event_name: 'PermissionRequest', session_id: `fake-${name}`, cwd: `D:/Projects/Personal/${name}`, tool_name: 'Bash', tool_input: {command: 'cargo build --release'}, permission_suggestions: []};
+  const path = `claude/ask?${query(name)}`;
+  const mark = log('claude/ask', origin === 'desktop' ? `held · waiting for your answer on the island (${name})` : `sent · held only for Desktop origin (${name})`, origin === 'desktop' ? 'wait' : 'ok');
+  $('#waiting').hidden = origin !== 'desktop';
+  const {ok} = await post(path, body);
+  $('#waiting').hidden = true;
+  if (origin === 'desktop') {
+    mark.className = ok ? 'ok' : 'bad';
+    mark.textContent = ok ? `answered on the island (${name})` : 'not reached';
+  }
+}
+function usage(percent) {
+  const now = Math.floor(Date.now() / 1000);
+  const body = {session_id: 'fake-superlativos', cwd: 'D:/Projects/Personal/superlativos', model: {display_name: 'Opus 5.5'}, context_window: {used_percentage: 41.4}, rate_limits: {five_hour: {used_percentage: percent, resets_at: now + 7200}, seven_day: {used_percentage: 41.2, resets_at: now + 400000}}};
+  return send(`claude/status?${query('superlativos', 'cli')}`, body, `5h ${percent}%`);
+}
+const SCENARIOS = [
+  ['Three sessions', 'busy', async () => {
+    await hook('superlativos', 'UserPromptSubmit', {prompt: 'x'}, 'event', 'cli');
+    await hook('tavola', 'UserPromptSubmit', {prompt: 'x'}, 'event', 'desktop');
+    await hook('wiki', 'UserPromptSubmit', {prompt: 'x'}, 'event', 'routine');
+  }],
+  ['Tavola asks', 'attention', () => hook('tavola', 'PermissionRequest', {tool_name: 'Bash'}, 'event', 'desktop')],
+  ['Wiki finishes', 'success', () => hook('wiki', 'Stop', {stop_hook_active: false}, 'event', 'routine')],
+  ['End all fake sessions', '', async () => {
+    for (const [name, from] of [['superlativos', 'cli'], ['tavola', 'desktop'], ['wiki', 'routine'], ['smart-dock', 'cli'], ['galleon-deck', 'cli']]) {
+      await hook(name, 'SessionEnd', {reason: 'other'}, 'event', from);
+    }
+    if (!['superlativos', 'tavola', 'wiki', 'smart-dock', 'galleon-deck'].includes(project())) await hook(project(), 'SessionEnd', {reason: 'other'});
+  }],
+];
+
+function chip(label, tone, onClick, cls = 'chip') {
+  const b = document.createElement('button');
+  b.className = cls;
+  b.innerHTML = `<i class="${tone}"></i>${esc(label)}`;
+  b.addEventListener('click', onClick);
+  return b;
+}
+for (const [label, tone, run] of STEPS) $('#steps').append(chip(label, tone, () => run(project())));
+for (const [label, tone, run] of SCENARIOS) $('#scenarios').append(chip(label, tone, run));
+$('#origin').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  origin = b.dataset.v;
+  $$('#origin button').forEach(x => x.setAttribute('aria-pressed', x === b));
+});
+$('#usage').addEventListener('input', () => { $('#usage-v').textContent = $('#usage').value + '%'; });
+$('#send-usage').addEventListener('click', () => usage(+$('#usage').value));
+$$('[data-usage]').forEach(b => b.addEventListener('click', () => {
+  $('#usage').value = b.dataset.usage;
+  $('#usage-v').textContent = b.dataset.usage + '%';
+  usage(+b.dataset.usage);
+}));
+
+/* Simulator presets */
+const glyph = (name, color) => ['glyph', name, color];
+const title = s => ['title', s];
+const detail = s => ['detail', s];
+const beacon = ['beacon'];
+const item = (key, tone, parts, extra = {}) => ({key, tone, parts, ...extra});
+const check = glyph('check', GREEN);
+
+const BUBBLES = [
+  {name: 'Grok', kind: 'Own', color: '#B8C4D6', glyph: 'orbit', states: g => ({
+    'Idle': {idle: [g, title('Grok'), detail('idle')]},
+    'Working': {items: [item('grok-research', 'calm', [g, title('research'), detail('working 3m')], {busy: true, source: 'CLI'})], header: [detail('1 session')]},
+    'Needs you': {items: [item('grok-research', 'attention', [g, title('research'), detail('needs you'), beacon], {source: 'CLI'})]},
+    'Question': {items: [item('grok-research', 'attention', [g, title('research'), detail('asks you'), beacon], {source: 'Desktop', ask: {text: 'Use the cached results or fetch again?', options: ['Use cache', 'Fetch again']}})]},
+    'Done': {items: [item('grok-research', 'success', [check, title('research'), detail('done in 2m 40s')], {source: 'CLI'})]},
+    'Two sessions': {items: [item('grok-research', 'attention', [g, title('research'), detail('needs you'), beacon], {source: 'CLI'}), item('grok-wall-e', 'calm', [g, title('wall-e'), detail('working 7m')], {busy: true, source: 'Routine'})], header: [detail('2 sessions')]},
+  })},
+  {name: 'Slack', kind: 'Own', color: '#E8457A', glyph: 'hash', states: g => ({
+    'All read': {idle: [g, detail('all read')], header: [detail('0 unread')]},
+    '3 unread': {idle: [g, title('3'), detail('unread')], header: [detail('3 unread')]},
+    'DM': {items: [item('slack-dm-ana', 'attention', [g, title('Ana Lima'), detail('DM'), beacon], {source: 'Work'})], header: [detail('4 unread')]},
+    '@mention': {items: [item('slack-design', 'attention', [g, title('#design'), detail('@mention'), beacon], {source: 'Work'})], header: [detail('4 unread')]},
+    'Huddle': {items: [item('slack-huddle', 'attention', [g, title('Huddle'), detail('#standup'), beacon], {source: 'Work'})]},
+    'DM + mention': {items: [item('slack-dm-ana', 'attention', [g, title('Ana Lima'), detail('DM'), beacon], {source: 'Work'}), item('slack-design', 'attention', [g, title('#design'), detail('@mention'), beacon], {source: 'Personal'})], header: [detail('5 unread')]},
+  })},
+  {name: 'Unity', kind: 'Activity', color: '#E6E6EA', glyph: 'cube', states: g => ({
+    'Compiling': {items: [item('unity', 'calm', [g, title('Compiling'), detail('SmartDock')], {busy: true, source: 'Local'})], header: [detail('Unity 6')]},
+    'Compiled': {items: [item('unity', 'success', [check, title('Compiled'), detail('in 6.2s')], {source: 'Local'})], header: [detail('Unity 6')]},
+    '3 errors': {items: [item('unity', 'alert', [g, title('3 errors'), detail('SmartDock')], {source: 'Local'})], header: [detail('Unity 6')]},
+  })},
+  {name: 'DaVinci render', kind: 'Activity', color: '#C9A7FF', glyph: 'film', states: g => ({
+    'Render (live)': {live: render(g)},
+    'Rendered': {items: [item('render', 'success', [check, title('promo_v3'), detail('rendered')], {source: 'Local'})]},
+    'Failed': {items: [item('render', 'alert', [g, title('Render failed'), detail('promo_v3')], {source: 'Local'})]},
+  })},
+  {name: 'Calendar', kind: 'Widget', color: '#8AB4FF', glyph: 'calendar', states: g => ({
+    'Next event': {idle: [g, title('Standup'), detail('in 12m')]},
+    'In 2 min': {idle: [g, title('Standup'), detail('in 2m')]},
+  })},
+  {name: 'Clock', kind: 'Widget', color: '#A0E7FF', glyph: 'clock', states: g => ({
+    'Lisbon (live)': {live: () => ({idle: [g, detail('Lisbon'), title(clock())]})},
+  })},
+  {name: 'Bitcoin', kind: 'Widget', color: '#F7B23B', glyph: 'coins', states: g => ({
+    'Up': {idle: [g, title('$97,420'), detail('▲ 1.2%')]},
+    'Down': {idle: [g, title('$95,880'), detail('▼ 1.6%')]},
+  })},
+  {name: 'Euro in reais', kind: 'Widget', color: '#7EE0B5', glyph: 'fx', states: g => ({
+    'Rate': {idle: [g, detail('€1'), title('R$ 6.12')]},
+  })},
+  {name: 'Simulator', label: 'Guideline edge cases', kind: 'Rules', color: '#FFFFFF', glyph: 'spark', states: g => ({
+    'Long text': {items: [item('long', 'attention', [g, title('a-very-long-project-name'), detail('needs you right now, please'), beacon])]},
+    'Five parts': {idle: [g, ['usage', .4], title('five'), detail('parts'), detail('extra')]},
+    'Beacon on calm': {idle: [g, title('calm'), beacon]},
+    'Usage 86%': {idle: [g, detail('5h'), title('86%'), ['usage', .86]]},
+    'Meter first': {idle: [['progress', .5], title('Uploading'), detail('50%')]},
+    'Three asking': {items: ['alpha', 'beta', 'gamma'].map(n => item('ask-' + n, 'attention', [g, title(n), detail('needs you'), beacon], {source: 'CLI'}))},
+    'Eight items': {items: Array.from({length: 8}, (_, k) => item('busy-' + k, 'calm', [g, title('project-' + (k + 1)), detail(`working ${k + 1}m`)], {busy: true, source: ['CLI', 'Desktop', 'Routine'][k % 3]}))},
+  })},
+];
+
+function render(g) {
+  const start = Date.now(), length = 20000;
+  return () => {
+    const p = Math.min(1, (Date.now() - start) / length);
+    if (p >= 1) return {done: true, items: [item('render', 'success', [check, title('promo_v3'), detail('rendered')], {source: 'Local'})]};
+    return {items: [item('render', 'calm', [g, title('promo_v3'), detail(pct(p)), ['progress', +p.toFixed(2)]], {busy: true, source: 'Local'})], header: [['progress', +p.toFixed(2)], detail(pct(p))]};
+  };
+}
+
+function toneOf(state) {
+  const items = state.items || [];
+  if (!items.length) return '';
+  const top = items.slice().sort((a, b) => (RANK[a.tone] ?? (a.busy ? 3 : 4)) - (RANK[b.tone] ?? (b.busy ? 3 : 4)))[0];
+  if (top.tone !== 'calm') return top.tone;
+  return top.busy ? 'busy' : '';
+}
+
+function snapshot(bubble, state) {
+  return {title: bubble.name, idle: state.idle ? {tone: 'calm', parts: state.idle} : null, header: state.header || [], items: state.items || []};
+}
+
+function pushState(bubble, state, label) {
+  const snap = snapshot(bubble, state);
+  $('#json').textContent = JSON.stringify(snap, null, 2);
+  return send('sim/state', snap, label);
+}
+
+function stopLive() {
+  clearInterval(liveTimer);
+  liveTimer = 0;
+  live = null;
+}
+
+function press(b) {
+  if (activeChip) activeChip.setAttribute('aria-pressed', 'false');
+  activeChip = b;
+  if (b) b.setAttribute('aria-pressed', 'true');
+}
+
+for (const bubble of BUBBLES) {
+  const g = glyph(bubble.glyph, bubble.color);
+  const states = bubble.states(g);
+  const box = document.createElement('div');
+  box.className = 'group';
+  box.innerHTML = `<h3><span class="sw" style="background:${bubble.color}"></span>${esc(bubble.label || bubble.name)}<span class="tag">${bubble.kind.toUpperCase()}</span></h3><div class="chips"></div>`;
+  for (const [label, state] of Object.entries(states)) {
+    const preview = state.live ? state.live() : state;
+    const b = chip(label, toneOf(preview), () => {
+      stopLive();
+      press(b);
+      if (!state.live) return pushState(bubble, state, `${bubble.label || bubble.name}: ${label}`);
+      live = bubble.states(g)[label].live;
+      pushState(bubble, live(), `${bubble.name}: ${label}`);
+      liveTimer = setInterval(() => {
+        const next = live();
+        $('#json').textContent = JSON.stringify(snapshot(bubble, next), null, 2);
+        post('sim/state', snapshot(bubble, next), true);
+        if (next.done) {
+          log('sim/state', `sent · ${bubble.name}: finished`, 'ok');
+          stopLive();
+        }
+      }, 1000);
+    });
+    box.lastChild.append(b);
+  }
+  $('#presets').append(box);
+}
+$('#sim-clear').addEventListener('click', () => {
+  stopLive();
+  press(null);
+  $('#json').textContent = '';
+  send('sim/clear', '', 'back to the plain Simulator status');
+});
+
+/* Custom status builder */
+const KINDS = [['', 'none'], ['glyph', 'Glyph'], ['usage', 'Usage ring'], ['progress', 'Progress ring'], ['title', 'Title'], ['detail', 'Detail'], ['beacon', 'Beacon']];
+const DEFAULTS = {glyph: 'spark #D97757', usage: '62', progress: '40', title: 'smart-dock', detail: 'needs you', beacon: ''};
+const START = [['glyph', 'spark #D97757'], ['title', 'smart-dock'], ['detail', 'needs you'], ['beacon', '']];
+let tone = 'calm';
+let custom = {items: [], idle: null};
+
+for (let k = 0; k < 4; k++) {
+  const sel = document.createElement('select');
+  sel.innerHTML = KINDS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  sel.value = START[k][0];
+  const val = document.createElement('input');
+  val.value = START[k][1];
+  val.setAttribute('aria-label', `Part ${k + 1} value`);
+  sel.setAttribute('aria-label', `Part ${k + 1} kind`);
+  sel.addEventListener('change', () => { val.value = DEFAULTS[sel.value] ?? ''; hint(sel, val); });
+  hint(sel, val);
+  $('#parts').append(sel, val);
+}
+function hint(sel, val) {
+  const map = {glyph: 'name and colour: spark #D97757, check #32D74B', usage: '0 to 100', progress: '0 to 100', title: 'text', detail: 'text', beacon: 'no value', '': ''};
+  val.placeholder = map[sel.value];
+  val.disabled = sel.value === 'beacon' || sel.value === '';
+}
+$('#c-title').innerHTML = TITLES.map(t => `<option>${t}</option>`).join('');
+$('#tone').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  tone = b.dataset.v;
+  $$('#tone button').forEach(x => x.setAttribute('aria-pressed', x === b));
+});
+
+function builtParts() {
+  const sels = $$('#parts select'), vals = $$('#parts input');
+  return sels.map((sel, k) => {
+    const v = vals[k].value.trim();
+    switch (sel.value) {
+      case 'glyph': { const [name = 'spark', color = '#FFFFFF'] = v.split(/\s+/); return ['glyph', name, color]; }
+      case 'usage': case 'progress': return [sel.value, Math.max(0, Math.min(100, +v || 0)) / 100];
+      case 'title': case 'detail': return [sel.value, v];
+      case 'beacon': return ['beacon'];
+      default: return null;
+    }
+  }).filter(Boolean);
+}
+function builtItem() {
+  const it = {key: 'custom-' + Date.now().toString(36), tone, parts: builtParts(), busy: $('#c-busy').checked};
+  if ($('#c-source').value) it.source = $('#c-source').value;
+  if ($('#c-name').value.trim()) it.name = $('#c-name').value.trim();
+  if ($('#c-activity').value.trim()) it.activity = $('#c-activity').value.trim();
+  if ($('#c-ask').value.trim()) it.ask = {text: $('#c-ask').value.trim(), options: $('#c-options').value.split(',').map(s => s.trim()).filter(Boolean)};
+  return it;
+}
+function texts(parts) { return parts.filter(p => p[0] === 'title' || p[0] === 'detail').map(p => p[1]).join(' · ') || parts.map(p => p[0]).join(' '); }
+function drawItems() {
+  $('#c-items').innerHTML = (custom.idle ? [{idle: true, ...custom.idle}] : []).concat(custom.items).map((it, k) => {
+    const dot = it.idle ? '' : (it.tone === 'calm' ? (it.busy ? 'busy' : '') : it.tone);
+    const what = it.idle ? `<em>idle</em> ${esc(texts(it.parts))}` : `${esc(texts(it.parts))} <em>${esc(it.tone)}${it.busy ? ', busy' : ''}${it.source ? ' · ' + esc(it.source) : ''}${it.ask ? ' · asks' : ''}</em>`;
+    return `<div class="it"><i class="${dot}"></i><span>${what}</span><button class="x" data-k="${it.idle ? 'idle' : k - (custom.idle ? 1 : 0)}" aria-label="Remove">✕</button></div>`;
+  }).join('');
+}
+$('#c-items').addEventListener('click', e => {
+  const b = e.target.closest('.x');
+  if (!b) return;
+  if (b.dataset.k === 'idle') custom.idle = null;
+  else custom.items.splice(+b.dataset.k, 1);
+  drawItems();
+});
+$('#c-add').addEventListener('click', () => { custom.items.push(builtItem()); drawItems(); });
+$('#c-idle').addEventListener('click', () => { custom.idle = {tone: 'calm', parts: builtParts()}; drawItems(); });
+$('#c-reset').addEventListener('click', () => { custom = {items: [], idle: null}; drawItems(); });
+$('#c-send').addEventListener('click', () => {
+  stopLive();
+  press(null);
+  const header = [];
+  if ($('#c-meter').value) header.push([$('#c-meter').value, +$('#c-meter-v').value / 100]);
+  if ($('#c-head').value.trim()) header.push(['detail', $('#c-head').value.trim()]);
+  const snap = {title: $('#c-title').value, idle: custom.idle, header, items: custom.items};
+  $('#json').textContent = JSON.stringify(snap, null, 2);
+  send('sim/state', snap, `custom: ${custom.items.length} items${custom.idle ? ' + idle' : ''}`);
+});
+drawItems();
+
+/* Connection */
+$('#port').value = port;
+$('.port').hidden = served;
+$('#port').addEventListener('change', () => {
+  port = +$('#port').value || 47821;
+  store.set('island-port', port);
+  post('sim/ping', '', true);
+});
+post('sim/ping', '', true);
+setInterval(() => { if (!document.hidden) post('sim/ping', '', true); }, 5000);
+</script>
+</body>
+</html>

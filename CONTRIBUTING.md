@@ -44,8 +44,11 @@ Run from `spike/`. The end-to-end tests leave the real dock on port 47821 alone.
 2. Set `version` in `spike/Cargo.toml` to `X.Y.Z`.
 3. In `CHANGELOG.md`, move Unreleased under `## [X.Y.Z] - YYYY-MM-DD`.
 4. On a Windows desktop, run `cargo test --release -- --include-ignored`. Every test must pass.
-5. Walk the manual checks in `spike/NOTES.md` ("Still to test") that touch this release, and attach `dock shot` captures to the pull request.
-6. Merge into `main`, tag `vX.Y.Z` and push the tag. Merge `main` back into `develop`.
+5. Push the branch. The Release workflow checks the version and the changelog, builds, tests and packs the installer without publishing it. Download `Marbles-X.Y.Z` from the run and install it in Windows Sandbox.
+6. Walk the manual checks in `spike/NOTES.md` ("Still to test") that touch this release, and attach `dock shot` captures to the pull request.
+7. Merge into `main`, tag `vX.Y.Z` and push the tag. The Release workflow publishes to [brunomikoski/marbles-releases](https://github.com/brunomikoski/marbles-releases). Merge `main` back into `develop`.
+
+The workflow needs one repository secret, `RELEASES_TOKEN`: a fine-grained personal access token with access to `brunomikoski/marbles-releases` only and Contents set to "Read and write". Set it with `gh secret set RELEASES_TOKEN --repo brunomikoski/taslkbar-island`. Details: `DISTRIBUTION.md`, "Releases".
 
 ## Versions
 

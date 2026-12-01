@@ -2,6 +2,11 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## A drop shadow painted a black box
+
+A `DropShadow` on a `LayerVisual` in the stage window painted the layer's whole bounds opaque black over the taskbar and the windows behind it, instead of a soft shadow of the shape inside.
+**Rule:** in the dock's windows, build a shadow as a blurred, offset copy of the shape (a `LayerVisual` with the Gaussian blur effect from `glass.rs` and an opacity), not with `DropShadow`. Look at a `dock shot` of every new composition effect before calling it done.
+
 ## A UI Automation handler corrupted the heap
 
 Two docks died with heap corruption (0xc0000374 in ntdll) seconds after a taskbar change. windows-rs 0.61 generates `HandlePropertyChangedEvent` with the `VARIANT` passed by value and drops it, so `VariantClear` frees UI Automation's bounding-rectangle array a second time.

@@ -10,6 +10,7 @@ const PORT: u16 = 47821;
 const BODY_LIMIT: usize = 32 << 20;
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 const HOLD_LIMIT: Duration = Duration::from_secs(600);
+const LOOPBACK: [&str; 2] = ["127.0.0.1", "localhost"];
 
 pub struct Reply(SyncSender<String>);
 
@@ -56,9 +57,12 @@ fn serve(mut stream: TcpStream, sender: &Sender<Letter>, window: isize, message:
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request = String::new();
     reader.read_line(&mut request)?;
+    let method = request.split_whitespace().next().unwrap_or("").to_string();
     let target = request.split_whitespace().nth(1).unwrap_or("").to_string();
     let mut length = 0;
     let mut expect_continue = false;
+    let mut host = None;
+    let mut origin = None;
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header)? == 0 {
@@ -78,6 +82,12 @@ fn serve(mut stream: TcpStream, sender: &Sender<Letter>, window: isize, message:
         if name.eq_ignore_ascii_case("expect") && value.eq_ignore_ascii_case("100-continue") {
             expect_continue = true;
         }
+        if name.eq_ignore_ascii_case("host") {
+            host = Some(value.to_string());
+        }
+        if name.eq_ignore_ascii_case("origin") {
+            origin = Some(value.to_string());
+        }
     }
     // curl holds bodies over 1 KB until the server answers "100 Continue".
     if expect_continue {
@@ -85,6 +95,12 @@ fn serve(mut stream: TcpStream, sender: &Sender<Letter>, window: isize, message:
     }
     let mut body = vec![0; length.min(BODY_LIMIT)];
     reader.read_exact(&mut body)?;
+    if !trusted(host.as_deref(), origin.as_deref(), port()) {
+        return refuse(&mut stream);
+    }
+    if method == "GET" {
+        return page(&mut stream, &target);
+    }
 
     let mut segments = target.trim_start_matches('/').splitn(2, '/');
     let route = segments.next().unwrap_or("").to_string();
@@ -103,4 +119,78 @@ fn serve(mut stream: TcpStream, sender: &Sender<Letter>, window: isize, message:
     );
     stream.write_all(head.as_bytes())?;
     stream.write_all(text.as_bytes())
+}
+
+// Binding to 127.0.0.1 is not enough: any web page can post here, and DNS rebinding lets one read the replies too.
+fn trusted(host: Option<&str>, origin: Option<&str>, port: u16) -> bool {
+    if let Some(host) = host {
+        let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+        if !LOOPBACK.contains(&name) {
+            return false;
+        }
+    }
+    let Some(origin) = origin else {
+        return true;
+    };
+    LOOPBACK.iter().any(|name| origin == format!("http://{name}:{port}"))
+}
+
+fn refuse(stream: &mut TcpStream) -> std::io::Result<()> {
+    let text = "Smart Dock takes requests from programs on this PC, not from web pages.";
+    let head = format!(
+        "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        text.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(text.as_bytes())
+}
+
+// Read from the source folder on every request, so panel edits show on reload without a rebuild.
+fn page(stream: &mut TcpStream, target: &str) -> std::io::Result<()> {
+    let path = target.split('?').next().unwrap_or("");
+    let panel = matches!(path, "/panel" | "/panel/")
+        .then(|| std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/panel.html")).ok())
+        .flatten();
+    let (status, kind, text) = match panel {
+        Some(html) => ("200 OK", "text/html; charset=utf-8", html),
+        None => ("404 Not Found", "text/plain; charset=utf-8", "Open /panel".to_string()),
+    };
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        text.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tools_on_this_pc_are_trusted() {
+        assert!(trusted(Some("127.0.0.1"), None, 47821));
+        assert!(trusted(Some("127.0.0.1:47821"), None, 47821));
+        assert!(trusted(Some("localhost:47821"), None, 47821));
+        assert!(trusted(None, None, 47821));
+    }
+
+    #[test]
+    fn the_served_panel_is_trusted() {
+        assert!(trusted(Some("127.0.0.1:47821"), Some("http://127.0.0.1:47821"), 47821));
+        assert!(trusted(Some("localhost:47821"), Some("http://localhost:47821"), 47821));
+    }
+
+    #[test]
+    fn a_rebound_host_is_refused() {
+        assert!(!trusted(Some("evil.example:47821"), None, 47821));
+        assert!(!trusted(Some("127.0.0.1.nip.io:47821"), None, 47821));
+    }
+
+    #[test]
+    fn a_web_page_origin_is_refused() {
+        assert!(!trusted(Some("127.0.0.1:47821"), Some("https://evil.example"), 47821));
+        assert!(!trusted(Some("127.0.0.1:47821"), Some("null"), 47821));
+        assert!(!trusted(Some("127.0.0.1:47821"), Some("http://localhost:3000"), 47821));
+    }
 }

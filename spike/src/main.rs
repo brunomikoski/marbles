@@ -13,8 +13,10 @@ mod glass;
 mod inbox;
 mod integrations;
 mod island;
+mod morph;
 mod process;
 mod quiet;
+mod stage;
 mod status;
 mod taskbar;
 
@@ -29,8 +31,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, Interface, Result, BOOL, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -46,19 +48,19 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW,
-    GetCursorPos, GetMessageW, GetWindow, IsChild, KillTimer, LoadCursorW, LoadIconW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu,
-    TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HWND_TOPMOST,
-    IDC_ARROW, IDI_APPLICATION, MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, OBJID_WINDOW,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    GetCursorPos, GetMessageW, GetWindow, IsChild, KillTimer, LoadCursorW, LoadIconW, PeekMessageW, PostQuitMessage,
+    RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer, SetWindowPos,
+    ShowWindow, TrackPopupMenu, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
+    GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR,
+    MF_STRING, MSG, OBJID_WINDOW, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WNDPROC,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, ContainerVisual};
-use windows_numerics::Vector2;
 
 use card::{Card, Content, Hit};
 use draw::Painter;
@@ -67,8 +69,10 @@ use inbox::Letter;
 use integrations::claude::Claude;
 use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
+use integrations::sim::Sim;
 use island::{Form, Island};
 use quiet::Quiet;
+use stage::{Place, Stage};
 use status::{Action, Integration, Item, Part, Status, Tone};
 use taskbar::Taskbar;
 
@@ -102,6 +106,7 @@ const TOP_FALLBACK_MS: u32 = 5000;
 const SETTLE_MS: u32 = 700;
 const WAKE_SLACK_MS: u32 = 20;
 const TIMER_MAX_MS: u128 = 0x7FFF_FFFF;
+const FRAME: Duration = Duration::from_millis(16);
 const MENU_PAUSE: usize = 2;
 const MENU_LOG: usize = 3;
 const MENU_QUIT: usize = 4;
@@ -143,7 +148,7 @@ struct Slot {
 struct App {
     hwnd: HWND,
     comp: Compositor,
-    root: ContainerVisual,
+    stage: Stage,
     scanner: Scanner,
     bar: Taskbar,
     thickness: i32,
@@ -171,10 +176,13 @@ struct App {
     drops: u32,
     nudged: Option<Instant>,
     top_after: u32,
-    _target: DesktopWindowTarget,
 }
 
 impl App {
+    fn tick(&mut self) -> Result<()> {
+        self.stage.tick(&self.island, &self.card)
+    }
+
     fn follow(&mut self) -> Result<()> {
         let rect = self.bar.rect()?;
         if self.bar.thickness(&rect) != self.thickness {
@@ -190,6 +198,7 @@ impl App {
                     self.shown = false;
                     self.over_island = false;
                     self.close_card()?;
+                    self.stage.hide();
                     self.stop(WAKE_TIMER);
                     self.stop(TOP_TIMER);
                     note!("hidden: fullscreen={} slot={:?} bar={rect:?}", self.fullscreen, self.slot);
@@ -208,6 +217,12 @@ impl App {
                 r.bottom - r.top,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             )?;
+        }
+        let centred = slot.form == Form::Compact;
+        self.stage.place(&self.bar, &rect, Place { along: slot.along, length: slot.length, centred })?;
+        if self.card.open {
+            let landing = self.stage.landing(self.card.size());
+            self.card.open_at(landing)?;
         }
         if !self.shown {
             self.shown = true;
@@ -233,10 +248,12 @@ impl App {
         let status = self.island.status().clone();
         if rebuild {
             let quiet = self.island.quiet;
-            let (island, painter) = build(&self.comp, &self.root, &self.bar, &rect, status.clone())?;
+            let (island, painter) = build(&self.comp, &self.bar, &rect, status.clone())?;
             self.island = island;
             self.island.quiet = quiet;
             self.card.rescale(painter, self.bar.scale)?;
+            self.stage.rebuild(self.bar.scale, self.island.height())?;
+            self.stage.hold(&self.island, &self.card)?;
             self.slot = None;
             self.pending = None;
             note!("rebuilt island: scale={} capsule={} px", self.bar.scale, self.island.height());
@@ -261,10 +278,11 @@ impl App {
             _ => target,
         };
         self.slot = window;
-        let rect = self.bar.rect()?;
-        let (form, win) = frame(&self.bar, &rect, window, &self.island);
-        self.root.SetSize(win)?;
+        let form = window.map_or(Form::Compact, |slot| slot.form);
+        let tint = island::tint(status.tone);
         self.island.show(status, form)?;
+        self.stage.fit(self.island.width());
+        self.stage.tint(tint);
         self.follow()
     }
 
@@ -273,9 +291,6 @@ impl App {
             return Ok(());
         };
         self.slot = Some(next);
-        let rect = self.bar.rect()?;
-        let (_, win) = frame(&self.bar, &rect, self.slot, &self.island);
-        self.root.SetSize(win)?;
         self.follow()
     }
 
@@ -347,7 +362,12 @@ impl App {
         }
         if self.card.open {
             let held = self.card.holds();
+            let size = self.card.size();
             self.card.show(content)?;
+            if self.card.size() != size {
+                let landing = self.stage.open(self.card.size());
+                self.card.open_at(landing)?;
+            }
             if held && !self.card.holds() {
                 self.linger(CLOSE_MS);
             }
@@ -480,19 +500,18 @@ impl App {
     }
 
     fn open_card(&mut self) -> Result<()> {
-        let Some(slot) = self.slot else {
+        if self.slot.is_none() {
             return Ok(());
-        };
+        }
         if !self.shown {
             return Ok(());
         }
         let content = self.content(Instant::now());
         let rows = content.items.len();
         self.card.show(content)?;
-        let rect = self.bar.rect()?;
-        let island = self.bar.place(&rect, slot.along, slot.length);
         let was = self.card.open;
-        self.card.open_at(island, self.bar.edge, self.bar.monitor)?;
+        let landing = self.stage.open(self.card.size());
+        self.card.open_at(landing)?;
         if !was {
             note!("card open: {rows} items");
         }
@@ -505,7 +524,8 @@ impl App {
         if !self.card.open {
             return Ok(());
         }
-        self.card.close()?;
+        self.card.close();
+        self.stage.close();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), CLOSE_TIMER);
             SetTimer(Some(self.hwnd), HIDE_TIMER, HIDE_MS, None);
@@ -666,6 +686,7 @@ impl App {
         if !self.shown {
             return Ok(());
         }
+        self.stage.raise()?;
         unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
     }
 
@@ -819,21 +840,14 @@ fn slot_for(bar: &Taskbar, gap: Option<Gap>, wide: f32, height: f32) -> Option<S
     Some(Slot { form, along: gap.end - margin - length, length })
 }
 
-fn frame(bar: &Taskbar, rect: &RECT, slot: Option<Slot>, island: &Island) -> (Form, Vector2) {
-    let (form, length) = match slot {
-        Some(s) => (s.form, s.length),
-        None => (Form::Compact, island.height() as i32),
-    };
-    let (w, h) = bar.window_size(rect, length);
-    (form, Vector2::new(w as f32, h as f32))
+fn build(comp: &Compositor, bar: &Taskbar, rect: &RECT, status: Status) -> Result<(Island, Rc<Painter>)> {
+    let painter = Rc::new(Painter::new(comp, bar.scale)?);
+    let island = Island::new(comp, painter.clone(), bar.scale, capsule(bar, rect), status)?;
+    Ok((island, painter))
 }
 
-fn build(comp: &Compositor, root: &ContainerVisual, bar: &Taskbar, rect: &RECT, status: Status) -> Result<(Island, Rc<Painter>)> {
-    let painter = Rc::new(Painter::new(comp, bar.scale)?);
-    let mut island = Island::new(comp, painter.clone(), bar.scale, capsule(bar, rect), status)?;
-    root.Children()?.RemoveAll()?;
-    island.attach(root)?;
-    Ok((island, painter))
+fn busy() -> bool {
+    APP.with(|cell| cell.try_borrow().ok().and_then(|app| app.as_ref().map(|app| app.stage.busy())).unwrap_or(false))
 }
 
 fn with_app(f: impl FnOnce(&mut App) -> Result<()>) {
@@ -1066,6 +1080,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+unsafe extern "system" fn stage_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
 unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -1088,7 +1106,7 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-fn create_window(class: PCWSTR, proc: WNDPROC, owner: Option<HWND>) -> Result<HWND> {
+fn create_window(class: PCWSTR, proc: WNDPROC, owner: Option<HWND>, extra: WINDOW_EX_STYLE) -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(PCWSTR::null())?;
         let info = WNDCLASSEXW {
@@ -1103,7 +1121,7 @@ fn create_window(class: PCWSTR, proc: WNDPROC, owner: Option<HWND>) -> Result<HW
             return Err(windows::core::Error::from_win32());
         }
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP | extra,
             class,
             w!("Island"),
             WS_POPUP,
@@ -1159,12 +1177,14 @@ fn run() -> Result<()> {
     let scanner = Scanner::new()?;
 
     let owned = std::env::args().any(|a| a == "owned");
-    let hwnd = create_window(w!("IslandSpike"), Some(wndproc), owned.then_some(bar.hwnd))?;
-    let (target, root) = host(&comp, hwnd)?;
-    let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None)?;
-    let (card_target, card_root) = host(&comp, card_hwnd)?;
+    let stage_hwnd = create_window(w!("IslandSpikeStage"), Some(stage_proc), None, WS_EX_LAYERED | WS_EX_TRANSPARENT)?;
+    unsafe { SetLayeredWindowAttributes(stage_hwnd, COLORREF(0), 255, LWA_ALPHA)? };
+    let (target, root) = host(&comp, stage_hwnd)?;
+    let hwnd = create_window(w!("IslandSpike"), Some(wndproc), owned.then_some(bar.hwnd), WINDOW_EX_STYLE(0))?;
+    let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None, WINDOW_EX_STYLE(0))?;
 
-    let sources: Vec<Box<dyn Integration>> = vec![Box::new(Claude::default()), Box::new(Demo::new())];
+    let sources: Vec<Box<dyn Integration>> =
+        vec![Box::new(Claude::default()), Box::new(Demo::new()), Box::new(Sim::default())];
     let active = if std::env::args().any(|a| a == "demo") { 1 } else { 0 };
     let inbox = match inbox::start(hwnd, INBOX_MSG) {
         Ok(receiver) => {
@@ -1179,8 +1199,10 @@ fn run() -> Result<()> {
 
     let started = Instant::now();
     let status = choose(&[], sources[active].idle(started), 0).status;
-    let (island, painter) = build(&comp, &root, &bar, &rect, status)?;
-    let card = Card::new(&comp, card_hwnd, card_target, card_root, painter, bar.scale)?;
+    let (island, painter) = build(&comp, &bar, &rect, status)?;
+    let card = Card::new(&comp, card_hwnd, painter, bar.scale)?;
+    let stage = Stage::new(&comp, stage_hwnd, target, root, bar.scale, island.height())?;
+    stage.hold(&island, &card)?;
     let gap = scan(&bar, &scanner, island.height())?;
     note!(
         "window owned={owned} capsule={} px gap={gap:?} build {} ms",
@@ -1208,7 +1230,7 @@ fn run() -> Result<()> {
         *cell.borrow_mut() = Some(App {
             hwnd,
             comp,
-            root,
+            stage,
             scanner,
             bar,
             thickness,
@@ -1236,7 +1258,6 @@ fn run() -> Result<()> {
             drops: 0,
             nudged: None,
             top_after: TOP_FALLBACK_MS,
-            _target: target,
         })
     });
     with_app(|app| {
@@ -1246,15 +1267,42 @@ fn run() -> Result<()> {
     });
 
     let mut msg = MSG::default();
-    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+    loop {
+        if !busy() {
+            if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 <= 0 {
+                break;
+            }
+            dispatch(&msg);
+            continue;
+        }
+        if !pump(&mut msg) {
+            break;
+        }
+        with_app(App::tick);
+        if unsafe { DwmFlush() }.is_err() {
+            std::thread::sleep(FRAME);
         }
     }
     APP.with(|cell| cell.borrow_mut().take());
     note!("exit");
     Ok(())
+}
+
+fn pump(msg: &mut MSG) -> bool {
+    while unsafe { PeekMessageW(msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+        if msg.message == WM_QUIT {
+            return false;
+        }
+        dispatch(msg);
+    }
+    true
+}
+
+fn dispatch(msg: &MSG) {
+    unsafe {
+        let _ = TranslateMessage(msg);
+        DispatchMessageW(msg);
+    }
 }
 
 fn main() {

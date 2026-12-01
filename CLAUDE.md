@@ -33,6 +33,7 @@ Say in the pull request which pillar the change serves and what it costs the oth
 - `spike/NOTES.md`: what the spike does, measured results, what still needs testing.
 - `MISTAKES.md`: mistakes already made once. Read the entries for the area you touch.
 - `CONTRIBUTING.md`: branches, commits, pull requests and releases.
+- `DISTRIBUTION.md`: the plan for updates, release automation, licensing and tamper resistance.
 - `CHANGELOG.md`: add a line under Unreleased for every change a user would notice.
 
 ## Conventions

@@ -1,4 +1,5 @@
-use std::io::Write;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
@@ -236,4 +237,24 @@ fn an_unknown_dock_command_fails() {
     let run = dock.run(&["send", "dock/nope"]);
     assert_eq!(run.code, 1);
     assert!(run.err.contains("unknown command"), "{}", run.err);
+}
+
+fn status_of(headers: &str) -> String {
+    let mut stream = TcpStream::connect(format!("127.0.0.1:{PORT}")).unwrap();
+    let request = format!("POST /dock/state HTTP/1.1\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response.lines().next().unwrap_or_default().to_string()
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn web_pages_cannot_reach_the_inbox() {
+    let _dock = Dock::start();
+    let host = format!("Host: 127.0.0.1:{PORT}\r\n");
+    assert_eq!(status_of(&host), "HTTP/1.1 200 OK");
+    assert_eq!(status_of(&format!("{host}Origin: http://127.0.0.1:{PORT}\r\n")), "HTTP/1.1 200 OK");
+    assert_eq!(status_of("Host: evil.example\r\n"), "HTTP/1.1 403 Forbidden");
+    assert_eq!(status_of(&format!("{host}Origin: https://evil.example\r\n")), "HTTP/1.1 403 Forbidden");
 }

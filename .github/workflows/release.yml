@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+    branches: ['release/**']
+
+permissions:
+  contents: read
+
+concurrency: release
+
+env:
+  RELEASES_REPO: brunomikoski/marbles-releases
+  VPK_VERSION: 1.2.161
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check the version and the changelog
+        id: version
+        env:
+          REF: ${{ github.ref_name }}
+        run: |
+          version="${REF#v}"
+          version="${version#release/}"
+          pwsh -NoProfile -File .github/scripts/release-notes.ps1 -Version "$version" -Out notes.md
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check the tag is on main
+        if: github.ref_type == 'tag'
+        run: git merge-base --is-ancestor HEAD origin/main
+
+      - name: Build and test
+        working-directory: spike
+        run: |
+          rustup component add clippy
+          cargo build --release --locked
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+      - name: Stage the app
+        run: |
+          mkdir -p publish
+          cp spike/target/release/island-spike.exe spike/target/release/dock.exe publish/
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Pack
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          dotnet tool install -g vpk --version "$VPK_VERSION"
+          if [ -n "$(gh release list --repo "$RELEASES_REPO" --limit 1)" ]; then
+            vpk download github --repoUrl "https://github.com/$RELEASES_REPO" --token "$GH_TOKEN"
+          fi
+          vpk pack --packId Marbles --packTitle Marbles --packVersion "$VERSION" --runtime win-x64 --packDir publish --mainExe island-spike.exe --releaseNotes notes.md --shortcuts StartMenuRoot
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Marbles-${{ steps.version.outputs.version }}
+          path: Releases
+
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          vpk upload github --repoUrl "https://github.com/$RELEASES_REPO" --token "$GH_TOKEN" --publish --tag "v$VERSION" --releaseName "Marbles $VERSION" --targetCommitish main
+          gh release edit "v$VERSION" --repo "$RELEASES_REPO" --notes-file notes.md

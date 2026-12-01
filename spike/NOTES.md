@@ -11,9 +11,10 @@ cargo run --release
 ```
 
 - It starts on the Claude Code source. `cargo run --release -- demo` starts on the demo states instead.
-- Rest the pointer on the island for 300 ms to open the card: one row per item, and a click on a row opens it. The card closes 400 ms after the pointer leaves it and the island.
+- Rest the pointer on the island for 300 ms to open the card: one row per item, and a click on a row opens it. The card closes 400 ms after the pointer leaves it and the island. It rises out of the island as one glass shape and sinks back into it. A click-through stage window (`stage.rs`) draws both from `morph.rs`: the mock's springs drive a smooth-union outline that is traced every frame while it moves. The island and card windows above it are invisible and only take the pointer. The shadow is a blurred copy of that outline, 6 px toward the bar, stronger above the bar than on it. Card and island text blur in and out as they fade, as in the mock.
 - Left-click the island opens the item it shows; with nothing showing, it opens the card. Demo cycles Idle → Needs you (yellow) → Done (green for 8 s, then neutral) → Limit reached (red) → Idle.
-- Right-click the island, or click its tray icon, for the menu: the sources (Claude Code, Demo states), Pause alerts, Open log, Quit.
+- Right-click the island, or click its tray icon, for the menu: the sources (Claude Code, Demo states, Simulator), Pause alerts, Open log, Quit.
+- Control panel: open `http://127.0.0.1:47821/panel` while the island runs (served from `panel.html`, re-read on every load). It sends fake hook events to the Claude source, and whole bubble states (Slack, Grok, Unity, render, widgets, guideline edge cases, custom) to the Simulator source, which shows whatever was last posted to `/sim/state`.
 - `cargo run --release -- owned` makes the taskbar the window's owner (second z-order strategy).
 - `cargo run --release -- gpu` draws text on the GPU device instead of WARP.
 - Log: `target/release/island-spike.log`. Each alert state logs the three Do Not Disturb readings and whether it went quiet.
@@ -48,7 +49,7 @@ cargo run --release
 
 Integrations never touch windows. Each one turns what it hears into a `Status` (a tone plus at most four parts), and the dock enforces GUIDELINES.md on it in `Status::conform()`. Claude and Demo are the first two.
 
-- **Inbox.** The island listens on `127.0.0.1:47821`. `POST /<integration>/<path>` goes to that integration on the UI thread; its answer is the HTTP reply. Port 39113 belongs to Galleon Deck's bridge, so it is not reused.
+- **Inbox.** The island listens on `127.0.0.1:47821`. `POST /<integration>/<path>` goes to that integration on the UI thread; its answer is the HTTP reply. A request whose `Host` is not `127.0.0.1` or `localhost`, or whose `Origin` is not the dock's own `/panel`, gets 403, so web pages cannot reach the inbox. Port 39113 belongs to Galleon Deck's bridge, so it is not reused.
 - **Hooks.** `~/.claude/settings.json` posts every hook payload to `/claude/event?entry=…&host=…&attended=…&pid=…` with an async curl (5 s timeout, errors swallowed, so a closed island costs nothing): SessionStart, SessionEnd, UserPromptSubmit, PreToolUse (every tool, since `settings.json.bak-smartdock4`), PermissionRequest, PostToolUse, PostToolUseFailure, Notification, Stop, StopFailure. The query carries `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_HOST_SESSION_ID`, `CLAUDE_CODE_SESSION_ATTENDED` and `CLAUDE_PID` from the hook's environment. Backups: `settings.json.bak-smartdock` (before the hooks), `settings.json.bak-smartdock2` (before the query) and `settings.json.bak-smartdock3` (before the ask hook).
 - **Ask hook.** A second PermissionRequest hook is synchronous: `curl -s -m 590 --data-binary @- ".../claude/ask?<same query>" || true`, hook timeout 600 s. The island holds the connection and replies with the decision JSON when a card button is clicked. An empty reply (island closed, prompt answered elsewhere, CLI session) leaves Claude's own dialog in charge.
 - **Status line.** It posts its JSON to `/claude/status` with the same query and prints the island's reply: `Opus 5.5 · ctx 41% · 5h 62% until 15:18 · 7d 41%`. It is the only source of the 5-hour and 7-day usage.
@@ -103,7 +104,7 @@ Windows Sandbox runs the same Windows build, clean, so taskbar settings can chan
 
 - The window is as wide as the widest state, so its invisible part eats clicks on the empty taskbar to the island's left.
 - Primary monitor only.
-- The card resizes without animation when rows come and go, and has no drop shadow.
+- The glass rim is a flat gradient stroke. The mock's shader also bends the backdrop at the edge and adds a highlight from one light direction.
 - Events sent while the island is closed are lost; a session reappears on its next event.
 - Cloud routines are invisible: they fire no hooks on this PC.
 - CLI prompts show on the card without buttons; only Desktop prompts are held.

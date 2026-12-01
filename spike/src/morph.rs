@@ -1,0 +1,939 @@
+use std::f32::consts::TAU;
+
+use windows::core::{implement, Interface, Ref, Result};
+use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
+use windows::UI::Color;
+use windows::UI::Composition::{
+    CompositionBrush, CompositionColorGradientStop, CompositionGradientBrush, CompositionLinearGradientBrush,
+    CompositionMappingMode, CompositionPath, CompositionPathGeometry, CompositionRadialGradientBrush,
+    CompositionSpriteShape, Compositor, ContainerVisual, InsetClip, SpriteVisual,
+};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED};
+use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Factory, ID2D1Geometry, D2D1_FACTORY_TYPE_MULTI_THREADED};
+use windows::Win32::System::WinRT::Graphics::Direct2D::{IGeometrySource2DInterop, IGeometrySource2DInterop_Impl};
+use windows_numerics::{Vector2, Vector3};
+
+use crate::draw::Rgba;
+use crate::glass::{argb, color, Blur};
+use crate::taskbar::Edge;
+
+const TEMPO: f32 = 0.72;
+const HEAD_R: f32 = 24.0;
+const K: f32 = 16.0;
+const SEED_W: f32 = 28.0;
+const SEED_H: f32 = 20.0;
+const RISE_GAP: f32 = 4.0;
+const SINK_DEPTH: f32 = 10.0;
+const NECK: f32 = 46.0;
+const GLOW: Vector2 = Vector2 { X: 70.0, Y: 18.0 };
+const GLOW_STOPS: [(f32, f32); 4] = [(0.0, 1.0), (0.3, 0.75), (0.7, 0.25), (1.0, 0.0)];
+const CLEAR: Rgba = Rgba(0.0, 0.0, 0.0, 0.0);
+const SHADOW_DROP: f32 = 6.0;
+const SHADOW_SOFTNESS: f32 = 12.0;
+const SHADOW_ROOM: f32 = 48.0;
+const SHADOW_ON_BAR: f32 = 0.13;
+const SHADOW_ABOVE_BAR: f32 = 0.29;
+const SHADOW_LINE: f32 = 3.0;
+
+#[derive(Clone, Copy)]
+pub struct Spring {
+    pub x: f32,
+    v: f32,
+    t: f32,
+    r: f32,
+    d: f32,
+}
+
+impl Spring {
+    pub fn new(x: f32, r: f32, d: f32) -> Self {
+        Self { x, v: 0.0, t: x, r, d }
+    }
+
+    pub fn to(&mut self, t: f32, r: f32, d: f32) {
+        self.t = t;
+        self.r = r;
+        self.d = d;
+    }
+
+    pub fn snap(&mut self, x: f32) {
+        self.x = x;
+        self.t = x;
+        self.v = 0.0;
+    }
+
+    pub fn target(&self) -> f32 {
+        self.t
+    }
+
+    pub fn moving(&self) -> bool {
+        self.v != 0.0 || self.x != self.t
+    }
+
+    pub fn step(&mut self, dt: f32) {
+        if !self.moving() {
+            return;
+        }
+        let r = self.r * TEMPO;
+        let k = (TAU / r).powi(2);
+        let c = 2.0 * TAU * self.d / r;
+        let n = (dt * 240.0).ceil().max(1.0) as u32;
+        let h = dt / n as f32;
+        for _ in 0..n {
+            let a = -k * (self.x - self.t) - c * self.v;
+            self.v += a * h;
+            self.x += self.v * h;
+        }
+        if self.v.abs() < 0.4 && (self.x - self.t).abs() < 0.02 {
+            self.snap(self.t);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    pub cx: f32,
+    pub cy: f32,
+    pub hw: f32,
+    pub hh: f32,
+    pub r: f32,
+}
+
+pub struct Head {
+    pub on: bool,
+    pub want: bool,
+    pub size: Vector2,
+    pub w: Spring,
+    pub h: Spring,
+    pub b: Spring,
+}
+
+#[derive(Clone, Copy)]
+enum Cue {
+    Grow,
+    Show,
+    Shrink,
+    Lower,
+    Swell(f32),
+}
+
+// One island in edge space, in logical px: u runs along the taskbar, v grows towards the screen edge,
+// so the head always rises towards smaller v whichever edge the taskbar is on.
+pub struct Morph {
+    pub width: Spring,
+    pub bulge: Spring,
+    pub fade: Spring,
+    pub head: Head,
+    amount: Spring,
+    blend: Spring,
+    from: Rgba,
+    to: Rgba,
+    fitted: bool,
+    anchor: f32,
+    centred: bool,
+    lane: (f32, f32),
+    stem: f32,
+    bar_top: f32,
+    bar_mid: f32,
+    clock: f32,
+    cues: Vec<(f32, Cue)>,
+    relax: Option<f32>,
+}
+
+impl Morph {
+    pub fn new(stem: f32) -> Self {
+        Self {
+            width: Spring::new(stem, 0.46, 0.8),
+            bulge: Spring::new(0.0, 0.3, 0.6),
+            fade: Spring::new(0.0, 0.24, 1.0),
+            head: Head {
+                on: false,
+                want: false,
+                size: Vector2::new(SEED_W, SEED_H),
+                w: Spring::new(SEED_W, 0.5, 0.76),
+                h: Spring::new(SEED_H, 0.52, 0.78),
+                b: Spring::new(SINK_DEPTH, 0.34, 0.8),
+            },
+            amount: Spring::new(0.0, 0.4, 1.0),
+            blend: Spring::new(1.0, 0.4, 1.0),
+            from: CLEAR,
+            to: CLEAR,
+            fitted: false,
+            anchor: 0.0,
+            centred: false,
+            lane: (f32::MIN, f32::MAX),
+            stem,
+            bar_top: 0.0,
+            bar_mid: 0.0,
+            clock: 0.0,
+            cues: Vec::new(),
+            relax: None,
+        }
+    }
+
+    pub fn bar(&mut self, top: f32, mid: f32) {
+        let shift = mid - self.bar_mid;
+        self.bar_top = top;
+        self.bar_mid = mid;
+        self.head.b.x += shift;
+        self.head.b.t += shift;
+    }
+
+    pub fn bar_top(&self) -> f32 {
+        self.bar_top
+    }
+
+    pub fn bar_mid(&self) -> f32 {
+        self.bar_mid
+    }
+
+    pub fn anchor(&mut self, at: f32, centred: bool) {
+        self.anchor = at;
+        self.centred = centred;
+    }
+
+    pub fn lane(&mut self, start: f32, end: f32) {
+        self.lane = (start, end);
+    }
+
+    pub fn fit(&mut self, width: f32) {
+        if !self.fitted {
+            self.fitted = true;
+            self.width.snap(width);
+            return;
+        }
+        self.width.to(width, 0.46, 0.78);
+    }
+
+    pub fn tint(&mut self, tint: Option<(Rgba, f32)>) {
+        let Some((colour, strength)) = tint else {
+            self.amount.to(0.0, 0.4, 1.0);
+            return;
+        };
+        if colour != self.to {
+            if self.amount.x < 0.01 {
+                self.from = colour;
+                self.blend.snap(1.0);
+            } else {
+                self.from = self.colour();
+                self.blend.snap(0.0);
+                self.blend.to(1.0, 0.4, 1.0);
+            }
+            self.to = colour;
+        }
+        self.amount.to(strength, 0.4, 1.0);
+    }
+
+    pub fn tinted(&self) -> (Rgba, f32) {
+        (self.colour(), self.amount.x.clamp(0.0, 1.0))
+    }
+
+    fn colour(&self) -> Rgba {
+        let t = self.blend.x.clamp(0.0, 1.0);
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Rgba(mix(self.from.0, self.to.0), mix(self.from.1, self.to.1), mix(self.from.2, self.to.2), 1.0)
+    }
+
+    pub fn cx(&self) -> f32 {
+        self.cx_for(self.width.x)
+    }
+
+    fn cx_for(&self, width: f32) -> f32 {
+        if self.centred {
+            return self.anchor;
+        }
+        self.anchor - width / 2.0
+    }
+
+    fn sunk(&self) -> f32 {
+        self.bar_mid + SINK_DEPTH
+    }
+
+    fn risen(&self) -> f32 {
+        self.bar_top - RISE_GAP
+    }
+
+    fn in_lane(&self, cx: f32, along: f32) -> f32 {
+        let (start, end) = self.lane;
+        let low = start + along / 2.0;
+        let high = end - along / 2.0;
+        if low > high {
+            return (start + end) / 2.0;
+        }
+        cx.clamp(low, high)
+    }
+
+    pub fn head_centre(&self) -> Vector2 {
+        let cx = self.cx();
+        let target = self.in_lane(cx, self.head.size.X);
+        let grown = ((self.head.w.x - SEED_W) / (self.head.size.X - SEED_W).max(1.0)).clamp(0.0, 1.0);
+        Vector2::new(cx + (target - cx) * grown, self.head.b.x - self.head.h.x / 2.0)
+    }
+
+    pub fn rest_centre(&self) -> Vector2 {
+        let cx = self.cx_for(self.width.target());
+        Vector2::new(self.in_lane(cx, self.head.size.X), self.risen() - self.head.size.Y / 2.0)
+    }
+
+    pub fn rise(&mut self, size: Vector2) {
+        self.cues.clear();
+        let fresh = !self.head.on;
+        self.head.want = true;
+        self.head.size = size;
+        let risen = self.risen();
+        if !fresh {
+            self.head.b.to(risen, 0.36, 0.8);
+            self.head.w.to(size.X, 0.5, 0.76);
+            self.head.h.to(size.Y, 0.5, 0.78);
+            self.fade.to(1.0, 0.3, 1.0);
+            return;
+        }
+        let sunk = self.sunk();
+        self.head.on = true;
+        self.head.w.snap(SEED_W);
+        self.head.h.snap(SEED_H);
+        self.head.b.snap(sunk);
+        self.fade.snap(0.0);
+        self.swell(4.0);
+        self.head.b.to(risen, 0.36, 0.8);
+        self.later(70.0, Cue::Grow);
+        self.later(230.0, Cue::Show);
+    }
+
+    pub fn sink(&mut self) {
+        if !self.head.want {
+            return;
+        }
+        self.cues.clear();
+        self.head.want = false;
+        self.fade.to(0.0, 0.15, 1.0);
+        self.later(70.0, Cue::Shrink);
+        self.later(200.0, Cue::Lower);
+        self.later(380.0, Cue::Swell(3.0));
+    }
+
+    pub fn moving(&self) -> bool {
+        let springs = [
+            &self.width,
+            &self.bulge,
+            &self.fade,
+            &self.amount,
+            &self.blend,
+            &self.head.w,
+            &self.head.h,
+            &self.head.b,
+        ];
+        !self.cues.is_empty() || self.relax.is_some() || springs.iter().any(|s| s.moving())
+    }
+
+    pub fn step(&mut self, dt: f32) {
+        self.clock += dt;
+        let now = self.clock;
+        let (due, waiting): (Vec<_>, Vec<_>) = self.cues.drain(..).partition(|(at, _)| *at <= now);
+        self.cues = waiting;
+        for (_, cue) in due {
+            self.cue(cue);
+        }
+        if self.relax.is_some_and(|at| at <= now) {
+            self.relax = None;
+            self.bulge.to(0.0, 0.5, 0.42);
+        }
+        for spring in [
+            &mut self.width,
+            &mut self.bulge,
+            &mut self.fade,
+            &mut self.amount,
+            &mut self.blend,
+            &mut self.head.w,
+            &mut self.head.h,
+            &mut self.head.b,
+        ] {
+            spring.step(dt);
+        }
+        let head = &self.head;
+        let settled = !head.w.moving() && !head.h.moving() && !head.b.moving();
+        if head.on && !head.want && settled && head.b.x == self.sunk() {
+            self.head.on = false;
+        }
+    }
+
+    pub fn shapes(&self) -> Vec<Shape> {
+        let g = self.bulge.x;
+        let half = self.stem / 2.0 + g * 0.75;
+        let cx = self.cx();
+        let mut out = vec![Shape { cx, cy: self.bar_mid, hw: self.width.x / 2.0 + g * 1.5, hh: half, r: half }];
+        if !self.head.on {
+            return out;
+        }
+        let (hw, hh) = (self.head.w.x, self.head.h.x);
+        let centre = self.head_centre();
+        let r = HEAD_R.min(hh / 2.0).min(hw / 2.0);
+        out.push(Shape { cx: centre.X, cy: centre.Y, hw: hw / 2.0, hh: hh / 2.0, r });
+        let top = self.bar_mid - half;
+        let gap = top - self.head.b.x;
+        let room = (self.width.x - 30.0).max(self.width.x / 2.0);
+        let nw = NECK.min(hw - 8.0).min(room);
+        if gap > 1.0 && nw > 4.0 {
+            out.push(Shape { cx, cy: (top + self.head.b.x) / 2.0, hw: nw / 2.0, hh: gap / 2.0 + 4.0, r: (nw / 2.0).min(8.0) });
+        }
+        out
+    }
+
+    fn later(&mut self, ms: f32, cue: Cue) {
+        self.cues.push((self.clock + ms * TEMPO / 1000.0, cue));
+    }
+
+    fn swell(&mut self, px: f32) {
+        self.bulge.to(px, 0.16, 0.8);
+        self.relax = Some(self.clock + 0.11 * TEMPO);
+    }
+
+    fn cue(&mut self, cue: Cue) {
+        match cue {
+            Cue::Grow => {
+                self.head.w.to(self.head.size.X, 0.52, 0.74);
+                self.head.h.to(self.head.size.Y, 0.54, 0.76);
+            }
+            Cue::Show => self.fade.to(1.0, 0.32, 1.0),
+            Cue::Shrink => {
+                self.head.w.to(SEED_W, 0.4, 0.88);
+                self.head.h.to(SEED_H, 0.4, 0.88);
+            }
+            Cue::Lower => {
+                let sunk = self.sunk();
+                self.head.b.to(sunk, 0.32, 0.92);
+            }
+            Cue::Swell(px) => self.swell(px),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Frame {
+    pub edge: Edge,
+    pub depth: f32,
+}
+
+impl Frame {
+    pub fn point(&self, p: Vector2) -> Vector2 {
+        match self.edge {
+            Edge::Bottom => p,
+            Edge::Top => Vector2::new(p.X, self.depth - p.Y),
+            Edge::Left => Vector2::new(self.depth - p.Y, p.X),
+            Edge::Right => Vector2::new(p.Y, p.X),
+        }
+    }
+
+    pub fn size(&self, s: Vector2) -> Vector2 {
+        match self.edge {
+            Edge::Top | Edge::Bottom => s,
+            Edge::Left | Edge::Right => Vector2::new(s.Y, s.X),
+        }
+    }
+}
+
+fn rbox(x: f32, y: f32, s: &Shape) -> f32 {
+    let qx = (x - s.cx).abs() - s.hw + s.r;
+    let qy = (y - s.cy).abs() - s.hh + s.r;
+    qx.max(qy).min(0.0) + qx.max(0.0).hypot(qy.max(0.0)) - s.r
+}
+
+fn smin(a: f32, b: f32, k: f32) -> f32 {
+    let h = (k - (a - b).abs()).max(0.0) / k;
+    a.min(b) - h * h * k * 0.25
+}
+
+fn field(shapes: &[Shape], x: f32, y: f32) -> f32 {
+    shapes.iter().fold(1e4, |d, s| smin(d, rbox(x, y, s), K))
+}
+
+// Marching squares over the same smooth-union field the mock's shader draws, so the outline
+// keeps the mock's blob-like rise; returns closed loops in physical pixels.
+pub fn trace(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
+    let pad = K / 2.0 + 2.0;
+    let left = shapes.iter().map(|s| s.cx - s.hw).fold(f32::MAX, f32::min) - pad;
+    let right = shapes.iter().map(|s| s.cx + s.hw).fold(f32::MIN, f32::max) + pad;
+    let top = shapes.iter().map(|s| s.cy - s.hh).fold(f32::MAX, f32::min) - pad;
+    let bottom = shapes.iter().map(|s| s.cy + s.hh).fold(f32::MIN, f32::max) + pad;
+    let cell = scale.max(1.0);
+    let (x0, y0) = ((left * scale).floor(), (top * scale).floor());
+    let w = ((right * scale - x0) / cell).ceil() as usize + 1;
+    let h = ((bottom * scale - y0) / cell).ceil() as usize + 1;
+    let mut values = vec![0f32; w * h];
+    for j in 0..h {
+        for i in 0..w {
+            values[j * w + i] = field(shapes, (x0 + i as f32 * cell) / scale, (y0 + j as f32 * cell) / scale);
+        }
+    }
+
+    let none = u32::MAX;
+    let mut links = vec![[none; 2]; w * h * 2];
+    let mut link = |a: usize, b: usize| {
+        for (from, to) in [(a, b), (b, a)] {
+            let slot = &mut links[from];
+            if slot[0] == none {
+                slot[0] = to as u32;
+            } else {
+                slot[1] = to as u32;
+            }
+        }
+    };
+    for j in 0..h - 1 {
+        for i in 0..w - 1 {
+            let at = j * w + i;
+            let (a, b, c, d) = (values[at], values[at + 1], values[at + w + 1], values[at + w]);
+            let case = (((a < 0.0) as u8) << 3) | (((b < 0.0) as u8) << 2) | (((c < 0.0) as u8) << 1) | (d < 0.0) as u8;
+            let (t, r, bo, l) = (at * 2, (at + 1) * 2 + 1, (at + w) * 2, at * 2 + 1);
+            let centre = (a + b + c + d) < 0.0;
+            match case {
+                1 | 14 => link(l, bo),
+                2 | 13 => link(bo, r),
+                3 | 12 => link(l, r),
+                4 | 11 => link(t, r),
+                6 | 9 => link(t, bo),
+                7 | 8 => link(t, l),
+                5 if centre => {
+                    link(t, l);
+                    link(r, bo);
+                }
+                5 => {
+                    link(t, r);
+                    link(l, bo);
+                }
+                10 if centre => {
+                    link(t, r);
+                    link(l, bo);
+                }
+                10 => {
+                    link(t, l);
+                    link(r, bo);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let point = |id: usize| {
+        let vertex = id / 2;
+        let (i, j) = ((vertex % w) as f32, (vertex / w) as f32);
+        let v0 = values[vertex];
+        let (v1, dx, dy) = if id.is_multiple_of(2) { (values[vertex + 1], 1.0, 0.0) } else { (values[vertex + w], 0.0, 1.0) };
+        let t = v0 / (v0 - v1);
+        Vector2::new(x0 + (i + t * dx) * cell, y0 + (j + t * dy) * cell)
+    };
+    let mut seen = vec![false; links.len()];
+    let mut loops = Vec::new();
+    for start in 0..links.len() {
+        if seen[start] || links[start][0] == none {
+            continue;
+        }
+        let mut points = Vec::new();
+        let (mut previous, mut at) = (none, start);
+        loop {
+            seen[at] = true;
+            points.push(point(at));
+            let [p, q] = links[at];
+            let next = if p != previous { p } else { q };
+            if next == none || seen[next as usize] {
+                break;
+            }
+            previous = at as u32;
+            at = next as usize;
+        }
+        if points.len() > 2 {
+            loops.push(points);
+        }
+    }
+    loops
+}
+
+#[implement(IGeometrySource2D, IGeometrySource2DInterop)]
+struct Outline {
+    loops: Vec<Vec<Vector2>>,
+    geometry: ID2D1Geometry,
+}
+
+impl IGeometrySource2D_Impl for Outline_Impl {}
+
+impl IGeometrySource2DInterop_Impl for Outline_Impl {
+    fn GetGeometry(&self) -> Result<ID2D1Geometry> {
+        Ok(self.geometry.clone())
+    }
+
+    fn TryGetGeometryUsingFactory(&self, factory: Ref<'_, ID2D1Factory>) -> Result<ID2D1Geometry> {
+        build(factory.ok()?, &self.loops)
+    }
+}
+
+fn build(factory: &ID2D1Factory, loops: &[Vec<Vector2>]) -> Result<ID2D1Geometry> {
+    unsafe {
+        let path = factory.CreatePathGeometry()?;
+        let sink = path.Open()?;
+        for points in loops {
+            sink.BeginFigure(points[0], D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLines(&points[1..]);
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        }
+        sink.Close()?;
+        path.cast()
+    }
+}
+
+struct Shadow {
+    host: ContainerVisual,
+    fill: CompositionSpriteShape,
+    clip: InsetClip,
+}
+
+impl Shadow {
+    fn new(comp: &Compositor, blur: &Blur, path: &CompositionPathGeometry, strength: f32, scale: f32) -> Result<Self> {
+        let fill = comp.CreateSpriteShapeWithGeometry(path)?;
+        fill.SetFillBrush(&comp.CreateColorBrushWithColor(argb(255, 0, 0, 0))?)?;
+        let shape = comp.CreateShapeVisual()?;
+        shape.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
+        shape.Shapes()?.Append(&fill)?;
+        let layer = comp.CreateLayerVisual()?;
+        layer.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
+        layer.SetEffect(&blur.brush(SHADOW_SOFTNESS * scale)?)?;
+        layer.SetOpacity(strength)?;
+        layer.Children()?.InsertAtTop(&shape)?;
+        let host = comp.CreateContainerVisual()?;
+        let clip = comp.CreateInsetClip()?;
+        host.SetClip(&clip)?;
+        host.Children()?.InsertAtTop(&layer)?;
+        Ok(Self { host, fill, clip })
+    }
+
+    fn place(&self, origin: Vector2, size: Vector2, drop: Vector2) -> Result<()> {
+        self.host.SetOffset(Vector3::new(origin.X, origin.Y, 0.0))?;
+        self.host.SetSize(size)?;
+        self.fill.SetOffset(Vector2::new(drop.X - origin.X, drop.Y - origin.Y))
+    }
+
+    fn above(&self, edge: Edge, line: Vector2, origin: Vector2, size: Vector2) -> Result<()> {
+        let (mut left, mut top, mut right, mut bottom) = (0.0, 0.0, 0.0, 0.0);
+        match edge {
+            Edge::Bottom => bottom = origin.Y + size.Y - line.Y,
+            Edge::Top => top = line.Y - origin.Y,
+            Edge::Left => left = line.X - origin.X,
+            Edge::Right => right = origin.X + size.X - line.X,
+        }
+        self.clip.SetLeftInset(f32::max(left, 0.0))?;
+        self.clip.SetTopInset(f32::max(top, 0.0))?;
+        self.clip.SetRightInset(f32::max(right, 0.0))?;
+        self.clip.SetBottomInset(f32::max(bottom, 0.0))
+    }
+}
+
+pub struct Shell {
+    pub root: ContainerVisual,
+    pub content: ContainerVisual,
+    on_bar: Shadow,
+    above_bar: Shadow,
+    path: CompositionPathGeometry,
+    layers: Vec<SpriteVisual>,
+    shade: CompositionLinearGradientBrush,
+    tint: CompositionLinearGradientBrush,
+    glow: CompositionRadialGradientBrush,
+    sheen: CompositionLinearGradientBrush,
+    rim: CompositionLinearGradientBrush,
+    stops: Vec<(CompositionColorGradientStop, f32)>,
+    factory: ID2D1Factory,
+}
+
+impl Shell {
+    pub fn new(comp: &Compositor, scale: f32) -> Result<Self> {
+        let root = comp.CreateContainerVisual()?;
+        root.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
+        let body = comp.CreateContainerVisual()?;
+        body.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
+        let path = comp.CreatePathGeometry()?;
+        body.SetClip(&comp.CreateGeometricClipWithGeometry(&path)?)?;
+        let blur = Blur::new(comp)?;
+        let on_bar = Shadow::new(comp, &blur, &path, SHADOW_ON_BAR, scale)?;
+        let above_bar = Shadow::new(comp, &blur, &path, SHADOW_ABOVE_BAR, scale)?;
+        root.Children()?.InsertAtTop(&on_bar.host)?;
+        root.Children()?.InsertAtTop(&above_bar.host)?;
+        root.Children()?.InsertAtTop(&body)?;
+
+        let clear = argb(0, 0, 0, 0);
+        let white = |alpha: u8| argb(alpha, 255, 255, 255);
+        let shade = linear(comp, &[(0.0, argb(170, 22, 22, 26)), (1.0, argb(56, 0, 0, 0))])?;
+        let tint = linear(comp, &[(0.0, clear), (1.0, clear)])?;
+        let glow = comp.CreateRadialGradientBrush()?;
+        glow.SetMappingMode(CompositionMappingMode::Absolute)?;
+        for (offset, _) in GLOW_STOPS {
+            glow.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(offset, clear)?)?;
+        }
+        let sheen = linear(comp, &[(0.0, white(26)), (1.0, white(0))])?;
+        let rim = linear(comp, &[(0.0, white(150)), (0.5, white(26)), (1.0, white(46))])?;
+
+        let backdrop: CompositionBrush = comp.CreateHostBackdropBrush()?.cast()?;
+        let mut layers = Vec::new();
+        for brush in [backdrop, shade.cast()?, tint.cast()?, glow.cast()?, sheen.cast()?] {
+            let layer = comp.CreateSpriteVisual()?;
+            layer.SetBrush(&brush)?;
+            body.Children()?.InsertAtTop(&layer)?;
+            layers.push(layer);
+        }
+        let content = comp.CreateContainerVisual()?;
+        content.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
+        body.Children()?.InsertAtTop(&content)?;
+
+        let line = comp.CreateSpriteShapeWithGeometry(&path)?;
+        line.SetStrokeBrush(&rim)?;
+        line.SetStrokeThickness(2.0 * scale.max(1.0).round())?;
+        let edge = comp.CreateShapeVisual()?;
+        edge.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
+        edge.Shapes()?.Append(&line)?;
+        body.Children()?.InsertAtTop(&edge)?;
+
+        let mut stops: Vec<_> = gradient_stops(&tint.cast()?)?.into_iter().zip([0.0, 1.0]).collect();
+        stops.extend(gradient_stops(&glow.cast()?)?.into_iter().zip(GLOW_STOPS.map(|(_, weight)| weight)));
+        let factory = unsafe { D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
+        Ok(Self { root, content, on_bar, above_bar, path, layers, shade, tint, glow, sheen, rim, stops, factory })
+    }
+
+    pub fn draw(&self, morph: &Morph, frame: Frame, scale: f32) -> Result<()> {
+        let shapes = morph.shapes();
+        let loops: Vec<Vec<Vector2>> =
+            trace(&shapes, scale).into_iter().map(|points| points.into_iter().map(|p| frame.point(p)).collect()).collect();
+        let Some(first) = loops.first().and_then(|points| points.first()) else {
+            return Ok(());
+        };
+        let (mut low, mut high) = (*first, *first);
+        for p in loops.iter().flatten() {
+            low = Vector2::new(low.X.min(p.X), low.Y.min(p.Y));
+            high = Vector2::new(high.X.max(p.X), high.Y.max(p.Y));
+        }
+        let low = Vector2::new(low.X.floor() - 2.0, low.Y.floor() - 2.0);
+        let size = Vector2::new(high.X.ceil() + 2.0 - low.X, high.Y.ceil() + 2.0 - low.Y);
+        let geometry = build(&self.factory, &loops)?;
+        let source: IGeometrySource2D = Outline { loops, geometry }.into();
+        self.path.SetPath(&CompositionPath::Create(&source)?)?;
+        for layer in &self.layers {
+            layer.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
+            layer.SetSize(size)?;
+        }
+        let room = (SHADOW_ROOM * scale).ceil();
+        let origin = Vector2::new(low.X - room, low.Y - room);
+        let reach = Vector2::new(size.X + room * 2.0, size.Y + room * 2.0);
+        let base = frame.point(Vector2::new(0.0, 0.0));
+        let fall = frame.point(Vector2::new(0.0, SHADOW_DROP * scale));
+        let drop = Vector2::new(fall.X - base.X, fall.Y - base.Y);
+        self.on_bar.place(origin, reach, drop)?;
+        self.above_bar.place(origin, reach, drop)?;
+        let line = frame.point(Vector2::new(0.0, (morph.bar_top() - SHADOW_LINE) * scale));
+        self.above_bar.above(frame.edge, line, origin, reach)?;
+
+        let window = |u: f32, v: f32| frame.point(Vector2::new(u * scale, v * scale));
+        let local = |u: f32, v: f32| {
+            let p = window(u, v);
+            Vector2::new(p.X - low.X, p.Y - low.Y)
+        };
+        let cx = morph.cx();
+        let bar = morph.bar_top();
+        let top = shapes.iter().map(|s| s.cy - s.hh).fold(f32::MAX, f32::min);
+        let bottom = shapes.iter().map(|s| s.cy + s.hh).fold(f32::MIN, f32::max);
+        let span = 0.55 * (bottom - top).min(72.0);
+        aim(&self.shade, local(cx, bar - 2.0), local(cx, bar + 8.0))?;
+        aim(&self.tint, local(cx, bar - 4.0), local(cx, bar + 6.0))?;
+        aim(&self.sheen, local(cx, top), local(cx, top + span))?;
+        aim(&self.rim, window(cx, top), window(cx, bottom))?;
+        self.glow.SetEllipseCenter(local(cx, bar - 4.0))?;
+        let radius = frame.size(GLOW);
+        self.glow.SetEllipseRadius(Vector2::new(radius.X * scale, radius.Y * scale))?;
+
+        let (ink, amount) = morph.tinted();
+        for (stop, weight) in &self.stops {
+            stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount * weight)))?;
+        }
+        Ok(())
+    }
+}
+
+fn linear(comp: &Compositor, stops: &[(f32, Color)]) -> Result<CompositionLinearGradientBrush> {
+    let brush = comp.CreateLinearGradientBrush()?;
+    brush.SetMappingMode(CompositionMappingMode::Absolute)?;
+    for (offset, c) in stops {
+        brush.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(*offset, *c)?)?;
+    }
+    Ok(brush)
+}
+
+fn aim(brush: &CompositionLinearGradientBrush, from: Vector2, to: Vector2) -> Result<()> {
+    brush.SetStartPoint(from)?;
+    brush.SetEndPoint(to)
+}
+
+fn gradient_stops(brush: &CompositionGradientBrush) -> Result<Vec<CompositionColorGradientStop>> {
+    let list = brush.ColorStops()?;
+    (0..list.Size()?).map(|i| list.GetAt(i)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STEP: f32 = 1.0 / 120.0;
+    const CARD: Vector2 = Vector2 { X: 376.0, Y: 156.0 };
+    const BAR_TOP: f32 = 184.0;
+
+    fn morph() -> Morph {
+        let mut morph = Morph::new(32.0);
+        morph.bar(BAR_TOP, BAR_TOP + 24.0);
+        morph.anchor(260.0, false);
+        morph.fit(120.0);
+        morph
+    }
+
+    fn settle(morph: &mut Morph) {
+        let mut elapsed = 0.0;
+        while morph.moving() {
+            morph.step(STEP);
+            elapsed += STEP;
+            assert!(elapsed < 5.0, "the island never came to rest");
+        }
+    }
+
+    fn edge_distance(shape: &Shape, x: f32, y: f32) -> f32 {
+        let qx = (x - shape.cx).abs() - shape.hw + shape.r;
+        let qy = (y - shape.cy).abs() - shape.hh + shape.r;
+        qx.max(qy).min(0.0) + qx.max(0.0).hypot(qy.max(0.0)) - shape.r
+    }
+
+    #[test]
+    fn a_spring_lands_exactly_on_its_target() {
+        let mut spring = Spring::new(0.0, 0.46, 0.8);
+        spring.to(100.0, 0.46, 0.8);
+        let mut elapsed = 0.0;
+        while spring.moving() {
+            spring.step(STEP);
+            elapsed += STEP;
+            assert!(elapsed < 3.0, "the spring never settled");
+        }
+        assert_eq!(spring.x, 100.0);
+    }
+
+    #[test]
+    fn the_card_overshoots_its_width_like_the_mock() {
+        let mut spring = Spring::new(SEED_W, 0.52, 0.74);
+        spring.to(CARD.X, 0.52, 0.74);
+        let mut peak: f32 = 0.0;
+        while spring.moving() {
+            spring.step(STEP);
+            peak = peak.max(spring.x);
+        }
+        assert!(peak > CARD.X + 1.0, "peak {peak}");
+    }
+
+    #[test]
+    fn the_card_rises_out_of_the_island_and_sinks_back() {
+        let mut morph = morph();
+        morph.rise(CARD);
+        assert!(morph.head.on);
+        settle(&mut morph);
+        assert_eq!(morph.head.w.x, CARD.X);
+        assert_eq!(morph.head.h.x, CARD.Y);
+        assert_eq!(morph.head.b.x, BAR_TOP - RISE_GAP);
+        assert_eq!(morph.fade.x, 1.0);
+        assert_eq!(morph.shapes().len(), 3);
+
+        morph.sink();
+        settle(&mut morph);
+        assert!(!morph.head.on);
+        assert_eq!(morph.fade.x, 0.0);
+        assert_eq!(morph.bulge.x, 0.0);
+        assert_eq!(morph.shapes().len(), 1);
+    }
+
+    #[test]
+    fn rising_again_during_a_sink_reuses_the_head() {
+        let mut morph = morph();
+        morph.rise(CARD);
+        settle(&mut morph);
+        morph.sink();
+        for _ in 0..12 {
+            morph.step(STEP);
+        }
+        morph.rise(CARD);
+        assert!(morph.head.on);
+        settle(&mut morph);
+        assert_eq!(morph.head.w.x, CARD.X);
+        assert_eq!(morph.fade.x, 1.0);
+    }
+
+    #[test]
+    fn the_head_stays_inside_the_lane_but_the_neck_stays_on_the_island() {
+        let mut morph = morph();
+        morph.anchor(390.0, false);
+        morph.lane(0.0, 450.0);
+        morph.rise(CARD);
+        settle(&mut morph);
+        let rest = morph.rest_centre();
+        assert_eq!(rest.X, 450.0 - CARD.X / 2.0);
+        assert_eq!(morph.head_centre().X, rest.X);
+        let shapes = morph.shapes();
+        assert_eq!(shapes[2].cx, morph.cx());
+    }
+
+    #[test]
+    fn a_round_island_still_grows_a_neck() {
+        let mut morph = Morph::new(32.0);
+        morph.bar(BAR_TOP, BAR_TOP + 24.0);
+        morph.anchor(100.0, true);
+        morph.fit(32.0);
+        morph.rise(CARD);
+        settle(&mut morph);
+        assert_eq!(morph.shapes().len(), 3);
+        assert_eq!(trace(&morph.shapes(), 1.0).len(), 1);
+    }
+
+    #[test]
+    fn a_new_tint_colour_crossfades_from_the_old_one() {
+        let mut morph = morph();
+        let amber = Rgba(1.0, 0.75, 0.5, 1.0);
+        let green = Rgba(0.25, 0.75, 0.5, 1.0);
+        morph.tint(Some((amber, 0.9)));
+        assert_eq!(morph.tinted().0, amber);
+        settle(&mut morph);
+        morph.tint(Some((green, 0.9)));
+        assert_eq!(morph.tinted().0, amber);
+        settle(&mut morph);
+        assert_eq!(morph.tinted(), (green, 0.9));
+        morph.tint(None);
+        settle(&mut morph);
+        assert_eq!(morph.tinted().1, 0.0);
+    }
+
+    #[test]
+    fn the_outline_follows_the_capsule_edge() {
+        let capsule = Shape { cx: 100.0, cy: 40.0, hw: 60.0, hh: 16.0, r: 16.0 };
+        let scale = 1.25;
+        let loops = trace(&[capsule], scale);
+        assert_eq!(loops.len(), 1);
+        for point in &loops[0] {
+            let d = edge_distance(&capsule, point.X / scale, point.Y / scale);
+            assert!(d.abs() < 0.1, "point {point:?} is {d} px off the edge");
+        }
+    }
+
+    #[test]
+    fn the_neck_joins_card_and_island_into_one_outline() {
+        let mut morph = morph();
+        morph.rise(CARD);
+        settle(&mut morph);
+        assert_eq!(trace(&morph.shapes(), 1.5).len(), 1);
+    }
+
+    #[test]
+    fn frames_map_the_rise_towards_the_screen_centre() {
+        let p = Vector2::new(10.0, 20.0);
+        let depth = 100.0;
+        let at = |edge| Frame { edge, depth }.point(p);
+        assert_eq!(at(Edge::Bottom), Vector2::new(10.0, 20.0));
+        assert_eq!(at(Edge::Top), Vector2::new(10.0, 80.0));
+        assert_eq!(at(Edge::Left), Vector2::new(80.0, 10.0));
+        assert_eq!(at(Edge::Right), Vector2::new(20.0, 10.0));
+        assert_eq!(Frame { edge: Edge::Left, depth }.size(Vector2::new(3.0, 4.0)), Vector2::new(4.0, 3.0));
+    }
+}

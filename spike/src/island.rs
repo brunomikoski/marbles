@@ -2,18 +2,16 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use windows::core::{h, Interface, Result};
-use windows::UI::Color;
-use windows::UI::Composition::{
-    CompositionColorBrush, CompositionPropertySet, Compositor, ContainerVisual, ExpressionAnimation, ShapeVisual,
-    SpriteVisual,
-};
+use windows::UI::Composition::{CompositionEffectBrush, Compositor, ContainerVisual, LayerVisual, ShapeVisual};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::{Item, Painter, Rgba};
-use crate::glass::{argb, ms, rgb, Glass, Motion};
+use crate::glass::{argb, ms, Blur, Motion, BLUR_AMOUNT};
 use crate::status::{Glyph, Part, Status, Tone};
 
 const LEAVE_AFTER: Duration = Duration::from_millis(400);
+const SWAP_BLUR: f32 = 5.0;
+const BLUR_ROOM: f32 = 10.0;
 const USAGE_WARN: f32 = 0.8;
 
 pub const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
@@ -33,7 +31,8 @@ pub enum Form {
 }
 
 struct View {
-    holder: ContainerVisual,
+    holder: LayerVisual,
+    blur: CompositionEffectBrush,
     width: f32,
     dot: Option<ShapeVisual>,
 }
@@ -42,17 +41,13 @@ pub struct Island {
     comp: Compositor,
     painter: Rc<Painter>,
     motion: Motion,
-    body: ContainerVisual,
-    rim: ShapeVisual,
-    place: ExpressionAnimation,
-    anchor: CompositionPropertySet,
-    tint: SpriteVisual,
-    tint_brush: CompositionColorBrush,
+    blur: Blur,
+    content: ContainerVisual,
     view: Option<View>,
-    leaving: Vec<(ContainerVisual, Instant)>,
+    leaving: Vec<(LayerVisual, Instant)>,
     status: Status,
     form: Form,
-    tinted: bool,
+    width: f32,
     height: f32,
     pad: f32,
     line_h: f32,
@@ -67,32 +62,19 @@ impl Island {
         if (height - line_h) as i32 % 2 != 0 {
             line_h += 1.0;
         }
-        let glass = Glass::new(comp, height / 2.0, scale, argb(56, 0, 0, 0))?;
-        glass.body.SetSize(Vector2::new(height, height))?;
-        let anchor = comp.CreatePropertySet()?;
-        anchor.InsertScalar(h!("x"), 1.0)?;
-        let place = comp.CreateExpressionAnimationWithExpression(h!(
-            "Vector3((host.Size.X - this.Target.Size.X) * anchor.x, (host.Size.Y - this.Target.Size.Y) * 0.5, 0)"
-        ))?;
-        place.SetReferenceParameter(h!("anchor"), &anchor)?;
-        let tint_brush = comp.CreateColorBrushWithColor(rgb(255, 212, 92))?;
-        let tint = glass.layer(&tint_brush.cast()?)?;
-        tint.SetOpacity(0.0)?;
+        let content = comp.CreateContainerVisual()?;
+        content.SetSize(Vector2::new(height, height))?;
         Ok(Self {
             comp: comp.clone(),
             painter,
             motion: Motion::new(comp)?,
-            body: glass.body,
-            rim: glass.rim,
-            place,
-            anchor,
-            tint,
-            tint_brush,
+            blur: Blur::new(comp)?,
+            content,
             view: None,
             leaving: Vec::new(),
             status,
             form: Form::Wide,
-            tinted: false,
+            width: height,
             height,
             pad,
             line_h,
@@ -109,37 +91,36 @@ impl Island {
         self.height
     }
 
-    pub fn wide_width(&self, status: &Status) -> Result<f32> {
-        Ok(self.painter.measure(&items(status, Form::Wide))? + self.pad * 2.0)
+    pub fn width(&self) -> f32 {
+        self.width
     }
 
-    pub fn attach(&mut self, root: &ContainerVisual) -> Result<()> {
-        root.Children()?.InsertAtTop(&self.body)?;
-        self.place.SetReferenceParameter(h!("host"), root)?;
-        self.body.StartAnimation(h!("Offset"), &self.place)
+    pub fn content(&self) -> &ContainerVisual {
+        &self.content
+    }
+
+    pub fn wide_width(&self, status: &Status) -> Result<f32> {
+        Ok(self.painter.measure(&items(status, Form::Wide))? + self.pad * 2.0)
     }
 
     pub fn show(&mut self, status: Status, form: Form) -> Result<()> {
         if self.view.is_some() && status == self.status && form == self.form {
             return Ok(());
         }
-        let first = self.view.is_none();
         let pop = status.tone != self.status.tone || form != self.form;
-        let retint = first || status.tone != self.status.tone;
         self.status = status;
         self.form = form;
-        let x = if form == Form::Wide { 1.0 } else { 0.5 };
-        self.anchor.InsertScalar(h!("x"), x)?;
 
         let new = self.render()?;
-        let target = self.target_width(&new);
+        self.width = self.target_width(&new);
         match self.view.take() {
             None => {
                 new.holder.SetOpacity(1.0)?;
-                self.body.SetSize(Vector2::new(target, self.height))?;
+                new.blur.Properties()?.InsertScalar(BLUR_AMOUNT, 0.0)?;
             }
             Some(old) => {
                 self.motion.fade(&old.holder.cast()?, 0.0, 100, 0)?;
+                self.motion.glide(&old.blur.cast()?, BLUR_AMOUNT, SWAP_BLUR * self.scale, 100, 0)?;
                 if pop {
                     let shrink = self.comp.CreateVector3KeyFrameAnimation()?;
                     shrink.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(0.9, 0.9, 1.0), &self.motion.ease)?;
@@ -150,12 +131,9 @@ impl Island {
                     self.motion.spring(&new.holder.cast()?, h!("Scale.Y"), 1.0, 0.38, 0.62)?;
                 }
                 self.motion.fade(&new.holder.cast()?, 1.0, 220, 60)?;
-                self.motion.spring(&self.body.cast()?, h!("Size.X"), target, 0.46, 0.78)?;
+                self.motion.glide(&new.blur.cast()?, BLUR_AMOUNT, 0.0, 220, 60)?;
                 self.leaving.push((old.holder, Instant::now()));
             }
-        }
-        if retint {
-            self.retint()?;
         }
         if let Some(dot) = &new.dot {
             self.pulse(dot)?;
@@ -167,15 +145,20 @@ impl Island {
     fn render(&self) -> Result<View> {
         let list = items(&self.status, self.form);
         let line = self.painter.line(&list, self.line_h)?;
-        let holder = self.comp.CreateContainerVisual()?;
-        holder.SetSize(Vector2::new(line.width, line.height))?;
+        let room = (BLUR_ROOM * self.scale).ceil();
+        let size = Vector2::new(line.width + room * 2.0, line.height + room * 2.0);
+        let holder = self.comp.CreateLayerVisual()?;
+        holder.SetSize(size)?;
         holder.SetAnchorPoint(Vector2::new(0.5, 0.5))?;
         holder.SetRelativeOffsetAdjustment(Vector3::new(0.5, 0.5, 0.0))?;
-        holder.SetCenterPoint(Vector3::new(line.width / 2.0, line.height / 2.0, 0.0))?;
+        holder.SetCenterPoint(Vector3::new(size.X / 2.0, size.Y / 2.0, 0.0))?;
         holder.SetOpacity(0.0)?;
+        let blur = self.blur.brush(SWAP_BLUR * self.scale)?;
+        holder.SetEffect(&blur)?;
         let sprite = self.comp.CreateSpriteVisual()?;
         sprite.SetBrush(&self.comp.CreateSurfaceBrushWithSurface(&line.surface)?)?;
-        sprite.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
+        sprite.SetSize(Vector2::new(line.width, line.height))?;
+        sprite.SetOffset(Vector3::new(room, room, 0.0))?;
         holder.Children()?.InsertAtTop(&sprite)?;
         let mut dot = None;
         if list.iter().any(|item| matches!(item, Item::Slot(_))) {
@@ -187,40 +170,18 @@ impl Island {
             fill.SetFillBrush(&self.comp.CreateColorBrushWithColor(argb(219, 0, 0, 0))?)?;
             let v = self.comp.CreateShapeVisual()?;
             v.SetSize(Vector2::new(r * 2.0, r * 2.0))?;
-            v.SetOffset(Vector3::new(line.slot_x, ((line.height - r * 2.0) / 2.0).round(), 0.0))?;
+            v.SetOffset(Vector3::new(room + line.slot_x, room + ((line.height - r * 2.0) / 2.0).round(), 0.0))?;
             v.SetCenterPoint(Vector3::new(r, r, 0.0))?;
             v.Shapes()?.Append(&fill)?;
             holder.Children()?.InsertAtTop(&v)?;
             dot = Some(v);
         }
-        self.body.Children()?.InsertBelow(&holder, &self.rim)?;
-        Ok(View { holder, width: line.width, dot })
-    }
-
-    fn retint(&mut self) -> Result<()> {
-        match tint(self.status.tone) {
-            Some((color, strength)) => {
-                if self.tinted {
-                    let change = self.comp.CreateColorKeyFrameAnimation()?;
-                    change.InsertKeyFrame(1.0, color)?;
-                    change.SetDuration(ms(300))?;
-                    self.tint_brush.StartAnimation(h!("Color"), &change)?;
-                } else {
-                    self.tint_brush.SetColor(color)?;
-                }
-                self.motion.spring(&self.tint.cast()?, h!("Opacity"), strength, 0.4, 1.0)?;
-                self.tinted = true;
-            }
-            None => {
-                self.motion.spring(&self.tint.cast()?, h!("Opacity"), 0.0, 0.4, 1.0)?;
-                self.tinted = false;
-            }
-        }
-        Ok(())
+        self.content.Children()?.InsertAtTop(&holder)?;
+        Ok(View { holder, blur, width: line.width, dot })
     }
 
     fn sweep(&mut self) -> Result<()> {
-        let children = self.body.Children()?;
+        let children = self.content.Children()?;
         let mut kept = Vec::new();
         for (holder, at) in self.leaving.drain(..) {
             if at.elapsed() < LEAVE_AFTER {
@@ -295,11 +256,11 @@ pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) ->
     }
 }
 
-fn tint(tone: Tone) -> Option<(Color, f32)> {
+pub fn tint(tone: Tone) -> Option<(Rgba, f32)> {
     match tone {
-        Tone::Attention => Some((rgb(255, 212, 92), 0.96)),
-        Tone::Success => Some((rgb(48, 209, 88), 0.88)),
-        Tone::Alert => Some((rgb(200, 32, 42), 0.88)),
+        Tone::Attention => Some((Rgba(1.0, 212.0 / 255.0, 92.0 / 255.0, 1.0), 0.96)),
+        Tone::Success => Some((Rgba(48.0 / 255.0, 209.0 / 255.0, 88.0 / 255.0, 1.0), 0.88)),
+        Tone::Alert => Some((Rgba(200.0 / 255.0, 32.0 / 255.0, 42.0 / 255.0, 1.0), 0.88)),
         Tone::Calm => None,
     }
 }

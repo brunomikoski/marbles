@@ -18,3 +18,9 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Changed
 
 - The dock follows taskbar changes and stays above the taskbar through Windows events instead of polling. Idle CPU dropped from about 160 ms to 2 to 4 ms every 30 s, and while a fullscreen app runs the dock runs no timers at all.
+- The card rises out of the island as one glass shape joined by a neck, and sinks back into it when it closes, with the motion mock's springs. It springs to its new size when rows come and go, and the island's colour crossfades between states.
+- The island and its card cast a soft shadow, and their text blurs in and out as it changes, as in the motion mock.
+
+### Security
+
+- Web pages can no longer reach the dock. A site open in your browser could post to the dock's local inbox and, through DNS rebinding, read it and answer a waiting Claude Code prompt. The inbox now refuses any request whose host or origin is not this PC.

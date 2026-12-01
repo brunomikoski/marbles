@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 windows-core = "0.61"
+windows-collections = "0.2"
 windows-numerics = "0.2"
 serde_json = "1"
 
@@ -16,6 +17,7 @@ features = [
     "Foundation_Numerics",
     "Graphics",
     "Graphics_DirectX",
+    "Graphics_Effects",
     "System",
     "UI",
     "UI_Composition",
@@ -40,6 +42,7 @@ features = [
     "Win32_System_Time",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Graphics_Direct2D",
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
