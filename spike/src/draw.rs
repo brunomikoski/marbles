@@ -25,7 +25,7 @@ const GAP: f32 = 7.0;
 const ICON: f32 = 16.0;
 const LINE: f32 = 20.0;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Rgba(pub f32, pub f32, pub f32, pub f32);
 
 impl Rgba {
@@ -38,9 +38,11 @@ pub enum Item {
     Mark(Rgba),
     Check(Rgba),
     Ring { value: f32, track: Rgba, fill: Rgba },
-    Text { text: &'static str, bold: bool, color: Rgba },
+    Text { text: String, bold: bool, color: Rgba },
     Slot(f32),
 }
+
+type Part = (f32, Option<(IDWriteTextLayout, f32)>);
 
 pub struct Line {
     pub surface: CompositionDrawingSurface,
@@ -109,7 +111,11 @@ impl Painter {
         }
     }
 
-    pub fn line(&self, items: &[Item], height: f32) -> Result<Line> {
+    pub fn measure(&self, items: &[Item]) -> Result<f32> {
+        Ok(self.parts(items)?.0.ceil())
+    }
+
+    fn parts(&self, items: &[Item]) -> Result<(f32, Vec<Part>)> {
         let s = self.scale;
         let mut parts = Vec::with_capacity(items.len());
         for item in items {
@@ -123,8 +129,62 @@ impl Painter {
             };
             parts.push(part);
         }
-        let content: f32 = parts.iter().map(|p| p.0).sum::<f32>() + GAP * s * (items.len() as f32 - 1.0);
+        let gaps = items.len().saturating_sub(1) as f32;
+        let content = parts.iter().map(|p| p.0).sum::<f32>() + GAP * s * gaps;
+        Ok((content, parts))
+    }
+
+    pub fn line(&self, items: &[Item], height: f32) -> Result<Line> {
+        let s = self.scale;
+        let (content, parts) = self.parts(items)?;
         let width = content.ceil();
+        let mut slot_x = 0.0;
+        let surface = self.paint(width, height, |dc| unsafe {
+            let mid = height / 2.0;
+            let mut x = ((width - content) / 2.0).round();
+            for (item, (part_width, layout)) in items.iter().zip(&parts) {
+                match item {
+                    Item::Mark(c) => self.mark(dc, x, mid, *c)?,
+                    Item::Check(c) => self.check(dc, x, mid, *c)?,
+                    Item::Ring { value, track, fill } => self.ring(dc, x, mid, *value, *track, *fill)?,
+                    Item::Text { color, .. } => {
+                        let (layout, h) = layout.as_ref().unwrap();
+                        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+                        dc.DrawTextLayout(Vector2::new(x, (mid - h / 2.0).round()), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    }
+                    Item::Slot(_) => slot_x = x,
+                }
+                x += part_width + GAP * s;
+            }
+            Ok(())
+        })?;
+        Ok(Line { surface, width, height, slot_x })
+    }
+
+    pub fn block(&self, text: &str, bold: bool, color: Rgba, width: f32) -> Result<Line> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let format = if bold { &self.bold } else { &self.regular };
+        unsafe {
+            let layout = self.dwrite.CreateTextLayout(&wide, format, width, 4096.0)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            let w = metrics.widthIncludingTrailingWhitespace.min(width).ceil().max(1.0);
+            let h = metrics.height.ceil().max(1.0);
+            let surface = self.paint(w, h, |dc| {
+                let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+                dc.DrawTextLayout(Vector2::new(0.0, 0.0), &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                Ok(())
+            })?;
+            Ok(Line { surface, width: w, height: h, slot_x: 0.0 })
+        }
+    }
+
+    fn paint(
+        &self,
+        width: f32,
+        height: f32,
+        draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
+    ) -> Result<CompositionDrawingSurface> {
         unsafe {
             let surface = self.device.CreateDrawingSurface(
                 Size { Width: width, Height: height },
@@ -137,25 +197,10 @@ impl Painter {
             dc.SetTransform(&Matrix3x2::translation(offset.x as f32, offset.y as f32));
             dc.Clear(Some(&D2D1_COLOR_F::default()));
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            let mid = height / 2.0;
-            let mut x = ((width - content) / 2.0).round();
-            let mut slot_x = 0.0;
-            for (item, (part_width, layout)) in items.iter().zip(&parts) {
-                match item {
-                    Item::Mark(c) => self.mark(&dc, x, mid, *c)?,
-                    Item::Check(c) => self.check(&dc, x, mid, *c)?,
-                    Item::Ring { value, track, fill } => self.ring(&dc, x, mid, *value, *track, *fill)?,
-                    Item::Text { color, .. } => {
-                        let (layout, h) = layout.as_ref().unwrap();
-                        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
-                        dc.DrawTextLayout(Vector2::new(x, (mid - h / 2.0).round()), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
-                    }
-                    Item::Slot(_) => slot_x = x,
-                }
-                x += part_width + GAP * s;
-            }
+            let drawn = draw(&dc);
             interop.EndDraw()?;
-            Ok(Line { surface, width, height, slot_x })
+            drawn?;
+            Ok(surface)
         }
     }
 

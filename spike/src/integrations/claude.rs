@@ -1,0 +1,787 @@
+use std::collections::{BTreeMap, HashSet};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+
+use crate::clock;
+use crate::draw::Rgba;
+use crate::inbox::Reply;
+use crate::process;
+use crate::status::{Action, Ask, Glyph, Integration, Item, Part, Status, Tone};
+
+const ORANGE: Rgba = Rgba(0.851, 0.467, 0.341, 1.0);
+const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
+const LIT: Duration = Duration::from_secs(8);
+const KEPT: Duration = Duration::from_secs(30 * 60);
+const MINUTE: u64 = 60;
+const LIVENESS: Duration = Duration::from_secs(30);
+const LIMIT_KEY: &str = "limit";
+const ASKING_TOOLS: [&str; 2] = ["AskUserQuestion", "ExitPlanMode"];
+const ASKING_NOTICES: [&str; 4] = ["permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"];
+const ANSWERED_NOTICES: [&str; 2] = ["elicitation_complete", "elicitation_response"];
+const QUESTION_TOOL: &str = "AskUserQuestion";
+const ASK_LIMIT: usize = 160;
+const PLAN_TOOL: &str = "mcp__ccd_turn__update_plan";
+const TODO_TOOL: &str = "TodoWrite";
+const TITLE_MARK: &[u8] = b"\"type\":\"custom-title\"";
+const TITLE_REACH: [u64; 3] = [64 << 10, 1 << 20, 4 << 20];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Waiting,
+    Active,
+    Done,
+}
+
+struct Step {
+    text: String,
+    mark: Mark,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+enum Origin {
+    #[default]
+    Unknown,
+    Cli,
+    Desktop,
+    Routine,
+}
+
+impl Origin {
+    fn tag(self) -> &'static str {
+        match self {
+            Origin::Unknown => "",
+            Origin::Cli => "CLI",
+            Origin::Desktop => "Desktop",
+            Origin::Routine => "Routine",
+        }
+    }
+}
+
+#[derive(Default)]
+struct Meta {
+    entry: String,
+    host: String,
+    attended: String,
+    pid: u32,
+}
+
+impl Meta {
+    fn parse(query: &str) -> Self {
+        let mut meta = Meta::default();
+        for pair in query.split('&') {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match key {
+                "entry" => meta.entry = value.to_string(),
+                "host" => meta.host = value.to_string(),
+                "attended" => meta.attended = value.to_string(),
+                "pid" => meta.pid = value.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        meta
+    }
+
+    fn origin(&self) -> Origin {
+        if self.attended == "0" {
+            return Origin::Routine;
+        }
+        if self.entry == "claude-desktop" || !self.host.is_empty() {
+            return Origin::Desktop;
+        }
+        if self.entry.is_empty() {
+            return Origin::Unknown;
+        }
+        Origin::Cli
+    }
+}
+
+#[derive(Default)]
+struct Session {
+    project: String,
+    title: String,
+    transcript: String,
+    plan: Vec<Step>,
+    doing: Option<String>,
+    origin: Origin,
+    host: String,
+    pid: u32,
+    asking: HashSet<String>,
+    pending: Option<Pending>,
+    prompted: Option<Instant>,
+    finished: Option<Finished>,
+    failed: bool,
+}
+
+struct Pending {
+    agent: String,
+    tool: String,
+    input: Value,
+    suggestions: Value,
+    reply: Option<Reply>,
+}
+
+enum Response {
+    Allow,
+    Always,
+    Deny,
+    Pick(String),
+}
+
+impl Response {
+    fn label(&self) -> String {
+        match self {
+            Response::Allow => "Allow".into(),
+            Response::Always => "Always".into(),
+            Response::Deny => "Deny".into(),
+            Response::Pick(label) => label.clone(),
+        }
+    }
+}
+
+impl Pending {
+    fn question(&self) -> &Value {
+        &self.input["questions"][0]
+    }
+
+    fn responses(&self) -> Vec<Response> {
+        if self.reply.is_none() {
+            return Vec::new();
+        }
+        if self.tool != QUESTION_TOOL {
+            let mut list = vec![Response::Allow];
+            if self.suggestions.as_array().is_some_and(|s| !s.is_empty()) {
+                list.push(Response::Always);
+            }
+            list.push(Response::Deny);
+            return list;
+        }
+        let single = self.input["questions"].as_array().is_some_and(|q| q.len() == 1);
+        let multi = self.question()["multiSelect"].as_bool().unwrap_or(false);
+        if !single || multi {
+            return Vec::new();
+        }
+        let Some(options) = self.question()["options"].as_array() else {
+            return Vec::new();
+        };
+        options.iter().filter_map(|o| o["label"].as_str()).map(|label| Response::Pick(label.to_string())).collect()
+    }
+
+    fn ask(&self) -> Ask {
+        let text = match self.tool.as_str() {
+            QUESTION_TOOL => self.question()["question"].as_str().unwrap_or("").to_string(),
+            tool => describe(tool, &self.input),
+        };
+        Ask { text: cut(&text, ASK_LIMIT), options: self.responses().iter().map(Response::label).collect() }
+    }
+
+    fn decision(&self, response: &Response) -> Value {
+        let decision = match response {
+            Response::Allow => json!({ "behavior": "allow" }),
+            Response::Always => json!({ "behavior": "allow", "updatedPermissions": self.suggestions }),
+            Response::Deny => json!({ "behavior": "deny", "message": "Denied from the Smart Dock island." }),
+            Response::Pick(label) => {
+                let mut answers = Map::new();
+                let question = self.question()["question"].as_str().unwrap_or("").to_string();
+                answers.insert(question, Value::String(label.clone()));
+                let mut input = self.input.clone();
+                input["answers"] = Value::Object(answers);
+                json!({ "behavior": "allow", "updatedInput": input })
+            }
+        };
+        json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision } })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Finished {
+    at: Instant,
+    took: Option<Duration>,
+}
+
+impl Session {
+    fn learn(&mut self, input: &Value, meta: &Meta) {
+        if let Some(cwd) = input["cwd"].as_str() {
+            self.project = project(cwd);
+        }
+        if let Some(path) = input["transcript_path"].as_str() {
+            self.transcript = path.to_string();
+        }
+        if meta.origin() != Origin::Unknown {
+            self.origin = meta.origin();
+        }
+        if !meta.host.is_empty() {
+            self.host = meta.host.clone();
+        }
+        if meta.pid != 0 {
+            self.pid = meta.pid;
+        }
+    }
+
+    fn live(&self) -> bool {
+        self.pid == 0 || process::alive(self.pid)
+    }
+
+    fn name(&self) -> String {
+        if self.title.is_empty() {
+            return self.project.clone();
+        }
+        self.title.clone()
+    }
+
+    fn read_title(&mut self) {
+        if let Some(title) = read_title(&self.transcript) {
+            self.title = title;
+        }
+    }
+
+    fn follow(&mut self, tool: &str, input: &Value) {
+        match tool {
+            PLAN_TOOL => {
+                if let Some(items) = input["items"].as_array() {
+                    self.plan = items.iter().map(|i| Step { text: text(i, "content").to_string(), mark: mark(text(i, "status")) }).collect();
+                }
+                if input["advance"].as_bool() == Some(true) {
+                    let active = self.plan.iter().position(|s| s.mark == Mark::Active);
+                    if let Some(i) = active {
+                        self.plan[i].mark = Mark::Done;
+                    }
+                    let from = active.map_or(0, |i| i + 1);
+                    if let Some(next) = self.plan.iter_mut().skip(from).find(|s| s.mark == Mark::Waiting) {
+                        next.mark = Mark::Active;
+                    }
+                }
+                for n in input["done"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
+                    if let Some(step) = self.plan.get_mut((n as usize).wrapping_sub(1)) {
+                        step.mark = Mark::Done;
+                    }
+                }
+                if let Some(n) = input["start"].as_u64() {
+                    for step in self.plan.iter_mut().filter(|s| s.mark == Mark::Active) {
+                        step.mark = Mark::Waiting;
+                    }
+                    if let Some(step) = self.plan.get_mut((n as usize).wrapping_sub(1)) {
+                        step.mark = Mark::Active;
+                    }
+                }
+            }
+            TODO_TOOL => {
+                let Some(todos) = input["todos"].as_array() else {
+                    return;
+                };
+                self.plan = todos
+                    .iter()
+                    .map(|t| {
+                        let mark = mark(text(t, "status"));
+                        let label = match (mark, text(t, "activeForm")) {
+                            (Mark::Active, active) if !active.is_empty() => active,
+                            _ => text(t, "content"),
+                        };
+                        Step { text: label.to_string(), mark }
+                    })
+                    .collect();
+            }
+            _ => {}
+        }
+    }
+
+    fn activity(&self) -> Option<String> {
+        if !self.asking.is_empty() || self.prompted.is_none() {
+            return None;
+        }
+        if let Some(i) = self.plan.iter().position(|s| s.mark == Mark::Active) {
+            return Some(format!("{}/{} \u{b7} {}", i + 1, self.plan.len(), self.plan[i].text));
+        }
+        self.doing.clone()
+    }
+
+    fn status(&self, now: Instant) -> Option<Status> {
+        let title = Part::Title(self.name());
+        if !self.asking.is_empty() {
+            return Some(Status::new(
+                Tone::Attention,
+                vec![Part::Glyph(Glyph::Spark, ORANGE), title, Part::Detail("needs you".into()), Part::Beacon],
+            ));
+        }
+        if self.failed {
+            return Some(Status::new(Tone::Alert, vec![Part::Glyph(Glyph::Spark, ORANGE), title, Part::Detail("failed".into())]));
+        }
+        if let Some(at) = self.prompted {
+            return Some(Status::new(
+                Tone::Calm,
+                vec![Part::Glyph(Glyph::Spark, ORANGE), title, Part::Detail(working(now - at))],
+            ));
+        }
+        let finished = self.finished.filter(|f| now < f.at + KEPT)?;
+        let tone = if now < finished.at + LIT { Tone::Success } else { Tone::Calm };
+        let detail = match finished.took {
+            Some(took) => format!("done in {}", span(took)),
+            None => "done".to_string(),
+        };
+        Some(Status::new(tone, vec![Part::Glyph(Glyph::Check, GREEN), title, Part::Detail(detail)]))
+    }
+
+    fn action(&self) -> Action {
+        if !self.host.is_empty() {
+            return Action::Open(format!("claude://code/continue?session={}", self.host));
+        }
+        if self.pid != 0 {
+            return Action::Focus(self.pid);
+        }
+        Action::None
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Window {
+    used: f32,
+    resets: u64,
+}
+
+#[derive(Default)]
+pub struct Claude {
+    sessions: BTreeMap<String, Session>,
+    five_hour: Option<Window>,
+    seven_day: Option<Window>,
+    limited: bool,
+}
+
+impl Claude {
+    fn hook(&mut self, event: &Value, meta: &Meta, now: Instant) {
+        let name = text(event, "hook_event_name");
+        let Some(id) = event["session_id"].as_str() else {
+            return;
+        };
+        if name == "SessionEnd" {
+            self.sessions.remove(id);
+            note!("claude {name} {}", short(id));
+            return;
+        }
+        let agent = text(event, "agent_id").to_string();
+        let tool = text(event, "tool_name");
+        let fresh = !self.sessions.contains_key(id);
+        let session = self.sessions.entry(id.to_string()).or_default();
+        session.learn(event, meta);
+        if fresh || matches!(name, "SessionStart" | "UserPromptSubmit" | "Stop") {
+            session.read_title();
+        }
+        match name {
+            "PreToolUse" => {
+                if session.prompted.is_none() {
+                    session.prompted = Some(now);
+                    session.finished = None;
+                }
+                if let Some(doing) = current(tool, &event["tool_input"]) {
+                    session.doing = Some(doing);
+                }
+            }
+            "PostToolUse" => session.follow(tool, &event["tool_input"]),
+            "UserPromptSubmit" => {
+                session.plan.clear();
+                session.doing = None;
+            }
+            "Stop" | "StopFailure" => session.doing = None,
+            _ => {}
+        }
+        match name {
+            "UserPromptSubmit" | "Stop" | "StopFailure" => session.pending = None,
+            "PostToolUse" | "PostToolUseFailure" => {
+                if session.pending.as_ref().is_some_and(|p| p.agent == agent && p.tool == tool) {
+                    session.pending = None;
+                }
+            }
+            "PreToolUse" if tool == QUESTION_TOOL && session.pending.is_none() => {
+                session.pending = Some(Pending {
+                    agent: agent.clone(),
+                    tool: tool.to_string(),
+                    input: event["tool_input"].clone(),
+                    suggestions: Value::Null,
+                    reply: None,
+                });
+            }
+            _ => {}
+        }
+        match name {
+            "UserPromptSubmit" => {
+                session.asking.clear();
+                session.prompted = Some(now);
+                session.finished = None;
+                session.failed = false;
+            }
+            "PermissionRequest" => {
+                session.asking.insert(agent);
+            }
+            "PreToolUse" => {
+                if ASKING_TOOLS.contains(&text(event, "tool_name")) {
+                    session.asking.insert(agent);
+                }
+            }
+            "PostToolUse" | "PostToolUseFailure" => {
+                session.asking.remove(&agent);
+            }
+            "Notification" => {
+                let kind = text(event, "notification_type");
+                if ASKING_NOTICES.contains(&kind) {
+                    session.asking.insert(agent);
+                } else if ANSWERED_NOTICES.contains(&kind) {
+                    session.asking.remove(&agent);
+                }
+            }
+            "Stop" => {
+                session.asking.clear();
+                let took = session.prompted.take().map(|at| now - at);
+                session.finished = Some(Finished { at: now, took });
+            }
+            "StopFailure" => {
+                session.asking.clear();
+                session.prompted = None;
+                session.failed = text(event, "error") != "rate_limit";
+            }
+            _ => {}
+        }
+        let summary = format!("{} {:?} pid={} asking={}", session.project, session.origin, session.pid, session.asking.len());
+        match (name, text(event, "error")) {
+            ("Stop", _) => self.limited = false,
+            ("StopFailure", "rate_limit") => self.limited = true,
+            _ => {}
+        }
+        note!("claude {name} {} {summary}", short(id));
+    }
+
+    fn ask(&mut self, input: &Value, meta: &Meta, reply: Reply) {
+        let Some(id) = input["session_id"].as_str() else {
+            return;
+        };
+        let session = self.sessions.entry(id.to_string()).or_default();
+        session.learn(input, meta);
+        let agent = text(input, "agent_id").to_string();
+        let tool = text(input, "tool_name").to_string();
+        session.asking.insert(agent.clone());
+        let hold = session.origin == Origin::Desktop;
+        note!("claude ask {} {tool} hold={hold}", short(id));
+        session.pending = Some(Pending {
+            agent,
+            tool,
+            input: input["tool_input"].clone(),
+            suggestions: input["permission_suggestions"].clone(),
+            reply: hold.then_some(reply),
+        });
+    }
+
+    fn status_line(&mut self, input: &Value, meta: &Meta) -> String {
+        if let Some(id) = input["session_id"].as_str() {
+            self.sessions.entry(id.to_string()).or_default().learn(input, meta);
+        }
+        let limits = &input["rate_limits"];
+        if let Some(window) = window(&limits["five_hour"]) {
+            self.five_hour = Some(window);
+        }
+        if let Some(window) = window(&limits["seven_day"]) {
+            self.seven_day = Some(window);
+        }
+        let mut line = Vec::new();
+        if let Some(model) = input["model"]["display_name"].as_str() {
+            line.push(model.to_string());
+        }
+        if let Some(used) = input["context_window"]["used_percentage"].as_f64() {
+            line.push(format!("ctx {used:.0}%"));
+        }
+        if let Some(w) = self.five_hour {
+            line.push(format!("5h {:.0}% until {}", w.used, clock::local_time(w.resets)));
+        }
+        if let Some(w) = self.seven_day {
+            line.push(format!("7d {:.0}%", w.used));
+        }
+        line.join(" · ")
+    }
+
+    fn blocked_until(&self) -> Option<Option<u64>> {
+        let now = clock::epoch();
+        let full = [self.five_hour, self.seven_day]
+            .into_iter()
+            .flatten()
+            .filter(|w| w.used >= 100.0 && w.resets > now)
+            .map(|w| w.resets)
+            .max();
+        if full.is_some() {
+            return Some(full);
+        }
+        if !self.limited {
+            return None;
+        }
+        let resets = self.five_hour.map(|w| w.resets);
+        if resets.is_some_and(|at| at <= now) {
+            return None;
+        }
+        Some(resets)
+    }
+}
+
+impl Integration for Claude {
+    fn id(&self) -> &'static str {
+        "claude"
+    }
+
+    fn title(&self) -> &'static str {
+        "Claude Code"
+    }
+
+    fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant) {
+        let (route, query) = path.split_once('?').unwrap_or((path, ""));
+        let meta = Meta::parse(query);
+        let Ok(input) = serde_json::from_slice::<Value>(body) else {
+            note!("claude: unreadable {route} body ({} bytes)", body.len());
+            return;
+        };
+        match route {
+            "event" => self.hook(&input, &meta, now),
+            "status" => reply.send(self.status_line(&input, &meta)),
+            "ask" => self.ask(&input, &meta, reply),
+            _ => {}
+        }
+    }
+
+    fn items(&self, now: Instant) -> Vec<Item> {
+        let mut items = Vec::new();
+        if let Some(resets) = self.blocked_until() {
+            let mut parts = vec![Part::Usage(1.0), Part::Title("Limit reached".into())];
+            if let Some(at) = resets {
+                parts.push(Part::Detail(format!("resets {}", clock::local_time(at))));
+            }
+            items.push(Item {
+                key: LIMIT_KEY.into(),
+                status: Status::new(Tone::Alert, parts),
+                busy: false,
+                source: "",
+                name: String::new(),
+                activity: None,
+                ask: None,
+            });
+        }
+        for (id, session) in &self.sessions {
+            let Some(status) = session.status(now) else {
+                continue;
+            };
+            if !session.live() {
+                continue;
+            }
+            let busy = session.prompted.is_some();
+            let ask = session.pending.as_ref().filter(|_| !session.asking.is_empty()).map(Pending::ask);
+            items.push(Item {
+                key: id.clone(),
+                status,
+                busy,
+                source: session.origin.tag(),
+                name: session.name(),
+                activity: session.activity(),
+                ask,
+            });
+        }
+        items
+    }
+
+    fn idle(&self, _: Instant) -> Status {
+        let epoch = clock::epoch();
+        match self.five_hour.filter(|w| w.resets > epoch) {
+            Some(w) => Status::new(
+                Tone::Calm,
+                vec![
+                    Part::Glyph(Glyph::Spark, ORANGE),
+                    Part::Detail("5h".into()),
+                    Part::Title(format!("{:.0}%", w.used)),
+                    Part::Usage(w.used / 100.0),
+                ],
+            ),
+            None => Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Spark, ORANGE)]),
+        }
+    }
+
+    fn header(&self, _: Instant) -> Vec<Part> {
+        let epoch = clock::epoch();
+        let mut parts = Vec::new();
+        let mut text = Vec::new();
+        if let Some(w) = self.five_hour.filter(|w| w.resets > epoch) {
+            parts.push(Part::Usage(w.used / 100.0));
+            text.push(format!("5h {:.0}%", w.used));
+        }
+        if let Some(w) = self.seven_day.filter(|w| w.resets > epoch) {
+            text.push(format!("7d {:.0}%", w.used));
+        }
+        if !text.is_empty() {
+            parts.push(Part::Detail(text.join(" · ")));
+        }
+        parts
+    }
+
+    fn open(&mut self, key: &str, _: Instant) -> Action {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return Action::None;
+        };
+        session.finished = None;
+        session.failed = false;
+        session.action()
+    }
+
+    fn answer(&mut self, key: &str, index: usize, _: Instant) {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return;
+        };
+        let Some(mut pending) = session.pending.take() else {
+            return;
+        };
+        let Some(response) = pending.responses().into_iter().nth(index) else {
+            session.pending = Some(pending);
+            return;
+        };
+        let Some(reply) = pending.reply.take() else {
+            return;
+        };
+        reply.send(pending.decision(&response).to_string());
+        session.asking.remove(&pending.agent);
+        note!("claude answered {} {} with {}", short(key), pending.tool, response.label());
+    }
+
+    fn wake(&self, now: Instant) -> Option<Duration> {
+        let mut waits = Vec::new();
+        for session in self.sessions.values() {
+            if let Some(f) = session.finished {
+                waits.extend((f.at + LIT).checked_duration_since(now));
+                waits.extend((f.at + KEPT).checked_duration_since(now));
+            }
+            if let Some(at) = session.prompted {
+                let elapsed = now - at;
+                let next = Duration::from_secs((elapsed.as_secs() / MINUTE + 1) * MINUTE);
+                waits.push(next - elapsed);
+            }
+            let watched = session.prompted.is_some() || !session.asking.is_empty();
+            if watched && session.pid != 0 {
+                waits.push(LIVENESS);
+            }
+        }
+        let epoch = clock::epoch();
+        let resets = [self.five_hour, self.seven_day]
+            .into_iter()
+            .flatten()
+            .filter(|w| w.resets > epoch)
+            .map(|w| Duration::from_secs(w.resets - epoch + 1));
+        waits.into_iter().chain(resets).min()
+    }
+}
+
+fn project(cwd: &str) -> String {
+    let path = cwd.replace('\\', "/");
+    let base = path.split("/.claude/worktrees/").next().unwrap_or(&path);
+    base.trim_end_matches('/').rsplit('/').next().unwrap_or(base).to_string()
+}
+
+fn window(value: &Value) -> Option<Window> {
+    let used = value["used_percentage"].as_f64()? as f32;
+    let resets = value["resets_at"].as_f64()? as u64;
+    Some(Window { used, resets })
+}
+
+fn describe(tool: &str, input: &Value) -> String {
+    let field = |key: &str| input[key].as_str().unwrap_or("").to_string();
+    match tool {
+        "Bash" | "PowerShell" => format!("Run {}", field("command")),
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => format!("Edit {}", project(&field("file_path"))),
+        "Read" => format!("Read {}", project(&field("file_path"))),
+        "WebFetch" => format!("Fetch {}", field("url")),
+        "WebSearch" => format!("Search {}", field("query")),
+        _ => format!("Use {tool}"),
+    }
+}
+
+fn current(tool: &str, input: &Value) -> Option<String> {
+    let field = |key: &str| input[key].as_str().unwrap_or("").trim().to_string();
+    let doing = match tool {
+        "Bash" | "PowerShell" => match field("description") {
+            about if about.is_empty() => format!("Running {}", field("command")),
+            about => about,
+        },
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => format!("Editing {}", project(&field("file_path"))),
+        "Read" => format!("Reading {}", project(&field("file_path"))),
+        "Grep" | "Glob" => format!("Searching for {}", field("pattern")),
+        "WebFetch" => format!("Reading {}", field("url")),
+        "WebSearch" => format!("Searching the web for {}", field("query")),
+        "Agent" | "Task" => format!("Agent: {}", field("description")),
+        "Skill" => format!("Using {}", field("skill")),
+        _ => return None,
+    };
+    Some(doing)
+}
+
+fn mark(status: &str) -> Mark {
+    match status {
+        "in_progress" => Mark::Active,
+        "completed" => Mark::Done,
+        _ => Mark::Waiting,
+    }
+}
+
+fn read_title(path: &str) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    for reach in TITLE_REACH {
+        let reach = reach.min(size);
+        let mut buffer = vec![0; reach as usize];
+        file.seek(SeekFrom::Start(size - reach)).ok()?;
+        file.read_exact(&mut buffer).ok()?;
+        let found = buffer.windows(TITLE_MARK.len()).rposition(|w| w == TITLE_MARK).and_then(|at| {
+            let start = buffer[..at].iter().rposition(|&b| b == b'\n').map(|i| i + 1).or((reach == size).then_some(0))?;
+            let end = buffer[at..].iter().position(|&b| b == b'\n').map_or(buffer.len(), |i| at + i);
+            let line: Value = serde_json::from_slice(&buffer[start..end]).ok()?;
+            line["customTitle"].as_str().filter(|t| !t.trim().is_empty()).map(str::to_string)
+        });
+        if found.is_some() || reach == size {
+            return found;
+        }
+    }
+    None
+}
+
+fn cut(text: &str, limit: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= limit {
+        return flat;
+    }
+    let mut short: String = flat.chars().take(limit - 1).collect();
+    short.push('\u{2026}');
+    short
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or("")
+}
+
+fn short(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
+fn working(elapsed: Duration) -> String {
+    if elapsed.as_secs() < MINUTE {
+        return "working".to_string();
+    }
+    format!("working {}", minutes(elapsed))
+}
+
+fn minutes(took: Duration) -> String {
+    let secs = took.as_secs();
+    if secs < 3600 {
+        return format!("{}m", secs / 60);
+    }
+    format!("{}h {}m", secs / 3600, secs % 3600 / 60)
+}
+
+fn span(took: Duration) -> String {
+    let secs = took.as_secs();
+    if secs < 60 {
+        return format!("{secs}s");
+    }
+    if secs < 3600 {
+        return format!("{}m {}s", secs / 60, secs % 60);
+    }
+    format!("{}h {}m", secs / 3600, secs % 3600 / 60)
+}

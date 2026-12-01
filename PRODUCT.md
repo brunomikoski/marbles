@@ -39,6 +39,9 @@ The beautiful one: the design-first taskbar widget bar for Windows, with motion 
 - The Claude widget must show without opening anything: a session waiting on the user, a session that just finished, and usage limits. "Working" does not need to show in the strip.
 - Fully arrangeable: users set order, size and spacing; lower-priority widgets fold away when space runs out.
 - MCP server and local HTTP API for third-party widgets.
+- A platform with house rules, like Apple's: users customise a little, but every integration shows through the same kinds of island, presentations, parts and tones, written in `GUIDELINES.md`. Each integration is a module behind one interface; the core never knows a source's specifics.
+- Three kinds of island: a Main island holding calm widgets (calendar, Claude usage, BTC price, euro in reais), own islands for integrations that can need the user (Claude Code), and activity islands for tasks with a start and an end (Unity recompiling, a DaVinci Resolve render, a local video generation). A business dashboard cycling through numbers all day is a widget with pages.
+- Accounts and profiles (planned): one sign-in keeps connections and setups; each PC picks a profile, so a home laptop and a work laptop differ without being set up twice.
 - Undecided: product name ("Magic Taskbar" advised against as too close to Magic Dock), price, distribution (Microsoft Store or direct).
 
 ## Evidence on Hand

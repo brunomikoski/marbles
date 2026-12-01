@@ -10,8 +10,10 @@ Throwaway. It answers one question and then gets deleted or parked on a branch; 
 cargo run --release
 ```
 
-- Left-click the island to cycle: Idle → Needs you (yellow) → Done (green for 8 s, then neutral) → Limit reached (red) → Idle.
-- Right-click the island, or click its tray icon, for the menu: Next state, Pause alerts, Open log, Quit.
+- It starts on the Claude Code source. `cargo run --release -- demo` starts on the demo states instead.
+- Rest the pointer on the island for 300 ms to open the card: one row per item, and a click on a row opens it. The card closes 400 ms after the pointer leaves it and the island.
+- Left-click the island opens the item it shows; with nothing showing, it opens the card. Demo cycles Idle → Needs you (yellow) → Done (green for 8 s, then neutral) → Limit reached (red) → Idle.
+- Right-click the island, or click its tray icon, for the menu: the sources (Claude Code, Demo states), Pause alerts, Open log, Quit.
 - `cargo run --release -- owned` makes the taskbar the window's owner (second z-order strategy).
 - `cargo run --release -- gpu` draws text on the GPU device instead of WARP.
 - Log: `target/release/island-spike.log`. Each alert state logs the three Do Not Disturb readings and whether it went quiet.
@@ -41,6 +43,38 @@ cargo run --release
 | Light taskbar | Sandbox runs Windows light mode. The neutral glass reads as a grey pill and the white "5h" label nearly vanishes; yellow "Needs you" reads fine. Needs the light rendition, which is an open design question. |
 | Exe size | 353 KB release with the static C runtime. |
 
+## Claude Code integration
+
+Integrations never touch windows. Each one turns what it hears into a `Status` (a tone plus at most four parts), and the dock enforces GUIDELINES.md on it in `Status::conform()`. Claude and Demo are the first two.
+
+- **Inbox.** The island listens on `127.0.0.1:47821`. `POST /<integration>/<path>` goes to that integration on the UI thread; its answer is the HTTP reply. Port 39113 belongs to Galleon Deck's bridge, so it is not reused.
+- **Hooks.** `~/.claude/settings.json` posts every hook payload to `/claude/event?entry=…&host=…&attended=…&pid=…` with an async curl (5 s timeout, errors swallowed, so a closed island costs nothing): SessionStart, SessionEnd, UserPromptSubmit, PreToolUse (every tool, since `settings.json.bak-smartdock4`), PermissionRequest, PostToolUse, PostToolUseFailure, Notification, Stop, StopFailure. The query carries `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_HOST_SESSION_ID`, `CLAUDE_CODE_SESSION_ATTENDED` and `CLAUDE_PID` from the hook's environment. Backups: `settings.json.bak-smartdock` (before the hooks), `settings.json.bak-smartdock2` (before the query) and `settings.json.bak-smartdock3` (before the ask hook).
+- **Ask hook.** A second PermissionRequest hook is synchronous: `curl -s -m 590 --data-binary @- ".../claude/ask?<same query>" || true`, hook timeout 600 s. The island holds the connection and replies with the decision JSON when a card button is clicked. An empty reply (island closed, prompt answered elsewhere, CLI session) leaves Claude's own dialog in charge.
+- **Status line.** It posts its JSON to `/claude/status` with the same query and prints the island's reply: `Opus 5.5 · ctx 41% · 5h 62% until 15:18 · 7d 41%`. It is the only source of the 5-hour and 7-day usage.
+- **Sessions.** One item per session, named after the conversation: the last `custom-title` line in the transcript at `transcript_path` (Claude Desktop names every session; the CLI writes one on `/rename`), else the project folder. The island reads the last 64 KB of the transcript, then 1 MB, then 4 MB, on the first event, on each prompt and on each stop; the title line repeats every turn, at most 1.4 MB apart in a 57 MB transcript. A tool event from a session not marked working marks it working, so sessions come back after an island restart.
+- **Activity.** Line two of a working row. First choice: the plan step in progress, as "n/total · step", followed from PostToolUse of Desktop's `mcp__ccd_turn__update_plan` (full `items`, or `advance`, `done` and `start` deltas) and the CLI's `TodoWrite` (`activeForm`). Otherwise the running tool from PreToolUse: a Bash or PowerShell call's own `description`, "Editing card.rs", "Reading NOTES.md", "Searching for …", "Agent: …". Cleared on each prompt; the newer CLI task tools (TaskCreate, TaskUpdate) are not followed yet. Origin: `attended=0` is a Routine, entrypoint `claude-desktop` or a host id is Desktop, anything else is CLI. A session whose `CLAUDE_PID` has exited drops out (checked every 30 s while it works or waits).
+- **What shows** per session, first match wins: needs you (yellow, beacon) → failed (red) → working, with minutes → done (green for 8 s, then a calm "done in 4m 12s" for 30 min). Limit reached (red, until the reset) is its own item. With no item: the 5h usage ring, or the mark alone.
+- **Several at once.** Items sort by rank: needs you, failed or limit, done, working, idle. Items of the top rank take 5 s turns on the island and "+N" counts the rest. Hovering the island or an open card pauses the turns.
+- **Card.** Header: the Claude mark, "Claude Code", the 5h ring and "5h 62% · 7d 41%". Rows: a state dot (amber needs you, red failed, green done, breathing white working), the project, the detail and the source tag. Six rows, then "+N more". It opens by itself for 6 s when an item starts needing you, never in quiet, and stays open while a prompt on it waits.
+- **Answering prompts.** A waiting row shows the prompt and buttons. Permission: Allow (`behavior: allow`), Always allow (allow plus the payload's `permission_suggestions` as `updatedPermissions`, shown only when there are any) and Deny (`behavior: deny` with a message). AskUserQuestion: one button per option for a single, single-choice question, answered with `allow` and `updatedInput` = the original input plus `answers: {question: label}`. The island holds prompts only for Desktop sessions; a CLI prompt gets an empty reply at once, because holding a terminal dialog is untested. A click answers, then the card closes.
+- **Opening a session.** Desktop rows run `claude://code/continue?session=local_<id>`. It is undocumented: found in the desktop app's link handler, which only accepts `local_` ids. CLI rows walk the parent processes of `CLAUDE_PID` up to the terminal window and bring it forward; Windows Terminal cannot be told which tab. `claude-cli://open` has no resume form.
+- **Kept in memory only:** session id, project folder name, conversation title, origin, host id, pid, which agents are waiting, timings, the plan's step texts, the current tool's description (a file name, a command, a search) and the rate-limit numbers. No prompt text and no tool output. The tool input of a waiting prompt (a command, a file path, a question) is kept until it is answered, then dropped.
+- **Test without Claude:** `bash fake-claude.sh <step> [project] [cli|desktop|routine]`, steps `usage`, `prompt`, `ask`, `answer`, `stop`, `fail`, `limit`, `end`.
+
+| Check | Result |
+|---|---|
+| Synthetic events | All seven states render on the real taskbar: mark only, 5h 62% white ring, 5h 86% red ring, yellow Needs you, green done, calm check, red Limit reached. |
+| Live hooks | This session's PostToolUse reached the island 0.4 s after it started, with no Claude restart: settings reload while running. |
+| Large bodies | curl holds a body over 1 KB until the server answers `100 Continue`; the inbox answers it. |
+| Composition | An ExpressionAnimation copies scalar parameters when it starts, so a window-width parameter went stale and clipped the capsule. Fixed by referencing the root visual's live `Size` and a `CompositionPropertySet` for the anchor. |
+| Hook environment | Desktop hooks carry `CLAUDE_CODE_ENTRYPOINT=claude-desktop`, `CLAUDE_CODE_HOST_SESSION_ID=local_<uuid>`, `CLAUDE_CODE_SESSION_ATTENDED=1` and `CLAUDE_PID`. Only `CLAUDE_PID` and the session id are documented. This session logs as Desktop with its pid. |
+| Several sessions | Three fake sessions (CLI, Desktop, Routine) took 5 s turns on the island. Ask, stop and fail brought the right one forward as needs you, done and failed. Log only: the PC was locked. |
+| Card | Driven with posted window messages while the PC was locked. A click on the empty island opened "Nothing running". Rows grew to 3, then to 6 plus "+2 more", while it was open (111, 197 and 369 px tall at 125%, sitting 10 px above the bar). A header click did nothing; a row click opened that session and closed the card. Bada has since seen it on the PC. |
+| Prompt answers, fake | A held Desktop Bash permission answered Allow; a held question answered "Ship it" with `answers` filled in. A CLI ask got an empty reply in 78 ms. Posted test clicks must come from a DPI-aware process: Windows scaled an unaware script's (70, 142) to (87, 178). |
+| Prompt answers, live | PermissionRequest fires for AskUserQuestion in Claude Desktop, and Desktop's own question UI still shows and still answers while the hook holds. Bada answered a question from the card: Claude got "Stay open (Recommended)" 0.1 s later. The card stayed open the 91 s the prompt waited. |
+| Early close | The auto-opened card closed about 3 s in, before a prompt could be answered. Fixed: the close timer skips a card that holds buttons, and a card whose prompt is answered elsewhere closes 400 ms later. |
+| Titles and activity | Screenshot on the PC, three rows: "Desktop · Magic Taskbar widget system · working" over "6/7 · Rebuild, test, check screenshot" (this session's plan), "Desktop · Dynamic bubble system with drag… · working" over "Run the stand-in inbox to preview the panel" (the other session's Bash description), and a fake "CLI · match-defense · needs you" with no line two. |
+
 ## Still to test (needs Bada at the PC)
 
 1. Left taskbar on the real PC: does the circle show now? The log counts each time it fell below the taskbar.
@@ -48,6 +82,10 @@ cargo run --release
 3. Auto-hide: does hovering the island keep the bar up? (Sandbox cannot hover.)
 4. Tray icon menu (in the hidden-icons flyout): Pause alerts, then Next state should stay calm (no pulse).
 5. A second monitor, if one is around.
+6. Hover the island with two or three sessions running: the card should open after 300 ms, highlight the row under the pointer and close 400 ms after you leave. Check the look.
+7. Click a Desktop row: does `claude://code/continue` open that session? Click a CLI row: does its terminal come forward?
+8. The next scheduled task run: does it show with the Routine tag (`attended=0`)?
+9. A real permission prompt: in a Desktop session in Ask permissions mode, have Claude run a new Bash command, then click Allow, Always allow and Deny on the card (one run each). Does Desktop's own prompt clear when the card answers?
 
 ## Sandbox tests
 
@@ -63,5 +101,10 @@ Windows Sandbox runs the same Windows build, clean, so taskbar settings can chan
 
 - The window is as wide as the widest state, so its invisible part eats clicks on the empty taskbar to the island's left.
 - Primary monitor only.
-- No card, so quiet mode only drops the pulse; the log notes that the auto-rise would be skipped.
+- The card resizes without animation when rows come and go, and has no drop shadow.
+- Events sent while the island is closed are lost; a session reappears on its next event.
+- Cloud routines are invisible: they fire no hooks on this PC.
+- CLI prompts show on the card without buttons; only Desktop prompts are held.
+- Questions with several parts or several choices show without buttons.
+- A prompt left for 590 s lets the hook time out; the card keeps showing it until Claude moves on.
 - The tray icon is the generic Windows application icon.

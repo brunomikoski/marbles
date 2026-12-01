@@ -1,15 +1,28 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+macro_rules! note {
+    ($($arg:tt)*) => { $crate::write_note(format!($($arg)*)) };
+}
+
+mod card;
+mod clock;
 mod draw;
 mod gap;
+mod glass;
+mod inbox;
+mod integrations;
 mod island;
+mod process;
 mod quiet;
+mod status;
 mod taskbar;
 
 use std::cell::{Cell, RefCell};
 use std::io::Write;
 use std::mem::size_of;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc::Receiver;
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -24,6 +37,7 @@ use windows::Win32::System::WinRT::{
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ShellExecuteW, Shell_NotifyIconW, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED,
     ABN_STATECHANGE, APPBARDATA, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
@@ -36,41 +50,58 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDC_ARROW, IDI_APPLICATION, MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, OBJID_WINDOW,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
-    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, ContainerVisual};
 use windows_numerics::Vector2;
 
+use card::{Card, Content, Hit};
 use draw::Painter;
-use gap::Scanner;
-use island::{Form, Island, State};
+use gap::{Gap, Scanner};
+use inbox::Letter;
+use integrations::claude::Claude;
+use integrations::demo::Demo;
+use island::{Form, Island};
 use quiet::Quiet;
+use status::{Action, Integration, Item, Part, Status, Tone};
 use taskbar::Taskbar;
 
 const APPBAR_MSG: u32 = WM_APP + 1;
 const TRAY_MSG: u32 = WM_APP + 2;
-const GLOW_TIMER: usize = 1;
+const INBOX_MSG: u32 = WM_APP + 3;
+// windows-rs only exports this from the heavy Win32_UI_Controls feature.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 const LAYOUT_TIMER: usize = 2;
 const WATCH_TIMER: usize = 3;
 const TOP_TIMER: usize = 4;
-const GLOW_MS: u32 = 8000;
+const WAKE_TIMER: usize = 5;
+const SETTLE_TIMER: usize = 6;
+const ROTATE_TIMER: usize = 7;
+const OPEN_TIMER: usize = 8;
+const CLOSE_TIMER: usize = 9;
+const HIDE_TIMER: usize = 10;
+const ROTATE_MS: u32 = 5000;
+const OPEN_MS: u32 = 300;
+const CLOSE_MS: u32 = 400;
+const LINGER_MS: u32 = 6000;
+const HIDE_MS: u32 = 160;
 const LAYOUT_DEBOUNCE_MS: u32 = 300;
 const WATCH_MS: u32 = 1500;
 const TOP_MS: u32 = 250;
-const MENU_NEXT: usize = 1;
+const SETTLE_MS: u32 = 700;
+const WAKE_SLACK_MS: u32 = 20;
+const TIMER_MAX_MS: u128 = 0x7FFF_FFFF;
 const MENU_PAUSE: usize = 2;
 const MENU_LOG: usize = 3;
 const MENU_QUIT: usize = 4;
+const MENU_SOURCE: usize = 100;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
-}
-
-macro_rules! note {
-    ($($arg:tt)*) => { write_note(format!($($arg)*)) };
 }
 
 fn log_path() -> Option<PathBuf> {
@@ -104,14 +135,26 @@ struct App {
     scanner: Scanner,
     bar: Taskbar,
     thickness: i32,
+    gap: Option<Gap>,
     slot: Option<Slot>,
+    pending: Option<Slot>,
     island: Island,
+    card: Card,
+    sources: Vec<Box<dyn Integration>>,
+    active: usize,
+    current: Option<String>,
+    asking: Vec<String>,
+    turn: usize,
+    cycling: bool,
+    rotating: bool,
+    over_island: bool,
+    over_card: bool,
+    inbox: Option<Receiver<Letter>>,
     hook: HWINEVENTHOOK,
     fullscreen: bool,
     shown: bool,
     paused: bool,
     drops: u32,
-    _painter: Painter,
     _target: DesktopWindowTarget,
 }
 
@@ -129,6 +172,8 @@ impl App {
                         let _ = ShowWindow(self.hwnd, SW_HIDE);
                     }
                     self.shown = false;
+                    self.over_island = false;
+                    self.close_card()?;
                     note!("hidden: fullscreen={} slot={:?} bar={rect:?}", self.fullscreen, self.slot);
                 }
                 return Ok(());
@@ -165,38 +210,52 @@ impl App {
         let rebuild = bar.scale != self.bar.scale || capsule(&bar, &rect) != self.island.height();
         self.bar = bar;
         self.thickness = self.bar.thickness(&rect);
-        if !rebuild {
-            let slot = fit(&self.bar, &self.island, &self.scanner)?;
-            note!("layout edge={:?} autohide={} bar={rect:?} slot={slot:?}", self.bar.edge, self.bar.autohide);
-            return self.apply(slot);
+        let status = self.island.status().clone();
+        if rebuild {
+            let quiet = self.island.quiet;
+            let (island, painter) = build(&self.comp, &self.root, &self.bar, &rect, status.clone())?;
+            self.island = island;
+            self.island.quiet = quiet;
+            self.card.rescale(painter, self.bar.scale)?;
+            self.slot = None;
+            self.pending = None;
+            note!("rebuilt island: scale={} capsule={} px", self.bar.scale, self.island.height());
         }
-        let state = self.island.state();
-        let quiet = self.island.quiet;
-        let (painter, island, slot) = build(&self.comp, &self.root, &self.scanner, &self.bar, &rect)?;
-        self._painter = painter;
-        self.island = island;
-        self.island.quiet = quiet;
-        self.slot = slot;
-        if state != State::Idle {
-            self.island.show(state)?;
-        }
-        note!(
-            "rebuilt island: edge={:?} scale={} capsule={} px bar={rect:?} slot={slot:?}",
-            self.bar.edge,
-            self.bar.scale,
-            self.island.height()
-        );
+        self.gap = scan(&self.bar, &self.scanner, self.island.height())?;
+        note!("layout edge={:?} autohide={} bar={rect:?} gap={:?}", self.bar.edge, self.bar.autohide, self.gap);
+        self.place(status)
+    }
+
+    fn place(&mut self, status: Status) -> Result<()> {
+        let wide = self.island.wide_width(&status)?;
+        let target = slot_for(&self.bar, self.gap, wide, self.island.height());
+        self.pending = None;
+        let window = match (self.slot, target) {
+            (Some(now), Some(next))
+                if next.form == now.form && next.length < now.length && next.along + next.length == now.along + now.length =>
+            {
+                self.pending = Some(next);
+                unsafe { SetTimer(Some(self.hwnd), SETTLE_TIMER, SETTLE_MS, None) };
+                Some(Slot { form: next.form, ..now })
+            }
+            _ => target,
+        };
+        self.slot = window;
+        let rect = self.bar.rect()?;
+        let (form, win) = frame(&self.bar, &rect, window, &self.island);
+        self.root.SetSize(win)?;
+        self.island.show(status, form)?;
         self.follow()
     }
 
-    fn apply(&mut self, slot: Option<Slot>) -> Result<()> {
-        self.slot = slot;
-        if slot.is_some() {
-            let rect = self.bar.rect()?;
-            let (form, win) = frame(&self.bar, &rect, slot, &self.island);
-            self.root.SetSize(win)?;
-            self.island.set_form(form, (win.X, win.Y))?;
-        }
+    fn settle(&mut self) -> Result<()> {
+        let Some(next) = self.pending.take() else {
+            return Ok(());
+        };
+        self.slot = Some(next);
+        let rect = self.bar.rect()?;
+        let (_, win) = frame(&self.bar, &rect, self.slot, &self.island);
+        self.root.SetSize(win)?;
         self.follow()
     }
 
@@ -205,12 +264,248 @@ impl App {
             return Ok(());
         }
         let started = Instant::now();
-        let slot = fit(&self.bar, &self.island, &self.scanner)?;
-        if slot != self.slot {
-            note!("gap changed: {:?} -> {slot:?} (scan {} ms)", self.slot, started.elapsed().as_millis());
-            return self.apply(slot);
+        let gap = scan(&self.bar, &self.scanner, self.island.height())?;
+        if gap == self.gap {
+            return Ok(());
+        }
+        note!("gap changed: {:?} -> {gap:?} (scan {} ms)", self.gap, started.elapsed().as_millis());
+        self.gap = gap;
+        let status = self.island.status().clone();
+        self.place(status)
+    }
+
+    fn content(&self, now: Instant) -> Content {
+        let source = &self.sources[self.active];
+        let mut items = source.items(now);
+        items.sort_by_key(Item::rank);
+        let mut head: Vec<Part> =
+            source.idle(now).parts.into_iter().take(1).filter(|part| matches!(part, Part::Glyph(..))).collect();
+        head.push(Part::Title(source.title().to_string()));
+        Content { head, tail: source.header(now), items }
+    }
+
+    fn refresh(&mut self) -> Result<()> {
+        let now = Instant::now();
+        let content = self.content(now);
+        let source = &self.sources[self.active];
+        let id = source.id();
+        let choice = choose(&content.items, source.idle(now), self.turn);
+        match source.wake(now) {
+            Some(after) => {
+                let delay = after.as_millis().min(TIMER_MAX_MS) as u32 + WAKE_SLACK_MS;
+                unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, delay, None) };
+            }
+            None => unsafe {
+                let _ = KillTimer(Some(self.hwnd), WAKE_TIMER);
+            },
+        }
+        let asking: Vec<String> =
+            content.items.iter().filter(|item| item.status.tone == Tone::Attention).map(|item| item.key.clone()).collect();
+        let arrived = asking.iter().any(|key| !self.asking.contains(key));
+        self.asking = asking;
+        self.cycling = choice.rotating;
+        self.current = choice.key;
+        self.sync_rotation();
+        if self.card.open {
+            let held = self.card.holds();
+            self.card.show(content)?;
+            if held && !self.card.holds() {
+                self.linger(CLOSE_MS);
+            }
+        }
+        let status = choice.status;
+        if status != *self.island.status() {
+            if status.alerts() {
+                let quiet = Quiet::read();
+                self.island.quiet = self.paused || quiet.quiet();
+                let mode = if self.island.quiet { "quiet: colour only, no auto-rise, no pulse" } else { "normal: auto-rise and pulse" };
+                note!("{id} {} {quiet:?} paused={} -> {mode}", status.summary(), self.paused);
+            } else {
+                note!("{id} {}", status.summary());
+            }
+            self.place(status)?;
+        }
+        if arrived && !self.paused && !Quiet::read().quiet() {
+            self.open_card()?;
+            self.linger(LINGER_MS);
         }
         Ok(())
+    }
+
+    fn drain(&mut self) -> Result<()> {
+        let Some(inbox) = &self.inbox else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        while let Ok(Letter { route, path, body, reply }) = inbox.try_recv() {
+            match self.sources.iter_mut().find(|s| s.id() == route) {
+                Some(source) => source.receive(&path, &body, reply, now),
+                None => note!("inbox: nothing listens on /{route}"),
+            }
+        }
+        self.refresh()
+    }
+
+    fn sync_rotation(&mut self) {
+        let held = self.over_island || self.card.open;
+        self.rotate(self.cycling && !held);
+    }
+
+    fn rotate(&mut self, on: bool) {
+        if on == self.rotating {
+            return;
+        }
+        self.rotating = on;
+        unsafe {
+            if on {
+                SetTimer(Some(self.hwnd), ROTATE_TIMER, ROTATE_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), ROTATE_TIMER);
+            }
+        }
+    }
+
+    fn open_card(&mut self) -> Result<()> {
+        let Some(slot) = self.slot else {
+            return Ok(());
+        };
+        if !self.shown {
+            return Ok(());
+        }
+        let content = self.content(Instant::now());
+        let rows = content.items.len();
+        self.card.show(content)?;
+        let rect = self.bar.rect()?;
+        let island = self.bar.place(&rect, slot.along, slot.length);
+        let was = self.card.open;
+        self.card.open_at(island, self.bar.edge, self.bar.monitor)?;
+        if !was {
+            note!("card open: {rows} items");
+        }
+        self.sync_rotation();
+        Ok(())
+    }
+
+    fn close_card(&mut self) -> Result<()> {
+        self.over_card = false;
+        if !self.card.open {
+            return Ok(());
+        }
+        self.card.close()?;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), CLOSE_TIMER);
+            SetTimer(Some(self.hwnd), HIDE_TIMER, HIDE_MS, None);
+        }
+        note!("card closed");
+        self.sync_rotation();
+        Ok(())
+    }
+
+    fn linger(&self, after: u32) {
+        if !self.card.open {
+            return;
+        }
+        unsafe { SetTimer(Some(self.hwnd), CLOSE_TIMER, after, None) };
+    }
+
+    fn hover_island(&mut self) -> Result<()> {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), CLOSE_TIMER);
+        }
+        if !self.over_island {
+            self.over_island = true;
+            track(self.hwnd);
+            self.sync_rotation();
+        }
+        if !self.card.open {
+            unsafe { SetTimer(Some(self.hwnd), OPEN_TIMER, OPEN_MS, None) };
+        }
+        Ok(())
+    }
+
+    fn leave_island(&mut self) -> Result<()> {
+        self.over_island = false;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), OPEN_TIMER);
+        }
+        self.sync_rotation();
+        self.linger(CLOSE_MS);
+        Ok(())
+    }
+
+    fn hover_card(&mut self, x: f32, y: f32) -> Result<()> {
+        if !self.card.open {
+            return Ok(());
+        }
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), CLOSE_TIMER);
+        }
+        if !self.over_card {
+            self.over_card = true;
+            track(self.card.hwnd());
+        }
+        self.card.hover(Some((x, y)))
+    }
+
+    fn leave_card(&mut self) -> Result<()> {
+        self.over_card = false;
+        self.card.hover(None)?;
+        self.linger(CLOSE_MS);
+        Ok(())
+    }
+
+    fn click_island(&mut self) -> Result<()> {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), OPEN_TIMER);
+        }
+        let Some(key) = self.current.clone() else {
+            if self.card.open {
+                return self.close_card();
+            }
+            return self.open_card();
+        };
+        self.close_card()?;
+        self.open(&key)
+    }
+
+    fn click_card(&mut self, x: f32, y: f32) -> Result<()> {
+        if !self.card.open {
+            note!("card click {x},{y} while closed");
+            return Ok(());
+        }
+        match self.card.hit(x, y) {
+            Some(Hit::Open(key)) => {
+                note!("card row {key}");
+                self.close_card()?;
+                self.open(&key)
+            }
+            Some(Hit::Answer(key, index)) => {
+                note!("card answer {key} #{index}");
+                self.sources[self.active].answer(&key, index, Instant::now());
+                self.close_card()?;
+                self.refresh()
+            }
+            None => {
+                note!("card click {x},{y} missed");
+                Ok(())
+            }
+        }
+    }
+
+    fn open(&mut self, key: &str) -> Result<()> {
+        let action = self.sources[self.active].open(key, Instant::now());
+        perform(&action);
+        self.refresh()
+    }
+
+    fn select(&mut self, index: usize) -> Result<()> {
+        if index >= self.sources.len() {
+            return Ok(());
+        }
+        self.active = index;
+        self.turn = 0;
+        note!("showing {}", self.sources[index].id());
+        self.refresh()
     }
 
     fn keep_on_top(&mut self) -> Result<()> {
@@ -243,47 +538,55 @@ impl App {
         unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
     }
 
-    fn click(&mut self) -> Result<()> {
-        let next = self.island.state().next();
-        self.show(next)
-    }
-
-    fn show(&mut self, state: State) -> Result<()> {
-        if state.alerts() {
-            let quiet = Quiet::read();
-            self.island.quiet = self.paused || quiet.quiet();
-            let mode = if self.island.quiet { "quiet: colour only, no auto-rise, no pulse" } else { "normal: auto-rise and pulse" };
-            note!("{state:?} {quiet:?} paused={} -> {mode}", self.paused);
-        } else {
-            note!("{state:?}");
-        }
-        self.island.show(state)?;
-        if state == State::DoneLit {
-            unsafe { SetTimer(Some(self.hwnd), GLOW_TIMER, GLOW_MS, None) };
-        }
-        Ok(())
-    }
-
     fn timer(&mut self, id: usize) -> Result<()> {
         match id {
-            GLOW_TIMER => {
-                unsafe {
-                    let _ = KillTimer(Some(self.hwnd), id);
+            LAYOUT_TIMER => {
+                self.stop(id);
+                self.relayout()
+            }
+            WAKE_TIMER => {
+                self.stop(id);
+                self.refresh()
+            }
+            SETTLE_TIMER => {
+                self.stop(id);
+                self.settle()
+            }
+            OPEN_TIMER => {
+                self.stop(id);
+                if !self.over_island {
+                    return Ok(());
                 }
-                if self.island.state() == State::DoneLit {
-                    return self.show(State::Done);
+                self.open_card()
+            }
+            CLOSE_TIMER => {
+                self.stop(id);
+                if self.over_island || self.over_card {
+                    return Ok(());
                 }
+                if self.card.holds() {
+                    return Ok(());
+                }
+                self.close_card()
+            }
+            HIDE_TIMER => {
+                self.stop(id);
+                self.card.hide();
                 Ok(())
             }
-            LAYOUT_TIMER => {
-                unsafe {
-                    let _ = KillTimer(Some(self.hwnd), id);
-                }
-                self.relayout()
+            ROTATE_TIMER => {
+                self.turn = self.turn.wrapping_add(1);
+                self.refresh()
             }
             WATCH_TIMER => self.watch(),
             TOP_TIMER => self.keep_on_top(),
             _ => Ok(()),
+        }
+    }
+
+    fn stop(&self, id: usize) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), id);
         }
     }
 
@@ -303,26 +606,67 @@ impl App {
     }
 }
 
+struct Choice {
+    status: Status,
+    key: Option<String>,
+    rotating: bool,
+}
+
+fn choose(items: &[Item], idle: Status, turn: usize) -> Choice {
+    let Some(first) = items.first() else {
+        return Choice { status: idle.conform(), key: None, rotating: false };
+    };
+    let top: Vec<&Item> = items.iter().take_while(|item| item.rank() == first.rank()).collect();
+    let pick = top[turn % top.len()];
+    let mut status = pick.status.clone().conform();
+    if items.len() > 1 {
+        status.parts.push(Part::Count(items.len() - 1));
+    }
+    Choice { status, key: Some(pick.key.clone()), rotating: top.len() > 1 }
+}
+
+fn perform(action: &Action) {
+    match action {
+        Action::None => {}
+        Action::Open(url) => {
+            note!("open {url}");
+            unsafe {
+                ShellExecuteW(None, w!("open"), &HSTRING::from(url.as_str()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+            }
+        }
+        Action::Focus(pid) => {
+            let raised = process::focus(*pid);
+            note!("focus pid {pid}: raised={raised}");
+        }
+    }
+}
+
 fn capsule(bar: &Taskbar, rect: &RECT) -> f32 {
     let full = (32.0 * bar.scale).round();
     let room = bar.thickness(rect) as f32 - (8.0 * bar.scale).round();
     full.min(room)
 }
 
-fn fit(bar: &Taskbar, island: &Island, scanner: &Scanner) -> Result<Option<Slot>> {
-    let margin = (12.0 * bar.scale).round() as i32;
-    let wide = island.wide_width().ceil() as i32;
-    let compact = island.height() as i32;
-    let Some(gap) = bar.gap(scanner, compact + margin * 2)? else {
-        return Ok(None);
-    };
+fn margin(bar: &Taskbar) -> i32 {
+    (12.0 * bar.scale).round() as i32
+}
+
+fn scan(bar: &Taskbar, scanner: &Scanner, height: f32) -> Result<Option<Gap>> {
+    bar.gap(scanner, height as i32 + margin(bar) * 2)
+}
+
+fn slot_for(bar: &Taskbar, gap: Option<Gap>, wide: f32, height: f32) -> Option<Slot> {
+    let gap = gap?;
+    let margin = margin(bar);
+    let wide = wide.ceil() as i32;
+    let compact = height as i32;
     let room = gap.end - gap.start - margin * 2;
     let form = if bar.horizontal() && room >= wide { Form::Wide } else { Form::Compact };
     let length = match form {
         Form::Wide => wide,
         Form::Compact => compact,
     };
-    Ok(Some(Slot { form, along: gap.end - margin - length, length }))
+    Some(Slot { form, along: gap.end - margin - length, length })
 }
 
 fn frame(bar: &Taskbar, rect: &RECT, slot: Option<Slot>, island: &Island) -> (Form, Vector2) {
@@ -334,21 +678,12 @@ fn frame(bar: &Taskbar, rect: &RECT, slot: Option<Slot>, island: &Island) -> (Fo
     (form, Vector2::new(w as f32, h as f32))
 }
 
-fn build(
-    comp: &Compositor,
-    root: &ContainerVisual,
-    scanner: &Scanner,
-    bar: &Taskbar,
-    rect: &RECT,
-) -> Result<(Painter, Island, Option<Slot>)> {
-    let painter = Painter::new(comp, bar.scale)?;
-    let mut island = Island::new(comp, &painter, bar.scale, capsule(bar, rect))?;
-    let slot = fit(bar, &island, scanner)?;
-    let (form, win) = frame(bar, rect, slot, &island);
-    root.SetSize(win)?;
+fn build(comp: &Compositor, root: &ContainerVisual, bar: &Taskbar, rect: &RECT, status: Status) -> Result<(Island, Rc<Painter>)> {
+    let painter = Rc::new(Painter::new(comp, bar.scale)?);
+    let mut island = Island::new(comp, painter.clone(), bar.scale, capsule(bar, rect), status)?;
     root.Children()?.RemoveAll()?;
-    island.attach(root, form, (win.X, win.Y))?;
-    Ok((painter, island, slot))
+    island.attach(root)?;
+    Ok((island, painter))
 }
 
 fn with_app(f: impl FnOnce(&mut App) -> Result<()>) {
@@ -367,6 +702,24 @@ fn with_app(f: impl FnOnce(&mut App) -> Result<()>) {
 
 fn schedule_layout(hwnd: HWND) {
     unsafe { SetTimer(Some(hwnd), LAYOUT_TIMER, LAYOUT_DEBOUNCE_MS, None) };
+}
+
+fn track(hwnd: HWND) {
+    let mut event = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    unsafe {
+        let _ = TrackMouseEvent(&mut event);
+    }
+}
+
+fn point_of(lparam: LPARAM) -> (f32, f32) {
+    let x = (lparam.0 & 0xFFFF) as u16 as i16;
+    let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16;
+    (x as f32, y as f32)
 }
 
 fn appbar(hwnd: HWND, message: u32) {
@@ -398,11 +751,27 @@ fn tray(hwnd: HWND, add: bool) {
     }
 }
 
+struct MenuState {
+    paused: bool,
+    titles: Vec<&'static str>,
+    active: usize,
+}
+
 fn open_menu(hwnd: HWND) {
-    let paused = APP.with(|cell| cell.try_borrow().ok().and_then(|app| app.as_ref().map(|a| a.paused)));
-    let command = unsafe { track_menu(hwnd, paused.unwrap_or(false)) }.unwrap_or(0);
+    let state = APP.with(|cell| {
+        cell.try_borrow().ok().and_then(|app| {
+            app.as_ref().map(|a| MenuState {
+                paused: a.paused,
+                titles: a.sources.iter().map(|s| s.title()).collect(),
+                active: a.active,
+            })
+        })
+    });
+    let Some(state) = state else {
+        return;
+    };
+    let command = unsafe { track_menu(hwnd, &state) }.unwrap_or(0);
     match command {
-        MENU_NEXT => with_app(App::click),
         MENU_PAUSE => with_app(|app| {
             app.paused = !app.paused;
             note!("pause alerts: {}", app.paused);
@@ -412,14 +781,19 @@ fn open_menu(hwnd: HWND) {
         MENU_QUIT => unsafe {
             let _ = DestroyWindow(hwnd);
         },
+        source if source >= MENU_SOURCE => with_app(|app| app.select(source - MENU_SOURCE)),
         _ => {}
     }
 }
 
-unsafe fn track_menu(hwnd: HWND, paused: bool) -> Result<usize> {
+unsafe fn track_menu(hwnd: HWND, state: &MenuState) -> Result<usize> {
     let menu = CreatePopupMenu()?;
-    AppendMenuW(menu, MF_STRING, MENU_NEXT, w!("Next state"))?;
-    let pause = if paused { MF_STRING | MF_CHECKED } else { MF_STRING };
+    for (index, title) in state.titles.iter().enumerate() {
+        let flags = if index == state.active { MF_STRING | MF_CHECKED } else { MF_STRING };
+        AppendMenuW(menu, flags, MENU_SOURCE + index, &HSTRING::from(*title))?;
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
+    let pause = if state.paused { MF_STRING | MF_CHECKED } else { MF_STRING };
     AppendMenuW(menu, pause, MENU_PAUSE, w!("Pause alerts"))?;
     AppendMenuW(menu, MF_STRING, MENU_LOG, w!("Open log"))?;
     AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
@@ -469,8 +843,16 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEMOVE => {
+            with_app(App::hover_island);
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            with_app(App::leave_island);
+            return LRESULT(0);
+        }
         WM_LBUTTONUP => {
-            with_app(App::click);
+            with_app(App::click_island);
             return LRESULT(0);
         }
         WM_RBUTTONUP => {
@@ -482,6 +864,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if event == WM_LBUTTONUP || event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                 open_menu(hwnd);
             }
+            return LRESULT(0);
+        }
+        INBOX_MSG => {
+            with_app(App::drain);
             return LRESULT(0);
         }
         WM_TIMER => {
@@ -519,23 +905,45 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-fn create_window(owner: Option<HWND>) -> Result<HWND> {
+unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEMOVE => {
+            let (x, y) = point_of(lparam);
+            with_app(|app| app.hover_card(x, y));
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            with_app(App::leave_card);
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = point_of(lparam);
+            with_app(|app| app.click_card(x, y));
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+fn create_window(class: PCWSTR, proc: WNDPROC, owner: Option<HWND>) -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(PCWSTR::null())?;
-        let class = WNDCLASSEXW {
+        let info = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(wndproc),
+            lpfnWndProc: proc,
             hInstance: instance.into(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: w!("IslandSpike"),
+            lpszClassName: class,
             ..Default::default()
         };
-        if RegisterClassExW(&class) == 0 {
+        if RegisterClassExW(&info) == 0 {
             return Err(windows::core::Error::from_win32());
         }
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
-            w!("IslandSpike"),
+            class,
             w!("Island"),
             WS_POPUP,
             0,
@@ -548,6 +956,18 @@ fn create_window(owner: Option<HWND>) -> Result<HWND> {
             None,
         )
     }
+}
+
+fn host(comp: &Compositor, hwnd: HWND) -> Result<(DesktopWindowTarget, ContainerVisual)> {
+    unsafe {
+        let on = BOOL(1);
+        DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32)?;
+    }
+    let interop: ICompositorDesktopInterop = comp.cast()?;
+    let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
+    let root = comp.CreateContainerVisual()?;
+    target.SetRoot(&root)?;
+    Ok((target, root))
 }
 
 fn run() -> Result<()> {
@@ -578,20 +998,31 @@ fn run() -> Result<()> {
     let scanner = Scanner::new()?;
 
     let owned = std::env::args().any(|a| a == "owned");
-    let hwnd = create_window(owned.then_some(bar.hwnd))?;
-    unsafe {
-        let on = BOOL(1);
-        DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32)?;
-    }
-    let interop: ICompositorDesktopInterop = comp.cast()?;
-    let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
-    let root = comp.CreateContainerVisual()?;
-    target.SetRoot(&root)?;
+    let hwnd = create_window(w!("IslandSpike"), Some(wndproc), owned.then_some(bar.hwnd))?;
+    let (target, root) = host(&comp, hwnd)?;
+    let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None)?;
+    let (card_target, card_root) = host(&comp, card_hwnd)?;
+
+    let sources: Vec<Box<dyn Integration>> = vec![Box::new(Claude::default()), Box::new(Demo::new())];
+    let active = if std::env::args().any(|a| a == "demo") { 1 } else { 0 };
+    let inbox = match inbox::start(hwnd, INBOX_MSG) {
+        Ok(receiver) => {
+            note!("inbox listening on 127.0.0.1:{}", inbox::PORT);
+            Some(receiver)
+        }
+        Err(e) => {
+            note!("inbox off: {e}");
+            None
+        }
+    };
 
     let started = Instant::now();
-    let (painter, island, slot) = build(&comp, &root, &scanner, &bar, &rect)?;
+    let status = choose(&[], sources[active].idle(started), 0).status;
+    let (island, painter) = build(&comp, &root, &bar, &rect, status)?;
+    let card = Card::new(&comp, card_hwnd, card_target, card_root, painter, bar.scale)?;
+    let gap = scan(&bar, &scanner, island.height())?;
     note!(
-        "window owned={owned} capsule={} px slot={slot:?} build {} ms",
+        "window owned={owned} capsule={} px gap={gap:?} build {} ms",
         island.height(),
         started.elapsed().as_millis()
     );
@@ -620,18 +1051,34 @@ fn run() -> Result<()> {
             scanner,
             bar,
             thickness,
-            slot,
+            gap,
+            slot: None,
+            pending: None,
             island,
+            card,
+            sources,
+            active,
+            current: None,
+            asking: Vec::new(),
+            turn: 0,
+            cycling: false,
+            rotating: false,
+            over_island: false,
+            over_card: false,
+            inbox,
             hook,
             fullscreen: false,
             shown: false,
             paused: false,
             drops: 0,
-            _painter: painter,
             _target: target,
         })
     });
-    with_app(App::follow);
+    with_app(|app| {
+        let status = app.island.status().clone();
+        app.place(status)?;
+        app.refresh()
+    });
     unsafe {
         SetTimer(Some(hwnd), WATCH_TIMER, WATCH_MS, None);
         SetTimer(Some(hwnd), TOP_TIMER, TOP_MS, None);

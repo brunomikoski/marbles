@@ -7,7 +7,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_PaneControlTypeId, UIA_TextControlTypeId,
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Gap {
     pub start: i32,
     pub end: i32,
