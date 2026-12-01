@@ -2,7 +2,7 @@
 
 Version 0, started 2026-12-01. These are the rules every island follows. An integration (Claude Code, Unity, a calendar, a sales dashboard) never draws its own pixels. It hands the dock a **status** built from the parts below, and the dock decides colour, type, motion and placement. That is how islands from different authors still look like one product.
 
-The rules grow as we build. A new integration either fits them, or the rule changes here first and then the code follows. To ask for a new island ("show my render progress"), find its kind, its presentation and its parts below; the rest is decided.
+The rules grow as we build. A new integration either fits them, or the rule changes here first and then the code follows. To ask for a new island ("show my render progress"), find its kind, its presentation and its parts below; the rest is decided. To put it on the dock, follow "Build an island" at the end.
 
 ## Words
 
@@ -112,3 +112,88 @@ One account keeps the user's connections and island setups. Each PC picks a prof
 | Calendar | Widget | Next event, "in 12m" | Calm |
 | BTC price, euro in reais | Widget | Symbol, value, ▲ or ▼ | Calm |
 | Business dashboard cycling through numbers all day | Widget with pages | Metric name, value | Calm |
+
+## Build an island
+
+For an AI client (Claude Code, Codex) or a script asked to "show my render progress". You never draw and never touch a window. You post JSON to the dock's inbox; the dock checks it against the rules above, then draws, clips, ranks and animates it. Nothing to install, no change to the dock.
+
+### Route
+
+- `POST http://127.0.0.1:47821/island/<id>` with a JSON body. `<id>` is yours: up to 32 characters of `a-z`, `0-9` and `-`. Each post replaces the island's whole state.
+- `POST /island/<id>/clear` removes the island.
+- The reply is `ok`, or `{"error": "..."}` with the reason. Use the `dock` command: it prints the reason and exits 1 on a refusal.
+- Post from a program (the `dock` command, curl, a script), not from a web page. The inbox answers 403 to any request whose `Host` or `Origin` is not this PC.
+
+```powershell
+dock send island/render '{"kind":"activity","title":"Blender","parts":[["glyph","spark"],["progress",0.4],["title","Shot 12"],["detail","40%"]]}'
+dock send island/render @render.json
+dock state
+```
+
+`dock state` shows what the dock is drawing: `source` is the island on screen, `items` are its rows.
+
+### Body
+
+| Field | What it is |
+|---|---|
+| `kind` | `activity` (a task with a start and an end), `own` (can need the user) or `widget` (a calm value). |
+| `title` | The island's name, shown in the card header and the tray menu. |
+| `accent` | Optional glyph colour on calm glass, `"#rrggbb"`. |
+| `tone`, `parts` | The island's status. `tone` is `calm` (the default), `attention`, `success` or `alert`. |
+| `items` | Several things at once. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
+
+A part is a list: `["glyph", "spark"]` or `["glyph", "check"]`, `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`.
+
+### One example per kind
+
+An activity: post calm with progress while it runs, `success` once at the end, `alert` if it fails.
+
+```json
+{ "kind": "activity", "title": "Blender", "accent": "#e87d0d",
+  "parts": [["glyph", "spark"], ["progress", 0.4], ["title", "Shot 12"], ["detail", "40%"]] }
+```
+
+Several renders at once are items:
+
+```json
+{ "kind": "activity", "title": "Renders",
+  "items": [
+    { "key": "shot-12", "name": "Shot 12", "activity": "Frame 96 of 240",
+      "parts": [["progress", 0.4], ["title", "Shot 12"], ["detail", "40%"]] },
+    { "key": "shot-13", "name": "Shot 13", "tone": "success",
+      "parts": [["glyph", "check"], ["title", "Shot 13"], ["detail", "done in 6m"]] } ] }
+```
+
+An own island: its status is what it shows at rest; an item that needs the user is `attention` with a beacon, and a click opens its link.
+
+```json
+{ "kind": "own", "title": "Deploys", "accent": "#4f8cff",
+  "parts": [["glyph", "spark"], ["title", "Deploys"]],
+  "items": [
+    { "key": "web-42", "name": "web #42", "tone": "attention", "open": "https://ci.example.com/web/42",
+      "parts": [["glyph", "spark"], ["title", "web #42"], ["detail", "approve"], ["beacon"]] } ] }
+```
+
+A widget: one calm value, no items.
+
+```json
+{ "kind": "widget", "title": "Shop sales", "parts": [["glyph", "spark"], ["title", "R$ 4.210"], ["detail", "▲ 12%"]] }
+```
+
+### Rules the dock enforces
+
+The dock refuses a post that breaks one of these and says which:
+
+1. At most four parts. The first is a glyph, usage or progress; a glyph only comes first; one meter; one title and one detail.
+2. Meters are fractions from 0 to 1: 0.4 for 40%.
+3. Tones by kind: a widget is always calm; an activity is calm, success or alert; an own island may use all four. A beacon only with attention.
+4. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both.
+5. Unknown fields are refused, so a typo shows up at once. At most 32 items per island and 16 pushed islands.
+
+### What the dock does for you
+
+- Clips text: 18 characters on the island, 32 for a card row's name, 56 for its second line. Send the full text.
+- Merges posts that come faster than once a second; the island shows the latest.
+- Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes; an activity with nothing left leaves the dock.
+- Ranks: the dock shows one island at a time for now. A pushed island takes the place when it is more urgent than the island picked in the tray menu (attention, then alert, then success, then an activity in progress, then calm), and waits otherwise. A widget or an own island at rest shows when the user picks it in the tray menu.
+- Prompts with answer buttons are not open to pushed islands yet; an attention row opens its link instead.

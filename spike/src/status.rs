@@ -15,6 +15,18 @@ pub enum Tone {
     Alert,
 }
 
+impl Tone {
+    pub fn rank(self, busy: bool) -> u8 {
+        match self {
+            Tone::Attention => 0,
+            Tone::Alert => 1,
+            Tone::Success => 2,
+            Tone::Calm if busy => 3,
+            Tone::Calm => 4,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Glyph {
     Spark,
@@ -59,14 +71,23 @@ pub struct Item {
 
 impl Item {
     pub fn rank(&self) -> u8 {
-        match self.status.tone {
-            Tone::Attention => 0,
-            Tone::Alert => 1,
-            Tone::Success => 2,
-            Tone::Calm if self.busy => 3,
-            Tone::Calm => 4,
+        self.status.tone.rank(self.busy)
+    }
+}
+
+pub fn lead(ranks: &[Option<u8>], picked: usize) -> usize {
+    let mut best = picked;
+    let mut top = ranks.get(picked).copied().flatten().unwrap_or(u8::MAX);
+    for (index, rank) in ranks.iter().enumerate() {
+        let Some(rank) = *rank else {
+            continue;
+        };
+        if rank < top {
+            best = index;
+            top = rank;
         }
     }
+    best
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -124,8 +145,8 @@ impl Status {
 }
 
 pub trait Integration {
-    fn id(&self) -> &'static str;
-    fn title(&self) -> &'static str;
+    fn id(&self) -> &str;
+    fn title(&self) -> &str;
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant);
     fn items(&self, now: Instant) -> Vec<Item>;
     fn idle(&self, now: Instant) -> Status;
@@ -135,6 +156,9 @@ pub trait Integration {
     fn open(&mut self, key: &str, now: Instant) -> Action;
     fn answer(&mut self, _: &str, _: usize, _: Instant) {}
     fn wake(&self, now: Instant) -> Option<Duration>;
+    fn gone(&self, _: Instant) -> bool {
+        false
+    }
 }
 
 fn clip(text: &str) -> String {
@@ -176,5 +200,22 @@ mod tests {
         ];
         let status = Status::new(Tone::Calm, parts).conform();
         assert_eq!(status.parts, [Part::Usage(0.5), Part::Title("a".into()), Part::Detail("b".into()), Part::Count(2)]);
+    }
+
+    #[test]
+    fn lead_keeps_the_picked_source_on_a_tie() {
+        assert_eq!(lead(&[Some(4), Some(4)], 0), 0);
+        assert_eq!(lead(&[Some(3), Some(3)], 1), 1);
+    }
+
+    #[test]
+    fn lead_moves_to_a_more_urgent_source() {
+        assert_eq!(lead(&[Some(4), Some(3), Some(3)], 0), 1);
+        assert_eq!(lead(&[Some(3), Some(4), Some(0)], 1), 2);
+    }
+
+    #[test]
+    fn lead_skips_sources_with_nothing_live() {
+        assert_eq!(lead(&[Some(4), None, None], 0), 0);
     }
 }

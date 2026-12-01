@@ -28,7 +28,8 @@ usage:
   dock state                  print what the dock shows, as JSON
   dock send <route> [body]    post to the dock's inbox and print the reply
                               body: JSON text, @file, or stdin when left out
-                              route: claude/event?entry=claude-desktop, sim/state, ...
+                              route: island/<id> for your own island (GUIDELINES.md,
+                              \"Build an island\"), island/<id>/clear, sim/state, ...
   dock card open|close        open or close the card
   dock press <key> [answer]   open a row, or answer its prompt (answers count from 0)
   dock shot <file.png>        save the island and the open card as a PNG

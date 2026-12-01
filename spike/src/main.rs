@@ -19,6 +19,7 @@ mod status;
 mod taskbar;
 
 use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::io::Write;
 use std::mem::size_of;
 use std::path::PathBuf;
@@ -64,6 +65,7 @@ use draw::Painter;
 use gap::{Gap, Scanner};
 use inbox::Letter;
 use integrations::claude::Claude;
+use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
 use island::{Form, Island};
 use quiet::Quiet;
@@ -84,6 +86,7 @@ const ROTATE_TIMER: usize = 7;
 const OPEN_TIMER: usize = 8;
 const CLOSE_TIMER: usize = 9;
 const HIDE_TIMER: usize = 10;
+const MERGE_TIMER: usize = 20;
 const ROTATE_MS: u32 = 5000;
 const OPEN_MS: u32 = 300;
 const CLOSE_MS: u32 = 400;
@@ -147,6 +150,8 @@ struct App {
     card: Card,
     sources: Vec<Box<dyn Integration>>,
     active: usize,
+    showing: usize,
+    merge: Merge,
     current: Option<String>,
     asking: Vec<String>,
     turn: usize,
@@ -280,7 +285,7 @@ impl App {
     }
 
     fn content(&self, now: Instant) -> Content {
-        let source = &self.sources[self.active];
+        let source = &self.sources[self.showing];
         let mut items = source.items(now);
         items.sort_by_key(Item::rank);
         let mut head: Vec<Part> =
@@ -291,11 +296,12 @@ impl App {
 
     fn refresh(&mut self) -> Result<()> {
         let now = Instant::now();
+        self.lead(now);
         let content = self.content(now);
-        let source = &self.sources[self.active];
-        let id = source.id();
+        let source = &self.sources[self.showing];
+        let id = source.id().to_string();
         let choice = choose(&content.items, source.idle(now), self.turn);
-        match source.wake(now) {
+        match self.sources.iter().filter_map(|source| source.wake(now)).min() {
             Some(after) => {
                 let delay = after.as_millis().min(TIMER_MAX_MS) as u32 + WAKE_SLACK_MS;
                 unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, delay, None) };
@@ -344,7 +350,15 @@ impl App {
         let letters: Vec<Letter> = inbox.try_iter().collect();
         let now = Instant::now();
         let mut asked = Vec::new();
+        let mut pushed = false;
+        let mut other = false;
         for Letter { route, path, body, reply } in letters {
+            if route == "island" {
+                custom::deliver(&mut self.sources, &path, &body, reply, now);
+                pushed = true;
+                continue;
+            }
+            other = true;
             if route == "dock" {
                 if self.control(&path)? {
                     asked.push(reply);
@@ -358,6 +372,9 @@ impl App {
                 None => note!("inbox: nothing listens on /{route}"),
             }
         }
+        if self.merging(pushed, other, now) {
+            return Ok(());
+        }
         self.refresh()?;
         if !asked.is_empty() {
             let state = self.state().to_string();
@@ -366,6 +383,53 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    fn merging(&mut self, pushed: bool, other: bool, now: Instant) -> bool {
+        if !pushed {
+            return false;
+        }
+        if other {
+            self.merge.drew(now);
+            return false;
+        }
+        let Some(wait) = self.merge.wait(now) else {
+            self.merge.drew(now);
+            return false;
+        };
+        unsafe { SetTimer(Some(self.hwnd), MERGE_TIMER, wait.as_millis() as u32 + 1, None) };
+        true
+    }
+
+    fn lead(&mut self, now: Instant) {
+        let before = self.sources[self.showing].id().to_string();
+        self.leave(now);
+        let ranks: Vec<Option<u8>> = self
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                let top = source.items(now).iter().map(Item::rank).min();
+                if index != self.active {
+                    return top;
+                }
+                top.or(Some(source.idle(now).tone.rank(false)))
+            })
+            .collect();
+        self.showing = status::lead(&ranks, self.active);
+        if self.sources[self.showing].id() == before {
+            return;
+        }
+        self.turn = 0;
+        note!("showing {}", self.sources[self.showing].id());
+    }
+
+    fn leave(&mut self, now: Instant) {
+        while let Some(index) = self.sources.iter().position(|source| source.gone(now)) {
+            note!("{} left", self.sources[index].id());
+            self.sources.remove(index);
+            self.active = shift(self.active, index);
+        }
     }
 
     fn sync_rotation(&mut self) {
@@ -513,7 +577,7 @@ impl App {
             }
             Hit::Answer(key, index) => {
                 note!("card answer {key} #{index}");
-                self.sources[self.active].answer(&key, index, Instant::now());
+                self.sources[self.showing].answer(&key, index, Instant::now());
                 self.close_card()?;
                 self.refresh()
             }
@@ -521,7 +585,7 @@ impl App {
     }
 
     fn open(&mut self, key: &str) -> Result<()> {
-        let action = self.sources[self.active].open(key, Instant::now());
+        let action = self.sources[self.showing].open(key, Instant::now());
         perform(&action);
         self.refresh()
     }
@@ -532,7 +596,7 @@ impl App {
         }
         self.active = index;
         self.turn = 0;
-        note!("showing {}", self.sources[index].id());
+        note!("picked {}", self.sources[index].id());
         self.refresh()
     }
 
@@ -602,6 +666,11 @@ impl App {
                 self.card.hide();
                 Ok(())
             }
+            MERGE_TIMER => {
+                self.stop(id);
+                self.merge.drew(Instant::now());
+                self.refresh()
+            }
             ROTATE_TIMER => {
                 self.turn = self.turn.wrapping_add(1);
                 self.refresh()
@@ -651,6 +720,14 @@ fn choose(items: &[Item], idle: Status, turn: usize) -> Choice {
         status.parts.push(Part::Count(items.len() - 1));
     }
     Choice { status, key: Some(pick.key.clone()), rotating: top.len() > 1 }
+}
+
+fn shift(slot: usize, removed: usize) -> usize {
+    match slot.cmp(&removed) {
+        Ordering::Greater => slot - 1,
+        Ordering::Equal => 0,
+        Ordering::Less => slot,
+    }
 }
 
 fn perform(action: &Action) {
@@ -781,7 +858,7 @@ fn tray(hwnd: HWND, add: bool) {
 
 struct MenuState {
     paused: bool,
-    titles: Vec<&'static str>,
+    titles: Vec<String>,
     active: usize,
 }
 
@@ -790,7 +867,7 @@ fn open_menu(hwnd: HWND) {
         cell.try_borrow().ok().and_then(|app| {
             app.as_ref().map(|a| MenuState {
                 paused: a.paused,
-                titles: a.sources.iter().map(|s| s.title()).collect(),
+                titles: a.sources.iter().map(|s| s.title().to_string()).collect(),
                 active: a.active,
             })
         })
@@ -818,7 +895,7 @@ unsafe fn track_menu(hwnd: HWND, state: &MenuState) -> Result<usize> {
     let menu = CreatePopupMenu()?;
     for (index, title) in state.titles.iter().enumerate() {
         let flags = if index == state.active { MF_STRING | MF_CHECKED } else { MF_STRING };
-        AppendMenuW(menu, flags, MENU_SOURCE + index, &HSTRING::from(*title))?;
+        AppendMenuW(menu, flags, MENU_SOURCE + index, &HSTRING::from(title.as_str()))?;
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
     let pause = if state.paused { MF_STRING | MF_CHECKED } else { MF_STRING };
@@ -1086,6 +1163,8 @@ fn run() -> Result<()> {
             card,
             sources,
             active,
+            showing: active,
+            merge: Merge::default(),
             current: None,
             asking: Vec::new(),
             turn: 0,

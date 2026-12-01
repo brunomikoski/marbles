@@ -176,6 +176,59 @@ fn the_card_opens_closes_and_shoots() {
     assert_eq!(closed["card"]["open"], false);
 }
 
+fn render(tone: &str, fraction: f64, detail: &str) -> Value {
+    json!({
+        "kind": "activity",
+        "title": "Blender",
+        "accent": "#e87d0d",
+        "tone": tone,
+        "parts": [["glyph", "spark"], ["progress", fraction], ["title", "Shot 12"], ["detail", detail]],
+    })
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_pushed_render_shows_progress_then_success_then_leaves() {
+    let dock = Dock::start();
+    let run = dock.send("island/render", render("calm", 0.4, "40%"));
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the render island", |s| s["island"]["status"]["texts"] == json!(["Shot 12", "40%"]));
+    assert_eq!(state["source"], "island/render");
+    assert_eq!(state["picked"], "claude");
+    assert_eq!(state["island"]["status"]["tone"], "Calm");
+    assert_eq!(state["items"][0]["busy"], true);
+    let run = dock.send("island/render", render("success", 1.0, "done"));
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.wait_for("the finished render", |s| s["island"]["status"]["tone"] == "Success");
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-render-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", &file.to_string_lossy()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    assert_eq!(&std::fs::read(&file).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+    let _ = std::fs::remove_file(&file);
+    let run = dock.send("island/render/clear", json!({}));
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the render to leave", |s| s["source"] == "claude");
+    assert!(!state["sources"].as_array().unwrap().contains(&json!("island/render")));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_pushed_island_that_breaks_the_rules_is_refused() {
+    let dock = Dock::start();
+    let five = json!({ "kind": "activity", "title": "Blender",
+        "parts": [["progress", 0.4], ["title", "Shot 12"], ["detail", "40%"], ["beacon"], ["title", "again"]] });
+    let run = dock.send("island/render", five);
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("at most four"), "{}", run.err);
+    let run = dock.send("island/render", json!({ "kind": "activity", "title": "Blender", "tone": "attention",
+        "parts": [["glyph", "spark"], ["beacon"]] }));
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("use kind \"own\""), "{}", run.err);
+    let state = dock.state();
+    assert_eq!(state["source"], "claude");
+    assert!(!state["sources"].as_array().unwrap().contains(&json!("island/render")));
+}
+
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn an_unknown_dock_command_fails() {

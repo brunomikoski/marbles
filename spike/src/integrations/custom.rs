@@ -1,0 +1,785 @@
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+
+use crate::draw::Rgba;
+use crate::inbox::Reply;
+use crate::status::{Action, Glyph, Integration, Item, Part, Status, Tone};
+
+const PREFIX: &str = "island/";
+const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
+const LIT: Duration = Duration::from_secs(8);
+const KEEP: Duration = Duration::from_secs(30 * 60);
+const MERGE: Duration = Duration::from_secs(1);
+const ISLAND_LIMIT: usize = 16;
+const ITEM_LIMIT: usize = 32;
+const PART_LIMIT: usize = 4;
+const ID_LIMIT: usize = 32;
+const KEY_LIMIT: usize = 64;
+const ISLAND_FIELDS: [&str; 6] = ["kind", "title", "accent", "tone", "parts", "items"];
+const ITEM_FIELDS: [&str; 7] = ["key", "name", "tone", "parts", "activity", "open", "focus"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Activity,
+    Own,
+    Widget,
+}
+
+pub struct Custom {
+    id: String,
+    name: String,
+    kind: Kind,
+    title: String,
+    accent: Rgba,
+    resting: Option<Status>,
+    entries: Vec<Entry>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+struct Entry {
+    key: String,
+    name: String,
+    status: Status,
+    activity: Option<String>,
+    action: Action,
+    ended: Option<Instant>,
+}
+
+struct Spec {
+    kind: Kind,
+    title: String,
+    accent: Rgba,
+    resting: Option<Status>,
+    entries: Vec<Entry>,
+}
+
+#[derive(Default)]
+pub struct Merge {
+    drawn: Option<Instant>,
+}
+
+impl Merge {
+    pub fn wait(&self, now: Instant) -> Option<Duration> {
+        let due = self.drawn? + MERGE;
+        due.checked_duration_since(now).filter(|wait| !wait.is_zero())
+    }
+
+    pub fn drew(&mut self, now: Instant) {
+        self.drawn = Some(now);
+    }
+}
+
+pub fn deliver(sources: &mut Vec<Box<dyn Integration>>, path: &str, body: &[u8], reply: Reply, now: Instant) {
+    let (name, rest) = path.split_once('/').unwrap_or((path, ""));
+    let id = format!("{PREFIX}{name}");
+    if let Some(source) = sources.iter_mut().find(|source| source.id() == id) {
+        source.receive(rest, body, reply, now);
+        return;
+    }
+    let mut island = match Custom::named(name) {
+        Ok(island) => island,
+        Err(error) => return send(&id, reply, Err(error)),
+    };
+    let outcome = island.take(rest, body, now);
+    if island.gone(now) {
+        return send(&id, reply, outcome);
+    }
+    let pushed = sources.iter().filter(|source| source.id().starts_with(PREFIX)).count();
+    if pushed >= ISLAND_LIMIT {
+        let error = format!("the dock already holds {ISLAND_LIMIT} pushed islands; clear one with /island/<id>/clear");
+        return send(&id, reply, Err(error));
+    }
+    send(&id, reply, outcome);
+    note!("{id} arrived");
+    sources.push(Box::new(island));
+}
+
+fn send(id: &str, reply: Reply, outcome: Result<String, String>) {
+    match outcome {
+        Ok(text) => reply.send(text),
+        Err(error) => {
+            note!("{id} refused: {error}");
+            reply.send(json!({ "error": error }).to_string());
+        }
+    }
+}
+
+impl Custom {
+    fn named(name: &str) -> Result<Custom, String> {
+        if name.is_empty() {
+            return Err("the route needs an island id, such as /island/render".into());
+        }
+        if name.chars().count() > ID_LIMIT {
+            return Err(format!("island id \"{name}\" is over {ID_LIMIT} characters"));
+        }
+        if !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+            return Err(format!("island id \"{name}\" may use only a-z, 0-9 and -"));
+        }
+        Ok(Custom {
+            id: format!("{PREFIX}{name}"),
+            name: name.to_string(),
+            kind: Kind::Activity,
+            title: name.to_string(),
+            accent: WHITE,
+            resting: None,
+            entries: Vec::new(),
+        })
+    }
+
+    fn take(&mut self, path: &str, body: &[u8], now: Instant) -> Result<String, String> {
+        match path {
+            "" => {
+                let value: Value = serde_json::from_slice(body).map_err(|error| format!("the body is not JSON: {error}"))?;
+                let spec = read(&self.name, &value)?;
+                self.apply(spec, now);
+                Ok("ok".into())
+            }
+            "clear" => {
+                self.resting = None;
+                self.entries.clear();
+                Ok("ok".into())
+            }
+            _ => Err(format!("unknown route /{}/{path}; post to /{0} or /{0}/clear", self.id)),
+        }
+    }
+
+    fn apply(&mut self, spec: Spec, now: Instant) {
+        let entries: Vec<Entry> = spec
+            .entries
+            .into_iter()
+            .map(|mut entry| {
+                entry.ended = self.ended(&entry, spec.kind, now);
+                entry
+            })
+            .collect();
+        self.kind = spec.kind;
+        self.title = spec.title;
+        self.accent = spec.accent;
+        self.resting = spec.resting;
+        self.entries = entries;
+    }
+
+    fn ended(&self, entry: &Entry, kind: Kind, now: Instant) -> Option<Instant> {
+        if !ends(entry.status.tone, kind) {
+            return None;
+        }
+        let before = self.entries.iter().find(|old| old.key == entry.key && old.status.tone == entry.status.tone);
+        Some(before.and_then(|old| old.ended).unwrap_or(now))
+    }
+
+    fn item(&self, entry: &Entry, now: Instant) -> Item {
+        let mut status = entry.status.clone();
+        if dimmed(entry, now) {
+            status.tone = Tone::Calm;
+        }
+        let running = entry.ended.is_none() && entry.status.tone == Tone::Calm;
+        Item {
+            key: entry.key.clone(),
+            status,
+            busy: self.kind == Kind::Activity && running,
+            source: "",
+            name: entry.name.clone(),
+            activity: entry.activity.clone(),
+            ask: None,
+        }
+    }
+}
+
+impl Integration for Custom {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant) {
+        let outcome = self.take(path, body, now);
+        send(&self.id, reply, outcome);
+    }
+
+    fn items(&self, now: Instant) -> Vec<Item> {
+        self.entries.iter().filter(|entry| !expired(entry, now)).map(|entry| self.item(entry, now)).collect()
+    }
+
+    fn idle(&self, _: Instant) -> Status {
+        match &self.resting {
+            Some(status) => status.clone(),
+            None => Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Spark, self.accent), Part::Title(self.title.clone())]),
+        }
+    }
+
+    fn open(&mut self, key: &str, _: Instant) -> Action {
+        let Some(index) = self.entries.iter().position(|entry| entry.key == key) else {
+            return Action::None;
+        };
+        note!("{} open {key}", self.id);
+        let action = self.entries[index].action.clone();
+        if self.entries[index].ended.is_some() {
+            self.entries.remove(index);
+        }
+        action
+    }
+
+    fn wake(&self, now: Instant) -> Option<Duration> {
+        self.entries.iter().filter_map(|entry| next(entry, now)).min()
+    }
+
+    fn gone(&self, now: Instant) -> bool {
+        if self.resting.is_some() {
+            return false;
+        }
+        self.entries.iter().all(|entry| expired(entry, now))
+    }
+}
+
+fn ends(tone: Tone, kind: Kind) -> bool {
+    match tone {
+        Tone::Success => true,
+        Tone::Alert => kind == Kind::Activity,
+        Tone::Calm | Tone::Attention => false,
+    }
+}
+
+fn dimmed(entry: &Entry, now: Instant) -> bool {
+    if entry.status.tone != Tone::Success {
+        return false;
+    }
+    entry.ended.is_some_and(|at| now >= at + LIT)
+}
+
+fn expired(entry: &Entry, now: Instant) -> bool {
+    entry.ended.is_some_and(|at| now >= at + KEEP)
+}
+
+fn next(entry: &Entry, now: Instant) -> Option<Duration> {
+    let at = entry.ended?;
+    let lit = at + LIT;
+    if entry.status.tone == Tone::Success && now < lit {
+        return Some(lit - now);
+    }
+    (at + KEEP).checked_duration_since(now).filter(|wait| !wait.is_zero())
+}
+
+fn read(name: &str, value: &Value) -> Result<Spec, String> {
+    let Some(map) = value.as_object() else {
+        return Err("the body must be a JSON object, such as {\"kind\": \"activity\", \"title\": \"Blender\", ...}".into());
+    };
+    known(map, &ISLAND_FIELDS, "the island")?;
+    let kind = kind(map.get("kind"))?;
+    let title = title(map.get("title"))?;
+    let accent = accent(map.get("accent"))?;
+    if map.contains_key("tone") && !map.contains_key("parts") {
+        return Err("tone needs parts: send both, or neither".into());
+    }
+    let status = match map.get("parts") {
+        Some(_) => Some(status(map, kind, accent, "the status")?),
+        None => None,
+    };
+    let items = entries(map.get("items"), kind, accent)?;
+    let (resting, entries) = shape(name, kind, &title, status, items)?;
+    Ok(Spec { kind, title, accent, resting, entries })
+}
+
+fn shape(
+    name: &str,
+    kind: Kind,
+    title: &str,
+    status: Option<Status>,
+    items: Option<Vec<Entry>>,
+) -> Result<(Option<Status>, Vec<Entry>), String> {
+    match (kind, status, items) {
+        (Kind::Widget, None, _) => Err("a widget needs tone and parts: the value it shows".into()),
+        (Kind::Widget, Some(_), Some(_)) => {
+            Err("a widget shows one value and has no items; use kind \"own\" or \"activity\" for items".into())
+        }
+        (Kind::Widget, Some(status), None) => Ok((Some(status), Vec::new())),
+        (Kind::Own, None, _) => Err("an own island needs tone and parts: what it shows while no item is live".into()),
+        (Kind::Own, Some(status), items) => Ok((Some(status), items.unwrap_or_default())),
+        (Kind::Activity, Some(_), Some(_)) => Err("an activity sends one status or a list of items, not both".into()),
+        (Kind::Activity, None, None) => Err("an activity needs tone and parts, or items".into()),
+        (Kind::Activity, None, Some(items)) => Ok((None, items)),
+        (Kind::Activity, Some(status), None) => {
+            let row = headline(&status).unwrap_or(title).to_string();
+            let entry = Entry {
+                key: name.to_string(),
+                name: row,
+                status,
+                activity: None,
+                action: Action::None,
+                ended: None,
+            };
+            Ok((None, vec![entry]))
+        }
+    }
+}
+
+fn headline(status: &Status) -> Option<&str> {
+    status.parts.iter().find_map(|part| match part {
+        Part::Title(text) => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+fn known(map: &Map<String, Value>, fields: &[&str], place: &str) -> Result<(), String> {
+    let Some(field) = map.keys().find(|key| !fields.contains(&key.as_str())) else {
+        return Ok(());
+    };
+    Err(format!("{place}: unknown field \"{field}\"; fields are {}", fields.join(", ")))
+}
+
+fn kind(value: Option<&Value>) -> Result<Kind, String> {
+    match value.and_then(Value::as_str) {
+        Some("activity") => Ok(Kind::Activity),
+        Some("own") => Ok(Kind::Own),
+        Some("widget") => Ok(Kind::Widget),
+        _ => Err("kind must be \"activity\" (a task with a start and an end), \"own\" (can need the user) or \"widget\" (a calm value)".into()),
+    }
+}
+
+fn title(value: Option<&Value>) -> Result<String, String> {
+    match value.and_then(Value::as_str) {
+        Some(text) if !text.trim().is_empty() => Ok(text.to_string()),
+        _ => Err("title must name the island, such as \"Blender\"".into()),
+    }
+}
+
+fn accent(value: Option<&Value>) -> Result<Rgba, String> {
+    let Some(value) = value else {
+        return Ok(WHITE);
+    };
+    let problem = || "accent must be a colour such as \"#e87d0d\"".to_string();
+    let hex = value.as_str().and_then(|text| text.strip_prefix('#')).ok_or_else(problem)?;
+    if hex.len() != 6 {
+        return Err(problem());
+    }
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(problem());
+    }
+    let rgb = u32::from_str_radix(hex, 16).map_err(|_| problem())?;
+    let channel = |shift: u32| ((rgb >> shift) & 0xff) as f32 / 255.0;
+    Ok(Rgba(channel(16), channel(8), channel(0), 1.0))
+}
+
+fn entries(value: Option<&Value>, kind: Kind, accent: Rgba) -> Result<Option<Vec<Entry>>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let Some(list) = value.as_array() else {
+        return Err("items must be a list of objects".into());
+    };
+    if list.len() > ITEM_LIMIT {
+        return Err(format!("{} items; an island holds at most {ITEM_LIMIT}", list.len()));
+    }
+    let mut out: Vec<Entry> = Vec::new();
+    for (index, value) in list.iter().enumerate() {
+        let entry = entry(index, value, kind, accent)?;
+        if out.iter().any(|other| other.key == entry.key) {
+            return Err(format!("item {}: key \"{}\" is used twice; keys must be unique", index + 1, entry.key));
+        }
+        out.push(entry);
+    }
+    Ok(Some(out))
+}
+
+fn entry(index: usize, value: &Value, kind: Kind, accent: Rgba) -> Result<Entry, String> {
+    let place = format!("item {}", index + 1);
+    let Some(map) = value.as_object() else {
+        return Err(format!("{place} must be an object with key, name, tone and parts"));
+    };
+    known(map, &ITEM_FIELDS, &place)?;
+    let key = key(map.get("key"), &place)?;
+    let place = format!("{place} ({key})");
+    let Some(name) = map.get("name").and_then(Value::as_str) else {
+        return Err(format!("{place}: name must be the row's name on the card, such as \"Shot 12\""));
+    };
+    let activity = match map.get("activity") {
+        Some(value) => Some(value.as_str().ok_or_else(|| format!("{place}: activity must be text"))?.to_string()),
+        None => None,
+    };
+    let status = status(map, kind, accent, &place)?;
+    let action = action(map, &place)?;
+    Ok(Entry { key, name: name.to_string(), status, activity, action, ended: None })
+}
+
+fn key(value: Option<&Value>, place: &str) -> Result<String, String> {
+    let Some(key) = value.and_then(Value::as_str) else {
+        return Err(format!("{place}: key must be text that names the item, such as \"shot-12\""));
+    };
+    if key.is_empty() {
+        return Err(format!("{place}: key is empty"));
+    }
+    if key.chars().count() > KEY_LIMIT {
+        return Err(format!("{place}: key is over {KEY_LIMIT} characters"));
+    }
+    if !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+        return Err(format!("{place}: key \"{key}\" may use only letters, digits, - _ and ."));
+    }
+    Ok(key.to_string())
+}
+
+fn action(map: &Map<String, Value>, place: &str) -> Result<Action, String> {
+    match (map.get("open"), map.get("focus")) {
+        (Some(_), Some(_)) => Err(format!("{place}: give open or focus, not both")),
+        (Some(value), None) => link(value).map(Action::Open).map_err(|error| format!("{place}: {error}")),
+        (None, Some(value)) => value
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok())
+            .filter(|pid| *pid > 0)
+            .map(Action::Focus)
+            .ok_or_else(|| format!("{place}: focus takes a process id, such as 4242")),
+        (None, None) => Ok(Action::None),
+    }
+}
+
+fn link(value: &Value) -> Result<String, String> {
+    let rule = "open takes a web link that starts with https:// or http://; the dock never opens a file or a program";
+    let Some(text) = value.as_str() else {
+        return Err(rule.into());
+    };
+    let Some((scheme, _)) = text.split_once("://") else {
+        return Err(rule.into());
+    };
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "https" | "http") {
+        return Err(rule.into());
+    }
+    Ok(text.to_string())
+}
+
+fn status(map: &Map<String, Value>, kind: Kind, accent: Rgba, place: &str) -> Result<Status, String> {
+    let tone = tone(map.get("tone"), place)?;
+    allowed(kind, tone).map_err(|error| format!("{place}: {error}"))?;
+    let parts = parts(map.get("parts"), accent, place)?;
+    rules(&parts, tone).map_err(|error| format!("{place}: {error}"))?;
+    Ok(Status::new(tone, parts))
+}
+
+fn tone(value: Option<&Value>, place: &str) -> Result<Tone, String> {
+    let Some(value) = value else {
+        return Ok(Tone::Calm);
+    };
+    match value.as_str() {
+        Some("calm") => Ok(Tone::Calm),
+        Some("attention") => Ok(Tone::Attention),
+        Some("success") => Ok(Tone::Success),
+        Some("alert") => Ok(Tone::Alert),
+        _ => Err(format!("{place}: tone must be \"calm\", \"attention\", \"success\" or \"alert\"")),
+    }
+}
+
+fn allowed(kind: Kind, tone: Tone) -> Result<(), String> {
+    match (kind, tone) {
+        (_, Tone::Calm) => Ok(()),
+        (Kind::Widget, _) => Err("a widget is always calm; a price or a KPI moving stays calm too".into()),
+        (Kind::Activity, Tone::Attention) => {
+            Err("attention means the user must act, and an activity cannot ask; use kind \"own\"".into())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn parts(value: Option<&Value>, accent: Rgba, place: &str) -> Result<Vec<Part>, String> {
+    let Some(list) = value.and_then(Value::as_array) else {
+        return Err(format!("{place}: parts must be a list, such as [[\"progress\", 0.4], [\"title\", \"Shot 12\"]]"));
+    };
+    if list.len() > PART_LIMIT {
+        return Err(format!("{place}: {} parts; a status has at most four", list.len()));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(index, value)| part(value, accent).map_err(|error| format!("{place}, part {}: {error}", index + 1)))
+        .collect()
+}
+
+fn part(value: &Value, accent: Rgba) -> Result<Part, String> {
+    let Some(name) = value.get(0).and_then(Value::as_str) else {
+        return Err("a part looks like [\"title\", \"Shot 12\"]".into());
+    };
+    if value.as_array().map_or(0, Vec::len) > 2 {
+        return Err(format!("\"{name}\" takes one value; the glyph colour is the island's accent"));
+    }
+    let argument = value.get(1);
+    match name {
+        "glyph" => glyph(argument).map(|glyph| Part::Glyph(glyph, accent)),
+        "usage" => meter(argument, name).map(Part::Usage),
+        "progress" => meter(argument, name).map(Part::Progress),
+        "title" => text(argument, name).map(Part::Title),
+        "detail" => text(argument, name).map(Part::Detail),
+        "beacon" => Ok(Part::Beacon),
+        _ => Err(format!("unknown part \"{name}\"; parts are glyph, usage, progress, title, detail and beacon")),
+    }
+}
+
+fn glyph(value: Option<&Value>) -> Result<Glyph, String> {
+    match value.and_then(Value::as_str) {
+        Some("spark") => Ok(Glyph::Spark),
+        Some("check") => Ok(Glyph::Check),
+        _ => Err("glyph must be \"spark\" or \"check\", the dock's icon set so far".into()),
+    }
+}
+
+fn meter(value: Option<&Value>, name: &str) -> Result<f32, String> {
+    match value.and_then(Value::as_f64) {
+        Some(fraction) if (0.0..=1.0).contains(&fraction) => Ok(fraction as f32),
+        _ => Err(format!("{name} takes a fraction from 0 to 1, such as 0.4 for 40%")),
+    }
+}
+
+fn text(value: Option<&Value>, name: &str) -> Result<String, String> {
+    value.and_then(Value::as_str).map(str::to_string).ok_or_else(|| format!("{name} takes text"))
+}
+
+fn rules(parts: &[Part], tone: Tone) -> Result<(), String> {
+    let Some(first) = parts.first() else {
+        return Err("parts is empty; the first part must be a glyph, usage or progress".into());
+    };
+    if !matches!(first, Part::Glyph(..) | Part::Usage(_) | Part::Progress(_)) {
+        return Err("the first part must be a glyph, usage or progress, because the smallest island shows only that part".into());
+    }
+    if parts[1..].iter().any(|part| matches!(part, Part::Glyph(..))) {
+        return Err("a glyph may only be the first part".into());
+    }
+    if count(parts, |part| matches!(part, Part::Usage(_) | Part::Progress(_))) > 1 {
+        return Err("at most one meter: usage or progress, not both".into());
+    }
+    if count(parts, |part| matches!(part, Part::Title(_))) > 1 {
+        return Err("at most one title".into());
+    }
+    if count(parts, |part| matches!(part, Part::Detail(_))) > 1 {
+        return Err("at most one detail".into());
+    }
+    if tone == Tone::Attention {
+        return Ok(());
+    }
+    if parts.iter().any(|part| matches!(part, Part::Beacon)) {
+        return Err("a beacon is only for an attention status".into());
+    }
+    Ok(())
+}
+
+fn count(parts: &[Part], test: impl Fn(&Part) -> bool) -> usize {
+    parts.iter().filter(|part| test(part)).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inbox;
+
+    fn render(tone: &str, fraction: f64, detail: &str) -> Value {
+        json!({
+            "kind": "activity",
+            "title": "Blender",
+            "accent": "#e87d0d",
+            "tone": tone,
+            "parts": [["glyph", "spark"], ["progress", fraction], ["title", "Shot 12"], ["detail", detail]],
+        })
+    }
+
+    fn refusal(value: Value) -> String {
+        match read("render", &value) {
+            Ok(_) => panic!("accepted {value}"),
+            Err(error) => error,
+        }
+    }
+
+    fn island(value: Value, now: Instant) -> Custom {
+        let mut island = Custom::named("render").unwrap();
+        island.take("", value.to_string().as_bytes(), now).unwrap();
+        island
+    }
+
+    fn push(sources: &mut Vec<Box<dyn Integration>>, path: &str, value: Value) -> String {
+        let (reply, answer) = inbox::reply();
+        deliver(sources, path, value.to_string().as_bytes(), reply, Instant::now());
+        answer.recv().unwrap()
+    }
+
+    #[test]
+    fn an_activity_status_is_one_running_item() {
+        let now = Instant::now();
+        let items = island(render("calm", 0.4, "40%"), now).items(now);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].key, "render");
+        assert_eq!(items[0].name, "Shot 12");
+        assert!(items[0].busy);
+        assert_eq!(items[0].rank(), 3);
+        assert_eq!(items[0].status.parts[1], Part::Progress(0.4));
+    }
+
+    #[test]
+    fn success_holds_eight_seconds_then_stays_calm_until_half_an_hour() {
+        let start = Instant::now();
+        let mut island = island(render("calm", 0.4, "40%"), start);
+        island.take("", render("success", 1.0, "done").to_string().as_bytes(), start).unwrap();
+        assert_eq!(island.items(start)[0].status.tone, Tone::Success);
+        assert_eq!(island.wake(start), Some(LIT));
+        let later = start + LIT;
+        assert_eq!(island.items(later)[0].status.tone, Tone::Calm);
+        assert!(!island.items(later)[0].busy);
+        assert_eq!(island.wake(later), Some(KEEP - LIT));
+        assert!(!island.gone(later));
+        assert!(island.items(start + KEEP).is_empty());
+        assert!(island.gone(start + KEEP));
+    }
+
+    #[test]
+    fn a_repeated_success_keeps_its_first_time() {
+        let start = Instant::now();
+        let mut island = island(render("success", 1.0, "done"), start);
+        island.take("", render("success", 1.0, "done").to_string().as_bytes(), start + LIT).unwrap();
+        assert_eq!(island.items(start + LIT)[0].status.tone, Tone::Calm);
+    }
+
+    #[test]
+    fn opening_a_finished_item_removes_it() {
+        let now = Instant::now();
+        let mut island = island(render("success", 1.0, "done"), now);
+        island.open("render", now);
+        assert!(island.gone(now));
+    }
+
+    #[test]
+    fn clear_empties_the_island() {
+        let now = Instant::now();
+        let mut island = island(render("calm", 0.4, "40%"), now);
+        island.take("clear", b"", now).unwrap();
+        assert!(island.gone(now));
+    }
+
+    #[test]
+    fn items_carry_their_name_activity_and_link() {
+        let now = Instant::now();
+        let value = json!({
+            "kind": "activity",
+            "title": "Renders",
+            "items": [{
+                "key": "shot-12",
+                "name": "Shot 12",
+                "activity": "Frame 96 of 240",
+                "open": "https://example.com/renders",
+                "parts": [["progress", 0.4], ["title", "Shot 12"]],
+            }],
+        });
+        let mut island = island(value, now);
+        let items = island.items(now);
+        assert_eq!(items[0].activity.as_deref(), Some("Frame 96 of 240"));
+        assert_eq!(island.open("shot-12", now), Action::Open("https://example.com/renders".into()));
+    }
+
+    #[test]
+    fn a_widget_rests_on_its_status() {
+        let now = Instant::now();
+        let value = json!({ "kind": "widget", "title": "Sales", "parts": [["glyph", "spark"], ["title", "R$ 4.210"]] });
+        let island = island(value, now);
+        assert!(island.items(now).is_empty());
+        assert!(!island.gone(now));
+        assert_eq!(island.idle(now).parts[1], Part::Title("R$ 4.210".into()));
+    }
+
+    #[test]
+    fn the_rules_refuse_with_plain_words() {
+        let cases = [
+            (json!({ "kind": "activity", "title": "a", "parts": [["progress", 0.4], ["title", "a"], ["detail", "b"], ["beacon"], ["title", "c"]] }), "at most four"),
+            (json!({ "kind": "activity", "title": "a", "parts": [["title", "a"]] }), "first part must be"),
+            (json!({ "kind": "activity", "title": "a", "parts": [["progress", 0.4], ["glyph", "spark"]] }), "glyph may only be the first"),
+            (json!({ "kind": "activity", "title": "a", "parts": [["progress", 0.4], ["usage", 0.5]] }), "one meter"),
+            (json!({ "kind": "activity", "title": "a", "parts": [["progress", 0.4], ["title", "a"], ["title", "b"]] }), "one title"),
+            (json!({ "kind": "activity", "title": "a", "parts": [["progress", 40]] }), "0.4 for 40%"),
+            (json!({ "kind": "own", "title": "a", "parts": [["glyph", "spark"], ["beacon"]] }), "beacon is only"),
+            (json!({ "kind": "activity", "title": "a", "tone": "attention", "parts": [["glyph", "spark"]] }), "use kind \"own\""),
+            (json!({ "kind": "widget", "title": "a", "tone": "success", "parts": [["glyph", "spark"]] }), "always calm"),
+            (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "film"]] }), "\"spark\" or \"check\""),
+            (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "spark", "#ffffff"]] }), "takes one value"),
+            (json!({ "kind": "activity", "title": "a", "parts": [["ring", 0.4]] }), "unknown part"),
+            (json!({ "kind": "activity", "title": "a", "progress": 0.4 }), "unknown field \"progress\""),
+            (json!({ "kind": "bar", "title": "a" }), "kind must be"),
+            (json!({ "kind": "activity", "parts": [["glyph", "spark"]] }), "title must"),
+            (json!({ "kind": "activity", "title": "a", "accent": "orange", "parts": [["glyph", "spark"]] }), "accent must"),
+            (json!({ "kind": "activity", "title": "a" }), "needs tone and parts, or items"),
+            (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "spark"]], "items": [] }), "no items"),
+            (json!({ "kind": "own", "title": "a", "items": [] }), "own island needs"),
+        ];
+        for (value, words) in cases {
+            let error = refusal(value);
+            assert!(error.contains(words), "expected \"{words}\" in: {error}");
+        }
+    }
+
+    #[test]
+    fn item_rules_name_the_item() {
+        let item = |extra: Value| {
+            let mut entry = json!({ "key": "shot-12", "name": "Shot 12", "parts": [["progress", 0.4]] });
+            entry.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            json!({ "kind": "activity", "title": "a", "items": [entry] })
+        };
+        assert!(refusal(item(json!({ "open": "C:/Windows/notepad.exe" }))).contains("item 1 (shot-12): open takes a web link"));
+        assert!(refusal(item(json!({ "open": "file:///C:/x" }))).contains("never opens a file"));
+        assert!(refusal(item(json!({ "open": "https://a.b", "focus": 4 }))).contains("not both"));
+        assert!(refusal(item(json!({ "focus": -1 }))).contains("process id"));
+        assert!(refusal(item(json!({ "key": "shot 12" }))).contains("may use only"));
+        let twice = json!({ "kind": "activity", "title": "a", "items": [
+            { "key": "a", "name": "A", "parts": [["progress", 0.1]] },
+            { "key": "a", "name": "B", "parts": [["progress", 0.2]] },
+        ] });
+        assert!(refusal(twice).contains("used twice"));
+    }
+
+    #[test]
+    fn deliver_adds_updates_and_clears_an_island() {
+        let mut sources: Vec<Box<dyn Integration>> = Vec::new();
+        assert_eq!(push(&mut sources, "render", render("calm", 0.4, "40%")), "ok");
+        assert_eq!(push(&mut sources, "render", render("calm", 0.5, "50%")), "ok");
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].id(), "island/render");
+        assert_eq!(push(&mut sources, "render/clear", json!({})), "ok");
+        assert!(sources[0].gone(Instant::now()));
+    }
+
+    #[test]
+    fn deliver_refuses_without_adding() {
+        let mut sources: Vec<Box<dyn Integration>> = Vec::new();
+        let bad = push(&mut sources, "render", json!({ "kind": "activity" }));
+        assert!(bad.contains("\"error\""), "{bad}");
+        assert!(push(&mut sources, "Render!", render("calm", 0.4, "40%")).contains("may use only"));
+        assert!(push(&mut sources, "", render("calm", 0.4, "40%")).contains("needs an island id"));
+        assert_eq!(push(&mut sources, "render/clear", json!({})), "ok");
+        assert!(sources.is_empty());
+    }
+
+    #[test]
+    fn deliver_caps_the_number_of_islands() {
+        let mut sources: Vec<Box<dyn Integration>> = Vec::new();
+        for index in 0..ISLAND_LIMIT {
+            assert_eq!(push(&mut sources, &format!("job-{index}"), render("calm", 0.4, "40%")), "ok");
+        }
+        assert!(push(&mut sources, "one-more", render("calm", 0.4, "40%")).contains("clear one"));
+        assert_eq!(sources.len(), ISLAND_LIMIT);
+    }
+
+    #[test]
+    fn the_guide_examples_pass_the_rules() {
+        let guide = include_str!("../../../GUIDELINES.md");
+        let section = guide.split("## Build an island").nth(1).unwrap();
+        let blocks: Vec<&str> = section.split("```json").skip(1).filter_map(|block| block.split("```").next()).collect();
+        assert_eq!(blocks.len(), 4);
+        for block in blocks {
+            let value: Value = serde_json::from_str(block).unwrap();
+            if let Err(error) = read("example", &value) {
+                panic!("{error}\n{block}");
+            }
+        }
+    }
+
+    #[test]
+    fn merge_waits_out_the_rest_of_a_second() {
+        let start = Instant::now();
+        let mut merge = Merge::default();
+        assert_eq!(merge.wait(start), None);
+        merge.drew(start);
+        assert_eq!(merge.wait(start + Duration::from_millis(300)), Some(Duration::from_millis(700)));
+        assert_eq!(merge.wait(start + MERGE), None);
+    }
+}

@@ -44,7 +44,8 @@ impl App {
         });
         let items: Vec<Value> = self.content(Instant::now()).items.iter().map(item).collect();
         json!({
-            "source": self.sources[self.active].id(),
+            "source": self.sources[self.showing].id(),
+            "picked": self.sources[self.active].id(),
             "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
             "paused": self.paused,
             "island": { "shown": self.shown, "rect": island, "status": status(self.island.status()) },
