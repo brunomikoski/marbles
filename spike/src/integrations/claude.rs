@@ -785,3 +785,214 @@ fn span(took: Duration) -> String {
     }
     format!("{}h {}m", secs / 3600, secs % 3600 / 60)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::Receiver;
+
+    use super::*;
+    use crate::inbox;
+
+    const DESKTOP: &str = "entry=claude-desktop&host=local_test&attended=1&pid=";
+    const CLI: &str = "entry=cli&host=&attended=1&pid=";
+
+    fn send(claude: &mut Claude, path: &str, body: Value) -> Receiver<String> {
+        let (reply, answer) = inbox::reply();
+        claude.receive(path, body.to_string().as_bytes(), reply, Instant::now());
+        answer
+    }
+
+    fn event(claude: &mut Claude, body: Value) {
+        send(claude, &format!("event?{DESKTOP}"), body);
+    }
+
+    fn only(claude: &Claude) -> Item {
+        let mut items = claude.items(Instant::now());
+        assert_eq!(items.len(), 1, "expected one item");
+        items.remove(0)
+    }
+
+    fn texts(item: &Item) -> Vec<String> {
+        item.status
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Title(text) | Part::Detail(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn hook(name: &str, extra: Value) -> Value {
+        let mut body = json!({ "session_id": "s1", "cwd": "D:/Projects/Personal/match-defense", "hook_event_name": name });
+        if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
+            body.extend(extra.clone());
+        }
+        body
+    }
+
+    fn question() -> Value {
+        hook(
+            "PermissionRequest",
+            json!({
+                "tool_name": "AskUserQuestion",
+                "tool_input": { "questions": [{ "question": "Ship tonight?", "multiSelect": false,
+                    "options": [{ "label": "Ship it" }, { "label": "Wait" }] }] }
+            }),
+        )
+    }
+
+    #[test]
+    fn origin_comes_from_the_query() {
+        assert_eq!(Meta::parse("attended=0&entry=claude-desktop").origin(), Origin::Routine);
+        assert_eq!(Meta::parse("entry=claude-desktop").origin(), Origin::Desktop);
+        assert_eq!(Meta::parse("entry=cli&host=local_x").origin(), Origin::Desktop);
+        assert_eq!(Meta::parse("entry=cli").origin(), Origin::Cli);
+        assert_eq!(Meta::parse("").origin(), Origin::Unknown);
+    }
+
+    #[test]
+    fn a_prompt_works_then_finishes() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        let item = only(&claude);
+        assert!(item.busy);
+        assert_eq!(texts(&item), ["match-defense", "working"]);
+        event(&mut claude, hook("Stop", json!({})));
+        let item = only(&claude);
+        assert_eq!(item.status.tone, Tone::Success);
+        assert!(texts(&item)[1].starts_with("done"));
+    }
+
+    #[test]
+    fn a_permission_needs_you_until_the_tool_runs() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        event(&mut claude, hook("PermissionRequest", json!({ "tool_name": "Bash" })));
+        assert_eq!(only(&claude).status.tone, Tone::Attention);
+        event(&mut claude, hook("PostToolUse", json!({ "tool_name": "Bash" })));
+        assert_eq!(only(&claude).status.tone, Tone::Calm);
+    }
+
+    #[test]
+    fn a_tool_event_marks_an_unknown_session_working() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("PreToolUse", json!({ "tool_name": "Read", "tool_input": { "file_path": "D:/x/NOTES.md" } })));
+        let item = only(&claude);
+        assert!(item.busy);
+        assert_eq!(item.activity.as_deref(), Some("Reading NOTES.md"));
+    }
+
+    #[test]
+    fn the_plan_step_wins_over_the_running_tool() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        let bash = json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build", "description": "Build the dock" } });
+        event(&mut claude, hook("PreToolUse", bash));
+        assert_eq!(only(&claude).activity.as_deref(), Some("Build the dock"));
+        let items = json!([
+            { "content": "Read the code", "status": "completed" },
+            { "content": "Write the fix", "status": "in_progress" },
+            { "content": "Test it", "status": "pending" }
+        ]);
+        event(&mut claude, hook("PostToolUse", json!({ "tool_name": PLAN_TOOL, "tool_input": { "items": items } })));
+        assert_eq!(only(&claude).activity.as_deref(), Some("2/3 \u{b7} Write the fix"));
+        event(&mut claude, hook("PostToolUse", json!({ "tool_name": PLAN_TOOL, "tool_input": { "advance": true } })));
+        assert_eq!(only(&claude).activity.as_deref(), Some("3/3 \u{b7} Test it"));
+        event(&mut claude, hook("PostToolUse", json!({ "tool_name": PLAN_TOOL, "tool_input": { "done": [3], "start": 1 } })));
+        assert_eq!(only(&claude).activity.as_deref(), Some("1/3 \u{b7} Read the code"));
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        assert_eq!(only(&claude).activity, None);
+    }
+
+    #[test]
+    fn todo_write_shows_the_active_form() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        let todos = json!([{ "content": "Run tests", "activeForm": "Running tests", "status": "in_progress" }]);
+        event(&mut claude, hook("PostToolUse", json!({ "tool_name": TODO_TOOL, "tool_input": { "todos": todos } })));
+        assert_eq!(only(&claude).activity.as_deref(), Some("1/1 \u{b7} Running tests"));
+    }
+
+    #[test]
+    fn the_name_is_the_last_title_in_the_transcript() {
+        let path = std::env::temp_dir().join(format!("smart-dock-title-{}.jsonl", std::process::id()));
+        let lines = [
+            r#"{"type":"custom-title","customTitle":"Old name","sessionId":"s1"}"#,
+            r#"{"type":"user","message":{"content":"hello"}}"#,
+            r#"{"type":"custom-title","customTitle":"Magic taskbar","sessionId":"s1"}"#,
+            r#"{"type":"assistant","message":{"content":"hi"}}"#,
+        ];
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({ "transcript_path": path.to_string_lossy() })));
+        assert_eq!(only(&claude).name, "Magic taskbar");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(read_title(&path.to_string_lossy()), None);
+    }
+
+    #[test]
+    fn without_a_title_the_name_is_the_folder() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        assert_eq!(only(&claude).name, "match-defense");
+    }
+
+    #[test]
+    fn a_desktop_question_is_answered_with_the_label() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        let answer = send(&mut claude, &format!("ask?{DESKTOP}"), question());
+        let ask = only(&claude).ask.expect("the question shows");
+        assert_eq!(ask.text, "Ship tonight?");
+        assert_eq!(ask.options, ["Ship it", "Wait"]);
+        claude.answer("s1", 1, Instant::now());
+        let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
+        let decision = &reply["hookSpecificOutput"]["decision"];
+        assert_eq!(decision["behavior"], "allow");
+        assert_eq!(decision["updatedInput"]["answers"]["Ship tonight?"], "Wait");
+        assert_eq!(only(&claude).status.tone, Tone::Calm);
+    }
+
+    #[test]
+    fn a_permission_offers_always_only_with_suggestions() {
+        let mut claude = Claude::default();
+        let rules = json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow" }]);
+        let body = hook(
+            "PermissionRequest",
+            json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build" }, "permission_suggestions": rules }),
+        );
+        let answer = send(&mut claude, &format!("ask?{DESKTOP}"), body);
+        let ask = only(&claude).ask.unwrap();
+        assert_eq!(ask.text, "Run cargo build");
+        assert_eq!(ask.options, ["Allow", "Always", "Deny"]);
+        claude.answer("s1", 1, Instant::now());
+        let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
+        assert_eq!(reply["hookSpecificOutput"]["decision"]["updatedPermissions"], rules);
+
+        let answer = send(&mut claude, &format!("ask?{DESKTOP}"), hook("PermissionRequest", json!({ "tool_name": "Bash" })));
+        assert_eq!(only(&claude).ask.unwrap().options, ["Allow", "Deny"]);
+        claude.answer("s1", 1, Instant::now());
+        let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
+        assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");
+    }
+
+    #[test]
+    fn a_cli_prompt_is_not_held() {
+        let mut claude = Claude::default();
+        let answer = send(&mut claude, &format!("ask?{CLI}"), question());
+        assert!(answer.recv().is_err(), "the reply is dropped at once");
+        assert!(only(&claude).ask.unwrap().options.is_empty());
+    }
+
+    #[test]
+    fn the_status_line_reports_usage() {
+        let mut claude = Claude::default();
+        let body = json!({ "session_id": "s1", "model": { "display_name": "Opus" },
+            "rate_limits": { "five_hour": { "used_percentage": 62.0, "resets_at": 4102444800u64 },
+                             "seven_day": { "used_percentage": 41.0, "resets_at": 4102444800u64 } } });
+        let line = send(&mut claude, &format!("status?{DESKTOP}"), body).recv().unwrap();
+        assert!(line.starts_with("Opus \u{b7} 5h 62% until "), "{line}");
+        assert!(line.ends_with("7d 41%"), "{line}");
+    }
+}

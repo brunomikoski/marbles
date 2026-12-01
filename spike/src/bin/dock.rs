@@ -1,0 +1,162 @@
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use serde_json::Value;
+use windows::core::HSTRING;
+use windows::Win32::Foundation::GENERIC_WRITE;
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject, CAPTUREBLT,
+    HPALETTE, SRCCOPY,
+};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, IWICImagingFactory, WICBitmapEncoderNoCache, WICBitmapIgnoreAlpha,
+};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+
+const PORT: u16 = 47821;
+const CONNECT: Duration = Duration::from_secs(2);
+const HOLD: Duration = Duration::from_secs(620);
+const MARGIN: i32 = 24;
+
+const USAGE: &str = "\
+dock: drive a running Smart Dock from the command line
+
+usage:
+  dock state                  print what the dock shows, as JSON
+  dock send <route> [body]    post to the dock's inbox and print the reply
+                              body: JSON text, @file, or stdin when left out
+                              route: claude/event?entry=claude-desktop, sim/state, ...
+  dock card open|close        open or close the card
+  dock press <key> [answer]   open a row, or answer its prompt (answers count from 0)
+  dock shot <file.png>        save the island and the open card as a PNG
+  dock quit                   close the dock
+
+SMART_DOCK_PORT picks another port (default 47821), for a test dock beside the real one.
+exit codes: 0 done, 1 the dock is not running or failed, 2 bad usage
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match words.as_slice() {
+        ["state"] => post("dock/state", b""),
+        ["card", "open"] => post("dock/card/open", b""),
+        ["card", "close"] => post("dock/card/close", b""),
+        ["press", key] => post(&format!("dock/press?key={key}"), b""),
+        ["press", key, answer] => post(&format!("dock/press?key={key}&answer={answer}"), b""),
+        ["send", route] => stdin().and_then(|body| post(route, &body)),
+        ["send", route, body] => load(body).and_then(|body| post(route, &body)),
+        ["shot", file] => shot(file),
+        ["quit"] => post("dock/quit", b"").map(|_| String::new()),
+        ["help" | "--help" | "-h"] => {
+            print!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        _ => {
+            eprint!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(text) => {
+            if !text.is_empty() {
+                println!("{text}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("dock: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn post(path: &str, body: &[u8]) -> Result<String, String> {
+    let port = std::env::var("SMART_DOCK_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT);
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut stream =
+        TcpStream::connect_timeout(&address, CONNECT).map_err(|_| format!("Smart Dock is not running (nothing on 127.0.0.1:{port})"))?;
+    stream.set_read_timeout(Some(HOLD)).map_err(|e| e.to_string())?;
+    let path = path.trim_start_matches('/');
+    let head = format!("POST /{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+    stream.write_all(head.as_bytes()).map_err(|e| e.to_string())?;
+    stream.write_all(body).map_err(|e| e.to_string())?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&response);
+    let Some((_, reply)) = text.split_once("\r\n\r\n") else {
+        return Err("the dock sent no reply".into());
+    };
+    if let Some(error) = serde_json::from_str::<Value>(reply).ok().and_then(|v| v["error"].as_str().map(str::to_string)) {
+        return Err(error);
+    }
+    Ok(reply.to_string())
+}
+
+fn stdin() -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    std::io::stdin().read_to_end(&mut body).map_err(|e| e.to_string())?;
+    Ok(body)
+}
+
+fn load(body: &str) -> Result<Vec<u8>, String> {
+    match body.strip_prefix('@') {
+        Some(file) => std::fs::read(file).map_err(|e| format!("{file}: {e}")),
+        None => Ok(body.as_bytes().to_vec()),
+    }
+}
+
+fn shot(file: &str) -> Result<String, String> {
+    let state: Value = serde_json::from_str(&post("dock/state", b"")?).map_err(|e| e.to_string())?;
+    let rects: Vec<[i32; 4]> = [&state["island"]["rect"], &state["card"]["rect"]].into_iter().filter_map(rect).collect();
+    let Some(area) = rects.into_iter().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {
+        return Err("the island is hidden".into());
+    };
+    let [left, top, right, bottom] = [area[0] - MARGIN, area[1] - MARGIN, area[2] + MARGIN, area[3] + MARGIN];
+    capture(left, top, right - left, bottom - top, file).map_err(|e| e.message())?;
+    Ok(format!("{file} {}x{}", right - left, bottom - top))
+}
+
+fn rect(value: &Value) -> Option<[i32; 4]> {
+    let list = value.as_array()?;
+    let mut out = [0; 4];
+    for (slot, item) in out.iter_mut().zip(list) {
+        *slot = item.as_i64()? as i32;
+    }
+    Some(out)
+}
+
+fn capture(x: i32, y: i32, width: i32, height: i32, file: &str) -> windows::core::Result<()> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let old = SelectObject(memory, bitmap.into());
+        let copied = BitBlt(memory, 0, 0, width, height, Some(screen), x, y, SRCCOPY | CAPTUREBLT);
+        SelectObject(memory, old);
+        let saved = copied.and_then(|_| {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+            let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let source = factory.CreateBitmapFromHBITMAP(bitmap, HPALETTE::default(), WICBitmapIgnoreAlpha)?;
+            let stream = factory.CreateStream()?;
+            stream.InitializeFromFilename(&HSTRING::from(file), GENERIC_WRITE.0)?;
+            let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+            encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            let mut frame = None;
+            encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+            let frame = frame.ok_or_else(windows::core::Error::empty)?;
+            frame.Initialize(None)?;
+            frame.WriteSource(&source, std::ptr::null())?;
+            frame.Commit()?;
+            encoder.Commit()
+        });
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        saved
+    }
+}

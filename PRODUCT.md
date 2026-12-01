@@ -19,11 +19,11 @@ Two audiences, with agents as the hook:
 
 ## Product Purpose
 
-A widget system that lives in the empty space of the Windows 11 taskbar. Users arrange and size widgets (Claude Code status, world clocks, calendar, PC performance, crypto price and more), and anyone can build new widgets through an MCP server and a local API. It is meant to be sold. Success: people pick it over the free rivals because it looks and moves better, and their agents can talk to it.
+A widget system that lives in the empty space of the Windows 11 taskbar. Users arrange and size widgets (Claude Code status, world clocks, calendar, PC performance, crypto price and more), and anyone can build new widgets through the `dock` command-line tool and a local HTTP inbox. It is meant to be sold. Success: people pick it over the free rivals because it looks and moves better, and their agents can talk to it.
 
 ## Positioning
 
-The beautiful one: the design-first taskbar widget bar for Windows, with motion that feels good. Two facts back it that no rival has together: it is agent-native (an MCP server any agent can push to, Claude Code hooks) and it is built to be featherweight (Rust; memory target under 20 MB, not yet measured). Free rivals (WidBar, Taskbar Widgets, Pulsar, QiDock, lumabar, Panels) look like stock Fluent, gamer neon or Task Manager graphs.
+The beautiful one: the design-first taskbar widget bar for Windows, with motion that feels good. Two facts back it that no rival has together: it is agent-native (a command line any agent or script can drive, Claude Code hooks) and it is built to be featherweight (Rust; memory target under 20 MB, not yet measured). Free rivals (WidBar, Taskbar Widgets, Pulsar, QiDock, lumabar, Panels) look like stock Fluent, gamer neon or Task Manager graphs.
 
 ## Operating Context
 
@@ -38,7 +38,7 @@ The beautiful one: the design-first taskbar widget bar for Windows, with motion 
 - First widgets: Claude Code status, world clocks, calendar next event, PC performance, BTC price.
 - The Claude widget must show without opening anything: a session waiting on the user, a session that just finished, and usage limits. "Working" does not need to show in the strip.
 - Fully arrangeable: users set order, size and spacing; lower-priority widgets fold away when space runs out.
-- MCP server and local HTTP API for third-party widgets.
+- A command-line tool (`dock`) and a local HTTP inbox for third-party widgets, agents and tests. Chosen over an MCP server on 2026-12-01: every agent and shell can run a command with nothing to install, and the test suite drives the same surface.
 - A platform with house rules, like Apple's: users customise a little, but every integration shows through the same kinds of island, presentations, parts and tones, written in `GUIDELINES.md`. Each integration is a module behind one interface; the core never knows a source's specifics.
 - Three kinds of island: a Main island holding calm widgets (calendar, Claude usage, BTC price, euro in reais), own islands for integrations that can need the user (Claude Code), and activity islands for tasks with a start and an end (Unity recompiling, a DaVinci Resolve render, a local video generation). A business dashboard cycling through numbers all day is a widget with pages.
 - Accounts and profiles (planned): one sign-in keeps connections and setups; each PC picks a profile, so a home laptop and a work laptop differ without being set up twice.

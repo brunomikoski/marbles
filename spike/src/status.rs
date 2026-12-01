@@ -25,6 +25,7 @@ pub enum Glyph {
 pub enum Part {
     Glyph(Glyph, Rgba),
     Usage(f32),
+    #[allow(dead_code)]
     Progress(f32),
     Title(String),
     Detail(String),
@@ -143,4 +144,37 @@ fn clip(text: &str) -> String {
     let mut cut: String = text.chars().take(TEXT_LIMIT - 1).collect();
     cut.push('…');
     cut
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conform_clips_texts() {
+        let status = Status::new(Tone::Calm, vec![Part::Title("Magic Taskbar widget system".into())]).conform();
+        assert_eq!(status.parts, [Part::Title("Magic Taskbar wid\u{2026}".into())]);
+    }
+
+    #[test]
+    fn conform_keeps_the_beacon_for_attention_only() {
+        let calm = Status::new(Tone::Calm, vec![Part::Title("a".into()), Part::Beacon]).conform();
+        assert_eq!(calm.parts, [Part::Title("a".into())]);
+        let attention = Status::new(Tone::Attention, vec![Part::Title("a".into()), Part::Beacon]).conform();
+        assert_eq!(attention.parts.len(), 2);
+    }
+
+    #[test]
+    fn conform_keeps_two_texts_and_four_parts() {
+        let parts = vec![
+            Part::Usage(0.5),
+            Part::Title("a".into()),
+            Part::Detail("b".into()),
+            Part::Detail("c".into()),
+            Part::Count(2),
+            Part::Count(3),
+        ];
+        let status = Status::new(Tone::Calm, parts).conform();
+        assert_eq!(status.parts, [Part::Usage(0.5), Part::Title("a".into()), Part::Detail("b".into()), Part::Count(2)]);
+    }
 }

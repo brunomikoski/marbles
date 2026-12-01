@@ -1,0 +1,186 @@
+use std::io::Write;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+const PORT: &str = "47831";
+const IDLE_PORT: &str = "47899";
+const DESKTOP: &str = "claude/event?entry=claude-desktop&host=local_test&attended=1&pid=";
+const ASK: &str = "claude/ask?entry=claude-desktop&host=local_test&attended=1&pid=";
+
+static ONE_DOCK: Mutex<()> = Mutex::new(());
+
+struct Run {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+fn dock(port: &str, args: &[&str], input: Option<&str>) -> Run {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dock"))
+        .args(args)
+        .env("SMART_DOCK_PORT", port)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start dock.exe");
+    let stdin = child.stdin.take();
+    if let (Some(mut stdin), Some(text)) = (stdin, input) {
+        stdin.write_all(text.as_bytes()).unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        out: String::from_utf8_lossy(&out.stdout).into_owned(),
+        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+struct Dock {
+    island: Child,
+    _turn: MutexGuard<'static, ()>,
+}
+
+impl Dock {
+    fn start() -> Self {
+        let turn = ONE_DOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let island = Command::new(env!("CARGO_BIN_EXE_island-spike"))
+            .env("SMART_DOCK_PORT", PORT)
+            .spawn()
+            .expect("start the island");
+        let dock = Dock { island, _turn: turn };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while dock.run(&["state"]).code != 0 {
+            assert!(Instant::now() < deadline, "the test dock did not answer within 10 s");
+            thread::sleep(Duration::from_millis(100));
+        }
+        dock
+    }
+
+    fn run(&self, args: &[&str]) -> Run {
+        dock(PORT, args, None)
+    }
+
+    fn state(&self) -> Value {
+        serde_json::from_str(&self.run(&["state"]).out).expect("state is JSON")
+    }
+
+    fn send(&self, route: &str, body: Value) -> Run {
+        dock(PORT, &["send", route], Some(&body.to_string()))
+    }
+
+    fn wait_for(&self, what: &str, test: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let state = self.state();
+            if test(&state) {
+                return state;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}: {state}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Dock {
+    fn drop(&mut self) {
+        let _ = self.run(&["quit"]);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.island.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.island.kill();
+        let _ = self.island.wait();
+    }
+}
+
+fn hook(name: &str, extra: Value) -> Value {
+    let mut body = json!({ "session_id": "e2e", "cwd": "D:/Projects/Personal/match-defense", "hook_event_name": name });
+    if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
+        body.extend(extra.clone());
+    }
+    body
+}
+
+#[test]
+fn bad_usage_exits_2() {
+    let run = dock(IDLE_PORT, &["bogus"], None);
+    assert_eq!(run.code, 2);
+    assert!(run.err.contains("usage:"));
+}
+
+#[test]
+fn a_closed_dock_exits_1() {
+    let run = dock(IDLE_PORT, &["state"], None);
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("not running"), "{}", run.err);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_session_row_shows_its_name_and_activity() {
+    let dock = Dock::start();
+    let transcript = std::env::temp_dir().join(format!("smart-dock-e2e-{}.jsonl", std::process::id()));
+    std::fs::write(&transcript, "{\"type\":\"custom-title\",\"customTitle\":\"Tower balance pass\"}\n").unwrap();
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({ "transcript_path": transcript.to_string_lossy() })));
+    let bash = json!({ "tool_name": "Bash", "tool_input": { "command": "dotnet test", "description": "Run the balance tests" } });
+    dock.send(DESKTOP, hook("PreToolUse", bash));
+    let state = dock.wait_for("the session row", |s| s["items"][0]["activity"] == "Run the balance tests");
+    let item = &state["items"][0];
+    assert_eq!(item["name"], "Tower balance pass");
+    assert_eq!(item["source"], "Desktop");
+    assert_eq!(item["status"]["texts"], json!(["Tower balance pass", "working"]));
+    let _ = std::fs::remove_file(&transcript);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_desktop_question_is_answered_from_the_cli() {
+    let dock = Dock::start();
+    let question = hook(
+        "PermissionRequest",
+        json!({ "tool_name": "AskUserQuestion", "tool_input": { "questions": [{ "question": "Ship tonight?",
+            "multiSelect": false, "options": [{ "label": "Ship it" }, { "label": "Wait" }] }] } }),
+    );
+    let held = thread::spawn(move || dock_send_blocking(question));
+    let state = dock.wait_for("the question", |s| s["items"][0]["ask"]["options"] == json!(["Ship it", "Wait"]));
+    assert_eq!(state["card"]["open"], true, "a new question opens the card");
+    let after: Value = serde_json::from_str(&dock.run(&["press", "e2e", "0"]).out).unwrap();
+    assert_eq!(after["card"]["open"], false, "answering closes the card");
+    let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["decision"]["updatedInput"]["answers"]["Ship tonight?"], "Ship it");
+}
+
+fn dock_send_blocking(body: Value) -> String {
+    dock(PORT, &["send", ASK], Some(&body.to_string())).out
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_card_opens_closes_and_shoots() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    let opened: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
+    assert_eq!(opened["card"]["open"], true);
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", &file.to_string_lossy()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    let bytes = std::fs::read(&file).unwrap();
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    let _ = std::fs::remove_file(&file);
+    let closed: Value = serde_json::from_str(&dock.run(&["card", "close"]).out).unwrap();
+    assert_eq!(closed["card"]["open"], false);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn an_unknown_dock_command_fails() {
+    let dock = Dock::start();
+    let run = dock.run(&["send", "dock/nope"]);
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("unknown command"), "{}", run.err);
+}

@@ -578,3 +578,16 @@ fn dress(comp: &Compositor, root: &ContainerVisual, scale: f32) -> Result<(Glass
     root.Children()?.InsertAtTop(&glass.body)?;
     Ok((glass, glow, shape))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_flattens_and_cuts() {
+        assert_eq!(clip("cargo  build\n --release", 40), "cargo build --release");
+        let cut = clip("Run the stand-in inbox to preview the panel", 12);
+        assert_eq!(cut.chars().count(), 12);
+        assert!(cut.ends_with('\u{2026}'));
+    }
+}

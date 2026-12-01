@@ -1,0 +1,51 @@
+# Contributing
+
+How code moves from an idea to a release. People and agents follow the same flow.
+
+## Branches
+
+| Branch | Holds | Starts from | Merges into |
+|---|---|---|---|
+| `main` | Released code only. Every merge is a tagged release. | | |
+| `develop` | The next release. | `main` | `main`, through a release branch |
+| `feature/<name>` | New work, one feature per branch. | `develop` | `develop`, by pull request |
+| `bugfix/<name>` | A fix for something not yet released. | `develop` | `develop`, by pull request |
+| `release/<version>` | A release being prepared: fixes, changelog, version bump only. | `develop` | `main` (tagged), then back into `develop` |
+| `hotfix/<version>` | An urgent fix for a released version. | `main` | `main` (tagged), then `develop` |
+
+Names are short and lowercase with hyphens: `feature/card-hover-glow`, `bugfix/tray-overlap`.
+
+## Commits
+
+- One short line in the imperative: "Add card hover glow".
+- Commit each working state. Do not leave a branch broken at the end of a session.
+- Several agent sessions may share one checkout. Stage only your own changes; never switch branches, stash or reset in a shared checkout.
+
+## Pull requests
+
+- Target `develop` (or `main` for a release or hotfix branch).
+- CI must pass: release build, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+- Say what changed and how you checked it. For anything visible, attach a `dock shot` capture.
+- Add a line to `CHANGELOG.md` under Unreleased when a user would notice the change.
+
+## Tests
+
+| Command | Runs | Where |
+|---|---|---|
+| `cargo test` | Unit tests and the CLI tests that need no dock | CI and anywhere |
+| `cargo test --release -- --include-ignored` | Everything, including end-to-end tests that start test docks on port 47831 and drive them with `dock` | A Windows desktop session |
+
+Run from `spike/`. The end-to-end tests leave the real dock on port 47821 alone.
+
+## Releasing
+
+1. Branch `release/X.Y.Z` from `develop`.
+2. Set `version` in `spike/Cargo.toml` to `X.Y.Z`.
+3. In `CHANGELOG.md`, move Unreleased under `## [X.Y.Z] - YYYY-MM-DD`.
+4. On a Windows desktop, run `cargo test --release -- --include-ignored`. Every test must pass.
+5. Walk the manual checks in `spike/NOTES.md` ("Still to test") that touch this release, and attach `dock shot` captures to the pull request.
+6. Merge into `main`, tag `vX.Y.Z` and push the tag. Merge `main` back into `develop`.
+
+## Versions
+
+Semantic Versioning. MAJOR: a breaking change to the `dock` CLI, the inbox routes or the integration interface. MINOR: new features. PATCH: fixes. Before 1.0, the CLI and inbox may still change in a minor version; the changelog says so when they do.

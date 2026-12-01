@@ -6,7 +6,7 @@ use std::time::Duration;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-pub const PORT: u16 = 47821;
+const PORT: u16 = 47821;
 const BODY_LIMIT: usize = 32 << 20;
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 const HOLD_LIMIT: Duration = Duration::from_secs(600);
@@ -26,8 +26,18 @@ pub struct Letter {
     pub reply: Reply,
 }
 
+pub fn port() -> u16 {
+    std::env::var("SMART_DOCK_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT)
+}
+
+#[cfg(test)]
+pub fn reply() -> (Reply, Receiver<String>) {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    (Reply(sender), receiver)
+}
+
 pub fn start(hwnd: HWND, message: u32) -> std::io::Result<Receiver<Letter>> {
-    let listener = TcpListener::bind(("127.0.0.1", PORT))?;
+    let listener = TcpListener::bind(("127.0.0.1", port()))?;
     let (sender, receiver) = mpsc::channel();
     let window = hwnd.0 as isize;
     std::thread::spawn(move || {

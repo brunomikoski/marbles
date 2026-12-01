@@ -6,6 +6,7 @@ macro_rules! note {
 
 mod card;
 mod clock;
+mod control;
 mod draw;
 mod gap;
 mod glass;
@@ -105,7 +106,11 @@ thread_local! {
 }
 
 fn log_path() -> Option<PathBuf> {
-    std::env::current_exe().ok().map(|exe| exe.with_file_name("island-spike.log"))
+    let name = match std::env::var("SMART_DOCK_PORT") {
+        Ok(port) => format!("island-spike.{port}.log"),
+        Err(_) => "island-spike.log".to_string(),
+    };
+    std::env::current_exe().ok().map(|exe| exe.with_file_name(name))
 }
 
 fn write_note(text: String) {
@@ -336,14 +341,31 @@ impl App {
         let Some(inbox) = &self.inbox else {
             return Ok(());
         };
+        let letters: Vec<Letter> = inbox.try_iter().collect();
         let now = Instant::now();
-        while let Ok(Letter { route, path, body, reply }) = inbox.try_recv() {
+        let mut asked = Vec::new();
+        for Letter { route, path, body, reply } in letters {
+            if route == "dock" {
+                if self.control(&path)? {
+                    asked.push(reply);
+                } else {
+                    reply.send(serde_json::json!({ "error": format!("unknown command /dock/{path}") }).to_string());
+                }
+                continue;
+            }
             match self.sources.iter_mut().find(|s| s.id() == route) {
                 Some(source) => source.receive(&path, &body, reply, now),
                 None => note!("inbox: nothing listens on /{route}"),
             }
         }
-        self.refresh()
+        self.refresh()?;
+        if !asked.is_empty() {
+            let state = self.state().to_string();
+            for reply in asked {
+                reply.send(state.clone());
+            }
+        }
+        Ok(())
     }
 
     fn sync_rotation(&mut self) {
@@ -474,20 +496,26 @@ impl App {
             return Ok(());
         }
         match self.card.hit(x, y) {
-            Some(Hit::Open(key)) => {
+            Some(hit) => self.choose(hit),
+            None => {
+                note!("card click {x},{y} missed");
+                Ok(())
+            }
+        }
+    }
+
+    fn choose(&mut self, hit: Hit) -> Result<()> {
+        match hit {
+            Hit::Open(key) => {
                 note!("card row {key}");
                 self.close_card()?;
                 self.open(&key)
             }
-            Some(Hit::Answer(key, index)) => {
+            Hit::Answer(key, index) => {
                 note!("card answer {key} #{index}");
                 self.sources[self.active].answer(&key, index, Instant::now());
                 self.close_card()?;
                 self.refresh()
-            }
-            None => {
-                note!("card click {x},{y} missed");
-                Ok(())
             }
         }
     }
@@ -1007,7 +1035,7 @@ fn run() -> Result<()> {
     let active = if std::env::args().any(|a| a == "demo") { 1 } else { 0 };
     let inbox = match inbox::start(hwnd, INBOX_MSG) {
         Ok(receiver) => {
-            note!("inbox listening on 127.0.0.1:{}", inbox::PORT);
+            note!("inbox listening on 127.0.0.1:{}", inbox::port());
             Some(receiver)
         }
         Err(e) => {
