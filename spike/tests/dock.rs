@@ -897,6 +897,7 @@ fn codex_turns_drive_its_island() {
 fn antigravity_events_drive_its_own_island() {
     let dock = Dock::start();
     assert_eq!(dock.run(&["pick", "show:antigravity"]).code, 0);
+    assert_eq!(dock.run(&["pick", "pin:antigravity"]).code, 0, "a finished run is not live, so only a pin keeps the island while Antigravity is closed");
     let reply = dock.send(
         "antigravity/event",
         json!({
