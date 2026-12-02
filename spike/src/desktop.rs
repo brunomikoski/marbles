@@ -1,0 +1,147 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use windows::core::{Result, HSTRING};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    OPEN_EXISTING,
+};
+
+use crate::inbox::Post;
+
+const FOLDER: [&str; 2] = ["Claude", "claude-code-sessions"];
+const PREFIX: &str = "local_";
+const BUFFER: usize = 64 << 10;
+const TRIES: usize = 4;
+const RETRY: Duration = Duration::from_millis(60);
+
+pub fn watch(post: Post) {
+    let Some(appdata) = std::env::var_os("APPDATA") else {
+        return;
+    };
+    let root = FOLDER.iter().fold(PathBuf::from(appdata), |path, part| path.join(part));
+    std::thread::spawn(move || {
+        if let Err(e) = run(&root, &post) {
+            note!("claude desktop answers off: {e:?}");
+        }
+    });
+}
+
+fn run(root: &Path, post: &Post) -> Result<()> {
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    let folder = HSTRING::from(root.as_os_str());
+    let dir = unsafe { CreateFileW(&folder, FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None)? };
+    note!("claude desktop answers: watching {}", root.display());
+    let mut sent: HashMap<PathBuf, String> = HashMap::new();
+    let mut buffer = vec![0u32; BUFFER / 4];
+    let changes = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME;
+    loop {
+        let mut bytes = 0;
+        unsafe { ReadDirectoryChangesW(dir, buffer.as_mut_ptr().cast(), BUFFER as u32, true, changes, Some(&mut bytes), None, None)? };
+        for name in names(&buffer, bytes as usize) {
+            let path = root.join(name);
+            if !watched(&path) {
+                continue;
+            }
+            let Some(answer) = read(&path) else {
+                continue;
+            };
+            let text = answer.to_string();
+            if sent.get(&path) == Some(&text) {
+                continue;
+            }
+            sent.insert(path, text.clone());
+            post.send("claude", "box", text.into_bytes());
+        }
+    }
+}
+
+fn names(buffer: &[u32], bytes: usize) -> Vec<String> {
+    let mut names = Vec::new();
+    let base = buffer.as_ptr().cast::<u8>();
+    let head = std::mem::offset_of!(FILE_NOTIFY_INFORMATION, FileName);
+    let mut offset = 0;
+    while offset + head <= bytes {
+        let info = unsafe { &*base.add(offset).cast::<FILE_NOTIFY_INFORMATION>() };
+        let length = info.FileNameLength as usize;
+        if offset + head + length > bytes {
+            break;
+        }
+        let name = unsafe { std::slice::from_raw_parts(base.add(offset + head).cast::<u16>(), length / 2) };
+        names.push(String::from_utf16_lossy(name));
+        if info.NextEntryOffset == 0 {
+            break;
+        }
+        offset += info.NextEntryOffset as usize;
+    }
+    names
+}
+
+fn watched(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if !name.starts_with(PREFIX) {
+        return false;
+    }
+    path.extension().is_some_and(|e| e == "json")
+}
+
+// The app rewrites the file in place, so a read can land mid-write and fail to parse.
+fn read(path: &Path) -> Option<Value> {
+    for _ in 0..TRIES {
+        let session = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        if let Some(session) = session {
+            return answer(&session);
+        }
+        std::thread::sleep(RETRY);
+    }
+    None
+}
+
+fn answer(session: &Value) -> Option<Value> {
+    let id = session["cliSessionId"].as_str()?;
+    let answer = &session["answerBox"];
+    let after = answer["afterUuid"].as_str()?;
+    if session["lastAssistantUuid"].as_str() != Some(after) {
+        return None;
+    }
+    Some(json!({ "session_id": id, "ask": answer["ask"], "actions": answer["actions"] }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(last: &str) -> Value {
+        json!({
+            "cliSessionId": "s1",
+            "lastAssistantUuid": last,
+            "answerBox": { "afterUuid": "m1", "recap": "Done.", "ask": "Commit it?", "actions": [{ "action": "commit" }, { "label": "Not yet" }] },
+        })
+    }
+
+    #[test]
+    fn the_box_after_the_last_message_is_sent() {
+        let sent = answer(&session("m1")).expect("the box belongs to the last message");
+        assert_eq!(sent["session_id"], "s1");
+        assert_eq!(sent["ask"], "Commit it?");
+        assert_eq!(sent["actions"][1]["label"], "Not yet");
+    }
+
+    #[test]
+    fn a_box_left_from_an_earlier_turn_is_not_sent() {
+        assert!(answer(&session("m2")).is_none());
+        assert!(answer(&json!({ "cliSessionId": "s1", "lastAssistantUuid": "m1" })).is_none());
+    }
+
+    #[test]
+    fn only_the_app_s_session_files_are_read() {
+        assert!(watched(Path::new("a/b/local_48f9.json")));
+        assert!(!watched(Path::new("a/b/local_48f9.json.tmp")));
+        assert!(!watched(Path::new("a/b/settings.json")));
+    }
+}

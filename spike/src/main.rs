@@ -8,6 +8,7 @@ mod capture;
 mod card;
 mod clock;
 mod control;
+mod desktop;
 mod draw;
 mod fetch;
 mod gap;
@@ -1491,8 +1492,9 @@ fn run() -> Result<()> {
         }
     }
     let inbox = match inbox::start(hwnd, INBOX_MSG) {
-        Ok(receiver) => {
+        Ok((receiver, post)) => {
             note!("inbox listening on 127.0.0.1:{}", inbox::port());
+            desktop::watch(post);
             Some(receiver)
         }
         Err(e) => {

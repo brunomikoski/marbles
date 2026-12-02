@@ -37,22 +37,47 @@ pub fn reply() -> (Reply, Receiver<String>) {
     (Reply(sender), receiver)
 }
 
-pub fn start(hwnd: HWND, message: u32) -> std::io::Result<Receiver<Letter>> {
+#[derive(Clone)]
+pub struct Post {
+    sender: Sender<Letter>,
+    window: isize,
+    message: u32,
+}
+
+impl Post {
+    pub fn send(&self, route: &str, path: &str, body: Vec<u8>) {
+        let (reply, _) = mpsc::sync_channel(1);
+        self.deliver(Letter { route: route.to_string(), path: path.to_string(), body, reply: Reply(reply) });
+    }
+
+    fn deliver(&self, letter: Letter) -> bool {
+        if self.sender.send(letter).is_err() {
+            return false;
+        }
+        unsafe {
+            let _ = PostMessageW(Some(HWND(self.window as _)), self.message, WPARAM(0), LPARAM(0));
+        }
+        true
+    }
+}
+
+pub fn start(hwnd: HWND, message: u32) -> std::io::Result<(Receiver<Letter>, Post)> {
     let listener = TcpListener::bind(("127.0.0.1", port()))?;
     let (sender, receiver) = mpsc::channel();
-    let window = hwnd.0 as isize;
+    let post = Post { sender, window: hwnd.0 as isize, message };
+    let serving = post.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let sender = sender.clone();
+            let post = serving.clone();
             std::thread::spawn(move || {
-                let _ = serve(stream, &sender, window, message);
+                let _ = serve(stream, &post);
             });
         }
     });
-    Ok(receiver)
+    Ok((receiver, post))
 }
 
-fn serve(mut stream: TcpStream, sender: &Sender<Letter>, window: isize, message: u32) -> std::io::Result<()> {
+fn serve(mut stream: TcpStream, post: &Post) -> std::io::Result<()> {
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request = String::new();
@@ -107,10 +132,7 @@ fn serve(mut stream: TcpStream, sender: &Sender<Letter>, window: isize, message:
     let path = segments.next().unwrap_or("").to_string();
     let (reply, answer) = mpsc::sync_channel(1);
     let mut text = String::new();
-    if sender.send(Letter { route, path, body, reply: Reply(reply) }).is_ok() {
-        unsafe {
-            let _ = PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0));
-        }
+    if post.deliver(Letter { route, path, body, reply: Reply(reply) }) {
         text = answer.recv_timeout(HOLD_LIMIT).unwrap_or_default();
     }
     let head = format!(

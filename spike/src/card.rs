@@ -398,7 +398,7 @@ impl Card {
             if let (Some(ask), Some(key)) = (&row.ask, &row.key) {
                 y = self.ask(sheet, ask, key, y, width, buttons)?;
             }
-            spots.push(Spot { left: inset, top: start, width: width - inset * 2.0, height, key: row.key });
+            spots.push(Spot { left: inset, top: start, width: width - inset * 2.0, height: y - start, key: row.key });
         }
         Ok(y)
     }
@@ -609,11 +609,7 @@ impl Card {
                 self.motion.fade(&target, to, 120, 0)?;
             }
         }
-        let spot = match button.is_some() || on_gear {
-            true => None,
-            false => point.and_then(|(x, y)| self.spot_at(x, y)),
-        };
-        let hot = spot.filter(|&i| self.spots[i].key.is_some());
+        let hot = point.and_then(|(x, y)| self.spot_at(x, y)).filter(|&i| self.spots[i].key.is_some());
         if hot == self.hot {
             return Ok(());
         }

@@ -138,9 +138,14 @@ struct Session {
     pending: Option<Pending>,
     prompted: Option<Instant>,
     question: Option<String>,
-    choices: Vec<String>,
+    choices: Vec<Choice>,
     finished: Option<Finished>,
     failed: bool,
+}
+
+struct Choice {
+    label: String,
+    says: String,
 }
 
 struct Pending {
@@ -369,7 +374,7 @@ impl Session {
         let question = self.question.as_deref().filter(|q| !q.is_empty())?;
         let mut options = Vec::new();
         if self.action() != Action::None {
-            options = self.choices.clone();
+            options = self.choices.iter().map(|c| c.label.clone()).collect();
         }
         let hint = Some(COPY_HINT.to_string()).filter(|_| !options.is_empty());
         Some(Ask { text: cut(question, ASK_LIMIT), code: None, options, held: false, hint })
@@ -387,13 +392,18 @@ impl Session {
         };
         match self.action() {
             Action::None => Action::None,
-            then => Action::Copy(choice.clone(), Box::new(then)),
+            then => Action::Copy(choice.says.clone(), Box::new(then)),
         }
     }
 
     fn ask_over(&mut self) {
         self.question = None;
         self.choices.clear();
+    }
+
+    fn wrap(&mut self, wrap: &Value) {
+        self.question = wrap["ask"].as_str().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
+        self.choices = choices(&wrap["actions"]);
     }
 
     fn action(&self) -> Action {
@@ -494,8 +504,7 @@ impl Claude {
                     session.doing = Some(doing);
                 }
                 if tool == WRAP_TOOL {
-                    session.question = event["tool_input"]["ask"].as_str().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
-                    session.choices = labels(&event["tool_input"]["actions"]);
+                    session.wrap(&event["tool_input"]);
                 }
             }
             "PostToolUse" => session.follow(tool, &event["tool_input"]),
@@ -603,6 +612,20 @@ impl Claude {
         });
     }
 
+    fn boxed(&mut self, answer: &Value) {
+        let Some(id) = answer["session_id"].as_str() else {
+            return;
+        };
+        let Some(session) = self.sessions.get_mut(id) else {
+            return;
+        };
+        if session.prompted.is_some() {
+            return;
+        }
+        session.wrap(answer);
+        note!("claude box {} waiting={} choices={}", short(id), session.question.is_some(), session.choices.len());
+    }
+
     fn status_line(&mut self, input: &Value, meta: &Meta) -> String {
         if let Some(id) = input["session_id"].as_str() {
             self.sessions.entry(id.to_string()).or_default().learn(input, meta);
@@ -672,6 +695,7 @@ impl Integration for Claude {
             "event" => self.hook(&input, &meta, now),
             "status" => reply.send(self.status_line(&input, &meta)),
             "ask" => self.ask(&input, &meta, reply),
+            "box" => self.boxed(&input),
             _ => {}
         }
     }
@@ -854,17 +878,30 @@ fn project(cwd: &str) -> String {
     base.trim_end_matches('/').rsplit('/').next().unwrap_or(base).to_string()
 }
 
-fn labels(actions: &Value) -> Vec<String> {
-    actions
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|action| action["label"].as_str())
-        .map(str::trim)
-        .filter(|label| !label.is_empty())
-        .take(CHOICE_LIMIT)
-        .map(str::to_string)
-        .collect()
+fn choices(actions: &Value) -> Vec<Choice> {
+    actions.as_array().into_iter().flatten().filter_map(choice).take(CHOICE_LIMIT).collect()
+}
+
+fn choice(action: &Value) -> Option<Choice> {
+    if let Some(label) = action["label"].as_str().map(str::trim).filter(|l| !l.is_empty()) {
+        return Some(Choice { label: label.to_string(), says: label.to_string() });
+    }
+    let (label, says) = app_action(action["action"].as_str()?)?;
+    Some(Choice { label: label.to_string(), says: says.to_string() })
+}
+
+fn app_action(name: &str) -> Option<(&'static str, &'static str)> {
+    let pair = match name {
+        "commit" => ("Commit changes", "Commit the working tree changes with a sensible message."),
+        "create_pr" => ("Create PR", "Create a pull request for these changes."),
+        "merge" => ("Merge it", "The PR is approved and green. Merge it."),
+        "fix_ci" => ("Fix CI", "CI is failing on the PR. Find out why, fix it, and push."),
+        "address_comments" => ("Address comments", "Address the open review comments on the PR, then push the changes."),
+        "resolve_conflicts" => ("Fix merge conflicts", "Merge the base branch into this branch and resolve the conflicts."),
+        "verify" => ("Verify the changes", "Verify the changes you made actually work."),
+        _ => return None,
+    };
+    Some(pair)
 }
 
 fn window(value: &Value) -> Option<Window> {
@@ -1298,6 +1335,35 @@ mod tests {
         assert_eq!(claude.answer("s1", 1, Instant::now()), Action::Copy("Wait".into(), Box::new(open)));
         let item = only(&claude);
         assert!(item.ask.is_none(), "a picked answer stops asking");
+        assert_ne!(item.status.tone, Tone::Attention);
+    }
+
+    #[test]
+    fn the_desktop_answer_box_gives_the_closing_question_its_buttons() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        event(&mut claude, hook("Stop", json!({ "last_assistant_message": "Commit the hover fix to `main`?" })));
+        assert!(only(&claude).ask.unwrap().options.is_empty(), "the app has not drawn its buttons yet");
+        let answer = json!({ "session_id": "s1", "ask": "Commit the hover fix to main?",
+            "actions": [{ "action": "commit" }, { "action": "archive" }, { "label": "Not yet" }] });
+        send(&mut claude, "box", answer);
+        let ask = only(&claude).ask.expect("the question shows");
+        assert_eq!(ask.text, "Commit the hover fix to main?");
+        assert_eq!(ask.options, ["Commit changes", "Not yet"], "the app's own labels; archiving is not a reply");
+        let open = Box::new(Action::Open("claude://code/continue?session=local_test".into()));
+        let says = "Commit the working tree changes with a sensible message.";
+        assert_eq!(claude.answer("s1", 0, Instant::now()), Action::Copy(says.into(), open));
+    }
+
+    #[test]
+    fn an_answer_box_is_ignored_while_the_session_works() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        send(&mut claude, "box", json!({ "session_id": "s1", "ask": "Push it?", "actions": [{ "label": "Push" }] }));
+        send(&mut claude, "box", json!({ "session_id": "nobody", "ask": "Push it?", "actions": [{ "label": "Push" }] }));
+        event(&mut claude, hook("Stop", json!({ "last_assistant_message": "Done." })));
+        let item = only(&claude);
+        assert!(item.ask.is_none(), "a box from before this turn ended never shows");
         assert_ne!(item.status.tone, Tone::Attention);
     }
 

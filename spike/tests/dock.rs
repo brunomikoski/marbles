@@ -46,6 +46,14 @@ struct Dock {
     _turn: MutexGuard<'static, ()>,
 }
 
+fn app_data() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_BIN_EXE_island-spike")).with_file_name(format!("island-spike.{PORT}.appdata"))
+}
+
+fn desktop_sessions() -> std::path::PathBuf {
+    app_data().join("Claude").join("claude-code-sessions").join("account").join("org")
+}
+
 fn settings_file() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_BIN_EXE_island-spike")).with_file_name(format!("island-spike.{PORT}.settings.json"))
 }
@@ -64,8 +72,10 @@ impl Dock {
         if clean {
             let _ = std::fs::remove_file(settings_file());
         }
+        std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
         let island = Command::new(env!("CARGO_BIN_EXE_island-spike"))
             .env("SMART_DOCK_PORT", PORT)
+            .env("APPDATA", app_data())
             .spawn()
             .expect("start the island");
         let dock = Dock { island, _turn: turn };
@@ -217,6 +227,24 @@ fn a_closing_question_waits_until_the_next_prompt() {
     dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
     dock.wait_for("the row to work again", |s| s["items"][0]["busy"] == true);
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn claude_desktop_s_answer_box_puts_its_buttons_on_the_closing_question() {
+    let file = desktop_sessions().join("local_e2e.json");
+    let _ = std::fs::remove_file(&file);
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "Commit the fix to `main`?" })));
+    dock.wait_for("the waiting row", |s| s["items"][0]["status"]["tone"] == "Attention");
+    let session = json!({ "cliSessionId": "e2e", "lastAssistantUuid": "m1",
+        "answerBox": { "afterUuid": "m1", "ask": "Commit the fix to main?", "actions": [{ "action": "commit" }, { "label": "Not yet" }] } });
+    std::fs::write(&file, session.to_string()).expect("write the stand-in session file");
+    let state = dock.wait_for("the app's buttons", |s| s["items"][0]["ask"]["options"] == json!(["Commit changes", "Not yet"]));
+    assert_eq!(state["items"][0]["ask"]["text"], "Commit the fix to main?");
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let _ = std::fs::remove_file(&file);
 }
 
 fn dock_send_blocking(body: Value) -> String {
