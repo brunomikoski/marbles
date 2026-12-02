@@ -939,6 +939,7 @@ pub struct Shell {
     hover: SpriteVisual,
     hover_brush: CompositionRadialGradientBrush,
     hover_on: std::cell::Cell<bool>,
+    hover_point: std::cell::Cell<Option<Vector2>>,
     origin: std::cell::Cell<Vector2>,
     edge: ShapeVisual,
     rim: Vec<Light>,
@@ -1149,6 +1150,7 @@ impl Shell {
             hover,
             hover_brush,
             hover_on: std::cell::Cell::new(false),
+            hover_point: std::cell::Cell::new(None),
             origin: std::cell::Cell::new(Vector2::new(0.0, 0.0)),
             edge,
             rim,
@@ -1172,8 +1174,8 @@ impl Shell {
             }
             return Ok(());
         };
-        let low = self.origin.get();
-        self.hover_brush.SetEllipseCenter(Vector2::new(point.X - low.X, point.Y - low.Y))?;
+        self.hover_point.set(Some(point));
+        self.hover_brush.SetEllipseCenter(hover_center(point, self.origin.get()))?;
         if !self.hover_on.replace(true) {
             self.motion.fade(&self.hover.cast()?, 1.0, 120, 0)?;
         }
@@ -1214,6 +1216,9 @@ impl Shell {
         }
         self.hover.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
         self.hover.SetSize(size)?;
+        if let Some(point) = self.hover_point.get() {
+            self.hover_brush.SetEllipseCenter(hover_center(point, low))?;
+        }
         let room = (SHADOW_ROOM * scale).ceil();
         let origin = Vector2::new(low.X - room, low.Y - room);
         let reach = Vector2::new(size.X + room * 2.0, size.Y + room * 2.0);
@@ -1320,6 +1325,10 @@ fn aim(brush: &CompositionLinearGradientBrush, from: Vector2, to: Vector2) -> Re
 fn gradient_stops(brush: &CompositionGradientBrush) -> Result<Vec<CompositionColorGradientStop>> {
     let list = brush.ColorStops()?;
     (0..list.Size()?).map(|i| list.GetAt(i)).collect()
+}
+
+fn hover_center(point: Vector2, low: Vector2) -> Vector2 {
+    Vector2::new(point.X - low.X, point.Y - low.Y)
 }
 
 #[cfg(test)]
@@ -1606,5 +1615,16 @@ mod tests {
         assert_eq!(at(Edge::Left), Vector2::new(80.0, 10.0));
         assert_eq!(at(Edge::Right), Vector2::new(20.0, 10.0));
         assert_eq!(Frame { edge: Edge::Left, depth }.size(Vector2::new(3.0, 4.0)), Vector2::new(4.0, 3.0));
+    }
+
+    #[test]
+    fn hover_center_stays_pinned_in_stage_space_when_bounds_expand() {
+        let pointer = Vector2::new(3050.0, 1476.0);
+        let resting_low = Vector2::new(3000.0, 1460.0);
+        let expanded_low = Vector2::new(2860.0, 1200.0);
+        let before = hover_center(pointer, resting_low);
+        let after = hover_center(pointer, expanded_low);
+        assert_eq!(Vector2::new(resting_low.X + before.X, resting_low.Y + before.Y), pointer);
+        assert_eq!(Vector2::new(expanded_low.X + after.X, expanded_low.Y + after.Y), pointer);
     }
 }
