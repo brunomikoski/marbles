@@ -60,6 +60,7 @@ pub enum Action {
     None,
     Open(String),
     Focus(u32),
+    Select(u32, String),
     Copy(String, Box<Action>),
 }
 
@@ -202,12 +203,18 @@ impl Status {
 pub trait Integration {
     fn id(&self) -> &str;
     fn title(&self) -> &str;
+    fn summary(&self) -> &str {
+        ""
+    }
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant);
     fn items(&self, now: Instant) -> Vec<Item>;
     fn sections(&self, now: Instant) -> Vec<Section> {
         vec![Section::Rows(self.items(now))]
     }
     fn idle(&self, now: Instant) -> Status;
+    fn pages(&self, now: Instant) -> Vec<Status> {
+        vec![self.idle(now)]
+    }
     fn header(&self, _: Instant) -> Vec<Part> {
         Vec::new()
     }

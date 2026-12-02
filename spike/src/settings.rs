@@ -11,6 +11,7 @@ const LINK_LIMIT: usize = 2048;
 pub struct Field {
     pub key: String,
     pub label: String,
+    pub description: String,
     pub kind: Kind,
 }
 
@@ -36,11 +37,19 @@ impl Choice {
 
 impl Field {
     pub fn new(key: &str, label: &str, kind: Kind) -> Self {
-        Self { key: key.into(), label: label.into(), kind }
+        Self { key: key.into(), label: label.into(), description: String::new(), kind }
+    }
+
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
     }
 
     pub fn describe(&self) -> Value {
         let mut out = json!({ "key": self.key, "label": self.label });
+        if !self.description.is_empty() {
+            out["description"] = json!(self.description);
+        }
         match &self.kind {
             Kind::Toggle => out["kind"] = json!("toggle"),
             Kind::Pick { choices, many } => {

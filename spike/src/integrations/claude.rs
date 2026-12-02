@@ -9,6 +9,7 @@ use crate::clock;
 use crate::draw::Rgba;
 use crate::inbox::Reply;
 use crate::process;
+use crate::settings::{self, Field, Kind as FieldKind};
 use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone};
 
 const ORANGE: Rgba = Rgba(0.851, 0.467, 0.341, 1.0);
@@ -487,12 +488,18 @@ struct Window {
     resets: u64,
 }
 
-#[derive(Default)]
 pub struct Claude {
     sessions: BTreeMap<String, Session>,
     five_hour: Option<Window>,
     seven_day: Option<Window>,
     limited: bool,
+    idle_limits: bool,
+}
+
+impl Default for Claude {
+    fn default() -> Self {
+        Self { sessions: BTreeMap::new(), five_hour: None, seven_day: None, limited: false, idle_limits: true }
+    }
 }
 
 impl Claude {
@@ -707,6 +714,10 @@ impl Integration for Claude {
         "Claude Code"
     }
 
+    fn summary(&self) -> &str {
+        "Sessions, prompts and usage limits"
+    }
+
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant) {
         let (route, query) = path.split_once('?').unwrap_or((path, ""));
         let meta = Meta::parse(query);
@@ -761,6 +772,9 @@ impl Integration for Claude {
     }
 
     fn idle(&self, _: Instant) -> Status {
+        if !self.idle_limits {
+            return Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Spark, ORANGE)]);
+        }
         let epoch = clock::epoch();
         match self.five_hour.filter(|w| w.resets > epoch) {
             Some(w) => Status::new(
@@ -877,12 +891,17 @@ impl Integration for Claude {
         let epoch = clock::epoch();
         let stamp = |at: Instant| epoch.saturating_sub(now.saturating_duration_since(at).as_secs());
         let sessions: Map<String, Value> = self.sessions.iter().map(|(id, s)| (id.clone(), s.save(&stamp))).collect();
-        json!({ "sessions": sessions })
+        let pack = |w: Option<Window>| {
+            w.filter(|w| w.resets > epoch).map(|w| json!({ "used_percentage": w.used, "resets_at": w.resets }))
+        };
+        json!({ "sessions": sessions, "five_hour": pack(self.five_hour), "seven_day": pack(self.seven_day) })
     }
 
     fn restore(&mut self, state: &Value, now: Instant) {
         let epoch = clock::epoch();
         let back = |at: &Value| at.as_u64().and_then(|at| now.checked_sub(Duration::from_secs(epoch.saturating_sub(at))));
+        self.five_hour = window(&state["five_hour"]).filter(|w| w.resets > epoch);
+        self.seven_day = window(&state["seven_day"]).filter(|w| w.resets > epoch);
         for (id, saved) in state["sessions"].as_object().into_iter().flatten() {
             let session = Session::restore(saved, &back);
             if session.pid == 0 {
@@ -894,6 +913,23 @@ impl Integration for Claude {
             self.sessions.insert(id.clone(), session);
         }
         note!("claude restored {} sessions", self.sessions.len());
+    }
+
+    fn fields(&self) -> Vec<Field> {
+        vec![Field::new("idle_limits", "Show limits when idle", FieldKind::Toggle)
+            .with_description("Keep the 5-hour usage ring visible when no session is active")]
+    }
+
+    fn settings(&self) -> Value {
+        json!({ "idle_limits": self.idle_limits })
+    }
+
+    fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        match key {
+            "idle_limits" => self.idle_limits = settings::toggle(value)?,
+            _ => return Err(format!("Claude Code has no setting \"{key}\"")),
+        }
+        Ok(())
     }
 }
 
@@ -1463,5 +1499,18 @@ mod tests {
         let line = send(&mut claude, &format!("status?{DESKTOP}"), body).recv().unwrap();
         assert!(line.starts_with("Opus \u{b7} 5h 62% until "), "{line}");
         assert!(line.ends_with("7d 41%"), "{line}");
+    }
+
+    #[test]
+    fn idle_limits_setting_hides_or_shows_usage_when_idle() {
+        let mut claude = Claude::default();
+        let body = json!({ "session_id": "s1",
+            "rate_limits": { "five_hour": { "used_percentage": 62.0, "resets_at": 4102444800u64 } } });
+        let _ = send(&mut claude, &format!("status?{DESKTOP}"), body).recv().unwrap();
+        assert!(claude.idle(Instant::now()).parts.iter().any(|p| matches!(p, Part::Usage(_))));
+        claude.set("idle_limits", &json!(false)).unwrap();
+        assert!(!claude.idle(Instant::now()).parts.iter().any(|p| matches!(p, Part::Usage(_))));
+        let back = restarted(&claude);
+        assert!(back.five_hour.is_some(), "unexpired rate limits survive restart");
     }
 }

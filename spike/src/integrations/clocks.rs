@@ -75,15 +75,34 @@ const CITIES: [City; 40] = [
 pub struct Clocks {
     cities: Vec<&'static str>,
     hour24: bool,
+    rotate: bool,
 }
 
 impl Clocks {
     pub fn new() -> Self {
-        Self { cities: DEFAULT.to_vec(), hour24: zone::hour24() }
+        Self { cities: DEFAULT.to_vec(), hour24: zone::hour24(), rotate: true }
     }
 
     fn picked(&self) -> impl Iterator<Item = &'static City> + '_ {
         self.cities.iter().filter_map(|id| CITIES.iter().find(|city| city.id == *id))
+    }
+
+    fn page_status(&self, cities: &[&'static City], now: i64) -> Status {
+        let mut parts = vec![Part::Glyph(Glyph::Clock, INK)];
+        for city in cities {
+            let Some(there) = zone::wall(Some(city.zone), now) else {
+                continue;
+            };
+            if parts.len() > 1 {
+                parts.push(Part::Divider);
+            }
+            parts.push(Part::Detail(city.short.into()));
+            parts.push(Part::Title(self.time(&there)));
+        }
+        if parts.len() == 1 {
+            parts.push(Part::Title("Add a city".into()));
+        }
+        Status::new(Tone::Calm, parts)
     }
 
     fn time(&self, wall: &Wall) -> String {
@@ -135,6 +154,10 @@ impl Integration for Clocks {
 
     fn title(&self) -> &str {
         "World clock"
+    }
+
+    fn summary(&self) -> &str {
+        "Timezones and clocks around the world"
     }
 
     fn receive(&mut self, _: &str, _: &[u8], reply: Reply, _: Instant) {
@@ -191,21 +214,20 @@ impl Integration for Clocks {
 
     fn idle(&self, _: Instant) -> Status {
         let now = epoch() as i64;
-        let mut parts = vec![Part::Glyph(Glyph::Clock, INK)];
-        for city in self.picked().take(ON_ISLAND) {
-            let Some(there) = zone::wall(Some(city.zone), now) else {
-                continue;
-            };
-            if parts.len() > 1 {
-                parts.push(Part::Divider);
-            }
-            parts.push(Part::Detail(city.short.into()));
-            parts.push(Part::Title(self.time(&there)));
+        let first: Vec<&'static City> = self.picked().take(ON_ISLAND).collect();
+        self.page_status(&first, now)
+    }
+
+    fn pages(&self, now: Instant) -> Vec<Status> {
+        if !self.rotate {
+            return vec![self.idle(now)];
         }
-        if parts.len() == 1 {
-            parts.push(Part::Title("Add a city".into()));
+        let at = epoch() as i64;
+        let all: Vec<&'static City> = self.picked().collect();
+        if all.len() <= ON_ISLAND {
+            return vec![self.page_status(&all, at)];
         }
-        Status::new(Tone::Calm, parts)
+        all.chunks(ON_ISLAND).map(|chunk| self.page_status(chunk, at)).collect()
     }
 
     fn open(&mut self, _: &str, _: Instant) -> Action {
@@ -222,19 +244,23 @@ impl Integration for Clocks {
 
     fn fields(&self) -> Vec<Field> {
         vec![
-            Field::new("cities", "Cities", Kind::Pick { choices: choices(), many: true }),
+            Field::new("cities", "Cities", Kind::Pick { choices: choices(), many: true })
+                .with_description("Pick timezones to track; more than two alternate on the bubble"),
             Field::new("hour24", "24-hour clock", Kind::Toggle),
+            Field::new("rotate", "Alternate on bubble", Kind::Toggle)
+                .with_description("Cycle through every picked city two at a time"),
         ]
     }
 
     fn settings(&self) -> Value {
-        json!({ "cities": self.cities, "hour24": self.hour24 })
+        json!({ "cities": self.cities, "hour24": self.hour24, "rotate": self.rotate })
     }
 
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
         match key {
             "cities" => self.cities = settings::many(&ids(), value)?,
             "hour24" => self.hour24 = settings::toggle(value)?,
+            "rotate" => self.rotate = settings::toggle(value)?,
             _ => return Err(format!("World clock has no setting \"{key}\"")),
         }
         Ok(())
@@ -268,10 +294,11 @@ mod tests {
 
     #[test]
     fn the_island_shows_two_cities_and_the_card_all() {
-        let clocks = Clocks { cities: DEFAULT.to_vec(), hour24: true };
+        let clocks = Clocks { cities: DEFAULT.to_vec(), hour24: true, rotate: true };
         let status = clocks.idle(Instant::now()).conform();
         assert_eq!(status.parts.iter().filter(|part| **part == Part::Divider).count(), 1);
         assert_eq!(clocks.items(Instant::now()).len(), 3);
+        assert_eq!(clocks.pages(Instant::now()).len(), 2);
     }
 
     #[test]

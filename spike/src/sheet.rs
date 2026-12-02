@@ -1,0 +1,1834 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Instant;
+
+use serde_json::{json, Value};
+use windows::core::{Interface, Result};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_BACK, VK_ESCAPE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_SHOWWINDOW, SW_HIDE,
+};
+use windows::UI::Color;
+use windows::UI::Composition::Desktop::DesktopWindowTarget;
+use windows::UI::Composition::{
+    CompositionColorBrush, CompositionEffectBrush, CompositionRoundedRectangleGeometry, Compositor, ContainerVisual, InsetClip,
+    LayerVisual, ShapeVisual,
+};
+use windows_numerics::{Vector2, Vector3};
+
+use crate::card::clip;
+use crate::catalog::{CatalogEntry, Origin};
+use crate::draw::{self, Painter, Rgba};
+use crate::fetch;
+use crate::glass::{argb, Blur, Motion, BLUR_AMOUNT};
+use crate::island::{DARK, INK, INK2, LIGHT_INK, LIGHT_INK2};
+use crate::morph::{Frame, Shape, Shell, Spring, TEMPO};
+use crate::settings::{Choice, Field, Kind};
+use crate::status::Glyph;
+use crate::taskbar::Edge;
+
+const MARGIN: f32 = 10.0;
+const RADIUS: f32 = 20.0;
+const ISLAND_WIDTH: f32 = 364.0;
+const APP_WIDTH: f32 = 424.0;
+const MAX_BODY_H: f32 = 430.0;
+const PAD: f32 = 16.0;
+const HEAD_H: f32 = 46.0;
+const TABS_H: f32 = 34.0;
+const ROW_H: f32 = 36.0;
+const CHOICE_H: f32 = 30.0;
+const PILL_H: f32 = 26.0;
+const SEARCH_H: f32 = 32.0;
+const BTN_H: f32 = 30.0;
+const ICON_BTN: f32 = 28.0;
+const SWITCH_W: f32 = 38.0;
+const SWITCH_H: f32 = 22.0;
+const THUMB: f32 = 16.0;
+const GAP: f32 = 8.0;
+const SECTION_GAP: f32 = 12.0;
+const SEED: Vector2 = Vector2 { X: 36.0, Y: 24.0 };
+const SHOW_AFTER_MS: f32 = 50.0;
+const SHRINK_AFTER_MS: f32 = 50.0;
+const RISE_BLUR: f32 = 7.0;
+const SHARP: f32 = 0.985;
+const LONGEST_FRAME: f32 = 0.034;
+const FLAT: Frame = Frame { edge: Edge::Bottom, depth: 0.0 };
+const SEARCH_THRESHOLD: usize = 6;
+
+const INK3: Rgba = Rgba(0.922, 0.922, 0.961, 0.48);
+const LIGHT_INK3: Rgba = Rgba(0.059, 0.078, 0.110, 0.44);
+
+#[derive(Clone, Copy)]
+struct Palette {
+    ink: Rgba,
+    ink2: Rgba,
+    ink3: Rgba,
+    solid_ink: Rgba,
+    solid_bg: Color,
+    well: Color,
+    well_edge: Color,
+    pill: Color,
+    pill_active: Color,
+    pill_edge: Color,
+    switch_off: Color,
+    switch_on: Color,
+    thumb_off: Color,
+    thumb_on: Color,
+    hair: Color,
+    glow: Color,
+    notice_bg: Color,
+    scroll_thumb: Color,
+}
+
+impl Palette {
+    fn new(light: bool) -> Self {
+        if light {
+            return Self {
+                ink: LIGHT_INK,
+                ink2: LIGHT_INK2,
+                ink3: LIGHT_INK3,
+                solid_ink: INK,
+                solid_bg: argb(235, 17, 24, 39),
+                well: argb(14, 15, 23, 42),
+                well_edge: argb(24, 15, 23, 42),
+                pill: argb(18, 15, 23, 42),
+                pill_active: argb(235, 17, 24, 39),
+                pill_edge: argb(26, 15, 23, 42),
+                switch_off: argb(36, 15, 23, 42),
+                switch_on: argb(235, 17, 24, 39),
+                thumb_off: argb(215, 255, 255, 255),
+                thumb_on: argb(250, 255, 255, 255),
+                hair: argb(24, 15, 23, 42),
+                glow: argb(20, 15, 23, 42),
+                notice_bg: argb(26, 15, 23, 42),
+                scroll_thumb: argb(64, 15, 23, 42),
+            };
+        }
+        Self {
+            ink: INK,
+            ink2: INK2,
+            ink3: INK3,
+            solid_ink: DARK,
+            solid_bg: argb(242, 255, 255, 255),
+            well: argb(16, 255, 255, 255),
+            well_edge: argb(24, 255, 255, 255),
+            pill: argb(24, 255, 255, 255),
+            pill_active: argb(242, 255, 255, 255),
+            pill_edge: argb(30, 255, 255, 255),
+            switch_off: argb(42, 255, 255, 255),
+            switch_on: argb(242, 255, 255, 255),
+            thumb_off: argb(200, 255, 255, 255),
+            thumb_on: argb(242, 16, 20, 28),
+            hair: argb(26, 255, 255, 255),
+            glow: argb(26, 255, 255, 255),
+            notice_bg: argb(86, 0, 0, 0),
+            scroll_thumb: argb(80, 255, 255, 255),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Integrations,
+    Browse,
+    General,
+}
+
+impl Tab {
+    fn label(self) -> &'static str {
+        match self {
+            Tab::Integrations => "Integrations",
+            Tab::Browse => "Browse",
+            Tab::General => "General",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tab::Integrations => "integrations",
+            Tab::Browse => "browse",
+            Tab::General => "general",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum View {
+    Island { members: Vec<String>, active: usize, from_app: Option<Tab> },
+    App { tab: Tab },
+}
+
+pub struct IslandSheet {
+    pub id: String,
+    pub title: String,
+    pub glyph: Option<(Glyph, Rgba)>,
+    pub members: Vec<(String, String)>,
+    pub active_member: usize,
+    pub fields: Vec<Field>,
+    pub values: Value,
+    pub commands: Vec<(String, String)>,
+    pub has_app: bool,
+    pub pinned: bool,
+}
+
+pub struct CatalogView {
+    pub entry: CatalogEntry,
+    pub glyph: Option<(Glyph, Rgba)>,
+}
+
+pub struct SheetData {
+    pub island: Option<IslandSheet>,
+    pub catalog: Vec<CatalogView>,
+    pub paused: bool,
+    pub refraction: bool,
+    pub auto_detect: bool,
+    pub detected_count: usize,
+    pub packages_dir: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum SheetAction {
+    None,
+    Close,
+    Refresh,
+    Pick(String),
+    DetectApps,
+    ToggleAutoDetect,
+    OpenPackagesFolder,
+    ReloadPackages,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Rect {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+impl Rect {
+    fn contains(&self, p: Vector2) -> bool {
+        p.X >= self.x && p.X < self.x + self.w && p.Y >= self.y && p.Y < self.y + self.h
+    }
+}
+
+#[derive(Clone)]
+enum HitKind {
+    Close,
+    Back,
+    OpenApp(Tab),
+    OpenIsland(String),
+    Member(usize),
+    Tab(Tab),
+    Pick(String),
+    GroupFilter(String, String),
+    BrowseCategory(String),
+    ClearSearch,
+    FocusSearch,
+    DetectApps,
+    ToggleAutoDetect,
+    OpenPackagesFolder,
+    ReloadPackages,
+}
+
+struct HitBox {
+    rect: Rect,
+    radius: f32,
+    in_body: bool,
+    kind: HitKind,
+}
+
+pub struct SettingsSheet {
+    hwnd: HWND,
+    comp: Compositor,
+    painter: Rc<Painter>,
+    motion: Motion,
+    shell: Shell,
+    root: ContainerVisual,
+    layer: LayerVisual,
+    layer_blur: CompositionEffectBrush,
+    chrome: ContainerVisual,
+    body_clip: ContainerVisual,
+    clip_rect: InsetClip,
+    body: ContainerVisual,
+    hover_header: ShapeVisual,
+    hover_header_geo: CompositionRoundedRectangleGeometry,
+    hover_header_brush: CompositionColorBrush,
+    hover_body: ShapeVisual,
+    hover_body_geo: CompositionRoundedRectangleGeometry,
+    hover_body_brush: CompositionColorBrush,
+    scrollbar: ShapeVisual,
+    scrollbar_geo: CompositionRoundedRectangleGeometry,
+    scrollbar_brush: CompositionColorBrush,
+    scale: f32,
+    light: bool,
+    palette: Palette,
+    view: Option<View>,
+    search: String,
+    has_search: bool,
+    group_filters: HashMap<String, String>,
+    browse_category: String,
+    notice: Option<String>,
+    hits: Vec<HitBox>,
+    hot: Option<usize>,
+    body_top: f32,
+    body_h: f32,
+    content_h: f32,
+    scroll_y: f32,
+    rect: Rect,
+    anchor: Vector2,
+    region: RECT,
+    point: POINT,
+    w: Spring,
+    h: Spring,
+    fade: Spring,
+    show_at: Option<f32>,
+    shrink_at: Option<f32>,
+    want: bool,
+    previous: Option<HWND>,
+    clock: f32,
+    last: Instant,
+    dirty: bool,
+    shown: bool,
+    _target: DesktopWindowTarget,
+}
+
+impl SettingsSheet {
+    pub fn new(
+        comp: &Compositor,
+        hwnd: HWND,
+        target: DesktopWindowTarget,
+        root: ContainerVisual,
+        painter: Rc<Painter>,
+        scale: f32,
+        light: bool,
+    ) -> Result<Self> {
+        let palette = Palette::new(light);
+        let shell = Shell::new(comp, scale, light)?;
+        root.Children()?.InsertAtTop(&shell.root)?;
+        let blur = Blur::new(comp)?;
+        let layer_blur = blur.brush(0.0)?;
+        let layer = comp.CreateLayerVisual()?;
+        let chrome = comp.CreateContainerVisual()?;
+        let body_clip = comp.CreateContainerVisual()?;
+        let clip_rect = comp.CreateInsetClip()?;
+        body_clip.SetClip(&clip_rect)?;
+        let body = comp.CreateContainerVisual()?;
+        let (hover_header, hover_header_geo, hover_header_brush) = make_hover(comp, palette.glow)?;
+        let (hover_body, hover_body_geo, hover_body_brush) = make_hover(comp, palette.glow)?;
+        let (scrollbar, scrollbar_geo, scrollbar_brush) = make_hover(comp, palette.scroll_thumb)?;
+        body_clip.Children()?.InsertAtTop(&body)?;
+        body_clip.Children()?.InsertAtTop(&scrollbar)?;
+        layer.Children()?.InsertAtTop(&hover_header)?;
+        layer.Children()?.InsertAtTop(&chrome)?;
+        layer.Children()?.InsertAtTop(&body_clip)?;
+        shell.content.Children()?.InsertAtTop(&layer)?;
+        Ok(Self {
+            hwnd,
+            comp: comp.clone(),
+            painter,
+            motion: Motion::new(comp)?,
+            shell,
+            root,
+            layer,
+            layer_blur,
+            chrome,
+            body_clip,
+            clip_rect,
+            body,
+            hover_header,
+            hover_header_geo,
+            hover_header_brush,
+            hover_body,
+            hover_body_geo,
+            hover_body_brush,
+            scrollbar,
+            scrollbar_geo,
+            scrollbar_brush,
+            scale,
+            light,
+            palette,
+            view: None,
+            search: String::new(),
+            has_search: false,
+            group_filters: HashMap::new(),
+            browse_category: String::new(),
+            notice: None,
+            hits: Vec::new(),
+            hot: None,
+            body_top: 0.0,
+            body_h: 0.0,
+            content_h: 0.0,
+            scroll_y: 0.0,
+            rect: Rect { x: 0.0, y: 0.0, w: ISLAND_WIDTH, h: 120.0 },
+            anchor: Vector2::new(0.0, 0.0),
+            region: RECT::default(),
+            point: POINT::default(),
+            w: Spring::new(0.0, 0.46, 0.8),
+            h: Spring::new(0.0, 0.48, 0.8),
+            fade: Spring::new(0.0, 0.28, 1.0),
+            show_at: None,
+            shrink_at: None,
+            want: false,
+            previous: None,
+            clock: 0.0,
+            last: Instant::now(),
+            dirty: false,
+            shown: false,
+            _target: target,
+        })
+    }
+
+    pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32, light: bool) -> Result<()> {
+        self.reset()?;
+        self.root.Children()?.RemoveAll()?;
+        self.palette = Palette::new(light);
+        self.shell = Shell::new(&self.comp, scale, light)?;
+        self.root.Children()?.InsertAtTop(&self.shell.root)?;
+        self.hover_header_brush.SetColor(self.palette.glow)?;
+        self.hover_body_brush.SetColor(self.palette.glow)?;
+        self.scrollbar_brush.SetColor(self.palette.scroll_thumb)?;
+        self.shell.content.Children()?.InsertAtTop(&self.layer)?;
+        self.painter = painter;
+        self.scale = scale;
+        self.light = light;
+        Ok(())
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.want
+    }
+
+    pub fn view(&self) -> Option<&View> {
+        self.view.as_ref()
+    }
+
+    pub fn open(&mut self, view: View, data: &SheetData, at: POINT, region: RECT) -> Result<()> {
+        let was_open = self.want;
+        self.view = Some(view);
+        self.region = region;
+        self.point = at;
+        self.search.clear();
+        self.group_filters.clear();
+        self.browse_category.clear();
+        self.notice = None;
+        self.scroll_y = 0.0;
+        self.hot = None;
+        self.build(data)?;
+        let target = Vector2::new(self.rect.w, self.rect.h);
+        let s = self.scale;
+        let pt = Vector2::new((at.x - region.left) as f32 / s, (at.y - region.top) as f32 / s);
+        let (rect, anchor) = place_sheet(pt, target, self.room());
+        self.settle(rect, anchor)?;
+        if !was_open {
+            self.w = Spring::new(SEED.X, 0.46, 0.8);
+            self.w.to(rect.w, 0.46, 0.8);
+            self.h = Spring::new(SEED.Y, 0.48, 0.8);
+            self.h.to(rect.h, 0.48, 0.8);
+            self.fade = Spring::new(0.0, 0.28, 1.0);
+            self.show_at = Some(self.clock + SHOW_AFTER_MS * TEMPO / 1000.0);
+            self.shrink_at = None;
+            self.want = true;
+            self.place_layer()?;
+            self.draw()?;
+            unsafe {
+                let previous = GetForegroundWindow();
+                self.previous = Some(previous).filter(|hwnd| !hwnd.is_invalid() && *hwnd != self.hwnd);
+                SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    region.left,
+                    region.top,
+                    region.right - region.left,
+                    region.bottom - region.top,
+                    SWP_SHOWWINDOW,
+                )?;
+                let _ = SetForegroundWindow(self.hwnd);
+            }
+            self.shown = true;
+        } else {
+            self.w.to(rect.w, 0.42, 0.86);
+            self.h.to(rect.h, 0.44, 0.86);
+            self.draw()?;
+        }
+        self.wake();
+        Ok(())
+    }
+
+    pub fn sync(&mut self, data: &SheetData) -> Result<()> {
+        if !self.want {
+            return Ok(());
+        }
+        self.build(data)?;
+        let target = Vector2::new(self.rect.w, self.rect.h);
+        let s = self.scale;
+        let pt = Vector2::new((self.point.x - self.region.left) as f32 / s, (self.point.y - self.region.top) as f32 / s);
+        let (rect, anchor) = place_sheet(pt, target, self.room());
+        self.settle(rect, anchor)?;
+        self.w.to(rect.w, 0.42, 0.86);
+        self.h.to(rect.h, 0.44, 0.86);
+        self.draw()?;
+        self.wake();
+        Ok(())
+    }
+
+    pub fn notify(&mut self, message: impl Into<String>, data: &SheetData) -> Result<()> {
+        self.notice = Some(message.into());
+        self.sync(data)
+    }
+
+    pub fn close(&mut self, restore: bool) {
+        if !self.want {
+            return;
+        }
+        self.want = false;
+        self.show_at = None;
+        let _ = self.shell.hover(None);
+        self.fade.to(0.0, 0.14, 1.0);
+        self.shrink_at = Some(self.clock + SHRINK_AFTER_MS * TEMPO / 1000.0);
+        self.wake();
+        let previous = self.previous.take();
+        if !restore {
+            return;
+        }
+        let Some(previous) = previous else {
+            return;
+        };
+        unsafe {
+            if GetForegroundWindow() != self.hwnd {
+                return;
+            }
+            let _ = SetForegroundWindow(previous);
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.dirty
+            || self.show_at.is_some()
+            || self.shrink_at.is_some()
+            || self.w.moving()
+            || self.h.moving()
+            || self.fade.moving()
+    }
+
+    pub fn tick(&mut self) -> Result<()> {
+        if !self.busy() {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let dt = now.duration_since(self.last).as_secs_f32().min(LONGEST_FRAME);
+        self.last = now;
+        self.clock += dt;
+        self.dirty = false;
+        if self.show_at.is_some_and(|at| at <= self.clock) {
+            self.show_at = None;
+            self.fade.to(1.0, 0.28, 1.0);
+        }
+        if self.shrink_at.is_some_and(|at| at <= self.clock) {
+            self.shrink_at = None;
+            self.w.to(0.0, 0.30, 0.92);
+            self.h.to(0.0, 0.30, 0.92);
+        }
+        self.w.step(dt);
+        self.h.step(dt);
+        self.fade.step(dt);
+        if !self.want && !self.busy() {
+            self.hide();
+            self.view = None;
+            return Ok(());
+        }
+        self.draw()
+    }
+
+    pub fn hover(&mut self, x: f32, y: f32) -> Result<()> {
+        if !self.want {
+            return Ok(());
+        }
+        let p = Vector2::new(x / self.scale, y / self.scale);
+        let inside = self.rect.contains(p);
+        self.shell.hover(inside.then_some(Vector2::new(x, y)))?;
+        let hit = self.hit_index(x, y);
+        if hit == self.hot {
+            return Ok(());
+        }
+        self.hot = hit;
+        self.update_hover()
+    }
+
+    pub fn press(&mut self, x: f32, y: f32) -> bool {
+        if !self.want {
+            return false;
+        }
+        let p = Vector2::new(x / self.scale, y / self.scale);
+        if self.rect.contains(p) {
+            return false;
+        }
+        self.close(true);
+        true
+    }
+
+    pub fn click(&mut self, x: f32, y: f32) -> SheetAction {
+        if !self.want {
+            return SheetAction::None;
+        }
+        let Some(index) = self.hit_index(x, y) else {
+            return SheetAction::None;
+        };
+        self.notice = None;
+        match self.hits[index].kind.clone() {
+            HitKind::Close => SheetAction::Close,
+            HitKind::Back => {
+                if let Some(View::Island { from_app: Some(tab), .. }) = self.view.clone() {
+                    self.view = Some(View::App { tab });
+                    self.search.clear();
+                    self.scroll_y = 0.0;
+                    return SheetAction::Refresh;
+                }
+                SheetAction::Close
+            }
+            HitKind::OpenApp(tab) => {
+                self.view = Some(View::App { tab });
+                self.search.clear();
+                self.scroll_y = 0.0;
+                SheetAction::Refresh
+            }
+            HitKind::OpenIsland(id) => {
+                let from = match self.view {
+                    Some(View::App { tab }) => Some(tab),
+                    _ => None,
+                };
+                self.view = Some(View::Island { members: vec![id], active: 0, from_app: from });
+                self.search.clear();
+                self.group_filters.clear();
+                self.scroll_y = 0.0;
+                SheetAction::Refresh
+            }
+            HitKind::Member(index) => {
+                if let Some(View::Island { active, .. }) = self.view.as_mut() {
+                    *active = index;
+                    self.search.clear();
+                    self.group_filters.clear();
+                    self.scroll_y = 0.0;
+                    return SheetAction::Refresh;
+                }
+                SheetAction::None
+            }
+            HitKind::Tab(tab) => {
+                self.view = Some(View::App { tab });
+                self.scroll_y = 0.0;
+                SheetAction::Refresh
+            }
+            HitKind::Pick(id) => SheetAction::Pick(id),
+            HitKind::GroupFilter(field, group) => {
+                if group.is_empty() {
+                    self.group_filters.remove(&field);
+                } else {
+                    self.group_filters.insert(field, group);
+                }
+                self.scroll_y = 0.0;
+                SheetAction::Refresh
+            }
+            HitKind::BrowseCategory(category) => {
+                self.browse_category = category;
+                self.scroll_y = 0.0;
+                SheetAction::Refresh
+            }
+            HitKind::ClearSearch => {
+                if !self.search.is_empty() {
+                    self.search.clear();
+                    self.scroll_y = 0.0;
+                    return SheetAction::Refresh;
+                }
+                SheetAction::None
+            }
+            HitKind::FocusSearch => SheetAction::None,
+            HitKind::DetectApps => SheetAction::DetectApps,
+            HitKind::ToggleAutoDetect => SheetAction::ToggleAutoDetect,
+            HitKind::OpenPackagesFolder => SheetAction::OpenPackagesFolder,
+            HitKind::ReloadPackages => SheetAction::ReloadPackages,
+        }
+    }
+
+    pub fn wheel(&mut self, delta: i16) -> Result<()> {
+        if !self.want {
+            return Ok(());
+        }
+        let max_scroll = (self.content_h - self.body_h).max(0.0);
+        if max_scroll <= 0.0 {
+            return Ok(());
+        }
+        let step = -(delta as f32 / 120.0) * 44.0;
+        let next = (self.scroll_y + step).clamp(0.0, max_scroll);
+        if (next - self.scroll_y).abs() < 0.1 {
+            return Ok(());
+        }
+        self.scroll_y = next;
+        self.apply_scroll()?;
+        self.hot = None;
+        self.update_hover()
+    }
+
+    pub fn key_down(&mut self, code: usize) -> SheetAction {
+        if !self.want {
+            return SheetAction::None;
+        }
+        match VIRTUAL_KEY(code as u16) {
+            VK_ESCAPE => {
+                if !self.search.is_empty() {
+                    self.search.clear();
+                    self.scroll_y = 0.0;
+                    return SheetAction::Refresh;
+                }
+                if let Some(View::Island { from_app: Some(tab), .. }) = self.view.clone() {
+                    self.view = Some(View::App { tab });
+                    self.scroll_y = 0.0;
+                    return SheetAction::Refresh;
+                }
+                SheetAction::Close
+            }
+            VK_BACK => {
+                if self.has_search && !self.search.is_empty() {
+                    self.search.pop();
+                    self.scroll_y = 0.0;
+                    return SheetAction::Refresh;
+                }
+                SheetAction::None
+            }
+            _ => SheetAction::None,
+        }
+    }
+
+    pub fn char_input(&mut self, ch: char) -> SheetAction {
+        if !self.want || !self.has_search {
+            return SheetAction::None;
+        }
+        if ch.is_control() || self.search.chars().count() >= 32 {
+            return SheetAction::None;
+        }
+        self.search.push(ch);
+        self.scroll_y = 0.0;
+        SheetAction::Refresh
+    }
+
+    pub fn describe(&self) -> Value {
+        if !self.want {
+            return json!({ "open": false });
+        }
+        let s = self.scale;
+        let r = self.region;
+        let at = |v: f32| (v * s).round() as i32;
+        let rect = [
+            r.left + at(self.rect.x),
+            r.top + at(self.rect.y),
+            r.left + at(self.rect.x + self.rect.w),
+            r.top + at(self.rect.y + self.rect.h),
+        ];
+        let (mode, target) = match &self.view {
+            Some(View::Island { members, active, .. }) => ("island", members.get(*active).cloned().unwrap_or_default()),
+            Some(View::App { tab }) => ("app", tab.name().to_string()),
+            None => ("", String::new()),
+        };
+        json!({
+            "open": true,
+            "mode": mode,
+            "target": target,
+            "rect": rect,
+            "search": self.search,
+            "notice": self.notice,
+        })
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        self.want = false;
+        self.show_at = None;
+        self.shrink_at = None;
+        self.previous = None;
+        self.view = None;
+        self.hits.clear();
+        self.hot = None;
+        self.hide();
+        Ok(())
+    }
+
+    fn hide(&mut self) {
+        if !self.shown {
+            return;
+        }
+        self.shown = false;
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
+    fn wake(&mut self) {
+        if !self.busy() {
+            self.last = Instant::now();
+        }
+        self.dirty = true;
+    }
+
+    fn room(&self) -> Vector2 {
+        let r = self.region;
+        Vector2::new((r.right - r.left) as f32 / self.scale, (r.bottom - r.top) as f32 / self.scale)
+    }
+
+    fn settle(&mut self, rect: Rect, anchor: Vector2) -> Result<()> {
+        self.rect = rect;
+        self.anchor = anchor;
+        let s = self.scale;
+        self.layer.SetSize(Vector2::new((rect.w * s).ceil(), (rect.h * s).ceil()))?;
+        self.layer.SetOffset(Vector3::new((rect.x * s).round(), (rect.y * s).round(), 0.0))?;
+        self.layer.SetCenterPoint(Vector3::new((anchor.X - rect.x) * s, (anchor.Y - rect.y) * s, 0.0))
+    }
+
+    fn shape(&self) -> Shape {
+        let w = self.w.x.max(0.0);
+        let h = self.h.x.max(0.0);
+        let rw = self.rect.w.max(1.0);
+        let rh = self.rect.h.max(1.0);
+        let left = self.anchor.X + (self.rect.x - self.anchor.X) * w / rw;
+        let top = self.anchor.Y + (self.rect.y - self.anchor.Y) * h / rh;
+        Shape { cx: left + w / 2.0, cy: top + h / 2.0, hw: w / 2.0, hh: h / 2.0, r: RADIUS.min(w / 2.0).min(h / 2.0), group: 0 }
+    }
+
+    fn draw(&self) -> Result<()> {
+        let s = self.scale;
+        let shape = self.shape();
+        let shapes = if shape.hw > 0.5 && shape.hh > 0.5 { vec![shape] } else { Vec::new() };
+        let below = self.room().Y + RADIUS * 8.0;
+        self.shell.paint(&shapes, shape.cx, below, &[], FLAT, s)?;
+        self.place_layer()
+    }
+
+    fn place_layer(&self) -> Result<()> {
+        let f = self.fade.x.clamp(0.0, 1.0);
+        let grow = 0.95 + 0.05 * f;
+        self.layer.SetOpacity(f)?;
+        self.layer.SetScale(Vector3::new(grow, grow, 1.0))?;
+        if f > SHARP {
+            return self.layer.SetEffect(None);
+        }
+        self.layer_blur.Properties()?.InsertScalar(BLUR_AMOUNT, (1.0 - f) * RISE_BLUR * self.scale)?;
+        self.layer.SetEffect(&self.layer_blur)
+    }
+
+    fn hit_index(&self, x: f32, y: f32) -> Option<usize> {
+        let local = Vector2::new(x / self.scale - self.rect.x, y / self.scale - self.rect.y);
+        if local.X < 0.0 || local.Y < 0.0 || local.X >= self.rect.w || local.Y >= self.rect.h {
+            return None;
+        }
+        let in_viewport = local.Y >= self.body_top && local.Y < self.body_top + self.body_h;
+        self.hits.iter().rposition(|hit| {
+            if hit.in_body {
+                if !in_viewport {
+                    return false;
+                }
+                let shifted = Vector2::new(local.X, local.Y - self.body_top + self.scroll_y);
+                hit.rect.contains(shifted)
+            } else {
+                hit.rect.contains(local)
+            }
+        })
+    }
+
+    fn update_hover(&self) -> Result<()> {
+        let s = self.scale;
+        let Some(index) = self.hot else {
+            self.motion.fade(&self.hover_header.cast()?, 0.0, 110, 0)?;
+            self.motion.fade(&self.hover_body.cast()?, 0.0, 110, 0)?;
+            return Ok(());
+        };
+        let hit = &self.hits[index];
+        let (active, inactive, geo) = match hit.in_body {
+            true => (&self.hover_body, &self.hover_header, &self.hover_body_geo),
+            false => (&self.hover_header, &self.hover_body, &self.hover_header_geo),
+        };
+        self.motion.fade(&inactive.cast()?, 0.0, 90, 0)?;
+        let span = Vector2::new((hit.rect.w * s).round(), (hit.rect.h * s).round());
+        let r = (hit.radius * s).round();
+        geo.SetSize(span)?;
+        geo.SetCornerRadius(Vector2::new(r, r))?;
+        active.SetSize(span)?;
+        active.SetOffset(Vector3::new((hit.rect.x * s).round(), (hit.rect.y * s).round(), 0.0))?;
+        self.motion.fade(&active.cast()?, 1.0, 90, 0)
+    }
+
+    fn apply_scroll(&self) -> Result<()> {
+        let s = self.scale;
+        self.body.SetOffset(Vector3::new(0.0, (-self.scroll_y * s).round(), 0.0))?;
+        let max_scroll = (self.content_h - self.body_h).max(0.0);
+        if max_scroll <= 0.0 {
+            self.scrollbar.SetOpacity(0.0)?;
+            return Ok(());
+        }
+        let track_h = (self.body_h - 12.0).max(20.0);
+        let thumb_h = ((self.body_h / self.content_h) * track_h).clamp(24.0, track_h);
+        let thumb_y = 6.0 + (self.scroll_y / max_scroll) * (track_h - thumb_h);
+        let span = Vector2::new((3.0 * s).round().max(2.0), (thumb_h * s).round());
+        self.scrollbar_geo.SetSize(span)?;
+        self.scrollbar_geo.SetCornerRadius(Vector2::new(span.X / 2.0, span.X / 2.0))?;
+        self.scrollbar.SetSize(span)?;
+        self.scrollbar.SetOffset(Vector3::new(((self.rect.w - 6.0) * s).round(), (thumb_y * s).round(), 0.0))?;
+        self.scrollbar.SetOpacity(1.0)
+    }
+
+    fn build(&mut self, data: &SheetData) -> Result<()> {
+        self.chrome.Children()?.RemoveAll()?;
+        self.body.Children()?.RemoveAll()?;
+        self.body.Children()?.InsertAtTop(&self.hover_body)?;
+        self.hits.clear();
+        self.hot = None;
+        self.hover_header.SetOpacity(0.0)?;
+        self.hover_body.SetOpacity(0.0)?;
+        self.has_search = false;
+
+        let Some(view) = self.view.clone() else {
+            return Ok(());
+        };
+        let width = match view {
+            View::Island { .. } => ISLAND_WIDTH,
+            View::App { .. } => APP_WIDTH,
+        };
+
+        let header_h = self.build_header(&view, data, width)?;
+        let content_h = self.build_body(&view, data, width)?;
+        let notice_h = self.build_notice(width, header_h + content_h.min(MAX_BODY_H))?;
+
+        let body_h = content_h.min(MAX_BODY_H);
+        let total_h = (header_h + body_h + notice_h).ceil();
+        self.body_top = header_h;
+        self.body_h = body_h;
+        self.content_h = content_h;
+        self.scroll_y = self.scroll_y.clamp(0.0, (content_h - body_h).max(0.0));
+        self.rect.w = width;
+        self.rect.h = total_h;
+
+        let s = self.scale;
+        self.body_clip.SetOffset(Vector3::new(0.0, (header_h * s).round(), 0.0))?;
+        self.body_clip.SetSize(Vector2::new((width * s).ceil(), (body_h * s).ceil()))?;
+        self.clip_rect.SetLeftInset(0.0)?;
+        self.clip_rect.SetTopInset(0.0)?;
+        self.clip_rect.SetRightInset(0.0)?;
+        self.clip_rect.SetBottomInset(0.0)?;
+        self.apply_scroll()
+    }
+
+    fn build_header(&mut self, view: &View, data: &SheetData, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let mut x = PAD;
+        let mut right = width - PAD;
+
+        let close_rect = Rect { x: right - ICON_BTN, y: (HEAD_H - ICON_BTN) / 2.0, w: ICON_BTN, h: ICON_BTN };
+        let close_icon = self.painter.line(&[draw::Item::Close(self.palette.ink2)], line_h)?;
+        self.put(&self.chrome, &close_icon, close_rect.x + (ICON_BTN - close_icon.width / s) / 2.0, (HEAD_H - line_h / s) / 2.0)?;
+        self.hits.push(HitBox { rect: close_rect, radius: ICON_BTN / 2.0, in_body: false, kind: HitKind::Close });
+        right = close_rect.x - 6.0;
+
+        match view {
+            View::Island { from_app, .. } => {
+                if from_app.is_some() {
+                    let back_rect = Rect { x: x - 4.0, y: (HEAD_H - ICON_BTN) / 2.0, w: ICON_BTN, h: ICON_BTN };
+                    let back_icon = self.painter.line(&[draw::Item::Back(self.palette.ink2)], line_h)?;
+                    self.put(&self.chrome, &back_icon, back_rect.x + (ICON_BTN - back_icon.width / s) / 2.0, (HEAD_H - line_h / s) / 2.0)?;
+                    self.hits.push(HitBox { rect: back_rect, radius: ICON_BTN / 2.0, in_body: false, kind: HitKind::Back });
+                    x += ICON_BTN + 2.0;
+                } else {
+                    let all_line = self.painter.line(&[draw::Item::SmallBold("All settings".into(), self.palette.ink2)], line_h)?;
+                    let pill_w = (all_line.width / s + 18.0).ceil();
+                    let pill_rect = Rect { x: right - pill_w, y: (HEAD_H - PILL_H) / 2.0, w: pill_w, h: PILL_H };
+                    self.plate(&self.chrome, pill_rect, PILL_H / 2.0, self.palette.well, Some(self.palette.well_edge))?;
+                    self.put(&self.chrome, &all_line, pill_rect.x + 9.0, pill_rect.y + (PILL_H - line_h / s) / 2.0)?;
+                    self.hits.push(HitBox {
+                        rect: pill_rect,
+                        radius: PILL_H / 2.0,
+                        in_body: false,
+                        kind: HitKind::OpenApp(Tab::Integrations),
+                    });
+                }
+                let mut items = Vec::new();
+                let limit = if from_app.is_some() { 22 } else { 18 };
+                if let Some(island) = &data.island {
+                    if let Some((glyph, color)) = island.glyph {
+                        items.push(glyph_item(glyph, color));
+                    }
+                    items.push(draw::Item::Text { text: clip(&island.title, limit), bold: true, color: self.palette.ink });
+                } else {
+                    items.push(draw::Item::Text { text: "Settings".into(), bold: true, color: self.palette.ink });
+                }
+                let title = self.painter.line(&items, line_h)?;
+                self.put(&self.chrome, &title, x, (HEAD_H - line_h / s) / 2.0)?;
+
+                let mut y = HEAD_H;
+                if let Some(island) = &data.island {
+                    if island.members.len() > 1 {
+                        let bar = Rect { x: PAD, y, w: width - PAD * 2.0, h: TABS_H };
+                        self.plate(&self.chrome, bar, 10.0, self.palette.well, Some(self.palette.well_edge))?;
+                        let count = island.members.len() as f32;
+                        let seg_w = (bar.w - 6.0) / count;
+                        for (idx, (_, name)) in island.members.iter().enumerate() {
+                            let seg = Rect { x: bar.x + 3.0 + idx as f32 * seg_w, y: bar.y + 3.0, w: seg_w, h: bar.h - 6.0 };
+                            let active = idx == island.active_member;
+                            if active {
+                                self.plate(&self.chrome, seg, 7.0, self.palette.pill_active, None)?;
+                            }
+                            let ink = if active { self.palette.solid_ink } else { self.palette.ink2 };
+                            let label = self.painter.line(&[draw::Item::SmallBold(clip(name, 16), ink)], line_h)?;
+                            self.put(&self.chrome, &label, seg.x + (seg.w - label.width / s) / 2.0, seg.y + (seg.h - line_h / s) / 2.0)?;
+                            self.hits.push(HitBox { rect: seg, radius: 7.0, in_body: false, kind: HitKind::Member(idx) });
+                        }
+                        y += TABS_H + 10.0;
+                    }
+                }
+                self.rule(&self.chrome, PAD, y - 1.0, width - PAD * 2.0)?;
+                Ok(y)
+            }
+            View::App { tab } => {
+                let head = self.painter.line(
+                    &[
+                        draw::Item::Sliders(self.palette.ink),
+                        draw::Item::Text { text: "Marbles Settings".into(), bold: true, color: self.palette.ink },
+                    ],
+                    line_h,
+                )?;
+                self.put(&self.chrome, &head, x, (HEAD_H - line_h / s) / 2.0)?;
+
+                let bar = Rect { x: PAD, y: HEAD_H, w: width - PAD * 2.0, h: TABS_H };
+                self.plate(&self.chrome, bar, 10.0, self.palette.well, Some(self.palette.well_edge))?;
+                let tabs = [Tab::Integrations, Tab::Browse, Tab::General];
+                let seg_w = (bar.w - 6.0) / tabs.len() as f32;
+                for (idx, each) in tabs.into_iter().enumerate() {
+                    let seg = Rect { x: bar.x + 3.0 + idx as f32 * seg_w, y: bar.y + 3.0, w: seg_w, h: bar.h - 6.0 };
+                    let active = each == *tab;
+                    if active {
+                        self.plate(&self.chrome, seg, 7.0, self.palette.pill_active, None)?;
+                    }
+                    let ink = if active { self.palette.solid_ink } else { self.palette.ink2 };
+                    let label = self.painter.line(&[draw::Item::SmallBold(each.label().into(), ink)], line_h)?;
+                    self.put(&self.chrome, &label, seg.x + (seg.w - label.width / s) / 2.0, seg.y + (seg.h - line_h / s) / 2.0)?;
+                    self.hits.push(HitBox { rect: seg, radius: 7.0, in_body: false, kind: HitKind::Tab(each) });
+                }
+                let y = HEAD_H + TABS_H + 10.0;
+                self.rule(&self.chrome, PAD, y - 1.0, width - PAD * 2.0)?;
+                Ok(y)
+            }
+        }
+    }
+
+    fn build_body(&mut self, view: &View, data: &SheetData, width: f32) -> Result<f32> {
+        match view {
+            View::Island { .. } => self.build_island_body(data, width),
+            View::App { tab: Tab::Integrations } => self.build_integrations_body(data, width),
+            View::App { tab: Tab::Browse } => self.build_browse_body(data, width),
+            View::App { tab: Tab::General } => self.build_general_body(data, width),
+        }
+    }
+
+    fn build_island_body(&mut self, data: &SheetData, width: f32) -> Result<f32> {
+        let Some(island) = &data.island else {
+            return Ok(PAD * 2.0);
+        };
+        let mut y = 12.0;
+        let mut drew = false;
+        for field in &island.fields {
+            if drew {
+                self.rule(&self.body, PAD, y, width - PAD * 2.0)?;
+                y += SECTION_GAP;
+            }
+            let value = &island.values[field.key.as_str()];
+            y = self.draw_field(&island.id, field, value, y, width)?;
+            y += SECTION_GAP;
+            drew = true;
+        }
+        if !island.commands.is_empty() {
+            if drew {
+                self.rule(&self.body, PAD, y, width - PAD * 2.0)?;
+                y += SECTION_GAP;
+            }
+            for (key, label) in &island.commands {
+                y = self.draw_command_row(label, format!("do:{}:{key}", island.id), y, width)?;
+                y += 4.0;
+            }
+            y += 6.0;
+            drew = true;
+        }
+        if island.has_app {
+            if drew {
+                self.rule(&self.body, PAD, y, width - PAD * 2.0)?;
+                y += SECTION_GAP;
+            }
+            y = self.draw_toggle_row(
+                "Keep on the dock when closed",
+                "Pin this marble even when its app is not running",
+                island.pinned,
+                HitKind::Pick(format!("pin:{}", island.id)),
+                y,
+                width,
+            )?;
+            y += 10.0;
+        }
+        if !drew && !island.has_app {
+            let line = self.painter.note("This marble has no configurable settings yet.", self.palette.ink2, (width - PAD * 2.0) * self.scale)?;
+            self.put(&self.body, &line, PAD, y)?;
+            y += line.height / self.scale + PAD;
+        }
+        Ok(y.max(48.0))
+    }
+
+    fn draw_field(&mut self, island_id: &str, field: &Field, value: &Value, top: f32, width: f32) -> Result<f32> {
+        match &field.kind {
+            Kind::Toggle => self.draw_toggle_row(
+                &field.label,
+                &field.description,
+                value.as_bool() == Some(true),
+                HitKind::Pick(format!("set:{island_id}:{}", field.key)),
+                top,
+                width,
+            ),
+            Kind::Pick { choices, many: false } => self.draw_single_pick(island_id, field, choices, value, top, width),
+            Kind::Pick { choices, many: true } => self.draw_multi_pick(island_id, field, choices, value, top, width),
+            Kind::Link { help } => self.draw_link_field(island_id, field, help, value, top, width),
+        }
+    }
+
+    fn draw_toggle_row(&mut self, label: &str, description: &str, on: bool, kind: HitKind, top: f32, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let inner_w = width - PAD * 2.0;
+        let text_w = (inner_w - SWITCH_W - 14.0).max(80.0);
+        let title = self.painter.block(label, false, self.palette.ink, text_w * s)?;
+        let title_h = title.height / s;
+        let desc = if description.is_empty() {
+            None
+        } else {
+            Some(self.painter.note(description, self.palette.ink2, text_w * s)?)
+        };
+        let desc_h = desc.as_ref().map_or(0.0, |d| d.height / s + 3.0);
+        let content_h = (title_h + desc_h).max(SWITCH_H);
+        let row_h = (content_h + 12.0).max(ROW_H);
+        let row_rect = Rect { x: PAD - 6.0, y: top, w: inner_w + 12.0, h: row_h };
+        let text_y = top + (row_h - (title_h + desc_h)) / 2.0;
+        self.put(&self.body, &title, PAD, text_y)?;
+        if let Some(desc) = &desc {
+            self.put(&self.body, desc, PAD, text_y + title_h + 3.0)?;
+        }
+        let sw_x = width - PAD - SWITCH_W;
+        let sw_y = top + (row_h - SWITCH_H) / 2.0;
+        self.draw_switch(&self.body, sw_x, sw_y, on)?;
+        self.hits.push(HitBox { rect: row_rect, radius: 10.0, in_body: true, kind });
+        Ok(top + row_h)
+    }
+
+    fn draw_switch(&self, parent: &ContainerVisual, x: f32, y: f32, on: bool) -> Result<()> {
+        let track = Rect { x, y, w: SWITCH_W, h: SWITCH_H };
+        let bg = if on { self.palette.switch_on } else { self.palette.switch_off };
+        let edge = if on { None } else { Some(self.palette.well_edge) };
+        self.plate(parent, track, SWITCH_H / 2.0, bg, edge)?;
+        let pad = (SWITCH_H - THUMB) / 2.0;
+        let tx = if on { x + SWITCH_W - pad - THUMB } else { x + pad };
+        let thumb = Rect { x: tx, y: y + pad, w: THUMB, h: THUMB };
+        let thumb_color = if on { self.palette.thumb_on } else { self.palette.thumb_off };
+        self.plate(parent, thumb, THUMB / 2.0, thumb_color, None)
+    }
+
+    fn draw_single_pick(
+        &mut self,
+        island_id: &str,
+        field: &Field,
+        choices: &[Choice],
+        value: &Value,
+        top: f32,
+        width: f32,
+    ) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let inner_w = width - PAD * 2.0;
+        let mut y = top;
+        let label = self.painter.line(&[draw::Item::Text { text: field.label.clone(), bold: true, color: self.palette.ink }], line_h)?;
+        self.put(&self.body, &label, PAD, y)?;
+        y += line_h / s + 4.0;
+        if !field.description.is_empty() {
+            let desc = self.painter.note(&field.description, self.palette.ink2, inner_w * s)?;
+            self.put(&self.body, &desc, PAD, y)?;
+            y += desc.height / s + 8.0;
+        } else {
+            y += 4.0;
+        }
+        let current = value.as_str().unwrap_or("");
+        if choices.len() <= 4 {
+            let bar = Rect { x: PAD, y, w: inner_w, h: TABS_H };
+            self.plate(&self.body, bar, 10.0, self.palette.well, Some(self.palette.well_edge))?;
+            let seg_w = (bar.w - 6.0) / choices.len().max(1) as f32;
+            for (idx, choice) in choices.iter().enumerate() {
+                let seg = Rect { x: bar.x + 3.0 + idx as f32 * seg_w, y: bar.y + 3.0, w: seg_w, h: bar.h - 6.0 };
+                let active = choice.value == current;
+                if active {
+                    self.plate(&self.body, seg, 7.0, self.palette.pill_active, None)?;
+                }
+                let ink = if active { self.palette.solid_ink } else { self.palette.ink2 };
+                let text = self.painter.line(&[draw::Item::SmallBold(clip(&choice.label, 14), ink)], line_h)?;
+                self.put(&self.body, &text, seg.x + (seg.w - text.width / s) / 2.0, seg.y + (seg.h - line_h / s) / 2.0)?;
+                self.hits.push(HitBox {
+                    rect: seg,
+                    radius: 7.0,
+                    in_body: true,
+                    kind: HitKind::Pick(format!("set:{island_id}:{}:{}", field.key, choice.value)),
+                });
+            }
+            return Ok(y + TABS_H);
+        }
+        let col_w = (inner_w - GAP) / 2.0;
+        for (idx, choice) in choices.iter().enumerate() {
+            let col = idx % 2;
+            let row = idx / 2;
+            let cell = Rect { x: PAD + col as f32 * (col_w + GAP), y: y + row as f32 * (CHOICE_H + 6.0), w: col_w, h: CHOICE_H };
+            let active = choice.value == current;
+            let bg = if active { self.palette.pill_active } else { self.palette.well };
+            let ink = if active { self.palette.solid_ink } else { self.palette.ink };
+            self.plate(&self.body, cell, 9.0, bg, if active { None } else { Some(self.palette.well_edge) })?;
+            let text = self.painter.line(&[draw::Item::SmallBold(clip(&choice.label, 18), ink)], line_h)?;
+            self.put(&self.body, &text, cell.x + 10.0, cell.y + (CHOICE_H - line_h / s) / 2.0)?;
+            self.hits.push(HitBox {
+                rect: cell,
+                radius: 9.0,
+                in_body: true,
+                kind: HitKind::Pick(format!("set:{island_id}:{}:{}", field.key, choice.value)),
+            });
+        }
+        let rows = choices.len().div_ceil(2) as f32;
+        Ok(y + rows * (CHOICE_H + 6.0) - 6.0)
+    }
+
+    fn draw_multi_pick(
+        &mut self,
+        island_id: &str,
+        field: &Field,
+        choices: &[Choice],
+        value: &Value,
+        top: f32,
+        width: f32,
+    ) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let inner_w = width - PAD * 2.0;
+        let mut y = top;
+
+        let selected: Vec<&str> = value.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let label = self.painter.line(&[draw::Item::Text { text: field.label.clone(), bold: true, color: self.palette.ink }], line_h)?;
+        self.put(&self.body, &label, PAD, y)?;
+        let badge_text = match selected.len() {
+            0 => "None active".to_string(),
+            1 => "1 active".to_string(),
+            2 => "2 active".to_string(),
+            n => format!("{n} active \u{b7} rotates"),
+        };
+        let badge = self.painter.line(&[draw::Item::Small(badge_text, self.palette.ink2)], line_h)?;
+        self.put(&self.body, &badge, width - PAD - badge.width / s, y)?;
+        y += line_h / s + 3.0;
+
+        if !field.description.is_empty() {
+            let desc = self.painter.note(&field.description, self.palette.ink2, inner_w * s)?;
+            self.put(&self.body, &desc, PAD, y)?;
+            y += desc.height / s + 8.0;
+        } else {
+            y += 5.0;
+        }
+
+        if !selected.is_empty() {
+            let mut px = PAD;
+            let mut py = y;
+            for &id in &selected {
+                let Some(choice) = choices.iter().find(|c| c.value == id) else {
+                    continue;
+                };
+                let text = self.painter.line(
+                    &[draw::Item::SmallBold(clip(&choice.label, 18), self.palette.solid_ink), draw::Item::Close(self.palette.solid_ink)],
+                    line_h,
+                )?;
+                let pw = (text.width / s + 16.0).min(inner_w).ceil();
+                if px > PAD && px + pw > width - PAD {
+                    px = PAD;
+                    py += PILL_H + 6.0;
+                }
+                let pill = Rect { x: px, y: py, w: pw, h: PILL_H };
+                self.plate(&self.body, pill, PILL_H / 2.0, self.palette.pill_active, None)?;
+                self.put(&self.body, &text, pill.x + 8.0, pill.y + (PILL_H - line_h / s) / 2.0)?;
+                self.hits.push(HitBox {
+                    rect: pill,
+                    radius: PILL_H / 2.0,
+                    in_body: true,
+                    kind: HitKind::Pick(format!("set:{island_id}:{}:{}", field.key, choice.value)),
+                });
+                px += pw + 6.0;
+            }
+            y = py + PILL_H + 10.0;
+        }
+
+        if choices.len() >= SEARCH_THRESHOLD {
+            self.has_search = true;
+            let box_rect = Rect { x: PAD, y, w: inner_w, h: SEARCH_H };
+            self.plate(&self.body, box_rect, 10.0, self.palette.well, Some(self.palette.well_edge))?;
+            let (prompt, ink) = if self.search.is_empty() {
+                (format!("Type to filter {}…", field.label.to_lowercase()), self.palette.ink3)
+            } else {
+                (format!("{}|", self.search), self.palette.ink)
+            };
+            let line = self.painter.line(&[draw::Item::Search(self.palette.ink2), draw::Item::Small(prompt, ink)], line_h)?;
+            self.put(&self.body, &line, box_rect.x + 10.0, box_rect.y + (SEARCH_H - line_h / s) / 2.0)?;
+            self.hits.push(HitBox { rect: box_rect, radius: 10.0, in_body: true, kind: HitKind::FocusSearch });
+            if !self.search.is_empty() {
+                let clear = Rect { x: box_rect.x + box_rect.w - 28.0, y: box_rect.y + 2.0, w: 26.0, h: 28.0 };
+                let x_icon = self.painter.line(&[draw::Item::Close(self.palette.ink2)], line_h)?;
+                self.put(&self.body, &x_icon, clear.x + (clear.w - x_icon.width / s) / 2.0, clear.y + (clear.h - line_h / s) / 2.0)?;
+                self.hits.push(HitBox { rect: clear, radius: 8.0, in_body: true, kind: HitKind::ClearSearch });
+            }
+            y += SEARCH_H + 8.0;
+        }
+
+        let mut groups: Vec<&str> = Vec::new();
+        for choice in choices {
+            if !choice.group.is_empty() && !groups.contains(&choice.group.as_str()) {
+                groups.push(choice.group.as_str());
+            }
+        }
+        let active_group = self.group_filters.get(&field.key).cloned().unwrap_or_default();
+        if groups.len() > 1 {
+            let mut gx = PAD;
+            let mut gy = y;
+            let mut all_groups = vec![""];
+            all_groups.extend(groups.iter().copied());
+            for group in all_groups {
+                let title = if group.is_empty() { "All" } else { short_group(group) };
+                let active = active_group == group;
+                let ink = if active { self.palette.solid_ink } else { self.palette.ink2 };
+                let text = self.painter.line(&[draw::Item::SmallBold(title.into(), ink)], line_h)?;
+                let gw = (text.width / s + 16.0).ceil();
+                if gx > PAD && gx + gw > width - PAD {
+                    gx = PAD;
+                    gy += PILL_H + 6.0;
+                }
+                let pill = Rect { x: gx, y: gy, w: gw, h: PILL_H };
+                let bg = if active { self.palette.pill_active } else { self.palette.well };
+                self.plate(&self.body, pill, PILL_H / 2.0, bg, if active { None } else { Some(self.palette.well_edge) })?;
+                self.put(&self.body, &text, pill.x + 8.0, pill.y + (PILL_H - line_h / s) / 2.0)?;
+                self.hits.push(HitBox {
+                    rect: pill,
+                    radius: PILL_H / 2.0,
+                    in_body: true,
+                    kind: HitKind::GroupFilter(field.key.clone(), group.to_string()),
+                });
+                gx += gw + 6.0;
+            }
+            y = gy + PILL_H + 8.0;
+        }
+
+        let needle = self.search.trim().to_lowercase();
+        let filtered: Vec<&Choice> = choices
+            .iter()
+            .filter(|c| active_group.is_empty() || c.group == active_group)
+            .filter(|c| {
+                needle.is_empty()
+                    || c.label.to_lowercase().contains(&needle)
+                    || c.value.to_lowercase().contains(&needle)
+                    || c.group.to_lowercase().contains(&needle)
+            })
+            .collect();
+
+        if filtered.is_empty() {
+            let empty = self.painter.note("No matches found.", self.palette.ink3, inner_w * s)?;
+            self.put(&self.body, &empty, PAD + 4.0, y + 4.0)?;
+            return Ok(y + empty.height / s + 12.0);
+        }
+
+        let col_w = (inner_w - GAP) / 2.0;
+        for (idx, choice) in filtered.iter().enumerate() {
+            let col = idx % 2;
+            let row = idx / 2;
+            let cell = Rect { x: PAD + col as f32 * (col_w + GAP), y: y + row as f32 * (CHOICE_H + 6.0), w: col_w, h: CHOICE_H };
+            let picked = selected.contains(&choice.value.as_str());
+            let bg = if picked { self.palette.pill } else { self.palette.well };
+            let edge = if picked { Some(self.palette.pill_edge) } else { Some(self.palette.well_edge) };
+            self.plate(&self.body, cell, 9.0, bg, edge)?;
+            let icon = if picked { draw::Item::Check(self.palette.ink) } else { draw::Item::Plus(self.palette.ink3) };
+            let text = self.painter.line(&[icon, draw::Item::Small(clip(&choice.label, 16), self.palette.ink)], line_h)?;
+            self.put(&self.body, &text, cell.x + 8.0, cell.y + (CHOICE_H - line_h / s) / 2.0)?;
+            self.hits.push(HitBox {
+                rect: cell,
+                radius: 9.0,
+                in_body: true,
+                kind: HitKind::Pick(format!("set:{island_id}:{}:{}", field.key, choice.value)),
+            });
+        }
+        let rows = filtered.len().div_ceil(2) as f32;
+        Ok(y + rows * (CHOICE_H + 6.0) - 6.0)
+    }
+
+    fn draw_link_field(&mut self, island_id: &str, field: &Field, _help: &str, value: &Value, top: f32, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let inner_w = width - PAD * 2.0;
+        let mut y = top;
+        let label = self.painter.line(&[draw::Item::Text { text: field.label.clone(), bold: true, color: self.palette.ink }], line_h)?;
+        self.put(&self.body, &label, PAD, y)?;
+        y += line_h / s + 3.0;
+        if !field.description.is_empty() {
+            let desc = self.painter.note(&field.description, self.palette.ink2, inner_w * s)?;
+            self.put(&self.body, &desc, PAD, y)?;
+            y += desc.height / s + 8.0;
+        } else {
+            y += 5.0;
+        }
+        let status_text = match value.as_str() {
+            Some(url) => format!("Connected \u{b7} {}", fetch::host(url)),
+            None => "Not connected yet".to_string(),
+        };
+        let status_box = Rect { x: PAD, y, w: inner_w, h: 32.0 };
+        self.plate(&self.body, status_box, 10.0, self.palette.well, Some(self.palette.well_edge))?;
+        let status_ink = if value.is_string() { self.palette.ink } else { self.palette.ink3 };
+        let status = self.painter.line(&[draw::Item::Small(clip(&status_text, 40), status_ink)], line_h)?;
+        self.put(&self.body, &status, status_box.x + 10.0, status_box.y + (32.0 - line_h / s) / 2.0)?;
+        y += 32.0 + 8.0;
+
+        let mut bx = PAD;
+        let paste_label = self.painter.line(&[draw::Item::SmallBold("Paste link".into(), self.palette.solid_ink)], line_h)?;
+        let paste_w = (paste_label.width / s + 24.0).ceil();
+        let paste_rect = Rect { x: bx, y, w: paste_w, h: BTN_H };
+        self.plate(&self.body, paste_rect, BTN_H / 2.0, self.palette.solid_bg, None)?;
+        self.put(&self.body, &paste_label, paste_rect.x + 12.0, paste_rect.y + (BTN_H - line_h / s) / 2.0)?;
+        self.hits.push(HitBox {
+            rect: paste_rect,
+            radius: BTN_H / 2.0,
+            in_body: true,
+            kind: HitKind::Pick(format!("paste:{island_id}:{}", field.key)),
+        });
+        bx += paste_w + 8.0;
+
+        if value.is_string() {
+            let remove_label = self.painter.line(&[draw::Item::SmallBold("Remove".into(), self.palette.ink)], line_h)?;
+            let remove_w = (remove_label.width / s + 22.0).ceil();
+            let remove_rect = Rect { x: bx, y, w: remove_w, h: BTN_H };
+            self.plate(&self.body, remove_rect, BTN_H / 2.0, self.palette.well, Some(self.palette.well_edge))?;
+            self.put(&self.body, &remove_label, remove_rect.x + 11.0, remove_rect.y + (BTN_H - line_h / s) / 2.0)?;
+            self.hits.push(HitBox {
+                rect: remove_rect,
+                radius: BTN_H / 2.0,
+                in_body: true,
+                kind: HitKind::Pick(format!("clear:{island_id}:{}", field.key)),
+            });
+        }
+        Ok(y + BTN_H)
+    }
+
+    fn draw_command_row(&mut self, label: &str, id: String, top: f32, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let row_rect = Rect { x: PAD - 6.0, y: top, w: width - PAD * 2.0 + 12.0, h: 34.0 };
+        let text = self.painter.line(&[draw::Item::Text { text: clip(label, 38), bold: false, color: self.palette.ink }], line_h)?;
+        let chevron = self.painter.line(&[draw::Item::Chevron(self.palette.ink2)], line_h)?;
+        self.put(&self.body, &text, PAD, top + (34.0 - line_h / s) / 2.0)?;
+        self.put(&self.body, &chevron, width - PAD - chevron.width / s, top + (34.0 - line_h / s) / 2.0)?;
+        self.hits.push(HitBox { rect: row_rect, radius: 10.0, in_body: true, kind: HitKind::Pick(id) });
+        Ok(top + 34.0)
+    }
+
+    fn build_integrations_body(&mut self, data: &SheetData, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let inner_w = width - PAD * 2.0;
+        let mut y = 12.0;
+
+        let summary_text = match data.detected_count {
+            0 => "Scan this PC to auto-setup known apps".to_string(),
+            1 => "1 known app detected on this PC".to_string(),
+            n => format!("{n} known apps detected on this PC"),
+        };
+        let scan_label = self.painter.line(&[draw::Item::SmallBold("Detect apps".into(), self.palette.solid_ink)], line_h)?;
+        let scan_w = (scan_label.width / s + 20.0).ceil();
+        let bar = Rect { x: PAD, y, w: inner_w, h: 38.0 };
+        self.plate(&self.body, bar, 12.0, self.palette.well, Some(self.palette.well_edge))?;
+        let info = self.painter.line(&[draw::Item::Small(clip(&summary_text, 34), self.palette.ink2)], line_h)?;
+        self.put(&self.body, &info, bar.x + 12.0, bar.y + (38.0 - line_h / s) / 2.0)?;
+        let scan_rect = Rect { x: bar.x + bar.w - scan_w - 6.0, y: bar.y + (38.0 - PILL_H) / 2.0, w: scan_w, h: PILL_H };
+        self.plate(&self.body, scan_rect, PILL_H / 2.0, self.palette.solid_bg, None)?;
+        self.put(&self.body, &scan_label, scan_rect.x + 10.0, scan_rect.y + (PILL_H - line_h / s) / 2.0)?;
+        self.hits.push(HitBox { rect: scan_rect, radius: PILL_H / 2.0, in_body: true, kind: HitKind::DetectApps });
+        y += 38.0 + 10.0;
+
+        for item in data.catalog.iter().filter(|c| c.entry.origin != Origin::Developer || c.entry.enabled) {
+            y = self.draw_catalog_row(item, true, y, width)?;
+            y += 6.0;
+        }
+        Ok(y + 6.0)
+    }
+
+    fn build_browse_body(&mut self, data: &SheetData, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let inner_w = width - PAD * 2.0;
+        let mut y = 12.0;
+
+        let categories = ["", "AI & Agents", "Productivity", "Finance", "Custom & Packages", "Developer"];
+        let mut gx = PAD;
+        let mut gy = y;
+        for category in categories {
+            let label = if category.is_empty() { "All" } else { short_category(category) };
+            let active = self.browse_category == category;
+            let ink = if active { self.palette.solid_ink } else { self.palette.ink2 };
+            let text = self.painter.line(&[draw::Item::SmallBold(label.into(), ink)], line_h)?;
+            let gw = (text.width / s + 16.0).ceil();
+            if gx > PAD && gx + gw > width - PAD {
+                gx = PAD;
+                gy += PILL_H + 6.0;
+            }
+            let pill = Rect { x: gx, y: gy, w: gw, h: PILL_H };
+            let bg = if active { self.palette.pill_active } else { self.palette.well };
+            self.plate(&self.body, pill, PILL_H / 2.0, bg, if active { None } else { Some(self.palette.well_edge) })?;
+            self.put(&self.body, &text, pill.x + 8.0, pill.y + (PILL_H - line_h / s) / 2.0)?;
+            self.hits.push(HitBox {
+                rect: pill,
+                radius: PILL_H / 2.0,
+                in_body: true,
+                kind: HitKind::BrowseCategory(category.to_string()),
+            });
+            gx += gw + 6.0;
+        }
+        y = gy + PILL_H + 10.0;
+
+        let mut shown_any = false;
+        for item in &data.catalog {
+            if !self.browse_category.is_empty() && item.entry.category != self.browse_category {
+                continue;
+            }
+            y = self.draw_catalog_row(item, false, y, width)?;
+            y += 6.0;
+            shown_any = true;
+        }
+        if !shown_any {
+            let msg = self.painter.note("No marbles in this category yet.", self.palette.ink3, inner_w * s)?;
+            self.put(&self.body, &msg, PAD + 4.0, y + 4.0)?;
+            y += msg.height / s + 14.0;
+        }
+
+        y += 4.0;
+        self.rule(&self.body, PAD, y, inner_w)?;
+        y += 10.0;
+        let pkg_note = self.painter.note(
+            &format!("Add custom marbles without rebuilding: drop JSON packages in {} or push via `dock send island/<id>`.", clip(&data.packages_dir, 36)),
+            self.palette.ink2,
+            inner_w * s,
+        )?;
+        self.put(&self.body, &pkg_note, PAD, y)?;
+        y += pkg_note.height / s + 10.0;
+
+        let open_line = self.painter.line(&[draw::Item::SmallBold("Open packages folder".into(), self.palette.ink)], line_h)?;
+        let open_w = (open_line.width / s + 20.0).ceil();
+        let open_rect = Rect { x: PAD, y, w: open_w, h: BTN_H };
+        self.plate(&self.body, open_rect, BTN_H / 2.0, self.palette.well, Some(self.palette.well_edge))?;
+        self.put(&self.body, &open_line, open_rect.x + 10.0, open_rect.y + (BTN_H - line_h / s) / 2.0)?;
+        self.hits.push(HitBox { rect: open_rect, radius: BTN_H / 2.0, in_body: true, kind: HitKind::OpenPackagesFolder });
+
+        let reload_line = self.painter.line(&[draw::Item::SmallBold("Reload packages".into(), self.palette.ink)], line_h)?;
+        let reload_w = (reload_line.width / s + 20.0).ceil();
+        let reload_rect = Rect { x: PAD + open_w + 8.0, y, w: reload_w, h: BTN_H };
+        self.plate(&self.body, reload_rect, BTN_H / 2.0, self.palette.well, Some(self.palette.well_edge))?;
+        self.put(&self.body, &reload_line, reload_rect.x + 10.0, reload_rect.y + (BTN_H - line_h / s) / 2.0)?;
+        self.hits.push(HitBox { rect: reload_rect, radius: BTN_H / 2.0, in_body: true, kind: HitKind::ReloadPackages });
+
+        Ok(y + BTN_H + 12.0)
+    }
+
+    fn draw_catalog_row(&mut self, item: &CatalogView, switch_mode: bool, top: f32, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let inner_w = width - PAD * 2.0;
+        let entry = &item.entry;
+        let row_h = 54.0;
+        let card = Rect { x: PAD, y: top, w: inner_w, h: row_h };
+        self.plate(&self.body, card, 12.0, self.palette.well, Some(self.palette.well_edge))?;
+
+        let mut head_items = Vec::new();
+        if let Some((glyph, color)) = item.glyph {
+            head_items.push(glyph_item(glyph, color));
+        }
+        head_items.push(draw::Item::Text { text: clip(&entry.title, 20), bold: true, color: self.palette.ink });
+        let tag = status_tag(entry);
+        if !tag.is_empty() {
+            head_items.push(draw::Item::Small(tag.to_string(), self.palette.ink2));
+        }
+        let title_line = self.painter.line(&head_items, line_h)?;
+        self.put(&self.body, &title_line, card.x + 12.0, card.y + 8.0)?;
+
+        let summary = if entry.summary.is_empty() {
+            entry.category.as_str()
+        } else {
+            entry.summary.as_str()
+        };
+        let sub_w = (inner_w - 110.0).max(120.0);
+        let sub_line = self.painter.line(&[draw::Item::Small(clip(summary, 36), self.palette.ink2)], line_h)?;
+        let sub_x = card.x + if item.glyph.is_some() { 35.0 } else { 12.0 };
+        if sub_line.width / s <= sub_w + 24.0 {
+            self.put(&self.body, &sub_line, sub_x, card.y + 29.0)?;
+        }
+
+        let mut right = card.x + card.w - 12.0;
+        if switch_mode {
+            let sw_x = right - SWITCH_W;
+            let sw_y = card.y + (row_h - SWITCH_H) / 2.0;
+            self.draw_switch(&self.body, sw_x, sw_y, entry.enabled)?;
+            let sw_hit = Rect { x: sw_x - 4.0, y: sw_y - 6.0, w: SWITCH_W + 8.0, h: SWITCH_H + 12.0 };
+            self.hits.push(HitBox {
+                rect: sw_hit,
+                radius: 12.0,
+                in_body: true,
+                kind: HitKind::Pick(format!("show:{}", entry.id)),
+            });
+            right = sw_x - 8.0;
+        } else {
+            let label_text = if entry.enabled { "Added" } else { "Add" };
+            let ink = if entry.enabled { self.palette.ink } else { self.palette.solid_ink };
+            let btn_line = self.painter.line(&[draw::Item::SmallBold(label_text.into(), ink)], line_h)?;
+            let btn_w = (btn_line.width / s + 20.0).ceil();
+            let btn_rect = Rect { x: right - btn_w, y: card.y + (row_h - PILL_H) / 2.0, w: btn_w, h: PILL_H };
+            let bg = if entry.enabled { self.palette.pill } else { self.palette.solid_bg };
+            let edge = if entry.enabled { Some(self.palette.pill_edge) } else { None };
+            self.plate(&self.body, btn_rect, PILL_H / 2.0, bg, edge)?;
+            self.put(&self.body, &btn_line, btn_rect.x + 10.0, btn_rect.y + (PILL_H - line_h / s) / 2.0)?;
+            self.hits.push(HitBox {
+                rect: btn_rect,
+                radius: PILL_H / 2.0,
+                in_body: true,
+                kind: HitKind::Pick(format!("show:{}", entry.id)),
+            });
+            right = btn_rect.x - 6.0;
+        }
+
+        if entry.has_settings {
+            let gear_rect = Rect { x: right - ICON_BTN, y: card.y + (row_h - ICON_BTN) / 2.0, w: ICON_BTN, h: ICON_BTN };
+            let gear_icon = self.painter.line(&[draw::Item::Gear(self.palette.ink2)], line_h)?;
+            self.put(&self.body, &gear_icon, gear_rect.x + (ICON_BTN - gear_icon.width / s) / 2.0, gear_rect.y + (ICON_BTN - line_h / s) / 2.0)?;
+            self.hits.push(HitBox {
+                rect: gear_rect,
+                radius: ICON_BTN / 2.0,
+                in_body: true,
+                kind: HitKind::OpenIsland(entry.id.clone()),
+            });
+        }
+        Ok(top + row_h)
+    }
+
+    fn build_general_body(&mut self, data: &SheetData, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let mut y = 12.0;
+        y = self.draw_toggle_row(
+            "Pause alerts",
+            "Keep islands calm: no auto-rising cards or pulsing dots",
+            data.paused,
+            HitKind::Pick("pause".into()),
+            y,
+            width,
+        )?;
+        y += 6.0;
+        self.rule(&self.body, PAD, y, width - PAD * 2.0)?;
+        y += 8.0;
+        y = self.draw_toggle_row(
+            "Glass refraction",
+            "Bend what sits behind open cards; off uses lighter flat glass",
+            data.refraction,
+            HitKind::Pick("refraction".into()),
+            y,
+            width,
+        )?;
+        y += 6.0;
+        self.rule(&self.body, PAD, y, width - PAD * 2.0)?;
+        y += 8.0;
+        y = self.draw_toggle_row(
+            "Auto-detect apps on startup",
+            "Find known tools installed on this PC and set up their marbles",
+            data.auto_detect,
+            HitKind::ToggleAutoDetect,
+            y,
+            width,
+        )?;
+        y += 10.0;
+        self.rule(&self.body, PAD, y, width - PAD * 2.0)?;
+        y += 12.0;
+
+        let log_line = self.painter.line(&[draw::Item::SmallBold("Open log".into(), self.palette.ink)], line_h)?;
+        let log_w = (log_line.width / s + 22.0).ceil();
+        let log_rect = Rect { x: PAD, y, w: log_w, h: BTN_H };
+        self.plate(&self.body, log_rect, BTN_H / 2.0, self.palette.well, Some(self.palette.well_edge))?;
+        self.put(&self.body, &log_line, log_rect.x + 11.0, log_rect.y + (BTN_H - line_h / s) / 2.0)?;
+        self.hits.push(HitBox { rect: log_rect, radius: BTN_H / 2.0, in_body: true, kind: HitKind::Pick("log".into()) });
+
+        let quit_line = self.painter.line(&[draw::Item::SmallBold("Quit Marbles".into(), self.palette.ink)], line_h)?;
+        let quit_w = (quit_line.width / s + 22.0).ceil();
+        let quit_rect = Rect { x: width - PAD - quit_w, y, w: quit_w, h: BTN_H };
+        self.plate(&self.body, quit_rect, BTN_H / 2.0, self.palette.well, Some(self.palette.well_edge))?;
+        self.put(&self.body, &quit_line, quit_rect.x + 11.0, quit_rect.y + (BTN_H - line_h / s) / 2.0)?;
+        self.hits.push(HitBox { rect: quit_rect, radius: BTN_H / 2.0, in_body: true, kind: HitKind::Pick("quit".into()) });
+
+        Ok(y + BTN_H + 14.0)
+    }
+
+    fn build_notice(&self, width: f32, top: f32) -> Result<f32> {
+        let Some(text) = &self.notice else {
+            return Ok(0.0);
+        };
+        let s = self.scale;
+        let inner_w = width - PAD * 2.0;
+        let block = self.painter.note(text, self.palette.ink, (inner_w - 20.0) * s)?;
+        let box_h = (block.height / s + 14.0).ceil();
+        let rect = Rect { x: PAD, y: top + 6.0, w: inner_w, h: box_h };
+        self.plate(&self.chrome, rect, 10.0, self.palette.notice_bg, Some(self.palette.well_edge))?;
+        self.put(&self.chrome, &block, rect.x + 10.0, rect.y + 7.0)?;
+        Ok(box_h + 16.0)
+    }
+
+    fn put(&self, parent: &ContainerVisual, line: &draw::Line, x: f32, y: f32) -> Result<()> {
+        let s = self.scale;
+        let visual = self.comp.CreateSpriteVisual()?;
+        visual.SetBrush(&self.comp.CreateSurfaceBrushWithSurface(&line.surface)?)?;
+        visual.SetSize(Vector2::new(line.width, line.height))?;
+        visual.SetOffset(Vector3::new((x * s).round(), (y * s).round(), 0.0))?;
+        parent.Children()?.InsertAtTop(&visual)
+    }
+
+    fn plate(&self, parent: &ContainerVisual, rect: Rect, radius: f32, fill: Color, edge: Option<Color>) -> Result<()> {
+        let s = self.scale;
+        let size = Vector2::new((rect.w * s).round().max(1.0), (rect.h * s).round().max(1.0));
+        let r = (radius * s).round();
+        let geo = self.comp.CreateRoundedRectangleGeometry()?;
+        geo.SetSize(size)?;
+        geo.SetCornerRadius(Vector2::new(r, r))?;
+        let shape = self.comp.CreateSpriteShapeWithGeometry(&geo)?;
+        shape.SetFillBrush(&self.comp.CreateColorBrushWithColor(fill)?)?;
+        if let Some(stroke) = edge {
+            shape.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(stroke)?)?;
+            shape.SetStrokeThickness(s.max(1.0).round())?;
+        }
+        let visual = self.comp.CreateShapeVisual()?;
+        visual.SetSize(size)?;
+        visual.SetOffset(Vector3::new((rect.x * s).round(), (rect.y * s).round(), 0.0))?;
+        visual.Shapes()?.Append(&shape)?;
+        parent.Children()?.InsertAtTop(&visual)
+    }
+
+    fn rule(&self, parent: &ContainerVisual, x: f32, y: f32, w: f32) -> Result<()> {
+        let s = self.scale;
+        let visual = self.comp.CreateSpriteVisual()?;
+        visual.SetBrush(&self.comp.CreateColorBrushWithColor(self.palette.hair)?)?;
+        visual.SetSize(Vector2::new((w * s).round(), s.max(1.0).round()))?;
+        visual.SetOffset(Vector3::new((x * s).round(), (y * s).round(), 0.0))?;
+        parent.Children()?.InsertAtTop(&visual)
+    }
+}
+
+fn make_hover(
+    comp: &Compositor,
+    color: Color,
+) -> Result<(ShapeVisual, CompositionRoundedRectangleGeometry, CompositionColorBrush)> {
+    let geo = comp.CreateRoundedRectangleGeometry()?;
+    geo.SetSize(Vector2::new(1.0, 1.0))?;
+    let brush = comp.CreateColorBrushWithColor(color)?;
+    let shape = comp.CreateSpriteShapeWithGeometry(&geo)?;
+    shape.SetFillBrush(&brush)?;
+    let visual = comp.CreateShapeVisual()?;
+    visual.SetSize(Vector2::new(1.0, 1.0))?;
+    visual.Shapes()?.Append(&shape)?;
+    visual.SetOpacity(0.0)?;
+    Ok((visual, geo, brush))
+}
+
+fn glyph_item(glyph: Glyph, color: Rgba) -> draw::Item {
+    match glyph {
+        Glyph::Spark => draw::Item::Mark(color),
+        Glyph::Star => draw::Item::Star(color),
+        Glyph::Check => draw::Item::Check(color),
+        Glyph::Clock => draw::Item::Clock(color),
+        Glyph::Calendar => draw::Item::Calendar(color),
+        Glyph::Chart => draw::Item::Chart(color),
+    }
+}
+
+fn status_tag(entry: &CatalogEntry) -> &'static str {
+    if entry.running {
+        return "\u{b7} Running";
+    }
+    if entry.detected {
+        return "\u{b7} Detected";
+    }
+    match entry.origin {
+        Origin::Package => "\u{b7} Package",
+        Origin::Custom => "\u{b7} Custom",
+        Origin::Developer => "\u{b7} Dev",
+        Origin::Verified => "",
+    }
+}
+
+fn short_group(group: &str) -> &str {
+    match group {
+        "Europe and Africa" => "Europe & Africa",
+        "Asia and Pacific" => "Asia & Pacific",
+        other => other,
+    }
+}
+
+fn short_category(category: &str) -> &str {
+    match category {
+        "Custom & Packages" => "Packages",
+        other => other,
+    }
+}
+
+fn place_sheet(point: Vector2, size: Vector2, room: Vector2) -> (Rect, Vector2) {
+    let x = (point.X - size.X / 2.0).clamp(MARGIN, (room.X - size.X - MARGIN).max(MARGIN));
+    let above = point.Y - size.Y - 8.0;
+    let y = if above >= MARGIN {
+        above
+    } else {
+        (room.Y - size.Y - MARGIN).max(MARGIN)
+    };
+    let anchor = Vector2::new(point.X.clamp(x + 24.0, x + size.X - 24.0), (y + size.Y).min(room.Y - MARGIN));
+    (Rect { x: x.round(), y: y.round(), w: size.X, h: size.Y }, anchor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn place_sheet_keeps_popup_inside_screen_bounds() {
+        let room = Vector2::new(1920.0, 1032.0);
+        let size = Vector2::new(364.0, 420.0);
+        let (near_right, _) = place_sheet(Vector2::new(1900.0, 1020.0), size, room);
+        assert!(near_right.x + near_right.w <= room.X - MARGIN + 1.0);
+        assert!(near_right.y >= MARGIN);
+        let (near_top, _) = place_sheet(Vector2::new(500.0, 100.0), size, room);
+        assert!(near_top.y >= MARGIN);
+        assert!(near_top.y + near_top.h <= room.Y - MARGIN + 1.0);
+        let (near_left, _) = place_sheet(Vector2::new(10.0, 900.0), size, room);
+        assert!(near_left.x >= MARGIN);
+    }
+
+    #[test]
+    fn status_tags_prioritize_running_then_detected_then_origin() {
+        let base = CatalogEntry {
+            id: "claude".into(),
+            title: "Claude Code".into(),
+            summary: String::new(),
+            category: "AI & Agents".into(),
+            origin: Origin::Verified,
+            detected: false,
+            running: false,
+            shown: false,
+            enabled: false,
+            has_settings: true,
+        };
+        assert_eq!(status_tag(&base), "");
+        assert_eq!(status_tag(&CatalogEntry { detected: true, ..base.clone() }), "\u{b7} Detected");
+        assert_eq!(status_tag(&CatalogEntry { detected: true, running: true, ..base.clone() }), "\u{b7} Running");
+        assert_eq!(status_tag(&CatalogEntry { origin: Origin::Package, ..base.clone() }), "\u{b7} Package");
+        assert_eq!(status_tag(&CatalogEntry { origin: Origin::Custom, ..base }), "\u{b7} Custom");
+    }
+}

@@ -1017,6 +1017,18 @@ impl Card {
         let mut planned = Vec::new();
         for item in items.iter().take(ROWS) {
             let status = item.status.clone().conform();
+            let mut ask = None;
+            let mut right = None;
+            if item.ask.is_some() && !*expanded {
+                *expanded = true;
+                ask = item.ask.clone();
+                if asks > 1 {
+                    let line = self.painter.line(&[draw::Item::Small(format!("1 of {asks}"), p.ink2)], line_h)?;
+                    right = Some(line);
+                }
+            }
+            let activity = ask.is_none().then_some(item.activity.as_deref()).flatten();
+            let mut shown_activity = false;
             let mut list = vec![draw::Item::Slot(DOT_SLOT)];
             if !item.source.is_empty() {
                 list.push(quiet(item.source.into()));
@@ -1030,22 +1042,19 @@ impl Card {
                         };
                         list.push(draw::Item::Text { text: name, bold: true, color: p.ink });
                     }
-                    Part::Detail(text) => list.push(draw::Item::Text { text: text.clone(), bold: false, color: p.ink2 }),
+                    Part::Detail(text) => match detail_fit(text, activity) {
+                        DetailFit::Distinct => list.push(draw::Item::Text { text: text.clone(), bold: false, color: p.ink2 }),
+                        DetailFit::Exact => {
+                            shown_activity = true;
+                            list.push(draw::Item::Text { text: text.clone(), bold: false, color: p.ink2 });
+                        }
+                        DetailFit::Clipped => {}
+                    },
                     _ => {}
                 }
             }
-            let mut ask = None;
-            let mut right = None;
-            if item.ask.is_some() && !*expanded {
-                *expanded = true;
-                ask = item.ask.clone();
-                if asks > 1 {
-                    let line = self.painter.line(&[draw::Item::Small(format!("1 of {asks}"), p.ink2)], line_h)?;
-                    right = Some(line);
-                }
-            }
-            let sub = match (&item.activity, &ask) {
-                (Some(text), None) => Some(self.painter.line(&[quiet(clip(text, ACTIVITY_LIMIT))], line_h)?),
+            let sub = match (activity, shown_activity) {
+                (Some(text), false) => Some(self.painter.line(&[quiet(clip(text, ACTIVITY_LIMIT))], line_h)?),
                 _ => None,
             };
             planned.push(Planned {
@@ -1209,6 +1218,29 @@ fn chip_text(text: &str, color: Rgba) -> draw::Item {
     draw::Item::Text { text: text.to_string(), bold: true, color }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum DetailFit {
+    Distinct,
+    Exact,
+    Clipped,
+}
+
+fn detail_fit(detail: &str, activity: Option<&str>) -> DetailFit {
+    let Some(activity) = activity else {
+        return DetailFit::Distinct;
+    };
+    let flat = clip(activity, ACTIVITY_LIMIT);
+    if detail == flat {
+        return DetailFit::Exact;
+    }
+    if let Some(prefix) = detail.strip_suffix('\u{2026}') {
+        if !prefix.is_empty() && flat.starts_with(prefix) {
+            return DetailFit::Clipped;
+        }
+    }
+    DetailFit::Distinct
+}
+
 pub fn clip(text: &str, limit: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= limit {
@@ -1300,5 +1332,16 @@ mod tests {
         assert!(light.ink.0 < 0.2);
         assert_eq!(fill(false, true, false), argb(255, 255, 255, 255));
         assert_eq!(fill(true, true, false), argb(255, 17, 24, 39));
+    }
+
+    #[test]
+    fn detail_fit_deduplicates_matching_activity_lines() {
+        assert_eq!(detail_fit("working 3m", Some("2/3 \u{b7} Write the fix")), DetailFit::Distinct);
+        assert_eq!(detail_fit("Editing card.rs", Some("Editing card.rs")), DetailFit::Exact);
+        assert_eq!(
+            detail_fit("2/4 \u{b7} Finish and \u{2026}", Some("2/4 \u{b7} Finish and test Optical Marble Tier 1")),
+            DetailFit::Clipped
+        );
+        assert_eq!(detail_fit("working", None), DetailFit::Distinct);
     }
 }

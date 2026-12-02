@@ -77,34 +77,34 @@ One integration can watch many things together: Claude sessions in four projects
 - A finished item stays as a calm "done" row until it is opened or 30 minutes pass.
 - A merged island's card stacks each member's sections under one header that names them all ("World clock · Markets"). Tiles stay tiles and meters stay meters; each member keeps at most three rows, so one busy member cannot push the others off the card. A decision from any member shows its buttons in place.
 
-## Settings: the gear and the right-click menu
+## Settings: the gear, the settings popup and the right-click menu
 
-Every card has a small gear at its top right corner. A click opens the island's settings in a small glass panel that rises beside the gear; the card stays open under it. A pick applies at once and closes the panel. The panel is built by the dock from what the integration declares, so every island's settings read the same:
+Every card has a small gear at its top right corner. A click opens the island's unified **Settings Popup** in Liquid Glass over the card; the card stays open under it. Changes apply live while the popup stays open, so the user can flip toggles, search and add several cities or coins, or switch between members of a merged island without reopening it. The popup is built by the dock from what the integration declares, so every built-in and custom island's settings look and feel the same:
 
-1. The island's own fields, then its own commands. A merged island gives each member a submenu of its own.
+1. The island's own fields (switches, segmented controls, searchable multi-select pickers with removable pills and group tabs, link paste/status), then its own commands. A merged island shows a segmented member switcher in the header.
 2. "Keep on the dock when closed", for an island that belongs to an app (see "Islands follow their app").
+3. An "All settings" pill in the header to jump straight to **Marbles Settings** (`Integrations`, `Browse`, `General`), where users turn integrations on or off, scan the PC to auto-setup detected apps, manage `packages/*.json` manifests, and configure app-wide preferences.
 
-The gear shows only when the island has something to set. The right-click menu keeps what belongs to the dock, not to one island:
+The gear shows only when the island has something to set. Left-clicking the tray icon opens Marbles Settings directly. The right-click menu keeps quick dock actions:
 
-1. "Settings", which opens the same gear panel.
+1. "Settings" (opens the island's settings popup) and "Marbles Settings" (opens app settings).
 2. "Merge with" any other island, and "Split apart" when it is merged.
 3. "Show" to add islands to the dock or take them off (the last one stays), "Pause alerts", "Glass refraction", "Open log" and "Quit". An island whose app is closed reads "Claude Code (shows when open)" under Show; ticking it keeps it on the dock.
 
-The dock draws the panel and the menu in the island's glass, with check marks, submenus beside their item, and the arrow keys, Enter and Esc.
-
 An integration never draws a menu or a settings window. It declares **fields**, and the dock draws them, keeps their values and hands them back on the next start:
 
-| Field | In the gear panel | Example |
+| Field | In the settings popup | Example |
 |---|---|---|
-| Toggle | One item with a check mark. | "24-hour time" |
-| Pick | A submenu of choices, one or many, grouped into sub-submenus when the choices have groups. | Cities by region, the coins and currencies to watch |
-| Link | "Paste <label>" reads the clipboard; "Remove <label>" clears it. Only `https://`, `http://` and `webcal://` links. | The calendar's secret iCal link |
+| Toggle | A row with label, optional description and a pill switch. | "Show limits when idle", "24-hour clock" |
+| Pick (single) | A segmented pill bar (up to 4 choices) or a 2-column choice grid. | "Show crypto in": US dollars, Euros, Reais |
+| Pick (many) | Active removable pills, live type-to-filter search, region/category tabs and a 2-column selectable grid. | Cities by region, coins and currency pairs |
+| Link | Connection status by host, a "Paste link" button and "Remove" when set. Only `https://`, `http://` and `webcal://` links. | The calendar's secret iCal link |
 
-A setting the dock refuses (a city it does not know, a link that is not a web link) is refused in plain words, in a small note beside the item in the panel, and nothing else changes. An integration may also name **commands**: one-shot panel items such as "How to get your calendar link".
+A setting the dock refuses (a city it does not know, a link that is not a web link) shows in plain words in an inline banner at the bottom of the popup, and nothing else changes. An integration may also name **commands**: one-shot action rows such as "How to get your calendar link".
 
-A pushed island declares the same fields in its body and reads their values back from the dock when it needs them; see "Settings for your island" under "Build an island". The dock never calls the program that pushed the island and never polls it.
+A pushed island declares the same fields (with optional `description` and `help` text, and an optional island `summary`) in its body and reads their values back from the dock when it needs them; see "Settings for your island" under "Build an island". The dock never calls the program that pushed the island and never polls it.
 
-From the command line, `dock settings <island>` prints an island's fields, choices and values; `dock settings clocks '{"cities":["lisbon","tokyo"]}'` changes them. `dock gear <island>` prints an island's gear panel as JSON and `dock gear open <island>` opens it over its card. `dock menu` prints the right-click menu of the island on screen, and `dock pick <id>` runs an entry of either by id (`set:clocks:cities:tokyo`, `pin:claude`, `merge:clocks:markets`, `split:clocks`, `show:calendar`). `dock menu open` opens the menu over the island, `dock menu key down` presses a key in it, and `dock menu close` closes the menu or the panel; `dock state` shows the open panels under `menu`.
+From the command line, `dock settings <island>` prints an island's fields, choices and values; `dock settings clocks '{"cities":["lisbon","tokyo"]}'` changes them. `dock settings open [target]` opens the settings popup (`integrations`, `browse`, `general` or an island id), `dock settings close` closes it, and `dock detect` scans this PC for known apps. `dock gear <island>` prints an island's settings entries as JSON and `dock gear open <island>` opens its card and settings popup. `dock menu` prints the right-click menu of the island on screen, and `dock pick <id>` runs an entry by id (`set:clocks:cities:tokyo`, `pin:claude`, `merge:clocks:markets`, `split:clocks`, `show:calendar`). `dock state` shows the open popup under `settings` and the right-click menu under `menu`.
 
 ## Islands follow their app
 
@@ -162,7 +162,7 @@ One account keeps the user's connections and island setups. Each PC picks a prof
 | Idea | Kind | Compact | Tones |
 |---|---|---|---|
 | Claude Code | Own | One item per session, from the CLI, the desktop app and its scheduled tasks (cloud routines planned). Needs you: project. Working: project, "working 3m". Done: project, "done in 4m 12s". Limit reached: reset time. Nothing live: Claude mark, "5h", percent, ring. Click opens the session in Claude Desktop, or brings a CLI session's terminal forward. | All four |
-| Antigravity (built) | Own | One item per conversation, from Antigravity App, IDE and CLI hooks. Working: project, "working 3m" with live steps, focus or running tool on the card. Needs you: when asking a question or waiting on plan feedback. Done: green for 8 s, then calm "done in 4m 12s". Failed or limit reached: red. Click brings Antigravity forward. | All four |
+| Antigravity (built) | Own | One item per conversation, from Antigravity App, IDE and CLI hooks. Working: conversation title (or project) and current dynamic step, focus or running tool (falling back to "working 3m"), with the full step on the card. Needs you: when asking a question or waiting on plan feedback. Done: green for 8 s, then calm "done in 4m 12s". Failed or limit reached: red. Click brings Antigravity forward and switches to that conversation. | All four |
 | Unity recompiling | Activity | Unity glyph, "Compiling", project | Calm while compiling, Success when done, Alert on errors |
 | DaVinci Resolve render, local video generation | Activity | Glyph, job name, ring with percent | Calm, Success, Alert |
 | World clock (built) | Widget | Clock glyph, then city and time for the first two cities, split by a divider. The card lists every city with its offset. | Calm |

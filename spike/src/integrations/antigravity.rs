@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
@@ -7,7 +8,8 @@ use crate::clock;
 use crate::draw::Rgba;
 use crate::inbox::Reply;
 use crate::process;
-use crate::status::{Action, Ask, Glyph, Integration, Item, Part, Status, Tone};
+use crate::settings::{self, Field, Kind as FieldKind};
+use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Part, Section, Status, Tone};
 
 const BLUE: Rgba = Rgba(0.420, 0.643, 1.0, 1.0);
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
@@ -92,6 +94,9 @@ struct Finished {
 #[derive(Default)]
 struct Session {
     project: String,
+    title: String,
+    transcript: String,
+    artifacts: String,
     origin: Origin,
     pid: u32,
     plan: Vec<Step>,
@@ -116,29 +121,58 @@ impl Session {
                 self.project = project(root);
             }
         }
+        let explicit = text(event, "title").trim();
+        let explicit = if explicit.is_empty() { text(event, "conversationTitle").trim() } else { explicit };
+        if !explicit.is_empty() {
+            self.title = explicit.to_string();
+        }
         let transcript = text(event, "transcriptPath");
         if !transcript.is_empty() {
+            self.transcript = transcript.to_string();
             let origin = Origin::from_transcript(transcript);
             if origin != Origin::Unknown {
                 self.origin = origin;
             }
+        }
+        let artifacts = text(event, "artifactDirectoryPath");
+        if !artifacts.is_empty() {
+            self.artifacts = artifacts.to_string();
         }
         if pid != 0 {
             self.pid = pid;
         }
     }
 
-    fn name(&self) -> String {
-        if self.project.is_empty() {
-            return "Antigravity".to_string();
+    fn read_title(&mut self, id: &str) {
+        let root = app_data(&self.transcript).or_else(|| app_data(&self.artifacts));
+        let Some(root) = root else {
+            return;
+        };
+        if let Some(title) = read_annotation_title(&root, id) {
+            self.title = title;
         }
-        self.project.clone()
+    }
+
+    fn name(&self) -> String {
+        if !self.title.is_empty() {
+            return self.title.clone();
+        }
+        if !self.project.is_empty() {
+            return self.project.clone();
+        }
+        "Antigravity".to_string()
+    }
+
+    fn active_step(&self) -> Option<(usize, &str)> {
+        let index = self.plan.iter().position(|step| step.mark == Mark::Active)?;
+        Some((index, self.plan[index].text.as_str()))
     }
 
     fn follow_steps(&mut self, args: &Value) {
         let Some(steps) = args["steps"].as_array() else {
             return;
         };
+        let before = self.active_step().map(|(i, text)| (i, text.to_string()));
         self.plan = steps
             .iter()
             .filter_map(|step| {
@@ -149,14 +183,19 @@ impl Session {
                 Some(Step { text: title.to_string(), mark: mark(text(step, "status")) })
             })
             .collect();
+        let after = self.active_step().map(|(i, text)| (i, text.to_string()));
+        if after != before {
+            self.focus = None;
+        }
     }
 
     fn activity(&self) -> Option<String> {
         if self.asking.is_some() || self.prompted.is_none() {
             return None;
         }
-        if let Some(i) = self.plan.iter().position(|step| step.mark == Mark::Active) {
-            return Some(format!("{}/{} \u{b7} {}", i + 1, self.plan.len(), self.plan[i].text));
+        if let Some((i, step)) = self.active_step() {
+            let label = self.focus.as_deref().unwrap_or(step);
+            return Some(format!("{}/{} \u{b7} {label}", i + 1, self.plan.len()));
         }
         if let Some(focus) = &self.focus {
             return Some(focus.clone());
@@ -164,7 +203,7 @@ impl Session {
         self.doing.clone()
     }
 
-    fn status(&self, now: Instant) -> Option<Status> {
+    fn status(&self, now: Instant, show_step: bool) -> Option<Status> {
         let title = Part::Title(self.name());
         if self.asking.is_some() {
             return Some(Status::new(
@@ -179,9 +218,10 @@ impl Session {
             ));
         }
         if let Some(at) = self.prompted {
+            let detail = if show_step { self.activity() } else { None }.unwrap_or_else(|| working(now - at));
             return Some(Status::new(
                 Tone::Calm,
-                vec![Part::Glyph(Glyph::Star, BLUE), title, Part::Detail(working(now - at))],
+                vec![Part::Glyph(Glyph::Star, BLUE), title, Part::Detail(detail)],
             ));
         }
         let finished = self.finished.filter(|f| now < f.at + KEPT)?;
@@ -198,15 +238,21 @@ impl Session {
         Some(Ask { text: cut(prompt, ASK_LIMIT), code: None, options: Vec::new(), held: false, hint: None })
     }
 
-    fn action(&self) -> Action {
+    fn target_pid(&self) -> Option<u32> {
         if self.pid != 0 && process::alive(self.pid) {
-            return Action::Focus(self.pid);
+            return Some(self.pid);
         }
-        let names = vec![APPS[0].to_string()];
-        if let Some((pid, _)) = process::named(&names).into_iter().next() {
-            return Action::Focus(pid);
+        process::window_pid(APPS[0])
+    }
+
+    fn action(&self) -> Action {
+        let Some(pid) = self.target_pid() else {
+            return Action::None;
+        };
+        if !self.title.is_empty() && matches!(self.origin, Origin::App | Origin::Unknown) {
+            return Action::Select(pid, self.title.clone());
         }
-        Action::None
+        Action::Focus(pid)
     }
 
     fn save(&self, stamp: &impl Fn(Instant) -> u64) -> Value {
@@ -214,6 +260,9 @@ impl Session {
         let finished = self.finished.map(|f| json!({ "at": stamp(f.at), "took": f.took.map(|t| t.as_secs()) }));
         json!({
             "project": self.project,
+            "title": self.title,
+            "transcript": self.transcript,
+            "artifacts": self.artifacts,
             "origin": self.origin.tag(),
             "pid": self.pid,
             "plan": plan,
@@ -226,6 +275,9 @@ impl Session {
         let finished = &saved["finished"];
         let mut session = Session {
             project: text(saved, "project").to_string(),
+            title: text(saved, "title").to_string(),
+            transcript: text(saved, "transcript").to_string(),
+            artifacts: text(saved, "artifacts").to_string(),
             origin: Origin::named(text(saved, "origin")),
             pid: saved["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).unwrap_or(0),
             plan: Vec::new(),
@@ -241,19 +293,49 @@ impl Session {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Debug)]
+struct Window {
+    used: f32,
+    resets: u64,
+}
+
 pub struct Antigravity {
     sessions: BTreeMap<String, Session>,
+    five_hour: Option<Window>,
+    seven_day: Option<Window>,
+    idle_limits: bool,
+    show_step: bool,
+}
+
+impl Default for Antigravity {
+    fn default() -> Self {
+        Self { sessions: BTreeMap::new(), five_hour: None, seven_day: None, idle_limits: true, show_step: true }
+    }
 }
 
 impl Antigravity {
+    fn learn_limits(&mut self, event: &Value) {
+        let limits = if !event["rate_limits"].is_null() { &event["rate_limits"] } else { &event["rateLimits"] };
+        if let Some(w) = window(&limits["five_hour"]).or_else(|| window(&limits["fiveHour"])) {
+            self.five_hour = Some(w);
+        }
+        if let Some(w) = window(&limits["seven_day"]).or_else(|| window(&limits["sevenDay"])) {
+            self.seven_day = Some(w);
+        }
+    }
+
     fn hook(&mut self, event: &Value, pid: u32, now: Instant) {
+        self.learn_limits(event);
         let name = text(event, "hookEventName");
         let Some(id) = event["conversationId"].as_str().filter(|id| !id.is_empty()) else {
             return;
         };
+        let fresh = !self.sessions.contains_key(id);
         let session = self.sessions.entry(id.to_string()).or_default();
         session.learn(event, pid);
+        if fresh || session.title.is_empty() || matches!(name, "SessionStart" | "PreInvocation" | "Stop") {
+            session.read_title(id);
+        }
         match name {
             "SessionStart" => {
                 session.failed = None;
@@ -360,6 +442,10 @@ impl Integration for Antigravity {
         "Antigravity"
     }
 
+    fn summary(&self) -> &str {
+        "Agent progress, steps and questions"
+    }
+
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant) {
         let (route, query) = path.split_once('?').unwrap_or((path, ""));
         let pid = query_pid(query);
@@ -370,6 +456,8 @@ impl Integration for Antigravity {
         };
         if route == "event" {
             self.hook(&input, pid, now);
+        } else if route == "status" {
+            self.learn_limits(&input);
         }
         reply.send("ok".into());
     }
@@ -377,7 +465,7 @@ impl Integration for Antigravity {
     fn items(&self, now: Instant) -> Vec<Item> {
         let mut items = Vec::new();
         for (id, session) in &self.sessions {
-            let Some(status) = session.status(now) else {
+            let Some(status) = session.status(now, self.show_step) else {
                 continue;
             };
             items.push(Item {
@@ -394,16 +482,50 @@ impl Integration for Antigravity {
     }
 
     fn idle(&self, _: Instant) -> Status {
-        Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Star, BLUE)])
+        if !self.idle_limits {
+            return Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Star, BLUE)]);
+        }
+        let epoch = clock::epoch();
+        match self.five_hour.filter(|w| w.resets > epoch) {
+            Some(w) => Status::new(
+                Tone::Calm,
+                vec![
+                    Part::Glyph(Glyph::Star, BLUE),
+                    Part::Detail("5h".into()),
+                    Part::Title(format!("{:.0}%", w.used)),
+                    Part::Usage(w.used / 100.0),
+                ],
+            ),
+            None => Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Star, BLUE)]),
+        }
     }
 
     fn header(&self, now: Instant) -> Vec<Part> {
-        let live = self.sessions.values().filter(|s| s.status(now).is_some()).count();
+        let live = self.sessions.values().filter(|s| s.status(now, self.show_step).is_some()).count();
         match live {
             0 => Vec::new(),
             1 => vec![Part::Detail("1 session".into())],
             n => vec![Part::Detail(format!("{n} sessions"))],
         }
+    }
+
+    fn sections(&self, now: Instant) -> Vec<Section> {
+        let mut sections = vec![Section::Rows(self.items(now))];
+        let epoch = clock::epoch();
+        let meters: Vec<Meter> = [("5-hour", self.five_hour), ("Weekly", self.seven_day)]
+            .into_iter()
+            .filter_map(|(label, w)| w.filter(|w| w.resets > epoch).map(|w| (label, w)))
+            .map(|(label, w)| Meter {
+                label: label.into(),
+                used: w.used / 100.0,
+                value: format!("{:.0}%", w.used),
+                note: format!("resets {}", clock::local_time(w.resets)),
+            })
+            .collect();
+        if !meters.is_empty() {
+            sections.push(Section::Meters(meters));
+        }
+        sections
     }
 
     fn apps(&self) -> Vec<&str> {
@@ -427,9 +549,11 @@ impl Integration for Antigravity {
                 waits.extend((f.at + KEPT).checked_duration_since(now));
             }
             if let Some(at) = session.prompted {
-                let elapsed = now - at;
-                let next = Duration::from_secs((elapsed.as_secs() / MINUTE + 1) * MINUTE);
-                waits.push(next - elapsed);
+                if session.activity().is_none() {
+                    let elapsed = now - at;
+                    let next = Duration::from_secs((elapsed.as_secs() / MINUTE + 1) * MINUTE);
+                    waits.push(next - elapsed);
+                }
             }
         }
         waits.into_iter().min()
@@ -439,21 +563,54 @@ impl Integration for Antigravity {
         let epoch = clock::epoch();
         let stamp = |at: Instant| epoch.saturating_sub(now.saturating_duration_since(at).as_secs());
         let sessions: Map<String, Value> = self.sessions.iter().map(|(id, s)| (id.clone(), s.save(&stamp))).collect();
-        json!({ "sessions": sessions })
+        let pack = |w: Option<Window>| {
+            w.filter(|w| w.resets > epoch).map(|w| json!({ "used_percentage": w.used, "resets_at": w.resets }))
+        };
+        json!({ "sessions": sessions, "five_hour": pack(self.five_hour), "seven_day": pack(self.seven_day) })
     }
 
     fn restore(&mut self, state: &Value, now: Instant) {
         let epoch = clock::epoch();
         let back = |at: &Value| at.as_u64().and_then(|at| now.checked_sub(Duration::from_secs(epoch.saturating_sub(at))));
+        self.five_hour = window(&state["five_hour"]).filter(|w| w.resets > epoch);
+        self.seven_day = window(&state["seven_day"]).filter(|w| w.resets > epoch);
         for (id, saved) in state["sessions"].as_object().into_iter().flatten() {
             let session = Session::restore(saved, &back);
-            if session.status(now).is_none() {
+            if session.status(now, self.show_step).is_none() {
                 continue;
             }
             self.sessions.insert(id.clone(), session);
         }
         note!("antigravity restored {} sessions", self.sessions.len());
     }
+
+    fn fields(&self) -> Vec<Field> {
+        vec![
+            Field::new("idle_limits", "Show limits when idle", FieldKind::Toggle)
+                .with_description("Keep usage limits visible on the bubble when no session is running"),
+            Field::new("show_step", "Show current step on bubble", FieldKind::Toggle)
+                .with_description("Show the active plan step or tool instead of elapsed time"),
+        ]
+    }
+
+    fn settings(&self) -> Value {
+        json!({ "idle_limits": self.idle_limits, "show_step": self.show_step })
+    }
+
+    fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        match key {
+            "idle_limits" => self.idle_limits = settings::toggle(value)?,
+            "show_step" => self.show_step = settings::toggle(value)?,
+            _ => return Err(format!("Antigravity has no setting \"{key}\"")),
+        }
+        Ok(())
+    }
+}
+
+fn window(value: &Value) -> Option<Window> {
+    let used = value["used_percentage"].as_f64().or_else(|| value["usedPercentage"].as_f64())? as f32;
+    let resets = value["resets_at"].as_f64().or_else(|| value["resetsAt"].as_f64())? as u64;
+    Some(Window { used, resets })
 }
 
 fn strip_prefix(tool: &str) -> &str {
@@ -479,23 +636,160 @@ fn question_prompt(args: &Value) -> String {
 
 fn current(tool: &str, args: &Value) -> Option<String> {
     let field = |key: &str| args[key].as_str().unwrap_or("").trim().to_string();
-    let doing = match tool {
+    let pick = |keys: &[&str]| keys.iter().map(|k| field(k)).find(|v| !v.is_empty()).unwrap_or_default();
+    let verb = |prefix: &str, value: String| (!value.is_empty()).then(|| format!("{prefix}{value}"));
+    match tool {
         "run_command" => match field("toolSummary") {
-            summary if !summary.is_empty() => summary,
-            _ => format!("Running {}", field("CommandLine")),
+            summary if !summary.is_empty() => Some(summary),
+            _ => verb("Running ", field("CommandLine")),
         },
-        "edit_file" => format!("Editing {}", project(&field("Path"))),
-        "write_file" => format!("Writing {}", project(&field("Path"))),
-        "read_file" => format!("Reading {}", project(&field("Path"))),
-        "search_web" => format!("Searching for {}", field("query")),
-        "invoke_subagent" => format!("Agent: {}", field("Role")),
-        "run_workflow" => format!("Workflow: {}", field("Description")),
-        "search_marketplace" => "Searching marketplace".to_string(),
-        "swarm" => "Coordinating swarm".to_string(),
-        "schedule" => "Scheduling task".to_string(),
-        _ => return None,
-    };
-    Some(doing)
+        "edit_file" | "replace_file_content" | "multi_replace_file_content" => {
+            verb("Editing ", project(&pick(&["Path", "TargetFile"])))
+        }
+        "write_file" | "write_to_file" => verb("Writing ", project(&pick(&["Path", "TargetFile"]))),
+        "read_file" | "view_file" => verb("Reading ", project(&pick(&["Path", "AbsolutePath"]))),
+        "grep_search" => verb("Searching for ", pick(&["Query", "query"])),
+        "find_by_name" => verb("Finding ", pick(&["Pattern", "pattern"])),
+        "list_dir" => verb("Listing ", project(&pick(&["DirectoryPath", "Path"]))),
+        "search_web" => verb("Searching for ", field("query")),
+        "invoke_subagent" => verb("Agent: ", field("Role")),
+        "run_workflow" => verb("Workflow: ", field("Description")),
+        "search_marketplace" => Some("Searching marketplace".to_string()),
+        "swarm" => Some("Coordinating swarm".to_string()),
+        "schedule" => Some("Scheduling task".to_string()),
+        _ => None,
+    }
+}
+
+fn app_data(path: &str) -> Option<PathBuf> {
+    if path.is_empty() {
+        return None;
+    }
+    let normalized = path.replace('\\', "/");
+    let (root, _) = normalized.rsplit_once("/brain/")?;
+    if root.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(root))
+}
+
+fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn read_annotation_title(root: &std::path::Path, id: &str) -> Option<String> {
+    if !safe_id(id) {
+        return None;
+    }
+    let path = root.join("annotations").join(format!("{id}.pbtxt"));
+    let content = std::fs::read_to_string(path).ok()?;
+    parse_pbtxt_field(&content, "title")
+}
+
+fn parse_pbtxt_field(content: &str, key: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix(key) else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix(':') else {
+            continue;
+        };
+        let Some(after_open) = rest.trim_start().strip_prefix('"') else {
+            continue;
+        };
+        let raw = unescape_pbtxt(after_open)?;
+        let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !clean.is_empty() {
+            return Some(clean);
+        }
+    }
+    None
+}
+
+fn unescape_pbtxt(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            return String::from_utf8(out).ok();
+        }
+        if b != b'\\' {
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        if i >= bytes.len() {
+            return None;
+        }
+        match bytes[i] {
+            b'"' => {
+                out.push(b'"');
+                i += 1;
+            }
+            b'\'' => {
+                out.push(b'\'');
+                i += 1;
+            }
+            b'\\' => {
+                out.push(b'\\');
+                i += 1;
+            }
+            b'n' => {
+                out.push(b'\n');
+                i += 1;
+            }
+            b'r' => {
+                out.push(b'\r');
+                i += 1;
+            }
+            b't' => {
+                out.push(b'\t');
+                i += 1;
+            }
+            b'0'..=b'7' => {
+                let mut val: u16 = 0;
+                let end = (i + 3).min(bytes.len());
+                while i < end && (b'0'..=b'7').contains(&bytes[i]) {
+                    val = val * 8 + (bytes[i] - b'0') as u16;
+                    i += 1;
+                }
+                out.push(val as u8);
+            }
+            b'x' | b'X' => {
+                i += 1;
+                let mut val: u8 = 0;
+                let end = (i + 2).min(bytes.len());
+                while i < end {
+                    let Some(d) = (bytes[i] as char).to_digit(16) else {
+                        break;
+                    };
+                    val = val * 16 + d as u8;
+                    i += 1;
+                }
+                out.push(val);
+            }
+            b'u' | b'U' => {
+                let digits = if bytes[i] == b'u' { 4 } else { 8 };
+                i += 1;
+                let end = (i + digits).min(bytes.len());
+                let hex = std::str::from_utf8(&bytes[i..end]).ok()?;
+                let code = u32::from_str_radix(hex, 16).ok()?;
+                let ch = char::from_u32(code)?;
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                i = end;
+            }
+            other => {
+                out.push(other);
+                i += 1;
+            }
+        }
+    }
+    None
 }
 
 fn mark(status: &str) -> Mark {
@@ -577,9 +871,9 @@ mod tests {
 
     fn hook(name: &str, extra: Value) -> Value {
         let mut body = json!({
-            "conversationId": "a063979a-d3f3-488e-994e-96cb93236b8a",
+            "conversationId": "test-conv-1",
             "workspacePaths": ["d:\\Projects\\Personal\\Smart Dock"],
-            "transcriptPath": "C:/Users/badaw/.gemini/antigravity/brain/a063/transcript.jsonl",
+            "transcriptPath": "C:/Users/test/.gemini/antigravity/brain/test-conv-1/transcript.jsonl",
             "cwd": "d:\\Projects\\Personal\\Smart Dock",
             "hookEventName": name
         });
@@ -682,6 +976,107 @@ mod tests {
             now,
         );
         assert_eq!(only(&agy, now).activity.as_deref(), Some("2/3 \u{b7} Build Antigravity island"));
+        assert_eq!(texts(&only(&agy, now)), ["Smart Dock", "2/3 \u{b7} Build Antigravity island"]);
+
+        send(
+            &mut agy,
+            hook("PreToolUse", json!({ "toolCall": { "name": "update_focus", "args": { "focus": "Wiring title parser" } } })),
+            now,
+        );
+        assert_eq!(only(&agy, now).activity.as_deref(), Some("2/3 \u{b7} Wiring title parser"));
+        assert_eq!(texts(&only(&agy, now)), ["Smart Dock", "2/3 \u{b7} Wiring title parser"]);
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({
+                    "toolCall": {
+                        "name": "update_steps",
+                        "args": {
+                            "steps": [
+                                { "title": "Research hooks", "status": "done" },
+                                { "title": "Build Antigravity island", "status": "done" },
+                                { "title": "Verify live", "status": "in_progress" }
+                            ]
+                        }
+                    }
+                }),
+            ),
+            now,
+        );
+        assert_eq!(only(&agy, now).activity.as_deref(), Some("3/3 \u{b7} Verify live"));
+    }
+
+    #[test]
+    fn conversation_title_is_read_from_annotations_and_survives_restart() {
+        let root = std::env::temp_dir().join(format!("smart-dock-agy-{}", std::process::id()));
+        let annotations = root.join("annotations");
+        let _ = std::fs::create_dir_all(&annotations);
+        let id = "conv-title-1";
+        let pbtxt = annotations.join(format!("{id}.pbtxt"));
+        std::fs::write(&pbtxt, "last_user_view_time {\n  seconds: 1\n}\ntitle: \"Fix \\303\\247\\303\\243o \\\"glass\\\"\"\n").unwrap();
+        let transcript = root.join("brain").join(id).join(".system_generated").join("logs").join("transcript.jsonl");
+
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        send(
+            &mut agy,
+            hook(
+                "PreInvocation",
+                json!({
+                    "conversationId": id,
+                    "transcriptPath": transcript.to_string_lossy()
+                }),
+            ),
+            now,
+        );
+        let item = only(&agy, now);
+        assert_eq!(item.name, "Fix \u{e7}\u{e3}o \"glass\"");
+        assert_eq!(texts(&item), ["Fix \u{e7}\u{e3}o \"glass\"", "working"]);
+
+        send(&mut agy, hook("Stop", json!({ "conversationId": id, "terminationReason": "NO_TOOL_CALL" })), now + Duration::from_secs(5));
+        let saved = agy.save(now + Duration::from_secs(5));
+        let mut again = Antigravity::default();
+        again.restore(&saved, now + Duration::from_secs(6));
+        assert_eq!(only(&again, now + Duration::from_secs(6)).name, "Fix \u{e7}\u{e3}o \"glass\"");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pill_detail_shows_running_tool_and_updates_when_title_arrives_later() {
+        let root = std::env::temp_dir().join(format!("smart-dock-agy-late-{}", std::process::id()));
+        let annotations = root.join("annotations");
+        let _ = std::fs::create_dir_all(&annotations);
+        let id = "conv-late-1";
+        let transcript = root.join("brain").join(id).join("transcript.jsonl");
+
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        send(
+            &mut agy,
+            hook("PreInvocation", json!({ "conversationId": id, "transcriptPath": transcript.to_string_lossy() })),
+            now,
+        );
+        assert_eq!(texts(&only(&agy, now)), ["Smart Dock", "working"]);
+
+        std::fs::write(annotations.join(format!("{id}.pbtxt")), "title: \"Antigravity Status\"\n").unwrap();
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({
+                    "conversationId": id,
+                    "transcriptPath": transcript.to_string_lossy(),
+                    "toolCall": { "name": "edit_file", "args": { "Path": "d:/Projects/Smart Dock/spike/src/card.rs" } }
+                }),
+            ),
+            now,
+        );
+        assert_eq!(texts(&only(&agy, now)), ["Antigravity Status", "Editing card.rs"]);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -746,5 +1141,18 @@ mod tests {
         again.restore(&saved, now + Duration::from_secs(15));
         let item = only(&again, now + Duration::from_secs(15));
         assert_eq!(texts(&item), ["Smart Dock", "done in 12s"]);
+    }
+
+    #[test]
+    fn opening_a_titled_app_session_selects_that_conversation() {
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        let pid = std::process::id();
+        let (reply, answer) = inbox::reply();
+        let body = hook("PreInvocation", json!({ "title": "Fix Glass Rim" }));
+        agy.receive(&format!("event?pid={pid}"), body.to_string().as_bytes(), reply, now);
+        assert_eq!(answer.recv().unwrap(), "ok");
+        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })), now + Duration::from_secs(3));
+        assert_eq!(agy.open("test-conv-1", now + Duration::from_secs(4)), Action::Select(pid, "Fix Glass Rim".into()));
     }
 }

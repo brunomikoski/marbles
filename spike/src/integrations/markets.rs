@@ -32,17 +32,27 @@ struct Asset {
     source: Source,
 }
 
-const ASSETS: [Asset; 10] = [
+const ASSETS: [Asset; 20] = [
     Asset { id: "btc", name: "Bitcoin", short: "BTC", source: Source::Coin("bitcoin") },
     Asset { id: "eth", name: "Ethereum", short: "ETH", source: Source::Coin("ethereum") },
     Asset { id: "sol", name: "Solana", short: "SOL", source: Source::Coin("solana") },
-    Asset { id: "eur-brl", name: "Euro in reais", short: "EUR", source: Source::Pair("EUR", "BRL") },
-    Asset { id: "usd-brl", name: "Dollar in reais", short: "USD", source: Source::Pair("USD", "BRL") },
-    Asset { id: "eur-usd", name: "Euro in dollars", short: "EUR", source: Source::Pair("EUR", "USD") },
-    Asset { id: "usd-eur", name: "Dollar in euros", short: "USD", source: Source::Pair("USD", "EUR") },
-    Asset { id: "gbp-eur", name: "Pound in euros", short: "GBP", source: Source::Pair("GBP", "EUR") },
-    Asset { id: "gbp-brl", name: "Pound in reais", short: "GBP", source: Source::Pair("GBP", "BRL") },
-    Asset { id: "usd-jpy", name: "Dollar in yen", short: "USD", source: Source::Pair("USD", "JPY") },
+    Asset { id: "bnb", name: "BNB", short: "BNB", source: Source::Coin("binancecoin") },
+    Asset { id: "xrp", name: "XRP", short: "XRP", source: Source::Coin("ripple") },
+    Asset { id: "doge", name: "Dogecoin", short: "DOGE", source: Source::Coin("dogecoin") },
+    Asset { id: "ada", name: "Cardano", short: "ADA", source: Source::Coin("cardano") },
+    Asset { id: "avax", name: "Avalanche", short: "AVAX", source: Source::Coin("avalanche-2") },
+    Asset { id: "link", name: "Chainlink", short: "LINK", source: Source::Coin("chainlink") },
+    Asset { id: "sui", name: "Sui", short: "SUI", source: Source::Coin("sui") },
+    Asset { id: "eur-brl", name: "Euro in reais", short: "EUR/BRL", source: Source::Pair("EUR", "BRL") },
+    Asset { id: "usd-brl", name: "Dollar in reais", short: "USD/BRL", source: Source::Pair("USD", "BRL") },
+    Asset { id: "gbp-brl", name: "Pound in reais", short: "GBP/BRL", source: Source::Pair("GBP", "BRL") },
+    Asset { id: "eur-usd", name: "Euro in dollars", short: "EUR/USD", source: Source::Pair("EUR", "USD") },
+    Asset { id: "usd-eur", name: "Dollar in euros", short: "USD/EUR", source: Source::Pair("USD", "EUR") },
+    Asset { id: "gbp-usd", name: "Pound in dollars", short: "GBP/USD", source: Source::Pair("GBP", "USD") },
+    Asset { id: "gbp-eur", name: "Pound in euros", short: "GBP/EUR", source: Source::Pair("GBP", "EUR") },
+    Asset { id: "usd-jpy", name: "Dollar in yen", short: "USD/JPY", source: Source::Pair("USD", "JPY") },
+    Asset { id: "usd-cad", name: "Dollar in CAD", short: "USD/CAD", source: Source::Pair("USD", "CAD") },
+    Asset { id: "eur-jpy", name: "Euro in yen", short: "EUR/JPY", source: Source::Pair("EUR", "JPY") },
 ];
 
 const MONEY: [(&str, &str); 3] = [("usd", "US dollars"), ("eur", "Euros"), ("brl", "Reais")];
@@ -57,13 +67,14 @@ struct Quote {
 pub struct Markets {
     watch: Vec<&'static str>,
     money: &'static str,
+    rotate: bool,
     quotes: HashMap<&'static str, Quote>,
     failed: bool,
 }
 
 impl Markets {
     pub fn new() -> Self {
-        Self { watch: DEFAULT.to_vec(), money: "usd", quotes: HashMap::new(), failed: false }
+        Self { watch: DEFAULT.to_vec(), money: "usd", rotate: true, quotes: HashMap::new(), failed: false }
     }
 
     fn watched(&self) -> impl Iterator<Item = &'static Asset> + '_ {
@@ -131,6 +142,25 @@ impl Markets {
         let quote = self.quotes.get(asset.id)?;
         Some(money(quote.value, quote.currency))
     }
+
+    fn page_status(&self, assets: &[&'static Asset]) -> Status {
+        let mut parts = vec![Part::Glyph(Glyph::Chart, INK)];
+        for asset in assets {
+            if parts.len() > 1 {
+                parts.push(Part::Divider);
+            }
+            parts.push(Part::Detail(asset.short.into()));
+            let price = match (self.price(asset), self.quotes.get(asset.id)) {
+                (Some(price), Some(quote)) => format!("{price} {}", arrow(quote.change)).trim_end().to_string(),
+                _ => "\u{2026}".to_string(),
+            };
+            parts.push(Part::Title(price));
+        }
+        if parts.len() == 1 {
+            parts.push(Part::Title("Pick what to watch".into()));
+        }
+        Status::new(Tone::Calm, parts)
+    }
 }
 
 fn number(value: &Value) -> Option<f64> {
@@ -147,6 +177,7 @@ fn currency(code: &str) -> &'static str {
         "eur" => "\u{20ac}",
         "gbp" => "\u{a3}",
         "jpy" => "\u{a5}",
+        "cad" => "CA$",
         _ => "$",
     }
 }
@@ -220,6 +251,10 @@ impl Integration for Markets {
         "Markets"
     }
 
+    fn summary(&self) -> &str {
+        "Live crypto prices and currency rates"
+    }
+
     fn receive(&mut self, _: &str, _: &[u8], reply: Reply, _: Instant) {
         reply.send(json!({ "error": "pick what to watch with settings/markets" }).to_string());
     }
@@ -266,22 +301,19 @@ impl Integration for Markets {
         if self.failed && self.quotes.is_empty() {
             return Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Chart, INK), Part::Detail("prices offline".into())]);
         }
-        let mut parts = vec![Part::Glyph(Glyph::Chart, INK)];
-        for asset in self.watched().take(ON_ISLAND) {
-            if parts.len() > 1 {
-                parts.push(Part::Divider);
-            }
-            parts.push(Part::Detail(asset.short.into()));
-            let price = match (self.price(asset), self.quotes.get(asset.id)) {
-                (Some(price), Some(quote)) => format!("{price} {}", arrow(quote.change)).trim_end().to_string(),
-                _ => "\u{2026}".to_string(),
-            };
-            parts.push(Part::Title(price));
+        let first: Vec<&'static Asset> = self.watched().take(ON_ISLAND).collect();
+        self.page_status(&first)
+    }
+
+    fn pages(&self, now: Instant) -> Vec<Status> {
+        if !self.rotate || (self.failed && self.quotes.is_empty()) {
+            return vec![self.idle(now)];
         }
-        if parts.len() == 1 {
-            parts.push(Part::Title("Pick what to watch".into()));
+        let all: Vec<&'static Asset> = self.watched().collect();
+        if all.len() <= ON_ISLAND {
+            return vec![self.page_status(&all)];
         }
-        Status::new(Tone::Calm, parts)
+        all.chunks(ON_ISLAND).map(|chunk| self.page_status(chunk)).collect()
     }
 
     fn open(&mut self, key: &str, _: Instant) -> Action {
@@ -305,13 +337,16 @@ impl Integration for Markets {
     fn fields(&self) -> Vec<Field> {
         let money = MONEY.iter().map(|(value, label)| Choice::new(value, label, "")).collect();
         vec![
-            Field::new("watch", "Watch", Kind::Pick { choices: choices(), many: true }),
+            Field::new("watch", "Coins & currencies", Kind::Pick { choices: choices(), many: true })
+                .with_description("Add assets to watch; more than two alternate on the bubble"),
             Field::new("money", "Show crypto in", Kind::Pick { choices: money, many: false }),
+            Field::new("rotate", "Alternate on bubble", Kind::Toggle)
+                .with_description("Cycle through every watched asset two at a time"),
         ]
     }
 
     fn settings(&self) -> Value {
-        json!({ "watch": self.watch, "money": self.money })
+        json!({ "watch": self.watch, "money": self.money, "rotate": self.rotate })
     }
 
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
@@ -324,6 +359,7 @@ impl Integration for Markets {
                 }
                 self.money = money;
             }
+            "rotate" => self.rotate = settings::toggle(value)?,
             _ => return Err(format!("Markets has no setting \"{key}\"")),
         }
         Ok(())
@@ -395,5 +431,14 @@ mod tests {
         let status = markets.idle(Instant::now()).conform();
         let texts: Vec<&Part> = status.parts.iter().filter(|p| matches!(p, Part::Title(_))).collect();
         assert_eq!(texts, [&Part::Title("$96,121 \u{25bc}".into()), &Part::Title("R$ 6,12 \u{25b2}".into())]);
+    }
+
+    #[test]
+    fn watching_more_than_two_assets_alternates_pages_when_rotate_is_on() {
+        let mut markets = Markets::new();
+        markets.set("watch", &json!(["btc", "eth", "sol", "eur-brl"])).unwrap();
+        assert_eq!(markets.pages(Instant::now()).len(), 2);
+        markets.set("rotate", &json!(false)).unwrap();
+        assert_eq!(markets.pages(Instant::now()).len(), 1);
     }
 }

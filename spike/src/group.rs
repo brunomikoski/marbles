@@ -387,7 +387,12 @@ impl App {
                 all.insert(source.id().to_string(), values);
             }
         }
-        let dock = json!({ "lanes": self.plan(), "pinned": self.pinned, "refraction": self.stage.refracting() });
+        let dock = json!({
+            "lanes": self.plan(),
+            "pinned": self.pinned,
+            "refraction": self.stage.refracting(),
+            "auto_detect": self.auto_detect,
+        });
         all.insert(DOCK.to_string(), dock);
         settings::store(&all);
     }

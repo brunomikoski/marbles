@@ -41,7 +41,11 @@ usage:
   dock menu key <key>         press a key in the open menu: up, down, left, right, enter,
                               esc, home or end
   dock gear [island]          print the settings panel behind an island's gear, as JSON
-  dock gear open [island]     open the card and its settings panel
+  dock gear open [island]     open the card and its settings popup
+  dock settings open [target] open the settings popup (app, integrations, browse, general,
+                              or an island id)
+  dock settings close         close the settings popup
+  dock detect                 scan this PC for known apps and set up their marbles
   dock pick <id>              run a menu entry by its id, such as set:clocks:cities:tokyo
   dock settings <island> [body]
                               print an island's settings and their choices; with a body,
@@ -75,6 +79,10 @@ fn main() -> ExitCode {
         ["gear", "open"] => post("dock/gear/open", b""),
         ["gear", "open", island] => post(&format!("dock/gear/open?island={island}"), b""),
         ["gear", island] => post(&format!("dock/gear?island={island}"), b""),
+        ["settings", "open"] => post("dock/settings/open", b""),
+        ["settings", "open", target] => post(&format!("dock/settings/open?target={target}"), b""),
+        ["settings", "close"] => post("dock/settings/close", b""),
+        ["detect"] => post("dock/detect", b""),
         ["settings", island] => post(&format!("settings/{island}"), b""),
         ["settings", island, body] => load(body).and_then(|body| post(&format!("settings/{island}"), &body)),
         ["refraction", "on"] => post("dock/refraction?on=1", b""),
@@ -143,7 +151,10 @@ fn load(body: &str) -> Result<Vec<u8>, String> {
 
 fn shot(file: &str) -> Result<String, String> {
     let state: Value = serde_json::from_str(&post("dock/state", b"")?).map_err(|e| e.to_string())?;
-    let mut rects: Vec<[i32; 4]> = [&state["island"]["rect"], &state["card"]["rect"]].into_iter().filter_map(rect).collect();
+    let mut rects: Vec<[i32; 4]> = [&state["island"]["rect"], &state["card"]["rect"], &state["settings"]["rect"]]
+        .into_iter()
+        .filter_map(rect)
+        .collect();
     let panels = state["menu"]["panels"].as_array().cloned().unwrap_or_default();
     rects.extend(panels.iter().filter_map(|panel| rect(&panel["rect"])));
     let Some(area) = rects.into_iter().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {

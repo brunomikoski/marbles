@@ -45,6 +45,10 @@ impl Integration for Sim {
         self.title
     }
 
+    fn summary(&self) -> &str {
+        "Local HTTP simulator for testing island layouts"
+    }
+
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, _: Instant) {
         match path {
             "ping" => reply.send("pong".into()),

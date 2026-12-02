@@ -31,10 +31,14 @@ pub fn port() -> u16 {
     std::env::var("SMART_DOCK_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT)
 }
 
-#[cfg(test)]
-pub fn reply() -> (Reply, Receiver<String>) {
+pub fn capture() -> (Reply, Receiver<String>) {
     let (sender, receiver) = mpsc::sync_channel(1);
     (Reply(sender), receiver)
+}
+
+#[cfg(test)]
+pub fn reply() -> (Reply, Receiver<String>) {
+    capture()
 }
 
 #[derive(Clone)]

@@ -7,9 +7,11 @@ use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetCl
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, PostMessageW, WM_CLOSE};
 
+use crate::catalog::{self, CatalogEntry};
 use crate::popup::Key;
 use crate::settings::{Choice, Field, Kind};
-use crate::status::Integration;
+use crate::sheet::{CatalogView, IslandSheet, SheetAction, SheetData, Tab, View};
+use crate::status::{Integration, Part};
 use crate::taskbar::Edge;
 use crate::{group, perform, App, CLOSE_MS};
 
@@ -132,6 +134,7 @@ impl App {
         if !self.gear().is_empty() {
             entries.push(Entry::command("gear".into(), "Settings", false));
         }
+        entries.push(Entry::command("app-settings".into(), "Marbles Settings", false));
         if let Some(&first) = members.first() {
             let id = self.sources[first].id();
             let others: Vec<Entry> = self
@@ -193,6 +196,10 @@ impl App {
                 self.open_gear()?;
                 Ok(())
             }
+            ["app-settings"] => {
+                self.open_app_settings(Tab::Integrations)?;
+                Ok(())
+            }
             ["merge", a, b] => self.join(a, b)?,
             ["split", a] => self.part(a)?,
             ["show", island] => self.show(island)?,
@@ -250,7 +257,32 @@ impl App {
             }
             "menu/close" => {
                 self.popup.close(true);
+                self.sheet.close(true);
                 Ok(Some(Answer::State))
+            }
+            "settings/open" => {
+                let target = query.strip_prefix("target=").unwrap_or_default();
+                match target {
+                    "" | "app" | "integrations" => self.open_app_settings(Tab::Integrations)?,
+                    "browse" => self.open_app_settings(Tab::Browse)?,
+                    "general" => self.open_app_settings(Tab::General)?,
+                    id => {
+                        if self.index(id).is_none() {
+                            let reason = format!("there is no island \"{id}\"");
+                            return Ok(Some(Answer::Now(json!({ "error": reason }).to_string())));
+                        }
+                        self.open_island_settings(id)?;
+                    }
+                }
+                Ok(Some(Answer::State))
+            }
+            "settings/close" => {
+                self.sheet.close(true);
+                Ok(Some(Answer::State))
+            }
+            "detect" => {
+                let (detected, added) = self.detect_and_setup()?;
+                Ok(Some(Answer::Now(json!({ "detected": detected, "added": added }).to_string())))
             }
             "gear" => {
                 if let Some(id) = query.strip_prefix("island=") {
@@ -292,23 +324,245 @@ impl App {
         if entries.is_empty() {
             return Ok(());
         }
+        self.sheet.close(false);
         self.close_card()?;
         let region = self.region()?;
         self.popup.open(entries, at, region)
     }
 
     pub(crate) fn open_gear(&mut self) -> Result<()> {
-        let entries = self.gear();
-        if entries.is_empty() {
-            return Ok(());
+        let members: Vec<String> = self
+            .members(self.focus)
+            .into_iter()
+            .filter(|&index| !self.own(index).is_empty())
+            .map(|index| self.sources[index].id().to_string())
+            .collect();
+        if members.is_empty() {
+            return self.open_app_settings(Tab::Integrations);
         }
+        self.popup.close(false);
         if !self.card.open {
             self.open_card()?;
         }
         let at = self.gear_anchor().or_else(|| self.island_top()).unwrap_or_else(cursor);
         let region = self.region()?;
-        note!("settings panel open");
-        self.popup.open(entries, at, region)
+        let view = View::Island { members, active: 0, from_app: None };
+        let data = self.sheet_data(&view);
+        note!("settings popup open: island");
+        self.sheet.open(view, &data, at, region)
+    }
+
+    pub(crate) fn open_island_settings(&mut self, id: &str) -> Result<()> {
+        self.popup.close(false);
+        if let Some(lane) = self.lane_of(id) {
+            self.point(lane);
+            if !self.card.open {
+                self.open_card()?;
+            }
+        }
+        let at = self.gear_anchor().or_else(|| self.island_top()).unwrap_or_else(cursor);
+        let region = self.region()?;
+        let view = View::Island { members: vec![id.to_string()], active: 0, from_app: None };
+        let data = self.sheet_data(&view);
+        note!("settings popup open: {id}");
+        self.sheet.open(view, &data, at, region)
+    }
+
+    pub(crate) fn open_app_settings(&mut self, tab: Tab) -> Result<()> {
+        self.popup.close(false);
+        self.close_card()?;
+        let at = self.island_top().unwrap_or_else(cursor);
+        let region = self.region()?;
+        let view = View::App { tab };
+        let data = self.sheet_data(&view);
+        note!("settings popup open: app/{}", tab.name());
+        self.sheet.open(view, &data, at, region)
+    }
+
+    pub(crate) fn sheet_data(&self, view: &View) -> SheetData {
+        let now = Instant::now();
+        let island = match view {
+            View::Island { members, active, .. } => members.get(*active).and_then(|id| self.index(id)).map(|index| {
+                let source = &self.sources[index];
+                let glyph = source.idle(now).parts.into_iter().find_map(|part| match part {
+                    Part::Glyph(g, color) => Some((g, color)),
+                    _ => None,
+                });
+                let member_list: Vec<(String, String)> = members
+                    .iter()
+                    .filter_map(|mid| self.index(mid).map(|i| (mid.clone(), self.sources[i].title().to_string())))
+                    .collect();
+                let commands = source.commands().into_iter().map(|c| (c.key.to_string(), c.label)).collect();
+                IslandSheet {
+                    id: source.id().to_string(),
+                    title: source.title().to_string(),
+                    glyph,
+                    members: member_list,
+                    active_member: *active,
+                    fields: source.fields(),
+                    values: source.settings(),
+                    commands,
+                    has_app: !source.apps().is_empty(),
+                    pinned: self.pinned.iter().any(|p| p == source.id()),
+                }
+            }),
+            View::App { .. } => None,
+        };
+        let plan = self.plan();
+        let catalog: Vec<CatalogView> = self
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                let id = source.id();
+                let glyph = source.idle(now).parts.into_iter().find_map(|part| match part {
+                    Part::Glyph(g, color) => Some((g, color)),
+                    _ => None,
+                });
+                let apps = source.apps();
+                let running = !apps.is_empty() && apps.iter().any(|app| self.presence.running(app));
+                let entry = CatalogEntry {
+                    id: id.to_string(),
+                    title: source.title().to_string(),
+                    summary: source.summary().to_string(),
+                    category: catalog::category_of(id).to_string(),
+                    origin: catalog::origin_of(id, &self.packages),
+                    detected: self.detected.iter().any(|d| d == id),
+                    running,
+                    shown: self.lane_of(id).is_some(),
+                    enabled: group::of(&plan, id).is_some(),
+                    has_settings: !self.own(index).is_empty(),
+                };
+                CatalogView { entry, glyph }
+            })
+            .collect();
+        let packages_dir = catalog::packages_dir()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_else(|| "packages".to_string());
+        SheetData {
+            island,
+            catalog,
+            paused: self.paused,
+            refraction: self.stage.refracting(),
+            auto_detect: self.auto_detect,
+            detected_count: self.detected.len(),
+            packages_dir,
+        }
+    }
+
+    pub(crate) fn sheet_closed(&mut self) {
+        self.sheet.close(false);
+        self.linger(CLOSE_MS);
+    }
+
+    pub(crate) fn sheet_click(&mut self, x: f32, y: f32) -> Result<()> {
+        let action = self.sheet.click(x, y);
+        self.handle_sheet(action)
+    }
+
+    pub(crate) fn sheet_key(&mut self, code: usize) -> Result<()> {
+        let action = self.sheet.key_down(code);
+        self.handle_sheet(action)
+    }
+
+    pub(crate) fn sheet_char(&mut self, ch: char) -> Result<()> {
+        let action = self.sheet.char_input(ch);
+        self.handle_sheet(action)
+    }
+
+    fn handle_sheet(&mut self, action: SheetAction) -> Result<()> {
+        match action {
+            SheetAction::None => Ok(()),
+            SheetAction::Close => {
+                self.sheet.close(true);
+                self.linger(CLOSE_MS);
+                Ok(())
+            }
+            SheetAction::Refresh => self.sync_sheet(None),
+            SheetAction::Pick(id) => match self.pick(&id)? {
+                Ok(()) => {
+                    if id == "quit" || hands_off(&id) {
+                        self.sheet.close(false);
+                        self.linger(CLOSE_MS);
+                        return Ok(());
+                    }
+                    self.sync_sheet(None)
+                }
+                Err(reason) => {
+                    note!("settings {id}: {reason}");
+                    self.sync_sheet(Some(reason))
+                }
+            },
+            SheetAction::DetectApps => {
+                let (detected, added) = self.detect_and_setup()?;
+                let message = if !added.is_empty() {
+                    format!("Added {} detected app(s) to your dock.", added.len())
+                } else if !detected.is_empty() {
+                    format!("All {} detected app(s) are already set up.", detected.len())
+                } else {
+                    "No new supported apps were found on this PC.".to_string()
+                };
+                self.sync_sheet(Some(message))
+            }
+            SheetAction::ToggleAutoDetect => {
+                self.auto_detect = !self.auto_detect;
+                note!("auto-detect apps: {}", self.auto_detect);
+                self.keep();
+                self.sync_sheet(None)
+            }
+            SheetAction::OpenPackagesFolder => {
+                if let Some(dir) = catalog::packages_dir() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    perform(self.hwnd, &crate::status::Action::Open(dir.to_string_lossy().to_string()));
+                }
+                Ok(())
+            }
+            SheetAction::ReloadPackages => {
+                let count = self.reload_packages()?;
+                let message = match count {
+                    0 => "No packages found in packages/.".to_string(),
+                    1 => "Loaded 1 package from packages/.".to_string(),
+                    n => format!("Loaded {n} packages from packages/."),
+                };
+                self.sync_sheet(Some(message))
+            }
+        }
+    }
+
+    fn sync_sheet(&mut self, notice: Option<String>) -> Result<()> {
+        let Some(view) = self.sheet.view().cloned() else {
+            return Ok(());
+        };
+        let data = self.sheet_data(&view);
+        match notice {
+            Some(msg) => self.sheet.notify(msg, &data),
+            None => self.sheet.sync(&data),
+        }
+    }
+
+    pub(crate) fn detect_and_setup(&mut self) -> Result<(Vec<String>, Vec<String>)> {
+        self.presence.scan();
+        let detected = catalog::detect_installed(|exe| self.presence.running(exe));
+        self.detected = detected.clone();
+        let mut plan = self.plan();
+        let added = catalog::auto_setup(&detected, &mut plan);
+        if !added.is_empty() {
+            note!("auto-setup added: {added:?}");
+            self.arrange(plan)?;
+            self.keep();
+            self.refresh()?;
+        }
+        Ok((detected, added))
+    }
+
+    fn reload_packages(&mut self) -> Result<usize> {
+        let before: Vec<String> = self.sources.iter().map(|s| s.id().to_string()).collect();
+        let loaded = catalog::load_packages(&mut self.sources, Instant::now());
+        self.packages = loaded.clone();
+        self.recall(&before);
+        self.presence.follow(crate::watched(&self.sources));
+        self.refresh()?;
+        Ok(loaded.len())
     }
 
     fn gear_anchor(&self) -> Option<POINT> {
@@ -342,6 +596,9 @@ impl App {
         };
         if id == "gear" {
             return self.open_gear();
+        }
+        if id == "app-settings" {
+            return self.open_app_settings(Tab::Integrations);
         }
         match self.pick(&id)? {
             Ok(()) => {

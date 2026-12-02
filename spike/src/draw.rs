@@ -51,10 +51,16 @@ pub enum Item {
     Chart(Rgba),
     Rule(Rgba),
     Gear(Rgba),
+    Close(Rgba),
+    Back(Rgba),
+    Search(Rgba),
+    Sliders(Rgba),
+    Plus(Rgba),
     Ring { value: f32, track: Rgba, fill: Rgba },
     Text { text: String, bold: bool, color: Rgba },
     Big(String, Rgba),
     Small(String, Rgba),
+    SmallBold(String, Rgba),
     Slot(f32),
 }
 
@@ -76,6 +82,7 @@ pub struct Painter {
     big: IDWriteTextFormat,
     heading: IDWriteTextFormat,
     small: IDWriteTextFormat,
+    small_bold: IDWriteTextFormat,
     mono: IDWriteTextFormat,
     round: ID2D1StrokeStyle,
     scale: f32,
@@ -117,6 +124,7 @@ impl Painter {
             let big = format(w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0)?;
             let heading = format(w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 16.0)?;
             let small = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 12.0)?;
+            let small_bold = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.0)?;
             let mono = format(w!("Cascadia Mono"), DWRITE_FONT_WEIGHT_NORMAL, 12.5)?;
             let round = factory.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES1 {
@@ -131,7 +139,7 @@ impl Painter {
                 },
                 None,
             )?;
-            Ok(Self { factory, dwrite, device, regular, bold, big, heading, small, mono, round: round.into(), scale })
+            Ok(Self { factory, dwrite, device, regular, bold, big, heading, small, small_bold, mono, round: round.into(), scale })
         }
     }
 
@@ -154,6 +162,10 @@ impl Painter {
                 }
                 Item::Small(text, _) => {
                     let (layout, width, h) = self.layout(text, &self.small)?;
+                    (width, Some((layout, h)))
+                }
+                Item::SmallBold(text, _) => {
+                    let (layout, width, h) = self.layout(text, &self.small_bold)?;
                     (width, Some((layout, h)))
                 }
                 Item::Slot(w) => (w * s, None),
@@ -185,9 +197,14 @@ impl Painter {
                     Item::Calendar(c) => self.calendar(dc, x, mid, *c)?,
                     Item::Chart(c) => self.chart(dc, x, mid, *c)?,
                     Item::Gear(c) => self.gear(dc, x, mid, *c)?,
+                    Item::Close(c) => self.close(dc, x, mid, *c)?,
+                    Item::Back(c) => self.back(dc, x, mid, *c)?,
+                    Item::Search(c) => self.search(dc, x, mid, *c)?,
+                    Item::Sliders(c) => self.sliders(dc, x, mid, *c)?,
+                    Item::Plus(c) => self.plus(dc, x, mid, *c)?,
                     Item::Rule(c) => self.rule(dc, x, mid, *c)?,
                     Item::Ring { value, track, fill } => self.ring(dc, x, mid, *value, *track, *fill)?,
-                    Item::Text { color, .. } | Item::Big(_, color) | Item::Small(_, color) => {
+                    Item::Text { color, .. } | Item::Big(_, color) | Item::Small(_, color) | Item::SmallBold(_, color) => {
                         let (layout, h) = layout.as_ref().unwrap();
                         let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
                         dc.DrawTextLayout(Vector2::new(x, (mid - h / 2.0).round()), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
@@ -400,6 +417,61 @@ impl Painter {
             let at = |r: f32| Vector2::new(c.X + r * k * angle.cos(), c.Y + r * k * angle.sin());
             dc.DrawLine(at(5.2), at(6.9), &brush, 2.0 * k, &self.round);
         }
+        Ok(())
+    }
+
+    unsafe fn close(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        dc.DrawLine(p(4.4, 4.4), p(11.6, 11.6), &brush, 1.6 * k, &self.round);
+        dc.DrawLine(p(11.6, 4.4), p(4.4, 11.6), &brush, 1.6 * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn back(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        dc.DrawLine(p(9.6, 3.8), p(5.4, 8.0), &brush, 1.6 * k, &self.round);
+        dc.DrawLine(p(5.4, 8.0), p(9.6, 12.2), &brush, 1.6 * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn search(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        let lens = D2D1_ELLIPSE { point: p(6.9, 6.9), radiusX: 4.1 * k, radiusY: 4.1 * k };
+        dc.DrawEllipse(&lens, &brush, STROKE * k, None);
+        dc.DrawLine(p(10.0, 10.0), p(13.2, 13.2), &brush, 1.6 * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn sliders(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        dc.DrawLine(p(2.5, 5.2), p(7.6, 5.2), &brush, STROKE * k, &self.round);
+        dc.DrawLine(p(12.2, 5.2), p(13.5, 5.2), &brush, STROKE * k, &self.round);
+        dc.DrawEllipse(&D2D1_ELLIPSE { point: p(9.9, 5.2), radiusX: 2.0 * k, radiusY: 2.0 * k }, &brush, STROKE * k, None);
+        dc.DrawLine(p(2.5, 10.8), p(3.8, 10.8), &brush, STROKE * k, &self.round);
+        dc.DrawLine(p(8.4, 10.8), p(13.5, 10.8), &brush, STROKE * k, &self.round);
+        dc.DrawEllipse(&D2D1_ELLIPSE { point: p(6.1, 10.8), radiusX: 2.0 * k, radiusY: 2.0 * k }, &brush, STROKE * k, None);
+        Ok(())
+    }
+
+    unsafe fn plus(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        dc.DrawLine(p(8.0, 3.6), p(8.0, 12.4), &brush, 1.6 * k, &self.round);
+        dc.DrawLine(p(3.6, 8.0), p(12.4, 8.0), &brush, 1.6 * k, &self.round);
         Ok(())
     }
 

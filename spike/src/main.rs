@@ -6,6 +6,7 @@ macro_rules! note {
 
 mod capture;
 mod card;
+mod catalog;
 mod clock;
 mod control;
 mod desktop;
@@ -26,6 +27,7 @@ mod process;
 mod quiet;
 mod refract;
 mod settings;
+mod sheet;
 mod stage;
 mod status;
 mod taskbar;
@@ -64,7 +66,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LoadIconW, PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetLayeredWindowAttributes,
     SetTimer, SetWindowPos, ShowWindow, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MSG,
-    OBJID_WINDOW, PM_REMOVE, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_RBUTTONDOWN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNORMAL,
+    OBJID_WINDOW, PM_REMOVE, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_MOUSEWHEEL, WM_RBUTTONDOWN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNORMAL,
     WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT,
     WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE,
@@ -94,6 +96,7 @@ use menu::Answer;
 use popup::{Key, Popup};
 use presence::{Presence, PRESENCE_MSG};
 use quiet::Quiet;
+use sheet::{SettingsSheet, Tab};
 use stage::{Place, Stage, CAPTURE_MSG};
 use status::{Action, Integration, Item, Outcome, Part, Status, Tone};
 use taskbar::Taskbar;
@@ -232,7 +235,11 @@ struct App {
     capsule: f32,
     card: Card,
     popup: Popup,
+    sheet: SettingsSheet,
     sources: Vec<Box<dyn Integration>>,
+    detected: Vec<String>,
+    packages: Vec<String>,
+    auto_detect: bool,
     merge: Merge,
     fetcher: Fetcher,
     asking: Vec<String>,
@@ -261,7 +268,8 @@ impl App {
     fn tick(&mut self) -> Result<()> {
         let islands: Vec<(&str, &Island)> = self.lanes.iter().map(|lane| (lane.key(), &lane.island)).collect();
         self.stage.tick(&islands, &self.card)?;
-        self.popup.tick()
+        self.popup.tick()?;
+        self.sheet.tick()
     }
 
     fn follow(&mut self) -> Result<()> {
@@ -350,6 +358,7 @@ impl App {
                 lane.island.quiet = quiet;
             }
             self.popup.rescale(self.painter.clone(), self.bar.scale, self.bar.light)?;
+            self.sheet.rescale(self.painter.clone(), self.bar.scale, self.bar.light)?;
             self.card.rescale(self.painter.clone(), self.bar.scale, self.bar.light)?;
             self.stage.rebuild(self.bar.scale, self.capsule, self.bar.light)?;
             self.seat()?;
@@ -478,7 +487,12 @@ impl App {
         for &index in members {
             let source = &self.sources[index];
             if source.widget() {
-                statuses.push(source.idle(now));
+                let pages = source.pages(now);
+                if pages.len() > 1 {
+                    rotating = true;
+                }
+                let page = pages.get(self.turn % pages.len().max(1)).cloned().unwrap_or_else(|| source.idle(now));
+                statuses.push(page);
                 continue;
             }
             let mut items = source.items(now);
@@ -619,7 +633,7 @@ impl App {
         if self.outcome.is_some() {
             return Ok(());
         }
-        if self.popup.is_open() {
+        if self.popup.is_open() || self.sheet.is_open() {
             return Ok(());
         }
         self.close_card()?;
@@ -901,7 +915,7 @@ impl App {
         if self.card.open {
             return Ok(());
         }
-        if self.popup.is_open() {
+        if self.popup.is_open() || self.sheet.is_open() {
             return Ok(());
         }
         unsafe { SetTimer(Some(self.hwnd), OPEN_TIMER, OPEN_MS, None) };
@@ -959,8 +973,9 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), OPEN_TIMER);
         }
-        if self.popup.is_open() {
+        if self.popup.is_open() || self.sheet.is_open() {
             self.popup.close(true);
+            self.sheet.close(true);
             return Ok(());
         }
         let Some(key) = self.lanes.get(self.focus).and_then(|lane| lane.current.clone()) else {
@@ -1105,7 +1120,7 @@ impl App {
                 if self.outcome.is_some() {
                     return Ok(());
                 }
-                if self.popup.is_open() {
+                if self.popup.is_open() || self.sheet.is_open() {
                     return Ok(());
                 }
                 self.close_card()
@@ -1234,6 +1249,10 @@ fn perform(hwnd: HWND, action: &Action) {
             let raised = process::focus(*pid);
             note!("focus pid {pid}: raised={raised}");
         }
+        Action::Select(pid, label) => {
+            let raised = process::select(*pid, label);
+            note!("focus pid {pid} ({label}): raised={raised}");
+        }
         Action::Copy(text, then) => {
             let copied = menu::copy(hwnd, text);
             note!("copied the answer: {copied}");
@@ -1313,7 +1332,12 @@ fn apply_hit_region(hwnd: HWND, rects: &[RECT]) {
 }
 
 fn busy() -> bool {
-    APP.with(|cell| cell.try_borrow().ok().and_then(|app| app.as_ref().map(|app| app.stage.busy() || app.popup.busy())).unwrap_or(false))
+    APP.with(|cell| {
+        cell.try_borrow()
+            .ok()
+            .and_then(|app| app.as_ref().map(|app| app.stage.busy() || app.popup.busy() || app.sheet.busy()))
+            .unwrap_or(false)
+    })
 }
 
 fn with_app(f: impl FnOnce(&mut App) -> Result<()>) {
@@ -1466,7 +1490,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         TRAY_MSG => {
             let event = lparam.0 as u32;
-            if event == WM_LBUTTONUP || event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
+            if event == WM_LBUTTONUP {
+                with_app(|app| app.open_app_settings(Tab::Integrations));
+            } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                 with_app(|app| app.open_menu(menu::cursor()));
             }
             return LRESULT(0);
@@ -1601,6 +1627,54 @@ unsafe extern "system" fn menu_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+unsafe extern "system" fn sheet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEMOVE => {
+            let (x, y) = point_of(lparam);
+            with_app(|app| app.sheet.hover(x, y));
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+            let (x, y) = point_of(lparam);
+            with_app(|app| {
+                if app.sheet.press(x, y) {
+                    app.linger(CLOSE_MS);
+                }
+                Ok(())
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = point_of(lparam);
+            with_app(|app| app.sheet_click(x, y));
+            return LRESULT(0);
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+            with_app(|app| app.sheet.wheel(delta));
+            return LRESULT(0);
+        }
+        WM_KEYDOWN => {
+            with_app(|app| app.sheet_key(wparam.0));
+            return LRESULT(0);
+        }
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wparam.0 as u32) {
+                with_app(|app| app.sheet_char(ch));
+            }
+            return LRESULT(0);
+        }
+        WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
+            with_app(|app| {
+                app.sheet_closed();
+                Ok(())
+            });
+        }
+        _ => {}
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
 fn create_window(class: PCWSTR, proc: WNDPROC, owner: Option<HWND>, extra: WINDOW_EX_STYLE) -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(PCWSTR::null())?;
@@ -1680,6 +1754,8 @@ fn run() -> Result<()> {
     let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None, WS_EX_NOACTIVATE)?;
     let menu_hwnd = create_window(w!("IslandSpikeMenu"), Some(menu_proc), None, WINDOW_EX_STYLE(0))?;
     let (menu_target, menu_root) = host(&comp, menu_hwnd)?;
+    let sheet_hwnd = create_window(w!("IslandSpikeSettings"), Some(sheet_proc), None, WINDOW_EX_STYLE(0))?;
+    let (sheet_target, sheet_root) = host(&comp, sheet_hwnd)?;
 
     let mut sources: Vec<Box<dyn Integration>> = vec![
         Box::new(Claude::default()),
@@ -1690,11 +1766,13 @@ fn run() -> Result<()> {
         Box::new(Demo::new()),
         Box::new(Sim::default()),
     ];
+    let packages = catalog::load_packages(&mut sources, Instant::now());
     restore(&mut sources);
     let saved = settings::load();
     settings::apply(sources.iter_mut(), &saved);
     let watched = watched(&sources);
     let mut plan = group::load(&saved);
+    let auto_detect = saved[settings::DOCK]["auto_detect"].as_bool().unwrap_or(true);
     if let Some(id) = pick_start() {
         if group::of(&plan, &id).is_none() {
             plan.push(vec![id]);
@@ -1716,6 +1794,7 @@ fn run() -> Result<()> {
     let height = capsule(&bar, &rect);
     let painter = Rc::new(Painter::new(&comp, bar.scale)?);
     let popup = Popup::new(&comp, menu_hwnd, menu_target, menu_root, painter.clone(), bar.scale, bar.light)?;
+    let sheet = SettingsSheet::new(&comp, sheet_hwnd, sheet_target, sheet_root, painter.clone(), bar.scale, bar.light)?;
     let card = Card::new(&comp, card_hwnd, painter.clone(), bar.scale, bar.light)?;
     let stage = Stage::new(
         &comp,
@@ -1742,6 +1821,14 @@ fn run() -> Result<()> {
     }
     let hook = hook_bar(&bar);
     let presence = Presence::new(hwnd, watched);
+    let detected = catalog::detect_installed(|exe| presence.running(exe));
+    let first_run = saved[settings::DOCK]["lanes"].is_null() && saved[settings::DOCK]["groups"].is_null();
+    if auto_detect && first_run && std::env::var("SMART_DOCK_PORT").is_err() {
+        let added = catalog::auto_setup(&detected, &mut plan);
+        if !added.is_empty() {
+            note!("first-run auto-setup enabled: {added:?}");
+        }
+    }
     let thickness = bar.thickness(&rect);
 
     APP.with(|cell| {
@@ -1765,7 +1852,11 @@ fn run() -> Result<()> {
             capsule: height,
             card,
             popup,
+            sheet,
             sources,
+            detected,
+            packages,
+            auto_detect,
             merge: Merge::default(),
             fetcher: Fetcher::new(hwnd, FETCH_MSG),
             asking: Vec::new(),

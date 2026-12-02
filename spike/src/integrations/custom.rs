@@ -17,15 +17,16 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 8] = ["kind", "title", "accent", "app", "tone", "parts", "items", "fields"];
+const ISLAND_FIELDS: [&str; 9] = ["kind", "title", "summary", "accent", "app", "tone", "parts", "items", "fields"];
 const APP_LIMIT: usize = 64;
 const ITEM_FIELDS: [&str; 7] = ["key", "name", "tone", "parts", "activity", "open", "focus"];
 const FIELD_LIMIT: usize = 8;
 const CHOICE_LIMIT: usize = 40;
 const LABEL_LIMIT: usize = 40;
-const TOGGLE_FIELDS: [&str; 4] = ["key", "label", "kind", "default"];
-const PICK_FIELDS: [&str; 6] = ["key", "label", "kind", "choices", "many", "default"];
-const LINK_FIELDS: [&str; 3] = ["key", "label", "kind"];
+const DESC_LIMIT: usize = 120;
+const TOGGLE_FIELDS: [&str; 5] = ["key", "label", "description", "kind", "default"];
+const PICK_FIELDS: [&str; 7] = ["key", "label", "description", "kind", "choices", "many", "default"];
+const LINK_FIELDS: [&str; 5] = ["key", "label", "description", "help", "kind"];
 const CHOICE_FIELDS: [&str; 3] = ["value", "label", "group"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -40,6 +41,7 @@ pub struct Custom {
     name: String,
     kind: Kind,
     title: String,
+    summary: String,
     accent: Rgba,
     app: Option<String>,
     resting: Option<Status>,
@@ -61,6 +63,7 @@ struct Entry {
 struct Spec {
     kind: Kind,
     title: String,
+    summary: String,
     accent: Rgba,
     app: Option<String>,
     resting: Option<Status>,
@@ -135,6 +138,7 @@ impl Custom {
             name: name.to_string(),
             kind: Kind::Activity,
             title: name.to_string(),
+            summary: String::new(),
             accent: WHITE,
             app: None,
             resting: None,
@@ -172,6 +176,7 @@ impl Custom {
             .collect();
         self.kind = spec.kind;
         self.title = spec.title;
+        self.summary = spec.summary;
         self.accent = spec.accent;
         self.app = spec.app;
         self.resting = spec.resting;
@@ -220,6 +225,10 @@ impl Integration for Custom {
 
     fn title(&self) -> &str {
         &self.title
+    }
+
+    fn summary(&self) -> &str {
+        &self.summary
     }
 
     fn widget(&self) -> bool {
@@ -325,6 +334,7 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     known(map, &ISLAND_FIELDS, "the island")?;
     let kind = kind(map.get("kind"))?;
     let title = title(map.get("title"))?;
+    let summary = optional_text(map.get("summary"), "the island", "summary", DESC_LIMIT)?;
     let accent = accent(map.get("accent"))?;
     let app = app(map.get("app"))?;
     if map.contains_key("tone") && !map.contains_key("parts") {
@@ -337,7 +347,7 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     let items = entries(map.get("items"), kind, accent)?;
     let (resting, entries) = shape(name, kind, &title, status, items)?;
     let fields = declared(map.get("fields"))?;
-    Ok(Spec { kind, title, accent, app, resting, entries, fields })
+    Ok(Spec { kind, title, summary, accent, app, resting, entries, fields })
 }
 
 fn shape(
@@ -532,12 +542,13 @@ fn setting(index: usize, value: &Value) -> Result<(Field, Value), String> {
     };
     known(map, allowed, &place)?;
     let label = label(map.get("label"), &place, "label")?;
+    let description = optional_text(map.get("description"), &place, "description", DESC_LIMIT)?;
     let kind = match name {
         "pick" => pick(map, &place)?,
-        "link" => FieldKind::Link { help: String::new() },
+        "link" => FieldKind::Link { help: optional_text(map.get("help"), &place, "help", DESC_LIMIT)? },
         _ => FieldKind::Toggle,
     };
-    let field = Field { key, label, kind };
+    let field = Field { key, label, description, kind };
     let default = match map.get("default") {
         Some(value) => field.check(value).map_err(|error| format!("{place}: default: {error}"))?,
         None => blank(&field.kind),
@@ -582,6 +593,19 @@ fn choice(value: &Value, place: &str) -> Result<Choice, String> {
     };
     let label = label(map.get("label"), place, "label")?;
     Ok(Choice { value, label, group })
+}
+
+fn optional_text(value: Option<&Value>, place: &str, name: &str, limit: usize) -> Result<String, String> {
+    let Some(value) = value else {
+        return Ok(String::new());
+    };
+    let Some(text) = value.as_str().map(str::trim) else {
+        return Err(format!("{place}: {name} must be text"));
+    };
+    if text.chars().count() > limit {
+        return Err(format!("{place}: {name} is over {limit} characters"));
+    }
+    Ok(text.to_string())
 }
 
 fn label(value: Option<&Value>, place: &str, name: &str) -> Result<String, String> {

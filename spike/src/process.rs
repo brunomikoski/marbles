@@ -1,21 +1,38 @@
 use std::collections::HashMap;
 use std::mem::size_of;
+use std::time::Duration;
 
-use windows::core::{BOOL, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, STILL_ACTIVE};
+use windows::core::{BOOL, BSTR, PWSTR, Result};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, STILL_ACTIVE};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_I4};
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement, IUIAutomationInvokePattern,
+    IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollItemPattern, IUIAutomationSelectionItemPattern,
+    TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_HyperlinkControlTypeId,
+    UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId, UIA_ListItemControlTypeId, UIA_NamePropertyId,
+    UIA_ScrollItemPatternId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
+    UIA_TreeItemControlTypeId,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow,
-    GW_OWNER, SW_RESTORE,
+    EnumWindows, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+    ShowWindow, GW_OWNER, SW_RESTORE,
 };
 
 const ANCESTORS: usize = 8;
 const HOSTS: [&str; 2] = ["conhost.exe", "openconsole.exe"];
+const SELECT_TRIES: usize = 5;
+const SELECT_GAP: Duration = Duration::from_millis(120);
+const WALK_UP: usize = 6;
+const SIDEBAR_MIN_W: i32 = 450;
+const SIDEBAR_RATIO_PCT: i32 = 45;
+const SIDEBAR_SLACK: i32 = 120;
 
 struct Entry {
     parent: u32,
@@ -38,6 +55,44 @@ pub fn alive(pid: u32) -> bool {
 }
 
 pub fn focus(pid: u32) -> bool {
+    focus_window(pid).is_some()
+}
+
+pub fn select(pid: u32, title: &str) -> bool {
+    let Some(window) = focus_window(pid) else {
+        return false;
+    };
+    let target = flat(title);
+    if target.is_empty() {
+        return true;
+    }
+    let raw = window.0 as isize;
+    std::thread::spawn(move || {
+        let outcome = match select_sidebar(HWND(raw as _), &target) {
+            Ok(said) => said,
+            Err(e) => format!("failed: {e:?}"),
+        };
+        note!("select \"{target}\" in pid {pid}: {outcome}");
+    });
+    true
+}
+
+pub fn window_pid(name: &str) -> Option<u32> {
+    let want = name.to_lowercase();
+    let mut fallback = None;
+    for (pid, entry) in processes() {
+        if entry.name != want {
+            continue;
+        }
+        if window_of(pid).is_some() {
+            return Some(pid);
+        }
+        fallback.get_or_insert(pid);
+    }
+    fallback
+}
+
+fn focus_window(pid: u32) -> Option<HWND> {
     let table = processes();
     let mut current = pid;
     for _ in 0..ANCESTORS {
@@ -45,14 +100,12 @@ pub fn focus(pid: u32) -> bool {
         owners.extend(table.iter().filter(|(_, e)| e.parent == current && HOSTS.contains(&e.name.as_str())).map(|(p, _)| *p));
         if let Some(window) = owners.into_iter().find_map(window_of) {
             raise(window);
-            return true;
+            return Some(window);
         }
-        let Some(entry) = table.get(&current) else {
-            return false;
-        };
+        let entry = table.get(&current)?;
         current = entry.parent;
     }
-    false
+    None
 }
 
 fn raise(window: HWND) {
@@ -127,4 +180,204 @@ unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> BOOL {
     }
     found.1 = window;
     BOOL(0)
+}
+
+fn select_sidebar(window: HWND, target: &str) -> Result<String> {
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+    let mut win_rect = RECT::default();
+    unsafe { GetWindowRect(window, &mut win_rect)? };
+    let automation: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)? };
+    let root = unsafe { automation.ElementFromHandle(window)? };
+    let exact = name_condition(&automation, target)?;
+    let broad = interactive_condition(&automation)?;
+
+    for _ in 0..SELECT_TRIES {
+        if let Some(el) = find_best(&root, &exact, target, win_rect)? {
+            return activate(&automation, el, win_rect);
+        }
+        if let Some(el) = find_best(&root, &broad, target, win_rect)? {
+            return activate(&automation, el, win_rect);
+        }
+        std::thread::sleep(SELECT_GAP);
+    }
+    Ok("no matching sidebar item found".into())
+}
+
+fn name_condition(automation: &IUIAutomation, name: &str) -> Result<IUIAutomationCondition> {
+    let mut value = VARIANT::default();
+    unsafe {
+        (*value.Anonymous.Anonymous).vt = VT_BSTR;
+        (*value.Anonymous.Anonymous).Anonymous.bstrVal = std::mem::ManuallyDrop::new(BSTR::from(name));
+    }
+    unsafe { automation.CreatePropertyCondition(UIA_NamePropertyId, &value) }
+}
+
+fn kind_condition(automation: &IUIAutomation, id: i32) -> Result<IUIAutomationCondition> {
+    let mut kind = VARIANT::default();
+    unsafe {
+        (*kind.Anonymous.Anonymous).vt = VT_I4;
+        (*kind.Anonymous.Anonymous).Anonymous.lVal = id;
+    }
+    unsafe { automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &kind) }
+}
+
+fn interactive_condition(automation: &IUIAutomation) -> Result<IUIAutomationCondition> {
+    let ids = [
+        UIA_ButtonControlTypeId.0,
+        UIA_ListItemControlTypeId.0,
+        UIA_TreeItemControlTypeId.0,
+        UIA_TabItemControlTypeId.0,
+        UIA_HyperlinkControlTypeId.0,
+        UIA_TextControlTypeId.0,
+    ];
+    let mut cond = kind_condition(automation, ids[0])?;
+    for id in &ids[1..] {
+        let next = kind_condition(automation, *id)?;
+        cond = unsafe { automation.CreateOrCondition(&cond, &next)? };
+    }
+    Ok(cond)
+}
+
+fn find_best(
+    root: &IUIAutomationElement,
+    condition: &IUIAutomationCondition,
+    target: &str,
+    win_rect: RECT,
+) -> Result<Option<IUIAutomationElement>> {
+    let found = unsafe { root.FindAll(TreeScope_Descendants, condition)? };
+    let mut scores = Vec::new();
+    let mut elements = Vec::new();
+    for at in 0..unsafe { found.Length()? } {
+        let element = unsafe { found.GetElement(at)? };
+        let name = unsafe { element.CurrentName()? }.to_string();
+        let Some(rank) = match_rank(&name, target) else {
+            continue;
+        };
+        let rect = unsafe { element.CurrentBoundingRectangle()? };
+        if !in_sidebar(rect, win_rect) {
+            continue;
+        }
+        let kind = unsafe { element.CurrentControlType()? }.0;
+        let interactive = kind != UIA_TextControlTypeId.0;
+        scores.push((rank, interactive, rect.left));
+        elements.push(element);
+    }
+    Ok(pick_best(&scores).map(|at| elements.swap_remove(at)))
+}
+
+fn activate(automation: &IUIAutomation, start: IUIAutomationElement, win_rect: RECT) -> Result<String> {
+    let walker = unsafe { automation.ControlViewWalker()? };
+    let mut chain = vec![start];
+    for _ in 0..WALK_UP {
+        let last = chain.last().unwrap();
+        let Ok(parent) = (unsafe { walker.GetParentElement(last) }) else {
+            break;
+        };
+        let rect = unsafe { parent.CurrentBoundingRectangle() }.unwrap_or_default();
+        if !in_sidebar(rect, win_rect) {
+            break;
+        }
+        chain.push(parent);
+    }
+    for el in &chain {
+        if let Ok(invoke) = unsafe { el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) } {
+            scroll_into_view(el);
+            unsafe { invoke.Invoke()? };
+            return Ok("invoked".into());
+        }
+        if let Ok(select) = unsafe { el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) } {
+            scroll_into_view(el);
+            unsafe { select.Select()? };
+            return Ok("selected".into());
+        }
+    }
+    for el in &chain {
+        if let Ok(legacy) = unsafe { el.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId) } {
+            scroll_into_view(el);
+            if unsafe { legacy.DoDefaultAction() }.is_ok() {
+                return Ok("default action".into());
+            }
+        }
+    }
+    Ok("matched in sidebar, no invoke pattern".into())
+}
+
+fn scroll_into_view(el: &IUIAutomationElement) {
+    if let Ok(scroll) = unsafe { el.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId) } {
+        let _ = unsafe { scroll.ScrollIntoView() };
+    }
+}
+
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn match_rank(name: &str, target: &str) -> Option<u8> {
+    let clean = flat(name);
+    let want = flat(target);
+    if clean.is_empty() || want.is_empty() {
+        return None;
+    }
+    let lower = clean.to_lowercase();
+    let needle = want.to_lowercase();
+    if lower == needle {
+        return Some(0);
+    }
+    if lower.starts_with(&needle) {
+        return Some(1);
+    }
+    if lower.contains(&needle) {
+        return Some(2);
+    }
+    None
+}
+
+fn in_sidebar(rect: RECT, win: RECT) -> bool {
+    let width = win.right - win.left;
+    if width <= 0 {
+        return false;
+    }
+    let limit = win.left + (width * SIDEBAR_RATIO_PCT / 100).max(SIDEBAR_MIN_W);
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        return false;
+    }
+    rect.left >= win.left - 8 && rect.left < limit && rect.right <= limit + SIDEBAR_SLACK
+}
+
+fn pick_best(candidates: &[(u8, bool, i32)]) -> Option<usize> {
+    candidates
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, (rank, interactive, left))| (*rank, !*interactive, *left))
+        .map(|(index, _)| index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn match_rank_prefers_exact_then_prefix_then_contains() {
+        assert_eq!(match_rank("Smart Dock Status", "Smart Dock Status"), Some(0));
+        assert_eq!(match_rank("Smart Dock Status · 2m", "Smart Dock Status"), Some(1));
+        assert_eq!(match_rank("Pinned · Smart Dock Status", "Smart Dock Status"), Some(2));
+        assert_eq!(match_rank("Other chat", "Smart Dock Status"), None);
+    }
+
+    #[test]
+    fn in_sidebar_keeps_left_column_and_rejects_chat_canvas() {
+        let win = RECT { left: 100, top: 50, right: 1700, bottom: 1050 };
+        let sidebar_item = RECT { left: 116, top: 200, right: 360, bottom: 236 };
+        let canvas_item = RECT { left: 900, top: 200, right: 1500, bottom: 236 };
+        let zero = RECT { left: 120, top: 200, right: 120, bottom: 200 };
+        assert!(in_sidebar(sidebar_item, win));
+        assert!(!in_sidebar(canvas_item, win));
+        assert!(!in_sidebar(zero, win));
+    }
+
+    #[test]
+    fn pick_best_prefers_interactive_exact_sidebar_match() {
+        let candidates = [(1, true, 120), (0, false, 120), (0, true, 120)];
+        assert_eq!(pick_best(&candidates), Some(2));
+    }
 }

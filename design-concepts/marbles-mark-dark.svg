@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Marbles">
+  <defs>
+    <mask id="glint" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="white"/>
+      <path d="M 63 104 C 70 82, 86 67, 105 63" fill="none" stroke="black" stroke-width="20" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <circle cx="128" cy="128" r="112" fill="#141416" mask="url(#glint)"/>
+</svg>

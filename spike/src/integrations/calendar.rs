@@ -115,6 +115,10 @@ impl Integration for Calendar {
         "Calendar"
     }
 
+    fn summary(&self) -> &str {
+        "Next meetings from any iCal link"
+    }
+
     fn receive(&mut self, _: &str, _: &[u8], reply: Reply, _: Instant) {
         reply.send(json!({ "error": "set the calendar link with settings/calendar" }).to_string());
     }
@@ -207,7 +211,8 @@ impl Integration for Calendar {
     }
 
     fn fields(&self) -> Vec<Field> {
-        vec![Field::new("link", "Calendar link", Kind::Link { help: HELP.into() })]
+        vec![Field::new("link", "Calendar link", Kind::Link { help: HELP.into() })
+            .with_description("Secret iCal address from Google Calendar, Outlook or iCloud")]
     }
 
     fn settings(&self) -> Value {

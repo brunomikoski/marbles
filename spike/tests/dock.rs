@@ -380,9 +380,15 @@ fn widgets_show_tiles_alone_and_stacked_in_one_merged_card() {
     assert_eq!(labels(&merged, 0), ["Lisbon", "Tokyo"]);
     assert_eq!(merged["sections"][1]["tiles"][0]["key"], "markets|btc");
     let gear: Value = serde_json::from_str(&dock.run(&["gear", "open", "clocks"]).out).unwrap();
-    assert_eq!(gear["menu"]["open"], true);
+    assert_eq!(gear["settings"]["open"], true);
+    assert_eq!(gear["settings"]["mode"], "island");
     assert_eq!(gear["card"]["open"], true, "the card stays open under its settings");
-    dock.run(&["menu", "close"]);
+    dock.run(&["settings", "close"]);
+    let app: Value = serde_json::from_str(&dock.run(&["settings", "open", "integrations"]).out).unwrap();
+    assert_eq!(app["settings"]["open"], true);
+    assert_eq!(app["settings"]["mode"], "app");
+    assert_eq!(app["settings"]["target"], "integrations");
+    dock.run(&["settings", "close"]);
 }
 
 fn shown(state: &Value, id: &str) -> bool {
@@ -729,6 +735,7 @@ fn antigravity_events_drive_its_own_island() {
         "antigravity/event",
         json!({
             "conversationId": "agy-e2e-1",
+            "title": "Antigravity Status",
             "workspacePaths": ["d:\\Projects\\Personal\\Smart Dock"],
             "transcriptPath": "C:/Users/test/.gemini/antigravity/brain/agy-e2e-1/transcript.jsonl",
             "hookEventName": "PreInvocation"
@@ -750,8 +757,9 @@ fn antigravity_events_drive_its_own_island() {
     assert_eq!(dock.run(&["card", "open", "antigravity"]).code, 0);
     let state = dock.state();
     assert_eq!(state["source"], "antigravity");
-    assert_eq!(state["items"][0]["name"], "Smart Dock");
+    assert_eq!(state["items"][0]["name"], "Antigravity Status");
     assert_eq!(state["items"][0]["activity"], "1/1 \u{b7} Build island");
+    assert_eq!(state["items"][0]["status"]["texts"], json!(["Antigravity Status", "1/1 \u{b7} Build island"]));
 
     dock.send(
         "antigravity/event",

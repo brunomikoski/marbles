@@ -29,6 +29,10 @@ impl Integration for Demo {
         "Demo states"
     }
 
+    fn summary(&self) -> &str {
+        "Cycle through idle, attention, done and alert"
+    }
+
     fn receive(&mut self, _: &str, _: &[u8], _: Reply, _: Instant) {}
 
     fn items(&self, now: Instant) -> Vec<Item> {
