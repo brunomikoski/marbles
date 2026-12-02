@@ -16,12 +16,13 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::{IGeometrySource2DInterop
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::Rgba;
+use crate::refract::Glass;
 use crate::glass::{alpha_mask, argb, color, color_matrix, gamma, input, over, saturate, Blur, Node};
 use crate::taskbar::Edge;
 
 const TEMPO: f32 = 0.72;
 const HEAD_R: f32 = 24.0;
-const K: f32 = 16.0;
+pub const K: f32 = 16.0;
 const SEED_W: f32 = 28.0;
 const SEED_H: f32 = 20.0;
 const RISE_GAP: f32 = 4.0;
@@ -32,24 +33,24 @@ const GLOW_STOPS: [(f32, f32); 4] = [(0.0, 1.0), (0.3, 0.75), (0.7, 0.25), (1.0,
 const CLEAR: Rgba = Rgba(0.0, 0.0, 0.0, 0.0);
 const SHADOW_DROP: f32 = 6.0;
 const SHADOW_SOFTNESS: f32 = 12.0;
-const SHADOW_ROOM: f32 = 48.0;
+pub const SHADOW_ROOM: f32 = 48.0;
 const SHADOW_ON_BAR: f32 = 0.13;
 const SHADOW_ABOVE_BAR: f32 = 0.29;
 const SHADOW_LINE: f32 = 3.0;
-const DESK_AMPLITUDE: f32 = 0.30;
-const DESK_EXPONENT: f32 = 0.4;
-const DESK_SATURATION: f32 = 1.9;
-const BAR_GAIN: f32 = 0.78;
-const BAR_SATURATION: f32 = 1.35;
+pub const DESK_AMPLITUDE: f32 = 0.30;
+pub const DESK_EXPONENT: f32 = 0.4;
+pub const DESK_SATURATION: f32 = 1.9;
+pub const BAR_GAIN: f32 = 0.78;
+pub const BAR_SATURATION: f32 = 1.35;
 const KEY: Vector2 = Vector2 { X: 0.35, Y: 1.2 };
 const BACK: Vector2 = Vector2 { X: -0.2, Y: -1.0 };
 const DOWN: Vector2 = Vector2 { X: 0.0, Y: 1.0 };
 const BAND: f32 = 4.0;
 const BAND_SOFTNESS: f32 = 2.5;
-const LENS_WIDTH: f32 = 4.0;
-const LENS_SOFTNESS: f32 = 3.0;
-const LENS_AMPLITUDE: f32 = 0.55;
-const LENS_GAIN: f32 = 1.0;
+pub const LENS_WIDTH: f32 = 4.0;
+pub const LENS_SOFTNESS: f32 = 3.0;
+pub const LENS_AMPLITUDE: f32 = 0.55;
+pub const LENS_GAIN: f32 = 1.0;
 
 #[derive(Clone, Copy)]
 pub struct Spring {
@@ -822,12 +823,17 @@ impl Shell {
         Ok(Self { root, content, on_bar, above_bar, path, layers, lens, lens_light, mirror, halo, edge, rim, desk, lens_desk, tint, glow, sheen, stops, factory })
     }
 
-    pub fn draw(&self, morph: &Morph, frame: Frame, scale: f32) -> Result<()> {
+    pub fn refract(&self, brush: &CompositionBrush) -> Result<()> {
+        self.layers[0].SetBrush(brush)?;
+        self.lens_light.SetIsVisible(false)
+    }
+
+    pub fn draw(&self, morph: &Morph, frame: Frame, scale: f32) -> Result<Option<Glass>> {
         let shapes = morph.shapes();
         let loops: Vec<Vec<Vector2>> =
             trace(&shapes, scale).into_iter().map(|points| points.into_iter().map(|p| frame.point(p)).collect()).collect();
         let Some(first) = loops.first().and_then(|points| points.first()) else {
-            return Ok(());
+            return Ok(None);
         };
         let (mut low, mut high) = (*first, *first);
         for p in loops.iter().flatten() {
@@ -888,7 +894,15 @@ impl Shell {
         for (stop, weight) in &self.stops {
             stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount * weight)))?;
         }
-        Ok(())
+        let lens = shapes
+            .iter()
+            .map(|shape| {
+                let centre = local(shape.cx, shape.cy);
+                let half = frame.size(Vector2::new(shape.hw * scale, shape.hh * scale));
+                Shape { cx: centre.X, cy: centre.Y, hw: half.X, hh: half.Y, r: shape.r * scale }
+            })
+            .collect();
+        Ok(Some(Glass { low, size, shapes: lens, desk: (local(cx, bar - 2.0), local(cx, bar + 8.0)), scale }))
     }
 }
 

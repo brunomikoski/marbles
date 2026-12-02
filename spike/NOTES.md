@@ -102,11 +102,37 @@ Windows Sandbox runs the same Windows build, clean, so taskbar settings can chan
 
 `sandbox/run.ps1` sets `TaskbarLocation`, `TaskbarAl`, `TaskbarSize` and the auto-hide byte in `StuckRects3`, restarts Explorer, runs the spike, clicks once to "Needs you" and saves screenshots and logs to `sandbox/out/`. Cases: bottom centred, bottom left, top, left, right, small buttons, auto-hide. Sandbox reports quiet time (first hour of a new user), so it never pulses there.
 
+## Refraction cost (tier 2)
+
+Tier 2 captures the dock's monitor with Windows Graphics Capture on a hardware Direct3D 11 device and draws the glass body with the mock's lens in a pixel shader (`capture.rs`, `refract.rs`, `DESIGN.md` Native recipe tier 2). The stage window is excluded from capture. A captured frame only leads to work when one of its dirty rects touches the glass and does not stay inside the dock's own glass and shadow; the glass then repaints only if a 1/8-scale readback of the region behind it changed. Capture stops while the dock is hidden.
+
+Measured 2026-12-01 on the founder's PC (3840 x 2160 at 125%), test dock on port 47841, real dock paused, 20 s per scene, same binary started with `flat` (tier 1) and without (tier 2). "Stripes" is a 60 fps animated window behind the card's area. Other apps on the monitor kept repainting during every scene.
+
+| Scene | Dock CPU, tier 1 | Dock CPU, tier 2 | Dock GPU 3D | DWM GPU 3D, tier 1 → 2 |
+|---|---|---|---|---|
+| Idle, card closed | 1.3 M cycles, 0 ms | 430 M cycles, 109 ms | 0 → 0.02% | 0 → 1.0% |
+| Stripes, card closed | 9.9 M cycles, 0 ms | 2,773 M cycles, 656 ms | 0 → 0.40% | 2.1 → 2.4% |
+| Card open, still backdrop | 18 M cycles, 0 ms | 919 M cycles, 125 ms | 0 → 0.01% | 4.7 → 3.2% |
+| Card open over stripes | 5.8 M cycles, 0 ms | 2,939 M cycles, 938 ms | 0 → 0.49% | 6.7 → 6.1% |
+
+| Resource | Tier 1 | Tier 2 |
+|---|---|---|
+| Private memory | 10.3 to 11.4 MB | 63 to 71 MB (the hardware Direct3D device and its driver; not broken down) |
+| GPU memory (dedicated) | 0 MB (WARP) | 113 to 115 MB; the two 4K capture buffers account for 66 MB of it |
+| Start-up, "build" in the log (island, card, stage) | 58 ms | 326 ms (hardware device and shader compile) |
+
+Before the own-rect filter and the readback gate, tier 2 repainted about 50 times a second at idle (`MISTAKES.md`). The readback costs 100 to 200 µs per check; most of the remaining CPU is receiving up to 60 capture frames a second whenever anything on the monitor moves.
+
+Product costs beyond the numbers: the dock disappears from screenshots, recordings and screen shares (it is excluded so it never refracts itself), protected video behind it reads as black, and the backdrop under the glass should lag the real screen by about one frame (not measured).
+
+Cheaper next steps, not tried: cap capture at 30 fps (`FRAME_INTERVAL` in `capture.rs`), refract only while the card is open and keep tier 1 for the island on the taskbar, copy the region on arrival and keep one capture buffer instead of two.
+
 ## Known gaps in the spike
 
 - The window is as wide as the widest state, so its invisible part eats clicks on the empty taskbar to the island's left.
 - Primary monitor only.
-- The glass cannot bend the backdrop at the edge or fringe its colours: Composition will not transform a backdrop brush. A `CompositionVisualSurface` of a host-backdrop visual can be moved and scaled (tested), but that backdrop is blurred so wide that a 48 px checker behind it reads as one flat colour, so a bend shows nothing. The edge shows a brighter lens band and a rim lit from the top left instead (`DESIGN.md`, Native recipe). The mock's bend needs tier 2.
+- Tier 1 (`flat`) cannot bend the backdrop at the edge or fringe its colours: Composition will not transform a backdrop brush. A `CompositionVisualSurface` of a host-backdrop visual can be moved and scaled (tested), but that backdrop is blurred so wide that a 48 px checker behind it reads as one flat colour, so a bend shows nothing. Tier 2 bends it; see Refraction cost.
+- Tier 2 does not see a change that stays entirely under the glass and its shadow (a blinking caret behind the card, say) until something larger changes, because the dock cannot tell such a rect from its own redraw. Protected video behind the glass reads as black. Right after `dock shot`, one captured frame may still contain the dock.
 - Events sent while the island is closed are lost; a session reappears on its next event.
 - Cloud routines are invisible: they fire no hooks on this PC.
 - CLI prompts show on the card without buttons; only Desktop prompts are held.

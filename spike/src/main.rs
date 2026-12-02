@@ -4,6 +4,7 @@ macro_rules! note {
     ($($arg:tt)*) => { $crate::write_note(format!($($arg)*)) };
 }
 
+mod capture;
 mod card;
 mod clock;
 mod control;
@@ -16,6 +17,7 @@ mod island;
 mod morph;
 mod process;
 mod quiet;
+mod refract;
 mod stage;
 mod status;
 mod taskbar;
@@ -74,7 +76,7 @@ use integrations::demo::Demo;
 use integrations::sim::Sim;
 use island::{Form, Island};
 use quiet::Quiet;
-use stage::{Place, Stage};
+use stage::{Place, Stage, CAPTURE_MSG};
 use status::{Action, Integration, Item, Part, Status, Tone};
 use taskbar::Taskbar;
 
@@ -1124,6 +1126,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 }
 
 unsafe extern "system" fn stage_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == CAPTURE_MSG {
+        with_app(|app| {
+            app.stage.captured();
+            Ok(())
+        });
+        return LRESULT(0);
+    }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 

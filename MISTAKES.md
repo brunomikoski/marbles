@@ -2,6 +2,16 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## The refracting glass redrew itself forever
+
+Windows Graphics Capture reports dirty rects for windows excluded from capture too. Every repaint of the glass, and every island pulse that DWM animates, came back as a dirty rect over the glass, which triggered the next repaint: about 50 a second with nothing moving behind the dock.
+**Rule:** ignore dirty rects that stay inside the dock's own glass and shadow, and repaint only when a 1/8-scale readback of the region behind the glass has changed. After any capture change, count frames, checks and repaints in the log with nothing moving on screen.
+
+## BeginDraw refused an update rect
+
+On a drawing surface from a Direct3D-backed `CompositionGraphicsDevice`, `BeginDraw` failed with E_INVALIDARG whenever it was given an update rect, even one well inside the surface. Without a rect it works.
+**Rule:** call `BeginDraw` with no update rect on Direct3D surfaces and draw into a viewport at the returned offset.
+
 ## The glass rim never drew
 
 The island's rim stroke sat in a `ShapeVisual` sized relative to the stage root, which has no size. The visual was 0 x 0, so the stroke never rendered, and nobody noticed because glass without a 1 px line still looks like glass.

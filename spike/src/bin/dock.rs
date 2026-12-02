@@ -20,6 +20,7 @@ const PORT: u16 = 47821;
 const CONNECT: Duration = Duration::from_secs(2);
 const HOLD: Duration = Duration::from_secs(620);
 const MARGIN: i32 = 24;
+const REVEAL: Duration = Duration::from_millis(150);
 
 const USAGE: &str = "\
 dock: drive a running Smart Dock from the command line
@@ -117,7 +118,11 @@ fn shot(file: &str) -> Result<String, String> {
         return Err("the island is hidden".into());
     };
     let [left, top, right, bottom] = [area[0] - MARGIN, area[1] - MARGIN, area[2] + MARGIN, area[3] + MARGIN];
-    capture(left, top, right - left, bottom - top, file).map_err(|e| e.message())?;
+    post("dock/reveal?on=1", b"")?;
+    std::thread::sleep(REVEAL);
+    let shot = capture(left, top, right - left, bottom - top, file).map_err(|e| e.message());
+    post("dock/reveal?on=0", b"")?;
+    shot?;
     Ok(format!("{file} {}x{}", right - left, bottom - top))
 }
 

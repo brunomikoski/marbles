@@ -1,9 +1,11 @@
 use std::time::Instant;
 
-use windows::core::Result;
+use windows::core::{Interface, Result};
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SW_HIDE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{CompositionEffectBrush, Compositor, ContainerVisual, InsetClip, LayerVisual};
@@ -14,7 +16,10 @@ use crate::draw::Rgba;
 use crate::glass::{Blur, BLUR_AMOUNT};
 use crate::island::Island;
 use crate::morph::{Frame, Morph, Shell};
+use crate::refract::Refract;
 use crate::taskbar::{Edge, Taskbar};
+
+pub const CAPTURE_MSG: u32 = WM_APP + 4;
 
 const REACH: f32 = 0.7;
 const LANE_MARGIN: f32 = 12.0;
@@ -44,7 +49,9 @@ pub struct Stage {
     scale: f32,
     shown: bool,
     dirty: bool,
+    fresh: bool,
     last: Instant,
+    refract: Option<Refract>,
     _target: DesktopWindowTarget,
 }
 
@@ -52,6 +59,10 @@ impl Stage {
     pub fn new(comp: &Compositor, hwnd: HWND, target: DesktopWindowTarget, root: ContainerVisual, scale: f32, stem: f32) -> Result<Self> {
         let shell = Shell::new(comp, scale)?;
         root.Children()?.InsertAtTop(&shell.root)?;
+        let refract = refraction(comp, hwnd);
+        if let Some(r) = &refract {
+            shell.refract(&r.brush().cast()?)?;
+        }
         Ok(Self {
             hwnd,
             comp: comp.clone(),
@@ -66,7 +77,9 @@ impl Stage {
             scale,
             shown: false,
             dirty: true,
+            fresh: false,
             last: Instant::now(),
+            refract,
             _target: target,
         })
     }
@@ -75,6 +88,9 @@ impl Stage {
         self.root.Children()?.RemoveAll()?;
         self.shell = Shell::new(&self.comp, scale)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;
+        if let Some(r) = &self.refract {
+            self.shell.refract(&r.brush().cast()?)?;
+        }
         self.morph = Morph::new(stem / scale);
         self.scale = scale;
         self.rect = RECT::default();
@@ -116,6 +132,7 @@ impl Stage {
         }
         self.frame = Frame { edge: bar.edge, depth };
         self.dirty = true;
+        self.watch(&stage);
         if self.shown && stage == self.rect {
             return Ok(());
         }
@@ -139,8 +156,43 @@ impl Stage {
             return;
         }
         self.shown = false;
+        if let Some(r) = &mut self.refract {
+            r.stop();
+        }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
+    pub fn captured(&mut self) {
+        let Some(r) = &mut self.refract else {
+            return;
+        };
+        if !r.take() {
+            return;
+        }
+        if !self.busy() {
+            self.last = Instant::now();
+        }
+        self.fresh = true;
+    }
+
+    pub fn reveal(&mut self, on: bool) -> Result<()> {
+        let Some(r) = &mut self.refract else {
+            return Ok(());
+        };
+        r.hold(on);
+        let affinity = if on { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE };
+        unsafe { SetWindowDisplayAffinity(self.hwnd, affinity) }
+    }
+
+    fn watch(&mut self, stage: &RECT) {
+        let Some(r) = &mut self.refract else {
+            return;
+        };
+        let monitor = unsafe { MonitorFromRect(stage, MONITOR_DEFAULTTONEAREST) };
+        if let Err(e) = r.watch(monitor, self.hwnd, CAPTURE_MSG) {
+            note!("capture off: {e:?}");
         }
     }
 
@@ -184,21 +236,33 @@ impl Stage {
     }
 
     pub fn busy(&self) -> bool {
-        self.dirty || self.morph.moving()
+        self.dirty || self.fresh || self.morph.moving()
     }
 
     pub fn tick(&mut self, island: &Island, card: &Card) -> Result<()> {
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f32().min(LONGEST_FRAME);
         self.last = now;
+        self.captured();
+        let full = self.dirty || self.morph.moving();
         if self.morph.moving() {
             self.morph.step(dt);
         }
         self.dirty = false;
+        let fresh = std::mem::take(&mut self.fresh);
         if !self.shown {
             return Ok(());
         }
-        self.draw(island, card)
+        if full {
+            return self.draw(island, card);
+        }
+        if !fresh {
+            return Ok(());
+        }
+        match &mut self.refract {
+            Some(r) => r.redraw(),
+            None => Ok(()),
+        }
     }
 
     fn wake(&mut self) {
@@ -208,9 +272,12 @@ impl Stage {
         self.dirty = true;
     }
 
-    fn draw(&self, island: &Island, card: &Card) -> Result<()> {
+    fn draw(&mut self, island: &Island, card: &Card) -> Result<()> {
         let s = self.scale;
-        self.shell.draw(&self.morph, self.frame, s)?;
+        let glass = self.shell.draw(&self.morph, self.frame, s)?;
+        if let (Some(glass), Some(r)) = (glass, &mut self.refract) {
+            r.draw(glass, (self.rect.left, self.rect.top))?;
+        }
 
         let centre = self.frame.point(Vector2::new(self.morph.cx() * s, self.morph.bar_mid() * s));
         let size = self.frame.size(Vector2::new(self.morph.width.x * s, island.height()));
@@ -248,4 +315,22 @@ impl Stage {
         self.clip.SetTopInset(iy)?;
         self.clip.SetBottomInset(iy)
     }
+}
+
+fn refraction(comp: &Compositor, hwnd: HWND) -> Option<Refract> {
+    if std::env::args().any(|a| a == "flat") {
+        return None;
+    }
+    let refract = match Refract::new(comp) {
+        Ok(r) => r,
+        Err(e) => {
+            note!("refraction off: {e:?}");
+            return None;
+        }
+    };
+    if let Err(e) = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) } {
+        note!("refraction off, the stage cannot leave captures: {e:?}");
+        return None;
+    }
+    Some(refract)
 }

@@ -17,6 +17,7 @@ impl App {
             "card/open" => self.open_card()?,
             "card/close" => self.close_card()?,
             "quit" => unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))? },
+            "reveal" => self.stage.reveal(param(query, "on").as_deref() == Some("1"))?,
             "press" => {
                 let key = param(query, "key").unwrap_or_default();
                 let hit = match param(query, "answer").and_then(|a| a.parse().ok()) {

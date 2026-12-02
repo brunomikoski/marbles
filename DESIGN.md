@@ -277,6 +277,16 @@ The Windows build draws the glass with Windows.UI.Composition over the system ho
 
 Contrast on bare desk glass, worst case over any backdrop colour (pure green): ink 7.2:1, secondary ink 5.0:1. Over white: 7.9:1 and 5.6:1. No text sits in the 4 px lens band. Idle cost is unchanged: the effects render only when Windows recomposes what sits behind the glass.
 
+### Native recipe (tier 2, `feature/refraction`)
+The dock captures its monitor with Windows Graphics Capture and draws the glass body with a pixel shader (`spike/src/capture.rs`, `spike/src/refract.rs`). The shader is the mock's lens with tier 1's tone, so text contrast stays exactly as measured for tier 1:
+
+1. **Frost:** the captured backdrop blurred 8 px on the desk and 12 px on the bar, mip level plus five taps as in the mock. Shapes behind the glass stay readable as shapes, where the host backdrop smears them into one colour.
+2. **Lens:** the mock's bend, 14 · (1 − depth / 9)² px along the surface normal, red at 1.12 x and blue at 0.88 x.
+3. **Tone and lens band:** tier 1 steps 1 and 2, computed in the shader.
+4. Inner shading, specular rim, state tint, glow and sheen stay the tier 1 composition layers above the shader output.
+
+The dock's stage window is excluded from screen capture so the glass never refracts itself. `dock shot` reveals it for the shot. Start the dock with `flat` to draw tier 1 instead; tier 1 is also the fallback when the GPU device or the capture cannot start.
+
 ### Measured contrast
 Neutral glass: the worst case is a backdrop brighter than the ceiling, so the glass sits exactly at it. Computed at the ceilings (WCAG ratio):
 
@@ -398,7 +408,7 @@ Springs become critically damped and fast (0.16 s, 1.0, then x TEMPO), scheduled
 - **Product name.** Unresolved; "Taskbar Islands" is the mock's working title.
 - **Light taskbar rendition.** Not designed. Islands are only specified on the dark/accent taskbar; the glass dim targets assume white text.
 - **Narrow gaps.** How islands share or fold when apps fill the taskbar is not designed.
-- **Native backdrop.** The mock samples a static wallpaper and taskbar capture. The Rust spike draws tier 1 (the system host backdrop, toned, with a lens band and a lit rim but no bend; see Native recipe) over the real taskbar. Tier 2 (desktop capture with the full shader) is not built; both are described in `DESIGN-BRIEF.md`.
+- **Native backdrop.** The mock samples a static wallpaper and taskbar capture. The Rust spike draws tier 1 (the system host backdrop, toned, with a lens band and a lit rim but no bend; see Native recipe) over the real taskbar. Tier 2 (desktop capture with the mock's lens) is built on `feature/refraction` (see Native recipe, tier 2); whether its cost is worth the bend is open (`spike/NOTES.md`, Refraction cost). Both tiers are described in `DESIGN-BRIEF.md`.
 - **Taskbar forms.** Left and right bars get a 32 px circle with the icon only; what it shows per state is not designed. Cards that open downward from a top bar or sideways from a side bar are not designed.
 - **Several Claude sessions.** The strip shows one state. How it shows two sessions waiting, or one waiting and one finished, is not designed.
 - **Performance.** Target: memory under 20 MB, near-zero idle CPU. The spike measured 0 idle CPU and 9.3 MB private memory (35 MB working set, mostly shared system DLLs) with one island and no cards.
