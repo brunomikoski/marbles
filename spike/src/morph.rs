@@ -1182,7 +1182,9 @@ impl Shell {
 
     pub fn refract(&self, brush: Option<&CompositionBrush>) -> Result<()> {
         self.layers[0].SetBrush(brush.unwrap_or(&self.glass))?;
-        self.lens_light.SetIsVisible(brush.is_none())
+        let tier1 = brush.is_none();
+        self.lens_light.SetIsVisible(tier1)?;
+        self.halo.layer.SetIsVisible(tier1)
     }
 
     pub fn draw(&self, morph: &Morph, frame: Frame, scale: f32) -> Result<Option<Glass>> {

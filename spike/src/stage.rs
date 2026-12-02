@@ -58,6 +58,10 @@ pub struct Stage {
     dirty: bool,
     fresh: bool,
     last: Instant,
+    refract_on: bool,
+    capture_on: bool,
+    painted_refract: bool,
+    target_rect: Option<RECT>,
     refract: Option<Refract>,
     _target: DesktopWindowTarget,
 }
@@ -66,7 +70,7 @@ impl Stage {
     pub fn new(comp: &Compositor, hwnd: HWND, target: DesktopWindowTarget, root: ContainerVisual, look: Look) -> Result<Self> {
         let shell = Shell::new(comp, look.scale, look.light)?;
         root.Children()?.InsertAtTop(&shell.root)?;
-        let mut stage = Self {
+        Ok(Self {
             hwnd,
             comp: comp.clone(),
             root,
@@ -82,19 +86,23 @@ impl Stage {
             dirty: true,
             fresh: false,
             last: Instant::now(),
+            refract_on: look.refract,
+            capture_on: false,
+            painted_refract: false,
+            target_rect: None,
             refract: None,
             _target: target,
-        };
-        stage.refraction(look.refract)?;
-        Ok(stage)
+        })
     }
 
     pub fn rebuild(&mut self, scale: f32, stem: f32, light: bool) -> Result<()> {
         self.root.Children()?.RemoveAll()?;
         self.shell = Shell::new(&self.comp, scale, light)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;
-        if let Some(r) = &self.refract {
-            self.shell.refract(Some(&r.brush().cast()?))?;
+        if self.painted_refract {
+            if let Some(r) = &self.refract {
+                self.shell.refract(Some(&r.brush().cast()?))?;
+            }
         }
         self.morph = Morph::new(stem / scale);
         self.scale = scale;
@@ -145,7 +153,6 @@ impl Stage {
         }
         self.frame = Frame { edge: bar.edge, depth };
         self.dirty = true;
-        self.watch(&stage);
         if self.shown && stage == self.rect {
             return Ok(());
         }
@@ -169,15 +176,16 @@ impl Stage {
             return;
         }
         self.shown = false;
-        if let Some(r) = &mut self.refract {
-            r.stop();
-        }
+        let _ = self.deactivate_refract();
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
     }
 
     pub fn captured(&mut self) {
+        if !self.capture_on {
+            return;
+        }
         let Some(r) = &mut self.refract else {
             return;
         };
@@ -191,48 +199,72 @@ impl Stage {
     }
 
     pub fn reveal(&mut self, on: bool) -> Result<()> {
-        let Some(r) = &mut self.refract else {
+        if !self.capture_on {
             return Ok(());
-        };
-        r.hold(on);
+        }
+        if let Some(r) = &mut self.refract {
+            r.hold(on);
+        }
         let affinity = if on { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE };
         unsafe { SetWindowDisplayAffinity(self.hwnd, affinity) }
     }
 
     pub fn refracting(&self) -> bool {
-        self.refract.is_some()
+        self.refract_on
     }
 
     pub fn refraction(&mut self, on: bool) -> Result<()> {
-        if on == self.refracting() {
+        if on == self.refract_on {
             return Ok(());
         }
+        self.refract_on = on;
         self.wake();
         if !on {
-            self.shell.refract(None)?;
+            self.deactivate_refract()?;
             self.refract = None;
-            return unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_NONE) };
-        }
-        let Some(r) = refraction(&self.comp, self.hwnd) else {
-            return Ok(());
-        };
-        self.shell.refract(Some(&r.brush().cast()?))?;
-        self.refract = Some(r);
-        if self.shown {
-            let stage = self.rect;
-            self.watch(&stage);
         }
         Ok(())
     }
 
-    fn watch(&mut self, stage: &RECT) {
-        let Some(r) = &mut self.refract else {
-            return;
-        };
-        let monitor = unsafe { MonitorFromRect(stage, MONITOR_DEFAULTTONEAREST) };
-        if let Err(e) = r.watch(monitor, self.hwnd, CAPTURE_MSG) {
-            note!("capture off: {e:?}");
+    fn deactivate_refract(&mut self) -> Result<()> {
+        if self.painted_refract {
+            self.shell.refract(None)?;
+            self.painted_refract = false;
         }
+        if let Some(r) = &mut self.refract {
+            r.idle();
+        }
+        if self.capture_on {
+            self.capture_on = false;
+            unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_NONE)? };
+        }
+        Ok(())
+    }
+
+    fn ensure_refract(&mut self) -> bool {
+        if !self.refract_on {
+            return false;
+        }
+        if self.refract.is_none() {
+            match Refract::new(&self.comp) {
+                Ok(r) => self.refract = Some(r),
+                Err(e) => {
+                    note!("refraction off: {e:?}");
+                    self.refract_on = false;
+                    return false;
+                }
+            }
+        }
+        if !self.capture_on {
+            if let Err(e) = unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE) } {
+                note!("refraction off, the stage cannot leave captures: {e:?}");
+                self.refract_on = false;
+                self.refract = None;
+                return false;
+            }
+            self.capture_on = true;
+        }
+        true
     }
 
     pub fn raise(&self) -> Result<()> {
@@ -264,7 +296,9 @@ impl Stage {
         let s = self.scale;
         let along = self.frame.size(size);
         self.morph.rise(Vector2::new(along.X / s, along.Y / s));
-        self.landing(size)
+        let landing = self.landing(size);
+        self.target_rect = Some(landing);
+        landing
     }
 
     pub fn landing(&self, size: Vector2) -> RECT {
@@ -312,13 +346,20 @@ impl Stage {
         if full {
             return self.draw(islands, card);
         }
-        if !fresh {
+        if !fresh || !self.capture_on {
             return Ok(());
         }
-        match &mut self.refract {
-            Some(r) => r.redraw(),
-            None => Ok(()),
+        let painted = match &mut self.refract {
+            Some(r) => r.redraw()?,
+            None => false,
+        };
+        if painted && !self.painted_refract {
+            if let Some(r) = &self.refract {
+                self.shell.refract(Some(&r.brush().cast()?))?;
+                self.painted_refract = true;
+            }
         }
+        Ok(())
     }
 
     fn wake(&mut self) {
@@ -331,8 +372,33 @@ impl Stage {
     fn draw(&mut self, islands: &[(&str, &Island)], card: &Card) -> Result<()> {
         let s = self.scale;
         let glass = self.shell.draw(&self.morph, self.frame, s)?;
-        if let (Some(glass), Some(r)) = (glass, &mut self.refract) {
-            r.draw(glass, (self.rect.left, self.rect.top))?;
+        let need_refract = self.refract_on && self.morph.head.on;
+        if need_refract {
+            if let Some(glass) = glass {
+                if self.ensure_refract() {
+                    let monitor = unsafe { MonitorFromRect(&self.rect, MONITOR_DEFAULTTONEAREST) };
+                    let drawn = match &mut self.refract {
+                        Some(r) => r.draw(glass, (self.rect.left, self.rect.top), monitor, self.hwnd, CAPTURE_MSG, self.target_rect),
+                        None => Ok(false),
+                    };
+                    match drawn {
+                        Ok(true) if !self.painted_refract => {
+                            if let Some(r) = &self.refract {
+                                self.shell.refract(Some(&r.brush().cast()?))?;
+                                self.painted_refract = true;
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            note!("capture off: {e:?}");
+                            let _ = self.deactivate_refract();
+                        }
+                    }
+                }
+            }
+        } else {
+            self.target_rect = None;
+            self.deactivate_refract()?;
         }
 
         for (key, island) in islands {
@@ -378,19 +444,4 @@ impl Stage {
         self.clip.SetTopInset(iy)?;
         self.clip.SetBottomInset(iy)
     }
-}
-
-fn refraction(comp: &Compositor, hwnd: HWND) -> Option<Refract> {
-    let refract = match Refract::new(comp) {
-        Ok(r) => r,
-        Err(e) => {
-            note!("refraction off: {e:?}");
-            return None;
-        }
-    };
-    if let Err(e) = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) } {
-        note!("refraction off, the stage cannot leave captures: {e:?}");
-        return None;
-    }
-    Some(refract)
 }
