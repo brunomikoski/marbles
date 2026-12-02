@@ -30,7 +30,7 @@ A status is one ordered list of at most four parts. A divider splits it into seg
 
 | Part | What it is | Limit |
 |---|---|---|
-| Glyph | One icon from the dock's icon set: spark, check, clock, calendar, chart. Drawn in the integration's accent colour on calm glass, in the tone's ink otherwise. | At most one, and only first. |
+| Glyph | One icon from the dock's icon set: spark, star, check, clock, calendar, chart. Drawn in the integration's accent colour on calm glass, in the tone's ink otherwise. | At most one, and only first. |
 | Usage | A ring for how much of a limit is spent, 0 to 100%. Turns red from 80% on calm glass. | One meter at most (Usage or Progress). |
 | Progress | A ring for how far a task has got, 0 to 100%. Never red: progress is not a warning. | One meter at most. |
 | Title | The main text, semibold. | 18 characters. |
@@ -162,6 +162,7 @@ One account keeps the user's connections and island setups. Each PC picks a prof
 | Idea | Kind | Compact | Tones |
 |---|---|---|---|
 | Claude Code | Own | One item per session, from the CLI, the desktop app and its scheduled tasks (cloud routines planned). Needs you: project. Working: project, "working 3m". Done: project, "done in 4m 12s". Limit reached: reset time. Nothing live: Claude mark, "5h", percent, ring. Click opens the session in Claude Desktop, or brings a CLI session's terminal forward. | All four |
+| Antigravity (built) | Own | One item per conversation, from Antigravity App, IDE and CLI hooks. Working: project, "working 3m" with live steps, focus or running tool on the card. Needs you: when asking a question or waiting on plan feedback. Done: green for 8 s, then calm "done in 4m 12s". Failed or limit reached: red. Click brings Antigravity forward. | All four |
 | Unity recompiling | Activity | Unity glyph, "Compiling", project | Calm while compiling, Success when done, Alert on errors |
 | DaVinci Resolve render, local video generation | Activity | Glyph, job name, ring with percent | Calm, Success, Alert |
 | World clock (built) | Widget | Clock glyph, then city and time for the first two cities, split by a divider. The card lists every city with its offset. | Calm |
@@ -200,7 +201,7 @@ dock state
 | `items` | Several things at once. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
 | `fields` | Optional. Settings the user changes under the island's gear. See "Settings for your island" below. |
 
-A part is a list: `["glyph", "spark"]` (or `"check"`, `"clock"`, `"calendar"`, `"chart"`), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
+A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
 
 ### One example per kind
 

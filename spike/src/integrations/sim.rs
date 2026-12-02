@@ -151,6 +151,7 @@ fn part(value: &Value) -> Option<Part> {
 // The dock only has the spark and the check so far; every other glyph name draws as the spark.
 fn glyph(value: Option<&Value>) -> Glyph {
     match value.and_then(Value::as_str) {
+        Some("star") => Glyph::Star,
         Some("check") => Glyph::Check,
         _ => Glyph::Spark,
     }

@@ -4,12 +4,14 @@ use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionGraphicsDevice, Compositor};
 use windows::Win32::Foundation::{HMODULE, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_RECT_F, D2D_SIZE_F,
+    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
+    D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
     D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND, D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
@@ -41,6 +43,7 @@ impl Rgba {
 
 pub enum Item {
     Mark(Rgba),
+    Star(Rgba),
     Check(Rgba),
     Chevron(Rgba),
     Clock(Rgba),
@@ -175,6 +178,7 @@ impl Painter {
             for (item, (part_width, layout)) in items.iter().zip(&parts) {
                 match item {
                     Item::Mark(c) => self.mark(dc, x, mid, *c)?,
+                    Item::Star(c) => self.star(dc, x, mid, *c)?,
                     Item::Check(c) => self.check(dc, x, mid, *c)?,
                     Item::Chevron(c) => self.chevron(dc, x, mid, *c)?,
                     Item::Clock(c) => self.clock(dc, x, mid, *c)?,
@@ -288,6 +292,31 @@ impl Painter {
         for (a, b) in [((8.0, 2.2), (8.0, 13.8)), ((2.98, 5.1), (13.02, 10.9)), ((2.98, 10.9), (13.02, 5.1))] {
             dc.DrawLine(p(a.0, a.1), p(b.0, b.1), &brush, 2.3 * k, &self.round);
         }
+        Ok(())
+    }
+
+    unsafe fn star(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let geometry = self.factory.CreatePathGeometry()?;
+        let sink = geometry.Open()?;
+        sink.BeginFigure(p(8.0, 1.5), D2D1_FIGURE_BEGIN_FILLED);
+        for (control, end) in [
+            ((9.1, 6.9), (14.5, 8.0)),
+            ((9.1, 9.1), (8.0, 14.5)),
+            ((6.9, 9.1), (1.5, 8.0)),
+            ((6.9, 6.9), (8.0, 1.5)),
+        ] {
+            sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                point1: p(control.0, control.1),
+                point2: p(end.0, end.1),
+            });
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        dc.FillGeometry(&geometry, &brush, None);
         Ok(())
     }
 

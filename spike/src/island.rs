@@ -248,6 +248,7 @@ pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) ->
             let color = if calm { *accent } else { ink };
             match glyph {
                 Glyph::Spark => Item::Mark(color),
+                Glyph::Star => Item::Star(color),
                 Glyph::Check => Item::Check(color),
                 Glyph::Clock => Item::Clock(color),
                 Glyph::Calendar => Item::Calendar(color),

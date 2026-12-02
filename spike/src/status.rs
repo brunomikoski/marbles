@@ -35,6 +35,7 @@ impl Tone {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Glyph {
     Spark,
+    Star,
     Check,
     Clock,
     Calendar,

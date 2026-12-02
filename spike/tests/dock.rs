@@ -719,3 +719,48 @@ fn web_pages_cannot_reach_the_inbox() {
     assert_eq!(status_of("Host: evil.example\r\n"), "HTTP/1.1 403 Forbidden");
     assert_eq!(status_of(&format!("{host}Origin: https://evil.example\r\n")), "HTTP/1.1 403 Forbidden");
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn antigravity_events_drive_its_own_island() {
+    let dock = Dock::start();
+    assert_eq!(dock.run(&["pick", "show:antigravity"]).code, 0);
+    let reply = dock.send(
+        "antigravity/event",
+        json!({
+            "conversationId": "agy-e2e-1",
+            "workspacePaths": ["d:\\Projects\\Personal\\Smart Dock"],
+            "transcriptPath": "C:/Users/test/.gemini/antigravity/brain/agy-e2e-1/transcript.jsonl",
+            "hookEventName": "PreInvocation"
+        }),
+    );
+    assert_eq!(reply.code, 0, "{}", reply.err);
+    assert_eq!(reply.out.trim(), "ok");
+    dock.send(
+        "antigravity/event",
+        json!({
+            "conversationId": "agy-e2e-1",
+            "hookEventName": "PreToolUse",
+            "toolCall": {
+                "name": "update_steps",
+                "args": { "steps": [{ "title": "Build island", "status": "in_progress" }] }
+            }
+        }),
+    );
+    assert_eq!(dock.run(&["card", "open", "antigravity"]).code, 0);
+    let state = dock.state();
+    assert_eq!(state["source"], "antigravity");
+    assert_eq!(state["items"][0]["name"], "Smart Dock");
+    assert_eq!(state["items"][0]["activity"], "1/1 \u{b7} Build island");
+
+    dock.send(
+        "antigravity/event",
+        json!({
+            "conversationId": "agy-e2e-1",
+            "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL"
+        }),
+    );
+    let state = dock.state();
+    assert_eq!(state["items"][0]["status"]["tone"], "Success");
+}

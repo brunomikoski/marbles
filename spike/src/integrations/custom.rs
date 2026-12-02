@@ -696,11 +696,12 @@ fn part(value: &Value, accent: Rgba) -> Result<Part, String> {
 fn glyph(value: Option<&Value>) -> Result<Glyph, String> {
     match value.and_then(Value::as_str) {
         Some("spark") => Ok(Glyph::Spark),
+        Some("star") => Ok(Glyph::Star),
         Some("check") => Ok(Glyph::Check),
         Some("clock") => Ok(Glyph::Clock),
         Some("calendar") => Ok(Glyph::Calendar),
         Some("chart") => Ok(Glyph::Chart),
-        _ => Err("glyph must be \"spark\", \"check\", \"clock\", \"calendar\" or \"chart\", the dock's icon set so far".into()),
+        _ => Err("glyph must be \"spark\", \"star\", \"check\", \"clock\", \"calendar\" or \"chart\", the dock's icon set so far".into()),
     }
 }
 
@@ -892,7 +893,7 @@ mod tests {
             (json!({ "kind": "own", "title": "a", "parts": [["glyph", "spark"], ["beacon"]] }), "beacon is only"),
             (json!({ "kind": "activity", "title": "a", "tone": "attention", "parts": [["glyph", "spark"]] }), "use kind \"own\""),
             (json!({ "kind": "widget", "title": "a", "tone": "success", "parts": [["glyph", "spark"]] }), "always calm"),
-            (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "film"]] }), "\"spark\", \"check\""),
+            (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "film"]] }), "\"spark\", \"star\", \"check\""),
             (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "spark", "#ffffff"]] }), "takes one value"),
             (json!({ "kind": "activity", "title": "a", "parts": [["ring", 0.4]] }), "unknown part"),
             (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["divider"], ["title", "b"]] }), "both sides"),

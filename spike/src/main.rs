@@ -79,6 +79,7 @@ use draw::Painter;
 use gap::{Gap, Scanner};
 use inbox::Letter;
 use fetch::Fetcher;
+use integrations::antigravity::Antigravity;
 use integrations::calendar::Calendar;
 use integrations::claude::Claude;
 use integrations::clocks::Clocks;
@@ -1617,6 +1618,7 @@ fn run() -> Result<()> {
 
     let mut sources: Vec<Box<dyn Integration>> = vec![
         Box::new(Claude::default()),
+        Box::new(Antigravity::default()),
         Box::new(Clocks::new()),
         Box::new(Calendar::new()),
         Box::new(Markets::new()),

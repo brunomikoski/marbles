@@ -1,3 +1,4 @@
+pub mod antigravity;
 pub mod calendar;
 pub mod claude;
 pub mod clocks;
