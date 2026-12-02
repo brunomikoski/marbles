@@ -32,6 +32,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- A Claude question now rises out of the island as its own card, as in the motion mock: the session name, an amber "Waiting 0:12" chip that counts up, the question or command, and its buttons. The session list no longer comes with it. While Claude holds a permission or question, hovering the island shows that card again; an older closing question goes back into the session list once its card has closed.
+- Answering the last question on the card now shows what happened before the card sinks, as in the motion mock: a drawn green check with "Allowed" and what Claude is doing now, a cross with "Denied" and "Claude will try another way", or your pick and where it went. The card shrinks to fit, holds for 1.5 s, then sinks into the island.
 - Moving the pointer from one island to the next no longer drags the open card along: it sinks into the island you left and a fresh card rises from the one you are on.
 - Refined the glass across islands, cards and menus with a softer layered highlight and a more defined light-catching rim.
 - The right-click menu is drawn in the island's glass instead of the plain Windows menu. It rises from the pointer, submenus bud out beside their item, the highlight glides under the pointer, and arrows, Enter and Esc work. A setting the dock refuses ("Copy the link first, then pick Paste again.") shows in a small glass note beside the item instead of a Windows message box. `dock menu open|close` and `dock menu key <key>` drive it from the command line.

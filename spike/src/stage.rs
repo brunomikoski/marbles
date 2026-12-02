@@ -282,6 +282,11 @@ impl Stage {
         self.morph.hand_over();
     }
 
+    pub fn dim(&mut self) {
+        self.wake();
+        self.morph.dim();
+    }
+
     pub fn busy(&self) -> bool {
         self.dirty || self.fresh || self.morph.moving()
     }

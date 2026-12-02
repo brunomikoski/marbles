@@ -176,7 +176,8 @@ fn a_desktop_question_is_answered_from_the_cli() {
     let state = dock.wait_for("the question", |s| s["items"][0]["ask"]["options"] == json!(["Ship it", "Wait"]));
     assert_eq!(state["card"]["open"], true, "a new question opens the card");
     let after: Value = serde_json::from_str(&dock.run(&["press", "e2e", "0"]).out).unwrap();
-    assert_eq!(after["card"]["open"], false, "answering closes the card");
+    assert_eq!(after["card"]["result"], "Ship it", "the card confirms the answer");
+    dock.wait_for("the card to sink after the answer", |s| s["card"]["open"] == false);
     let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
     assert_eq!(reply["hookSpecificOutput"]["decision"]["updatedInput"]["answers"]["Ship tonight?"], "Ship it");
 }
@@ -191,7 +192,12 @@ fn a_desktop_permission_shows_its_command_and_can_be_denied() {
     assert_eq!(state["items"][0]["ask"]["text"], "Claude wants to run");
     assert_eq!(state["items"][0]["ask"]["options"], json!(["Allow once", "Deny"]));
     assert_eq!(state["card"]["open"], true, "a new permission opens the card");
-    dock.run(&["press", "e2e", "1"]);
+    assert_eq!(state["card"]["question"], "claude|e2e", "the card rises as the permission alone");
+    dock.run(&["card", "close"]);
+    let hovered: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
+    assert_eq!(hovered["card"]["question"], "claude|e2e", "the card stays the permission while Claude waits on it");
+    let answered: Value = serde_json::from_str(&dock.run(&["press", "e2e", "1"]).out).unwrap();
+    assert_eq!(answered["card"]["result"], "Denied");
     let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
     assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");
 }
@@ -224,6 +230,11 @@ fn a_closing_question_waits_until_the_next_prompt() {
     let state = dock.wait_for("the waiting row", |s| s["items"][0]["status"]["tone"] == "Attention");
     assert_eq!(state["items"][0]["status"]["texts"], json!(["match-defense", "waiting for you"]));
     assert_eq!(state["items"][0]["ask"]["text"], "Commit both fixes?");
+    let state = dock.wait_for("the question card", |s| s["card"]["question"] == "claude|e2e");
+    assert_eq!(state["card"]["open"], true, "a new closing question rises as its own card");
+    dock.run(&["card", "close"]);
+    let hovered: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
+    assert_eq!(hovered["card"]["question"], Value::Null, "later, hovering shows the session list again");
     dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
     dock.wait_for("the row to work again", |s| s["items"][0]["busy"] == true);
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
@@ -276,7 +287,9 @@ fn decisions_queue_up_and_the_card_stays_on_the_next_one() {
     assert_eq!(after["card"]["open"], true, "the card stays open on the next decision");
     assert_eq!(after["queue"], json!(["claude|e2e-two"]));
     let after: Value = serde_json::from_str(&dock.run(&["press", "claude|e2e-two", "1"]).out).unwrap();
-    assert_eq!(after["card"]["open"], false, "the last answer closes the card");
+    assert_eq!(after["card"]["result"], "Denied", "the last answer shows what it did");
+    assert_eq!(after["card"]["open"], true);
+    dock.wait_for("the card to sink after the answer", |s| s["card"]["open"] == false);
     let reply: Value = serde_json::from_str(&one.join().unwrap()).unwrap();
     assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "allow");
     let reply: Value = serde_json::from_str(&two.join().unwrap()).unwrap();

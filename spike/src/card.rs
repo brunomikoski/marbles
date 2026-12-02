@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use windows::core::{h, Interface, Result};
 use windows::Win32::Foundation::{HWND, RECT};
@@ -8,14 +9,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::UI::Color;
 use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionColorBrush, CompositionObject, CompositionRoundedRectangleGeometry,
-    Compositor, ContainerVisual, ShapeVisual,
+    CompositionStrokeCap, Compositor, ContainerVisual, ShapeVisual,
 };
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::{self, Painter, Rgba};
 use crate::glass::{argb, color, ms, Motion};
 use crate::island::{draw_part, DARK, INK, INK2, LIMIT_RED, TRACK};
-use crate::status::{Ask, Glyph, Item, Meter, Part, Section, Tile, Tone};
+use crate::status::{Ask, Glyph, Item, Meter, Outcome, Part, Section, Tile, Tone};
 
 const MIN_WIDTH: f32 = 280.0;
 const ASK_WIDTH: f32 = 360.0;
@@ -60,6 +61,19 @@ const METER_GAP: f32 = 10.0;
 const METER_MIN_BAR: f32 = 96.0;
 const METER_WARN: f32 = 0.8;
 const GEAR: f32 = 28.0;
+const QUESTION_WIDTH: f32 = 376.0;
+const QUESTION_PAD: Vector2 = Vector2 { X: 18.0, Y: 16.0 };
+const QUESTION_GAP: f32 = 10.0;
+const CHIP_H: f32 = 24.0;
+const CHIP_PAD: f32 = 10.0;
+const RESULT_PAD: f32 = 22.0;
+const RESULT_ICON: f32 = 30.0;
+const RESULT_GAP: f32 = 14.0;
+const RESULT_H: f32 = 64.0;
+const RESULT_LIMIT: usize = 44;
+const CHECK: [[(f32, f32); 2]; 2] = [[(9.5, 15.5), (13.5, 19.5)], [(13.5, 19.5), (20.5, 11.0)]];
+const CROSS: [[(f32, f32); 2]; 2] = [[(10.5, 10.5), (19.5, 19.5)], [(19.5, 10.5), (10.5, 19.5)]];
+const DRAW_MS: [(u32, u32); 2] = [(90, 160), (170, 250)];
 
 const INK3: Rgba = Rgba(0.922, 0.922, 0.961, 0.46);
 const AMBER: Rgba = Rgba(1.0, 0.831, 0.361, 1.0);
@@ -71,6 +85,9 @@ const HAIR: Color = Color { A: 26, R: 255, G: 255, B: 255 };
 const BAR_TRACK: Color = Color { A: 41, R: 255, G: 255, B: 255 };
 const BAR_FILL: Color = Color { A: 235, R: 255, G: 255, B: 255 };
 const GLOW: Color = Color { A: 26, R: 255, G: 255, B: 255 };
+const CHIP: Color = Color { A: 71, R: 0, G: 0, B: 0 };
+const DONE_DISC: Color = Color { A: 41, R: 50, G: 215, B: 75 };
+const DENIED_DISC: Color = Color { A: 38, R: 255, G: 255, B: 255 };
 
 #[derive(Clone, PartialEq)]
 pub struct Content {
@@ -78,11 +95,21 @@ pub struct Content {
     pub tail: Vec<Part>,
     pub sections: Vec<Section>,
     pub gear: bool,
+    pub asked: Option<Asked>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Asked {
+    pub key: String,
+    pub head: Vec<Part>,
+    pub ask: Ask,
+    pub since: Instant,
+    pub of: usize,
 }
 
 impl Content {
     pub fn empty() -> Self {
-        Self { head: Vec::new(), tail: Vec::new(), sections: Vec::new(), gear: false }
+        Self { head: Vec::new(), tail: Vec::new(), sections: Vec::new(), gear: false, asked: None }
     }
 
     pub fn items(&self) -> Vec<Item> {
@@ -130,6 +157,14 @@ struct GearSpot {
     plate: ShapeVisual,
 }
 
+struct Chip {
+    since: Instant,
+    text: String,
+    right: f32,
+    top: f32,
+    holder: ContainerVisual,
+}
+
 struct Planned {
     left: draw::Line,
     right: Option<draw::Line>,
@@ -173,6 +208,7 @@ pub struct Card {
     spots: Vec<Spot>,
     buttons: Vec<Button>,
     gear: Option<GearSpot>,
+    chip: Option<Chip>,
     hot: Option<usize>,
     hot_button: Option<usize>,
     hot_gear: bool,
@@ -198,6 +234,7 @@ impl Card {
             spots: Vec::new(),
             buttons: Vec::new(),
             gear: None,
+            chip: None,
             hot: None,
             hot_button: None,
             hot_gear: false,
@@ -233,6 +270,7 @@ impl Card {
         self.spots.clear();
         self.buttons.clear();
         self.gear = None;
+        self.chip = None;
         self.hot = None;
         self.hot_button = None;
         self.hot_gear = false;
@@ -249,6 +287,116 @@ impl Card {
         if self.content.as_ref() == Some(&content) {
             return Ok(());
         }
+        let sheet = self.comp.CreateContainerVisual()?;
+        let mut spots = Vec::new();
+        let mut buttons = Vec::new();
+        let mut gear = None;
+        let mut chip = None;
+        let size = match &content.asked {
+            Some(asked) => {
+                let (size, made) = self.question(&sheet, asked, &mut spots, &mut buttons)?;
+                chip = Some(made);
+                size
+            }
+            None => self.list(&sheet, &content, &mut spots, &mut buttons, &mut gear)?,
+        };
+        self.install(sheet, spots, buttons, gear, chip, size)?;
+        self.content = Some(content);
+        Ok(())
+    }
+
+    pub fn resolve(&mut self, outcome: &Outcome) -> Result<()> {
+        let s = self.scale;
+        let pad = (RESULT_PAD * s).round();
+        let icon = (RESULT_ICON * s).round();
+        let gap = (RESULT_GAP * s).round();
+        let height = (RESULT_H * s).round();
+        let room = (QUESTION_WIDTH * s).round() - pad * 2.0 - icon - gap;
+        let title = self.painter.heading(&clip(&outcome.title, NAME_LIMIT), INK, room)?;
+        let note = self.painter.note(&clip(&outcome.note, RESULT_LIMIT), INK2, room)?;
+        let width = (pad * 2.0 + icon + gap + title.width.max(note.width)).ceil();
+        let sheet = self.comp.CreateContainerVisual()?;
+        self.mark(&sheet, outcome.good, Vector2::new(pad, ((height - icon) / 2.0).round()), icon)?;
+        let left = pad + icon + gap;
+        let top = ((height - title.height - note.height) / 2.0).round();
+        self.put(&sheet, &title, left, top)?;
+        self.put(&sheet, &note, left, top + title.height)?;
+        self.install(sheet, Vec::new(), Vec::new(), None, None, Vector2::new(width, height))?;
+        self.content = None;
+        Ok(())
+    }
+
+    fn install(
+        &mut self,
+        sheet: ContainerVisual,
+        spots: Vec<Spot>,
+        buttons: Vec<Button>,
+        gear: Option<GearSpot>,
+        chip: Option<Chip>,
+        size: Vector2,
+    ) -> Result<()> {
+        let children = self.holder.Children()?;
+        if let Some(old) = self.sheet.take() {
+            children.Remove(&old)?;
+        }
+        children.InsertAtTop(&sheet)?;
+        self.sheet = Some(sheet);
+        self.spots = spots;
+        self.buttons = buttons;
+        self.gear = gear;
+        self.chip = chip;
+        self.hot = None;
+        self.hot_button = None;
+        self.hot_gear = false;
+        self.pressed = None;
+        self.glow.StopAnimation(h!("Opacity"))?;
+        self.glow.SetOpacity(0.0)?;
+        self.size = size;
+        self.holder.SetSize(self.size)
+    }
+
+    fn mark(&self, sheet: &ContainerVisual, good: bool, at: Vector2, size: f32) -> Result<()> {
+        let k = size / RESULT_ICON;
+        let (disc, ink, strokes) = match good {
+            true => (DONE_DISC, color(GREEN), CHECK),
+            false => (DENIED_DISC, color(INK), CROSS),
+        };
+        let visual = self.comp.CreateShapeVisual()?;
+        visual.SetSize(Vector2::new(size, size))?;
+        visual.SetOffset(Vector3::new(at.X, at.Y, 0.0))?;
+        let circle = self.comp.CreateEllipseGeometry()?;
+        circle.SetCenter(Vector2::new(size / 2.0, size / 2.0))?;
+        circle.SetRadius(Vector2::new(14.0 * k, 14.0 * k))?;
+        let fill = self.comp.CreateSpriteShapeWithGeometry(&circle)?;
+        fill.SetFillBrush(&self.comp.CreateColorBrushWithColor(disc)?)?;
+        visual.Shapes()?.Append(&fill)?;
+        let brush = self.comp.CreateColorBrushWithColor(ink)?;
+        for ([from, to], (duration, delay)) in strokes.into_iter().zip(DRAW_MS) {
+            let line = self.comp.CreateLineGeometry()?;
+            line.SetStart(Vector2::new(from.0 * k, from.1 * k))?;
+            line.SetEnd(Vector2::new(to.0 * k, to.1 * k))?;
+            let stroke = self.comp.CreateSpriteShapeWithGeometry(&line)?;
+            stroke.SetStrokeBrush(&brush)?;
+            stroke.SetStrokeThickness(2.4 * k)?;
+            stroke.SetStrokeStartCap(CompositionStrokeCap::Round)?;
+            stroke.SetStrokeEndCap(CompositionStrokeCap::Round)?;
+            visual.Shapes()?.Append(&stroke)?;
+            if good {
+                line.SetTrimEnd(0.0)?;
+                self.motion.glide(&line.cast()?, h!("TrimEnd"), 1.0, duration, delay)?;
+            }
+        }
+        sheet.Children()?.InsertAtTop(&visual)
+    }
+
+    fn list(
+        &self,
+        sheet: &ContainerVisual,
+        content: &Content,
+        spots: &mut Vec<Spot>,
+        buttons: &mut Vec<Button>,
+        gear: &mut Option<GearSpot>,
+    ) -> Result<Vector2> {
         let s = self.scale;
         let line_h = self.painter.line_height();
         let head = self.header(&content.head)?;
@@ -273,62 +421,116 @@ impl Card {
         let head_h = (HEAD * s).round();
         let centre = |top: f32, span: f32| (top + (span - line_h) / 2.0).round();
 
-        let sheet = self.comp.CreateContainerVisual()?;
         if let Some(line) = &head {
-            self.put(&sheet, line, pad, centre(0.0, head_h))?;
+            self.put(sheet, line, pad, centre(0.0, head_h))?;
         }
         let mut right = width - pad;
-        let mut gear = None;
         if let Some(line) = &gear_line {
             let size = (GEAR * s).round();
             let left = (width - pad + (line.width - size) / 2.0 - line.width).round();
             let top = ((head_h - size) / 2.0).round();
-            let plate = self.disc(&sheet, Vector2::new(left, top), size)?;
-            self.put(&sheet, line, width - pad - line.width, centre(0.0, head_h))?;
-            gear = Some(GearSpot { left, top, size, plate });
+            let plate = self.disc(sheet, Vector2::new(left, top), size)?;
+            self.put(sheet, line, width - pad - line.width, centre(0.0, head_h))?;
+            *gear = Some(GearSpot { left, top, size, plate });
             right = left - (TEXT_GAP * s).round();
         }
         if let Some(line) = &tail {
-            self.put(&sheet, line, right - line.width, centre(0.0, head_h))?;
+            self.put(sheet, line, right - line.width, centre(0.0, head_h))?;
         }
-        self.rule(&sheet, pad, head_h - hair, width - pad * 2.0)?;
+        self.rule(sheet, pad, head_h - hair, width - pad * 2.0)?;
 
-        let mut spots = Vec::new();
-        let mut buttons = Vec::new();
         let mut y = head_h + (SPACE * s).round();
         for (at, block) in blocks.into_iter().enumerate() {
             if at > 0 {
                 let gap = (SECTION_GAP * s).round();
-                self.rule(&sheet, pad, y + gap, width - pad * 2.0)?;
+                self.rule(sheet, pad, y + gap, width - pad * 2.0)?;
                 y += gap * 2.0 + hair;
             }
             y = match block {
-                Block::Rows(rows) => self.rows(&sheet, rows, y, width, &mut spots, &mut buttons)?,
-                Block::Tiles(tiles) => self.tiles(&sheet, tiles, y, width, &mut spots)?,
-                Block::Meters(meters) => self.meters(&sheet, meters, y, width)?,
+                Block::Rows(rows) => self.rows(sheet, rows, y, width, spots, buttons)?,
+                Block::Tiles(tiles) => self.tiles(sheet, tiles, y, width, spots)?,
+                Block::Meters(meters) => self.meters(sheet, meters, y, width)?,
             };
         }
-        let height = (y + (FOOT * s).round()).ceil();
+        Ok(Vector2::new(width, (y + (FOOT * s).round()).ceil()))
+    }
 
-        let children = self.holder.Children()?;
-        if let Some(old) = self.sheet.take() {
-            children.Remove(&old)?;
+    fn question(
+        &self,
+        sheet: &ContainerVisual,
+        asked: &Asked,
+        spots: &mut Vec<Spot>,
+        buttons: &mut Vec<Button>,
+    ) -> Result<(Vector2, Chip)> {
+        let s = self.scale;
+        let pad = (QUESTION_PAD.X * s).round();
+        let top = (QUESTION_PAD.Y * s).round();
+        let inset = (INSET * s).round();
+        let chip_h = (CHIP_H * s).round();
+        let line_h = self.painter.line_height();
+        let mut parts: Vec<Part> = asked
+            .head
+            .iter()
+            .map(|part| match part {
+                Part::Title(text) => Part::Title(clip(text, NAME_LIMIT)),
+                other => other.clone(),
+            })
+            .collect();
+        if asked.of > 1 {
+            parts.push(Part::Detail(format!("1 of {}", asked.of)));
         }
-        children.InsertAtTop(&sheet)?;
-        self.sheet = Some(sheet);
-        self.spots = spots;
-        self.buttons = buttons;
-        self.gear = gear;
-        self.hot = None;
-        self.hot_button = None;
-        self.hot_gear = false;
-        self.pressed = None;
-        self.glow.StopAnimation(h!("Opacity"))?;
-        self.glow.SetOpacity(0.0)?;
-        self.size = Vector2::new(width, height);
-        self.holder.SetSize(self.size)?;
-        self.content = Some(content);
-        Ok(())
+        let list: Vec<draw::Item> = parts.iter().map(|part| draw_part(part, true, INK, INK2, TRACK)).collect();
+        let head = self.painter.line(&list, line_h)?;
+        let text = waiting(Instant::now().saturating_duration_since(asked.since));
+        let chip_w = self.painter.measure(&[chip_text(&text)])?.ceil() + (CHIP_PAD * s).round() * 2.0;
+        let gutter = (GUTTER * s).round();
+        let width = (QUESTION_WIDTH * s).round().max(pad * 2.0 + head.width + gutter + chip_w).ceil();
+        self.put(sheet, &head, pad, (top + (chip_h - line_h) / 2.0).round())?;
+        let holder = self.comp.CreateContainerVisual()?;
+        sheet.Children()?.InsertAtTop(&holder)?;
+        self.draw_chip(&holder, &text, width - pad, top)?;
+        let below = top + chip_h;
+        spots.push(Spot {
+            left: inset,
+            top: inset,
+            width: width - inset * 2.0,
+            height: below + top - inset * 2.0,
+            key: Some(asked.key.clone()),
+        });
+        let body = below + (QUESTION_GAP * s).round();
+        let bottom = self.ask(sheet, &asked.ask, &asked.key, (pad, width - pad), body, buttons)?;
+        let chip = Chip { since: asked.since, text, right: width - pad, top, holder };
+        Ok((Vector2::new(width, (bottom + top).ceil()), chip))
+    }
+
+    fn draw_chip(&self, holder: &ContainerVisual, text: &str, right: f32, top: f32) -> Result<()> {
+        let s = self.scale;
+        let height = (CHIP_H * s).round();
+        let pad = (CHIP_PAD * s).round();
+        holder.Children()?.RemoveAll()?;
+        let line = self.painter.line(&[chip_text(text)], height)?;
+        let width = line.width + pad * 2.0;
+        let left = right - width;
+        self.plate(holder, Vector2::new(left, top), Vector2::new(width, height), height / 2.0, CHIP, None)?;
+        self.put(holder, &line, left + pad, top)
+    }
+
+    pub fn wait(&mut self, now: Instant) -> Result<()> {
+        let Some(mut chip) = self.chip.take() else {
+            return Ok(());
+        };
+        let text = waiting(now.saturating_duration_since(chip.since));
+        let mut drawn = Ok(());
+        if text != chip.text {
+            drawn = self.draw_chip(&chip.holder, &text, chip.right, chip.top);
+            chip.text = text;
+        }
+        self.chip = Some(chip);
+        drawn
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.chip.is_some()
     }
 
     fn natural(&self, block: &Block) -> f32 {
@@ -396,7 +598,8 @@ impl Card {
             }
             y += height;
             if let (Some(ask), Some(key)) = (&row.ask, &row.key) {
-                y = self.ask(sheet, ask, key, y, width, buttons)?;
+                let lift = (ASK_LIFT * s).round();
+                y = self.ask(sheet, ask, key, (text_left, width - pad), y - lift, buttons)? + (ASK_FOOT * s).round();
             }
             spots.push(Spot { left: inset, top: start, width: width - inset * 2.0, height: y - start, key: row.key });
         }
@@ -464,14 +667,19 @@ impl Card {
         Ok(y)
     }
 
-    fn ask(&self, sheet: &ContainerVisual, ask: &Ask, key: &str, top: f32, width: f32, buttons: &mut Vec<Button>) -> Result<f32> {
+    fn ask(
+        &self,
+        sheet: &ContainerVisual,
+        ask: &Ask,
+        key: &str,
+        (left, right): (f32, f32),
+        top: f32,
+        buttons: &mut Vec<Button>,
+    ) -> Result<f32> {
         let s = self.scale;
-        let pad = (PAD * s).round();
-        let left = pad + ((DOT_SLOT + TEXT_GAP) * s).round();
-        let right = width - pad;
         let room = right - left;
         let gap = (ASK_GAP * s).round();
-        let mut y = top - (ASK_LIFT * s).round();
+        let mut y = top;
         if !ask.text.is_empty() {
             let ink = match ask.code {
                 Some(_) => INK2,
@@ -490,7 +698,7 @@ impl Card {
             y += size.Y + gap;
         }
         if ask.options.is_empty() {
-            return Ok(y + (ASK_FOOT * s).round() - gap);
+            return Ok(y - gap);
         }
         let line_h = self.painter.line_height();
         let height = (BUTTON_H * s).round();
@@ -535,7 +743,7 @@ impl Card {
             self.put(sheet, &block, right - block.width, y)?;
             y += block.height;
         }
-        Ok(y + (ASK_FOOT * s).round())
+        Ok(y)
     }
 
     pub fn press(&mut self, point: Option<(f32, f32)>) -> Result<()> {
@@ -890,6 +1098,15 @@ fn fill(primary: bool, hot: bool) -> Color {
     }
 }
 
+fn waiting(waited: Duration) -> String {
+    let seconds = waited.as_secs();
+    format!("Waiting {}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn chip_text(text: &str) -> draw::Item {
+    draw::Item::Text { text: text.to_string(), bold: true, color: AMBER }
+}
+
 pub fn clip(text: &str, limit: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= limit {
@@ -960,8 +1177,16 @@ mod tests {
             tail: Vec::new(),
             sections: vec![Section::Rows(vec![item("a")]), Section::Tiles(vec![tile]), Section::Rows(vec![item("b")])],
             gear: false,
+            asked: None,
         };
         let keys: Vec<String> = content.items().into_iter().map(|i| i.key).collect();
         assert_eq!(keys, ["a", "b"]);
+    }
+
+    #[test]
+    fn the_waiting_chip_counts_minutes_and_seconds() {
+        assert_eq!(waiting(Duration::from_millis(900)), "Waiting 0:00");
+        assert_eq!(waiting(Duration::from_secs(65)), "Waiting 1:05");
+        assert_eq!(waiting(Duration::from_secs(3600)), "Waiting 60:00");
     }
 }

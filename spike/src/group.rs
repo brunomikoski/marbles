@@ -3,11 +3,11 @@ use std::time::Instant;
 use serde_json::{json, Map, Value};
 use windows::core::Result;
 
-use crate::card::Content;
+use crate::card::{Asked, Content};
 use crate::island::Island;
 use crate::presence;
 use crate::settings::{self, DOCK};
-use crate::status::{Item, Part, Section, Tone};
+use crate::status::{Ask, Item, Part, Section, Tone};
 use crate::App;
 
 const ROWS_EACH: usize = 3;
@@ -112,6 +112,34 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
         }
         meters => meters,
     }
+}
+
+pub fn question(sections: &[Section], alert: bool) -> Option<(&Item, &Ask, usize)> {
+    let asks: Vec<(&Item, &Ask)> = sections
+        .iter()
+        .filter_map(|section| match section {
+            Section::Rows(items) => Some(items),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|item| item.ask.as_ref().filter(|ask| alert || ask.held).map(|ask| (item, ask)))
+        .collect();
+    let &(item, ask) = asks.first()?;
+    Some((item, ask, asks.len()))
+}
+
+fn heading(item: &Item) -> Vec<Part> {
+    let mut head: Vec<Part> = item.status.parts.iter().filter(|part| matches!(part, Part::Glyph(..))).take(1).cloned().collect();
+    let title = item.status.parts.iter().find_map(|part| match part {
+        Part::Title(text) => Some(text.clone()),
+        _ => None,
+    });
+    let name = match item.name.as_str() {
+        "" => title.unwrap_or_default(),
+        name => name.to_string(),
+    };
+    head.push(Part::Title(name));
+    head
 }
 
 pub fn queue(before: &[String], now: Vec<String>) -> Vec<String> {
@@ -311,7 +339,7 @@ impl App {
         }
     }
 
-    pub(crate) fn lane_content(&self, lane: usize, now: Instant) -> Content {
+    pub(crate) fn lane_content(&self, lane: usize, now: Instant, alert: bool) -> Content {
         let members = self.members(lane);
         let Some(&first) = members.first() else {
             return Content::empty();
@@ -328,18 +356,24 @@ impl App {
                 sections.push(section);
             }
         }
+        let asked = question(&sections, alert).map(|(item, ask, of)| Asked {
+            key: item.key.clone(),
+            head: heading(item),
+            ask: ask.clone(),
+            since: self.since.get(&item.key).copied().unwrap_or(now),
+            of,
+        });
+        let gear = !self.gear_for(lane).is_empty();
         if merged {
             let titles: Vec<&str> = members.iter().map(|&index| self.sources[index].title()).collect();
             let head = vec![Part::Title(titles.join(" \u{00b7} "))];
-            let gear = !self.gear_for(lane).is_empty();
-            return Content { head, tail: Vec::new(), sections, gear };
+            return Content { head, tail: Vec::new(), sections, gear, asked };
         }
         let source = &self.sources[first];
         let mut head: Vec<Part> =
             source.idle(now).parts.into_iter().take(1).filter(|part| matches!(part, Part::Glyph(..))).collect();
         head.push(Part::Title(source.title().to_string()));
-        let gear = !self.gear_for(lane).is_empty();
-        Content { head, tail: source.header(now), sections, gear }
+        Content { head, tail: source.header(now), sections, gear, asked }
     }
 
     pub(crate) fn keep(&self) {
@@ -430,6 +464,34 @@ mod tests {
         use crate::status::Tone::{Attention, Calm};
         let rows = Section::Rows(vec![row("calm", Calm), row("new", Attention), row("old", Attention)]);
         assert_eq!(keys(&tidy(rows, "a", &queue, false)), ["a|old", "a|new", "a|calm"]);
+    }
+
+    fn asking(key: &str, held: bool) -> Item {
+        let mut item = row(key, crate::status::Tone::Attention);
+        item.ask = Some(Ask { text: "Run it?".into(), code: None, options: vec!["Yes".into()], held, hint: None });
+        item
+    }
+
+    #[test]
+    fn the_card_turns_into_the_question_that_called_it_or_one_that_holds_claude() {
+        use crate::status::Tone::Calm;
+        let rows = vec![Section::Rows(vec![asking("closing", false), asking("permission", true), row("calm", Calm)])];
+        let (item, _, of) = question(&rows, true).expect("a question that just arrived fills the card");
+        assert_eq!((item.key.as_str(), of), ("closing", 2));
+        let (item, _, of) = question(&rows, false).expect("a held prompt fills the card on hover");
+        assert_eq!((item.key.as_str(), of), ("permission", 1));
+        let closing = vec![Section::Rows(vec![asking("closing", false)])];
+        assert!(question(&closing, false).is_none(), "an old closing question leaves the session list on hover");
+    }
+
+    #[test]
+    fn the_question_card_is_titled_with_the_session_name() {
+        let mut item = asking("s", true);
+        item.status.parts = vec![Part::Glyph(crate::status::Glyph::Spark, crate::draw::Rgba(1.0, 0.5, 0.0, 1.0)), Part::Title("folder".into())];
+        assert_eq!(heading(&item)[1], Part::Title("folder".into()));
+        item.name = "Fix the hover".into();
+        assert_eq!(heading(&item)[1], Part::Title("Fix the hover".into()));
+        assert!(matches!(heading(&item)[0], Part::Glyph(..)));
     }
 
     #[test]

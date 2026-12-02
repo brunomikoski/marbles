@@ -71,6 +71,7 @@ pub struct Painter {
     regular: IDWriteTextFormat,
     bold: IDWriteTextFormat,
     big: IDWriteTextFormat,
+    heading: IDWriteTextFormat,
     small: IDWriteTextFormat,
     mono: IDWriteTextFormat,
     round: ID2D1StrokeStyle,
@@ -111,6 +112,7 @@ impl Painter {
             let regular = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 13.0)?;
             let bold = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?;
             let big = format(w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0)?;
+            let heading = format(w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 16.0)?;
             let small = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 12.0)?;
             let mono = format(w!("Cascadia Mono"), DWRITE_FONT_WEIGHT_NORMAL, 12.5)?;
             let round = factory.CreateStrokeStyle(
@@ -126,7 +128,7 @@ impl Painter {
                 },
                 None,
             )?;
-            Ok(Self { factory, dwrite, device, regular, bold, big, small, mono, round: round.into(), scale })
+            Ok(Self { factory, dwrite, device, regular, bold, big, heading, small, mono, round: round.into(), scale })
         }
     }
 
@@ -198,6 +200,10 @@ impl Painter {
     pub fn block(&self, text: &str, bold: bool, color: Rgba, width: f32) -> Result<Line> {
         let format = if bold { &self.bold } else { &self.regular };
         self.wrap(text, format, color, width)
+    }
+
+    pub fn heading(&self, text: &str, color: Rgba, width: f32) -> Result<Line> {
+        self.wrap(text, &self.heading, color, width)
     }
 
     pub fn note(&self, text: &str, color: Rgba, width: f32) -> Result<Line> {

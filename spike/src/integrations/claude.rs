@@ -9,7 +9,7 @@ use crate::clock;
 use crate::draw::Rgba;
 use crate::inbox::Reply;
 use crate::process;
-use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Part, Section, Status, Tone};
+use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone};
 
 const ORANGE: Rgba = Rgba(0.851, 0.467, 0.341, 1.0);
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
@@ -229,6 +229,16 @@ impl Pending {
         };
         json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision } })
     }
+
+    fn outcome(&self, response: &Response) -> Outcome {
+        let doing = current(&self.tool, &self.input).unwrap_or_else(|| "Claude carries on".into());
+        match response {
+            Response::Allow => Outcome::new(true, "Allowed", &doing),
+            Response::Always => Outcome::new(true, "Always allowed", &doing),
+            Response::Deny => Outcome::new(false, "Denied", "Claude will try another way"),
+            Response::Pick(label) => Outcome::new(true, label, "Sent to Claude"),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -398,6 +408,14 @@ impl Session {
         match self.action() {
             Action::None => Action::None,
             then => Action::Copy(choice.says.clone(), Box::new(then)),
+        }
+    }
+
+    fn replied(&self, index: usize) -> Outcome {
+        let label = self.choices.get(index).map_or("", |choice| choice.label.as_str());
+        match self.host.is_empty() {
+            true => Outcome::new(true, label, "Copied, ready to paste in the session"),
+            false => Outcome::new(true, label, "Pasting it into the session for you to send"),
         }
     }
 
@@ -799,32 +817,34 @@ impl Integration for Claude {
         session.action()
     }
 
-    fn answer(&mut self, key: &str, index: usize, _: Instant) -> Action {
+    fn answer(&mut self, key: &str, index: usize, _: Instant) -> (Action, Option<Outcome>) {
         let Some(session) = self.sessions.get_mut(key) else {
-            return Action::None;
+            return (Action::None, None);
         };
         if session.asking.is_empty() {
             let reply = session.reply(index);
             note!("claude closing answer {} #{index}: {}", short(key), reply != Action::None);
-            if reply != Action::None {
-                session.ask_over();
+            if reply == Action::None {
+                return (reply, None);
             }
-            return reply;
+            let outcome = session.replied(index);
+            session.ask_over();
+            return (reply, Some(outcome));
         }
         let Some(mut pending) = session.pending.take() else {
-            return Action::None;
+            return (Action::None, None);
         };
         let Some(response) = pending.responses().into_iter().nth(index) else {
             session.pending = Some(pending);
-            return Action::None;
+            return (Action::None, None);
         };
         let Some(reply) = pending.reply.take() else {
-            return Action::None;
+            return (Action::None, None);
         };
         reply.send(pending.decision(&response).to_string());
         session.asking.remove(&pending.agent);
         note!("claude answered {} {} with {}", short(key), pending.tool, response.label());
-        Action::None
+        (Action::None, Some(pending.outcome(&response)))
     }
 
     fn wake(&self, now: Instant) -> Option<Duration> {
@@ -1213,7 +1233,7 @@ mod tests {
         assert_eq!(ask.text, "Ship tonight?");
         assert_eq!(ask.options, ["Ship it", "Wait"]);
         assert!(ask.held, "the session waits on the dock's answer, so the card stays open");
-        assert_eq!(claude.answer("s1", 1, Instant::now()), Action::None);
+        assert_eq!(claude.answer("s1", 1, Instant::now()), (Action::None, Some(Outcome::new(true, "Wait", "Sent to Claude"))));
         let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
         let decision = &reply["hookSpecificOutput"]["decision"];
         assert_eq!(decision["behavior"], "allow");
@@ -1234,13 +1254,15 @@ mod tests {
         assert_eq!(ask.text, "Claude wants to run");
         assert_eq!(ask.code.as_deref(), Some("cargo build"));
         assert_eq!(ask.options, ["Allow once", "Always allow", "Deny"]);
-        claude.answer("s1", 1, Instant::now());
+        let (_, outcome) = claude.answer("s1", 1, Instant::now());
+        assert_eq!(outcome, Some(Outcome::new(true, "Always allowed", "Running cargo build")));
         let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
         assert_eq!(reply["hookSpecificOutput"]["decision"]["updatedPermissions"], rules);
 
         let answer = send(&mut claude, &format!("ask?{DESKTOP}"), hook("PermissionRequest", json!({ "tool_name": "Bash" })));
         assert_eq!(only(&claude).ask.unwrap().options, ["Allow once", "Deny"]);
-        claude.answer("s1", 1, Instant::now());
+        let (_, outcome) = claude.answer("s1", 1, Instant::now());
+        assert_eq!(outcome, Some(Outcome::new(false, "Denied", "Claude will try another way")));
         let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
         assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");
     }
@@ -1337,7 +1359,9 @@ mod tests {
         assert!(!ask.held, "nothing waits on the dock, so the card may close");
         assert!(ask.hint.is_some(), "the card says what a press does");
         let open = Action::Open("claude://code/continue?session=local_test".into());
-        assert_eq!(claude.answer("s1", 1, Instant::now()), Action::Copy("Wait".into(), Box::new(open)));
+        let (action, outcome) = claude.answer("s1", 1, Instant::now());
+        assert_eq!(action, Action::Copy("Wait".into(), Box::new(open)));
+        assert_eq!(outcome.map(|o| o.title), Some("Wait".into()), "the card confirms the pick");
         let item = only(&claude);
         assert!(item.ask.is_none(), "a picked answer stops asking");
         assert_ne!(item.status.tone, Tone::Attention);
@@ -1357,7 +1381,7 @@ mod tests {
         assert_eq!(ask.options, ["Commit changes", "Not yet"], "the app's own labels; archiving is not a reply");
         let open = Box::new(Action::Open("claude://code/continue?session=local_test".into()));
         let says = "Commit the working tree changes with a sensible message.";
-        assert_eq!(claude.answer("s1", 0, Instant::now()), Action::Copy(says.into(), open));
+        assert_eq!(claude.answer("s1", 0, Instant::now()).0, Action::Copy(says.into(), open));
     }
 
     #[test]

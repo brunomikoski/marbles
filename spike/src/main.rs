@@ -32,6 +32,7 @@ mod taskbar;
 mod zone;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::io::Write;
 use std::mem::size_of;
 use std::path::PathBuf;
@@ -92,7 +93,7 @@ use popup::{Key, Popup};
 use presence::{Presence, PRESENCE_MSG};
 use quiet::Quiet;
 use stage::{Place, Stage, CAPTURE_MSG};
-use status::{Action, Integration, Item, Part, Status, Tone};
+use status::{Action, Integration, Item, Outcome, Part, Status, Tone};
 use taskbar::Taskbar;
 
 const APPBAR_MSG: u32 = WM_APP + 1;
@@ -113,6 +114,12 @@ const HIDE_TIMER: usize = 10;
 const FETCH_TIMER: usize = 11;
 const MERGE_TIMER: usize = 20;
 const HANDOFF_TIMER: usize = 21;
+const CHIP_TIMER: usize = 22;
+const CHIP_MS: u32 = 1000;
+const SWAP_TIMER: usize = 23;
+const RESULT_TIMER: usize = 24;
+const SWAP_MS: u32 = 110;
+const RESULT_MS: u32 = 1500;
 const HANDOFF_MS: u32 = 170;
 const ROTATE_MS: u32 = 5000;
 const OPEN_MS: u32 = 300;
@@ -226,6 +233,10 @@ struct App {
     merge: Merge,
     fetcher: Fetcher,
     asking: Vec<String>,
+    since: HashMap<String, Instant>,
+    alerted: bool,
+    counting: bool,
+    outcome: Option<Outcome>,
     turn: usize,
     cycling: bool,
     rotating: bool,
@@ -439,7 +450,7 @@ impl App {
     }
 
     fn content(&self, now: Instant) -> Content {
-        self.lane_content(self.focus, now)
+        self.lane_content(self.focus, now, self.alerted)
     }
 
     fn choice(&self, members: &[usize], now: Instant) -> Choice {
@@ -498,6 +509,11 @@ impl App {
             }
         }
         self.asking = group::queue(&self.asking, asking);
+        let queue = &self.asking;
+        self.since.retain(|key, _| queue.contains(key));
+        for key in queue {
+            self.since.entry(key.clone()).or_insert(now);
+        }
         self.cycling = choices.iter().any(|choice| choice.rotating);
         for (lane, choice) in self.lanes.iter_mut().zip(&choices) {
             lane.current = choice.key.clone();
@@ -516,7 +532,7 @@ impl App {
             }
             None => self.stop(WAKE_TIMER),
         }
-        if self.card.open {
+        if self.card.open && self.outcome.is_none() {
             let held = self.card.holds();
             let size = self.card.size();
             self.card.show(self.content(now))?;
@@ -527,6 +543,7 @@ impl App {
             if held && !self.card.holds() {
                 self.linger(CLOSE_MS);
             }
+            self.count();
         }
         let statuses: Vec<Status> = choices.into_iter().map(|choice| choice.status).collect();
         let mut changed = std::mem::take(&mut self.arranged);
@@ -557,6 +574,7 @@ impl App {
     }
 
     fn summon(&mut self, lane: usize) -> Result<()> {
+        self.alerted = true;
         if self.card.open && lane != self.focus {
             return self.hand_over(Handoff { lane, hovered: false });
         }
@@ -574,6 +592,9 @@ impl App {
     }
 
     fn hand_over(&mut self, handoff: Handoff) -> Result<()> {
+        if handoff.hovered {
+            self.alerted = false;
+        }
         self.handing = Some(handoff);
         self.card.hover(None)?;
         self.card.close();
@@ -582,6 +603,7 @@ impl App {
         self.stop(CLOSE_TIMER);
         unsafe { SetTimer(Some(self.hwnd), HANDOFF_TIMER, HANDOFF_MS, None) };
         note!("card hands over to lane {}", handoff.lane);
+        self.count();
         Ok(())
     }
 
@@ -715,6 +737,7 @@ impl App {
         }
         self.handing = None;
         self.stop(HANDOFF_TIMER);
+        self.settle_outcome();
         let content = self.content(Instant::now());
         let rows = content.items().len();
         self.card.show(content)?;
@@ -723,14 +746,17 @@ impl App {
         let landing = self.stage.open(self.card.size());
         self.card.open_at(landing)?;
         if !was {
-            note!("card open: {rows} items");
+            note!("card open: {rows} items, question {}", self.card.waiting());
         }
         self.sync_rotation();
+        self.count();
         Ok(())
     }
 
     fn close_card(&mut self) -> Result<()> {
         self.over_card = false;
+        self.alerted = false;
+        self.settle_outcome();
         if self.handing.take().is_some() {
             self.stop(HANDOFF_TIMER);
             self.stage.close();
@@ -746,7 +772,61 @@ impl App {
         }
         note!("card closed");
         self.sync_rotation();
+        self.count();
         Ok(())
+    }
+
+    fn settle_outcome(&mut self) {
+        self.outcome = None;
+        self.stop(SWAP_TIMER);
+        self.stop(RESULT_TIMER);
+    }
+
+    fn waits(&self) -> bool {
+        let items = self.content(Instant::now()).items();
+        items.iter().any(|item| item.ask.as_ref().is_some_and(|ask| !ask.options.is_empty()))
+    }
+
+    fn resolve(&mut self, outcome: Outcome) -> Result<()> {
+        if !self.card.open {
+            return Ok(());
+        }
+        note!("card shows the answer: {}", outcome.title);
+        self.outcome = Some(outcome);
+        self.card.hover(None)?;
+        self.stop(CLOSE_TIMER);
+        self.stage.dim();
+        unsafe { SetTimer(Some(self.hwnd), SWAP_TIMER, SWAP_MS, None) };
+        Ok(())
+    }
+
+    fn show_outcome(&mut self) -> Result<()> {
+        let Some(outcome) = self.outcome.clone() else {
+            return Ok(());
+        };
+        if !self.card.open {
+            return Ok(());
+        }
+        self.card.resolve(&outcome)?;
+        let landing = self.stage.open(self.card.size());
+        self.card.open_at(landing)?;
+        self.count();
+        unsafe { SetTimer(Some(self.hwnd), RESULT_TIMER, RESULT_MS, None) };
+        Ok(())
+    }
+
+    fn count(&mut self) {
+        let on = self.card.open && self.card.waiting();
+        if on == self.counting {
+            return;
+        }
+        self.counting = on;
+        match on {
+            true => unsafe {
+                SetTimer(Some(self.hwnd), CHIP_TIMER, CHIP_MS, None);
+            },
+            false => self.stop(CHIP_TIMER),
+        }
     }
 
     fn linger(&self, after: u32) {
@@ -869,8 +949,13 @@ impl App {
             Hit::Answer(key, index) => {
                 note!("card answer {key} #{index}");
                 let (source, inner) = self.route(&key);
-                let action = self.sources[source].answer(inner, index, Instant::now());
+                let (action, outcome) = self.sources[source].answer(inner, index, Instant::now());
                 perform(self.hwnd, &action);
+                let last = outcome.filter(|_| self.card.open && !self.waits());
+                if let Some(outcome) = last {
+                    self.resolve(outcome)?;
+                    return self.refresh();
+                }
                 self.refresh()?;
                 if self.card.asks() {
                     note!("card stays on the next decision");
@@ -971,6 +1056,9 @@ impl App {
                 if self.card.holds() {
                     return Ok(());
                 }
+                if self.outcome.is_some() {
+                    return Ok(());
+                }
                 if self.popup.is_open() {
                     return Ok(());
                 }
@@ -980,6 +1068,15 @@ impl App {
                 self.stop(id);
                 self.card.hide();
                 Ok(())
+            }
+            CHIP_TIMER => self.card.wait(Instant::now()),
+            SWAP_TIMER => {
+                self.stop(id);
+                self.show_outcome()
+            }
+            RESULT_TIMER => {
+                self.stop(id);
+                self.close_card()
             }
             MERGE_TIMER => {
                 self.stop(id);
@@ -1576,6 +1673,10 @@ fn run() -> Result<()> {
             merge: Merge::default(),
             fetcher: Fetcher::new(hwnd, FETCH_MSG),
             asking: Vec::new(),
+            since: HashMap::new(),
+            alerted: false,
+            counting: false,
+            outcome: None,
             turn: 0,
             cycling: false,
             rotating: false,

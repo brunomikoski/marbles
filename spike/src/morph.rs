@@ -461,6 +461,14 @@ impl Morph {
         self.later(380.0, Cue::Swell(3.0));
     }
 
+    pub fn dim(&mut self) {
+        if !self.head.want {
+            return;
+        }
+        self.cues.clear();
+        self.fade.to(0.0, 0.12, 1.0);
+    }
+
     pub fn hand_over(&mut self) {
         if !self.head.on {
             return;
@@ -1225,6 +1233,22 @@ mod tests {
         assert_eq!(morph.fade.x, 0.0);
         assert_eq!(morph.bulge.x, 0.0);
         assert_eq!(morph.shapes().len(), 1);
+    }
+
+    #[test]
+    fn an_answered_card_dims_in_place_then_rises_into_its_result() {
+        let mut morph = morph();
+        morph.rise(CARD);
+        settle(&mut morph);
+        morph.dim();
+        settle(&mut morph);
+        assert_eq!(morph.fade.x, 0.0);
+        assert!(morph.head.on, "the glass stays up while the text swaps");
+        assert_eq!(morph.head.w.x, CARD.X);
+        let result = Vector2::new(220.0, 64.0);
+        morph.rise(result);
+        settle(&mut morph);
+        assert_eq!((morph.head.w.x, morph.head.h.x, morph.fade.x), (result.X, result.Y, 1.0));
     }
 
     #[test]

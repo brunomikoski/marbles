@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::draw::Rgba;
 use crate::inbox::Reply;
-use crate::status::{Action, Ask, Glyph, Integration, Item, Part, Status, Tone};
+use crate::status::{Action, Ask, Glyph, Integration, Item, Outcome, Part, Status, Tone};
 
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
 const TITLES: [&str; 9] =
@@ -87,14 +87,14 @@ impl Integration for Sim {
         Action::None
     }
 
-    fn answer(&mut self, key: &str, index: usize, _: Instant) -> Action {
+    fn answer(&mut self, key: &str, index: usize, _: Instant) -> (Action, Option<Outcome>) {
         let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
-            return Action::None;
+            return (Action::None, None);
         };
         let label = item.ask.as_ref().and_then(|ask| ask.options.get(index)).cloned().unwrap_or_default();
         note!("sim answer {key} with {label}");
         item.ask = None;
-        Action::None
+        (Action::None, Some(Outcome::new(true, &label, "Answered from the dock")))
     }
 
     fn wake(&self, _: Instant) -> Option<Duration> {

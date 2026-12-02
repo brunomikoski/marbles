@@ -77,6 +77,19 @@ pub struct Ask {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Outcome {
+    pub good: bool,
+    pub title: String,
+    pub note: String,
+}
+
+impl Outcome {
+    pub fn new(good: bool, title: &str, note: &str) -> Self {
+        Self { good, title: title.to_string(), note: note.to_string() }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct Tile {
     pub key: String,
     pub label: String,
@@ -198,8 +211,8 @@ pub trait Integration {
         Vec::new()
     }
     fn open(&mut self, key: &str, now: Instant) -> Action;
-    fn answer(&mut self, _: &str, _: usize, _: Instant) -> Action {
-        Action::None
+    fn answer(&mut self, _: &str, _: usize, _: Instant) -> (Action, Option<Outcome>) {
+        (Action::None, None)
     }
     fn apps(&self) -> Vec<&str> {
         Vec::new()

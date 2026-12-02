@@ -64,7 +64,7 @@ impl App {
             "running": self.presence.names(),
             "islands": islands,
             "island": { "shown": self.shown, "rect": island, "status": focus.map(|lane| status(lane.island.status())) },
-            "card": { "open": self.card.open, "rect": card },
+            "card": { "open": self.card.open, "rect": card, "question": content.asked.as_ref().map(|asked| asked.key.clone()), "result": self.outcome.as_ref().map(|outcome| outcome.title.clone()) },
             "menu": self.popup.describe(),
             "current": focus.and_then(|lane| lane.current.clone()),
             "items": items,
