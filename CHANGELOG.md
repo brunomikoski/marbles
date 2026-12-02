@@ -62,6 +62,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Text on marbles no longer turns blurry when a marble's width and its label don't share the same pixel parity (such as after resizing, merging, or rotating between titles) or after a swap transition finishes.
 - The "working 12m" time on the Claude marble counts the whole turn, like Claude's own timer. A message you queue while Claude works, or Claude Desktop's own check-in, no longer restarts it at zero or drops the plan step from the card. After you stop Claude with Esc, the next prompt starts a new count. The count also survives a restart of the dock: a turn that was running when the dock closed carries on from its real start, and "done in 12m" is right for it too.
 - An open card no longer stays up after you move on to another app. Switching apps closes it unless the pointer is on it, and a lost mouse-leave message from Windows can no longer keep it open until the next hover.
 - Neighbouring islands stay optically separate in both glass tiers (per-island smooth union instead of blending across islands) and Tier 2 refraction now supports up to 16 shapes instead of dropping shapes past 4.

@@ -1,9 +1,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use windows::core::{h, Interface, Result};
-use windows::UI::Composition::{CompositionEffectBrush, Compositor, ContainerVisual, LayerVisual, ShapeVisual};
+use windows::core::{h, IInspectable, Interface, Result};
+use windows::Foundation::TypedEventHandler;
+use windows::UI::Composition::{
+    CompositionBatchCompletedEventArgs, CompositionBatchTypes, CompositionEffectBrush, Compositor, ContainerVisual,
+    LayerVisual, ShapeVisual,
+};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::{Item, Painter, Rgba};
@@ -33,8 +39,9 @@ pub const LIMIT_RED: Rgba = Rgba(1.0, 0.412, 0.380, 1.0);
 
 struct View {
     holder: LayerVisual,
-    blur: CompositionEffectBrush,
+    blur: Arc<Mutex<Option<CompositionEffectBrush>>>,
     dot: Option<ShapeVisual>,
+    active: Arc<AtomicBool>,
 }
 
 pub struct Island {
@@ -64,7 +71,6 @@ impl Island {
             line_h += 1.0;
         }
         let content = comp.CreateContainerVisual()?;
-        content.SetSize(Vector2::new(height, height))?;
         let count = status.parts.len().max(1);
         Ok(Self {
             comp: comp.clone(),
@@ -88,10 +94,6 @@ impl Island {
 
     pub fn status(&self) -> &Status {
         &self.status
-    }
-
-    pub fn height(&self) -> f32 {
-        self.height
     }
 
     pub fn content(&self) -> &ContainerVisual {
@@ -147,22 +149,59 @@ impl Island {
         match self.view.take() {
             None => {
                 new.holder.SetOpacity(1.0)?;
-                new.blur.Properties()?.InsertScalar(BLUR_AMOUNT, 0.0)?;
             }
             Some(old) => {
+                old.active.store(false, Ordering::Release);
+                let old_blur = match old.blur.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    Some(blur) => blur,
+                    None => {
+                        let blur = self.blur.brush(0.0)?;
+                        old.holder.SetEffect(&blur)?;
+                        blur
+                    }
+                };
+                let exit = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
                 self.motion.fade(&old.holder.cast()?, 0.0, 100, 0)?;
-                self.motion.glide(&old.blur.cast()?, BLUR_AMOUNT, SWAP_BLUR * self.scale, 100, 0)?;
+                self.motion.glide(&old_blur.cast()?, BLUR_AMOUNT, SWAP_BLUR * self.scale, 100, 0)?;
                 if pop {
                     let shrink = self.comp.CreateVector3KeyFrameAnimation()?;
                     shrink.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(0.9, 0.9, 1.0), &self.motion.ease)?;
                     shrink.SetDuration(ms(150))?;
                     old.holder.StartAnimation(h!("Scale"), &shrink)?;
+                }
+                exit.End()?;
+                let leaving_content = self.content.clone();
+                let leaving_holder = old.holder.clone();
+                exit.Completed(&TypedEventHandler::<IInspectable, CompositionBatchCompletedEventArgs>::new(move |_, _| {
+                    let _ = leaving_content.Children().and_then(|children| children.Remove(&leaving_holder));
+                    Ok(())
+                }))?;
+
+                let new_blur = self.blur.brush(SWAP_BLUR * self.scale)?;
+                new.holder.SetOpacity(0.0)?;
+                new.holder.SetEffect(&new_blur)?;
+                *new.blur.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_blur.clone());
+                let enter = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
+                self.motion.fade(&new.holder.cast()?, 1.0, 220, 60)?;
+                self.motion.glide(&new_blur.cast()?, BLUR_AMOUNT, 0.0, 220, 60)?;
+                enter.End()?;
+                let sharp_holder = new.holder.clone();
+                let sharp_active = new.active.clone();
+                let sharp_blur = new.blur.clone();
+                enter.Completed(&TypedEventHandler::<IInspectable, CompositionBatchCompletedEventArgs>::new(move |_, _| {
+                    if !sharp_active.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    let _ = sharp_holder.SetEffect(None);
+                    *sharp_blur.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    Ok(())
+                }))?;
+
+                if pop {
                     new.holder.SetScale(Vector3::new(0.9, 0.9, 1.0))?;
                     self.motion.spring(&new.holder.cast()?, h!("Scale.X"), 1.0, 0.38, 0.62)?;
                     self.motion.spring(&new.holder.cast()?, h!("Scale.Y"), 1.0, 0.38, 0.62)?;
                 }
-                self.motion.fade(&new.holder.cast()?, 1.0, 220, 60)?;
-                self.motion.glide(&new.blur.cast()?, BLUR_AMOUNT, 0.0, 220, 60)?;
                 self.leaving.push((old.holder, Instant::now()));
             }
         }
@@ -180,14 +219,12 @@ impl Island {
         let size = Vector2::new(line.width + room * 2.0, line.height + room * 2.0);
         let holder = self.comp.CreateLayerVisual()?;
         holder.SetSize(size)?;
-        holder.SetAnchorPoint(Vector2::new(0.5, 0.5))?;
-        holder.SetRelativeOffsetAdjustment(Vector3::new(0.5, 0.5, 0.0))?;
+        holder.SetOffset(holder_offset(size))?;
         holder.SetCenterPoint(Vector3::new(size.X / 2.0, size.Y / 2.0, 0.0))?;
-        holder.SetOpacity(0.0)?;
-        let blur = self.blur.brush(SWAP_BLUR * self.scale)?;
-        holder.SetEffect(&blur)?;
         let sprite = self.comp.CreateSpriteVisual()?;
-        sprite.SetBrush(&self.comp.CreateSurfaceBrushWithSurface(&line.surface)?)?;
+        let brush = self.comp.CreateSurfaceBrushWithSurface(&line.surface)?;
+        brush.SetSnapToPixels(true)?;
+        sprite.SetBrush(&brush)?;
         sprite.SetSize(Vector2::new(line.width, line.height))?;
         sprite.SetOffset(Vector3::new(room, room, 0.0))?;
         holder.Children()?.InsertAtTop(&sprite)?;
@@ -201,14 +238,19 @@ impl Island {
             fill.SetFillBrush(&self.comp.CreateColorBrushWithColor(argb(219, 0, 0, 0))?)?;
             let v = self.comp.CreateShapeVisual()?;
             v.SetSize(Vector2::new(r * 2.0, r * 2.0))?;
-            v.SetOffset(Vector3::new(room + line.slot_x, room + ((line.height - r * 2.0) / 2.0).round(), 0.0))?;
+            v.SetOffset(Vector3::new((room + line.slot_x).round(), room + ((line.height - r * 2.0) / 2.0).round(), 0.0))?;
             v.SetCenterPoint(Vector3::new(r, r, 0.0))?;
             v.Shapes()?.Append(&fill)?;
             holder.Children()?.InsertAtTop(&v)?;
             dot = Some(v);
         }
         self.content.Children()?.InsertAtTop(&holder)?;
-        Ok(View { holder, blur, dot })
+        Ok(View {
+            holder,
+            blur: Arc::new(Mutex::new(None)),
+            dot,
+            active: Arc::new(AtomicBool::new(true)),
+        })
     }
 
     fn sweep(&mut self) -> Result<()> {
@@ -219,7 +261,7 @@ impl Island {
                 kept.push((holder, at));
                 continue;
             }
-            children.Remove(&holder)?;
+            let _ = children.Remove(&holder);
         }
         self.leaving = kept;
         Ok(())
@@ -253,6 +295,10 @@ impl Island {
         size.SetIterationCount(4)?;
         dot.StartAnimation(h!("Scale"), &size)
     }
+}
+
+fn holder_offset(size: Vector2) -> Vector3 {
+    Vector3::new(-(size.X / 2.0).round(), -(size.Y / 2.0).round(), 0.0)
 }
 
 fn items(status: &Status, count: usize, light: bool) -> Vec<Item> {
@@ -325,6 +371,16 @@ mod tests {
         for tone in [Tone::Attention, Tone::Success, Tone::Alert] {
             let (_, alpha) = tint(tone).expect("semantic tone needs enamel tint");
             assert!(alpha > 0.80 && alpha < 0.90);
+        }
+    }
+
+    #[test]
+    fn holder_offset_lands_on_whole_pixels_for_odd_and_even_lines() {
+        for (width, height) in [(194.0, 20.0), (195.0, 21.0), (16.0, 26.0), (213.0, 25.0)] {
+            let offset = holder_offset(Vector2::new(width + 20.0, height + 20.0));
+            assert_eq!(offset.X.fract(), 0.0, "fractional x for {width}: {offset:?}");
+            assert_eq!(offset.Y.fract(), 0.0, "fractional y for {height}: {offset:?}");
+            assert_eq!(offset.Z, 0.0);
         }
     }
 }

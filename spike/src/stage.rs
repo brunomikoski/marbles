@@ -426,16 +426,14 @@ impl Stage {
 
         for (key, island) in islands {
             let content = island.content();
-            let Some((cx, width)) = self.morph.segment(key) else {
+            let Some((cx, _)) = self.morph.segment(key) else {
                 content.SetIsVisible(false)?;
                 continue;
             };
             content.SetIsVisible(true)?;
             content.SetOpacity(self.morph.veil(key))?;
             let centre = self.frame.point(Vector2::new(cx * s, self.morph.bar_mid() * s));
-            let size = self.frame.size(Vector2::new(width * s, island.height()));
-            content.SetOffset(Vector3::new((centre.X - size.X / 2.0).round(), (centre.Y - size.Y / 2.0).round(), 0.0))?;
-            content.SetSize(size)?;
+            content.SetOffset(Vector3::new(centre.X.round(), centre.Y.round(), 0.0))?;
         }
 
         let layer = &self.card;
