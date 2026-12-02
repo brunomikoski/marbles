@@ -10,7 +10,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 - Every card has a small gear at its top right. It opens the island's settings in a glass panel beside the card, and the card stays open under it. The right-click menu keeps what belongs to the whole dock (merge, show, pause, refraction, quit) and its "Settings" item opens the same panel. `dock gear <island>` and `dock gear open <island>` do the same from the command line.
 - The Claude card always shows your usage under the session list: a "5-hour" and a "Weekly" bar with the percent and when it resets. A bar turns red from 80%.
 - When several Claude prompts wait, they queue in the order they arrived. The first shows its buttons with "1 of 3"; answer it and the card stays open on the next one, then closes after the last.
-- A card opens by itself when something needs you, such as Claude waiting on a permission or a question, and stays up while the prompt waits. Pause alerts still stops it.
+- A card opens by itself when something needs you, such as Claude waiting on a permission or a question. As in the motion mock it holds for 7 s, or for as long as the pointer is on it, then sinks back and the island pulses again. The island stays amber until you answer, and a hover brings the question back. Pause alerts still stops it.
 - Islands follow their app: the Claude island shows while Claude is running or a session is live, and leaves when you close Claude. "Keep on the dock when closed" in its gear panel keeps it there. Your own pushed island can name its program with `"app": "blender.exe"`.
 - `dock card open <island>` opens a given island's card.
 - Show as many islands as you like: tick them under Show in the right-click menu and each gets its own glass capsule beside the others in the taskbar gap. Hover one to open its card. A Claude session that needs you tints only its own capsule, and your own pushed activities join the row by themselves.
@@ -25,7 +25,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 - `dock` command-line tool for agents, scripts and tests: `state`, `send`, `card open|close`, `press`, `shot` and `quit`. `SMART_DOCK_PORT` runs a test dock beside the real one.
 - Unit tests, end-to-end tests that drive a real dock through `dock`, and CI on every push and pull request to `main` and `develop`.
 - Card rows read environment, conversation name and status, with a second line for the current plan step or the running tool.
-- Answer Claude Code permissions and questions from buttons on the card (Claude Desktop sessions). The card stays open while a prompt waits.
+- Answer Claude Code permissions and questions from buttons on the card (Claude Desktop sessions).
 - A card that lists every Claude Code session across projects. It opens on hover; a click on a row jumps to that session.
 - A native island in the taskbar gap: glass capsule, spring motion, quiet mode, hidden for fullscreen apps, every taskbar edge.
 - HTML motion mock and the product, design and platform docs.
@@ -47,7 +47,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Fixed
 
 - Taking a screenshot with Win+Shift+S or the Snipping Tool no longer hides the dock and closes its open card. Windows reports the screenshot overlay as a fullscreen app, so the dock vanished for as long as the overlay was up. Real fullscreen apps, such as games, video and a browser in F11, still hide it.
-- A Claude Desktop session's closing question now shows the same buttons as the app, such as "Commit changes" and "Not yet", about a second after the app draws them. A click opens the session and pastes what the app would send into its message box; you press Enter to send it.
+- A Claude Desktop session's closing question now shows the same buttons as the app, such as "Commit changes" and "Not yet", about a second after the app draws them. A click opens the session, puts what the app would send in its message box and sends it, so you can answer Claude from the island alone. A draft you left in that box is never touched: the answer then waits on the clipboard.
 - Hovering a card row that holds a question now lights the whole row, question and buttons included, not just its title line. The row stays lit while you point at one of its buttons, and clicking the question text opens the session like the rest of the row.
 - A Claude Desktop session that ended its turn with suggested next steps turned amber but showed no buttons. Each suggestion is now a button: a click copies it and opens the session, ready to paste, since Claude Desktop cannot take a reply from outside.
 - Claude Code sessions stay on the dock when the dock restarts. Before, a session that had finished or was waiting for you dropped off until its next event. Sessions whose Claude process has ended don't come back, and a prompt's command or file content is never written to disk.

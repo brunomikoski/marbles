@@ -125,7 +125,8 @@ const ROTATE_MS: u32 = 5000;
 const OPEN_MS: u32 = 300;
 const CLOSE_MS: u32 = 400;
 const LINGER_MS: u32 = 6000;
-const ASK_LINGER_MS: u32 = 12000;
+const HOLD_TIMER: usize = 25;
+const HOLD_MS: u32 = 7000;
 const HIDE_MS: u32 = 160;
 const LAYOUT_DEBOUNCE_MS: u32 = 300;
 const WATCH_QUIET_MS: u32 = 200;
@@ -585,10 +586,30 @@ impl App {
     }
 
     fn linger_open(&self) {
-        match self.card.asks() {
-            true => self.linger(ASK_LINGER_MS),
-            false => self.linger(LINGER_MS),
+        if !self.card.asks() {
+            return self.linger(LINGER_MS);
         }
+        if !self.card.open {
+            return;
+        }
+        unsafe { SetTimer(Some(self.hwnd), HOLD_TIMER, HOLD_MS, None) };
+    }
+
+    fn let_go(&mut self) -> Result<()> {
+        if self.over_island || self.over_card {
+            return Ok(());
+        }
+        if self.outcome.is_some() {
+            return Ok(());
+        }
+        if self.popup.is_open() {
+            return Ok(());
+        }
+        self.close_card()?;
+        let Some(lane) = self.lanes.get(self.focus) else {
+            return Ok(());
+        };
+        lane.island.beckon()
     }
 
     fn hand_over(&mut self, handoff: Handoff) -> Result<()> {
@@ -757,6 +778,7 @@ impl App {
         self.over_card = false;
         self.alerted = false;
         self.settle_outcome();
+        self.stop(HOLD_TIMER);
         if self.handing.take().is_some() {
             self.stop(HANDOFF_TIMER);
             self.stage.close();
@@ -1053,9 +1075,6 @@ impl App {
                 if self.over_island || self.over_card {
                     return Ok(());
                 }
-                if self.card.holds() {
-                    return Ok(());
-                }
                 if self.outcome.is_some() {
                     return Ok(());
                 }
@@ -1063,6 +1082,10 @@ impl App {
                     return Ok(());
                 }
                 self.close_card()
+            }
+            HOLD_TIMER => {
+                self.stop(id);
+                self.let_go()
             }
             HIDE_TIMER => {
                 self.stop(id);
@@ -1189,7 +1212,7 @@ fn perform(hwnd: HWND, action: &Action) {
             note!("copied the answer: {copied}");
             perform(hwnd, then);
             if copied && paste::follows(then) {
-                paste::arm();
+                paste::arm(text);
             }
         }
     }

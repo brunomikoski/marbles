@@ -194,6 +194,13 @@ impl Island {
         Ok(())
     }
 
+    pub fn beckon(&self) -> Result<()> {
+        let Some(dot) = self.view.as_ref().and_then(|view| view.dot.as_ref()) else {
+            return Ok(());
+        };
+        self.pulse(dot)
+    }
+
     fn pulse(&self, dot: &ShapeVisual) -> Result<()> {
         if self.quiet {
             dot.StopAnimation(h!("Opacity"))?;

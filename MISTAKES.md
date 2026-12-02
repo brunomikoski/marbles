@@ -60,7 +60,7 @@ A test script posted a click at (70, 142) to the card, and the dock received (87
 ## The card closed before the prompt could be answered
 
 A card that opened by itself for a waiting prompt closed about 3 seconds later, before the user reached the buttons.
-**Rule:** the close timer skips a card that holds buttons. A card closes on its own only when nothing on it waits for an answer.
+**Rule:** a card that rises for a prompt holds 7 s, the motion mock's hold, and never closes while the pointer is on it. When it sinks unanswered, the island pulses again and a hover brings the prompt back, so the answer is always one hover away.
 
 ## A session stayed "needs you" forever
 

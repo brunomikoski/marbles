@@ -204,6 +204,24 @@ fn a_desktop_permission_shows_its_command_and_can_be_denied() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_permission_card_sinks_after_7_s_and_a_hover_brings_it_back() {
+    let dock = Dock::start();
+    let permission = hook("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo test" } }));
+    let held = thread::spawn(move || dock_send_blocking(permission));
+    dock.wait_for("the permission card", |s| s["card"]["question"] == "claude|e2e");
+    thread::sleep(Duration::from_millis(6000));
+    assert_eq!(dock.state()["card"]["open"], true, "the card holds for 7 s");
+    let state = dock.wait_for("the card to sink", |s| s["card"]["open"] == false);
+    assert_eq!(state["items"][0]["status"]["tone"], "Attention", "Claude still waits on the island");
+    let hovered: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
+    assert_eq!(hovered["card"]["question"], "claude|e2e");
+    dock.run(&["press", "e2e", "0"]);
+    let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "allow");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_finished_session_is_still_there_after_a_restart() {
     let live = format!("{DESKTOP}{}", std::process::id());
     let done = |s: &Value| s["items"][0]["status"]["texts"][1].as_str().is_some_and(|t| t.starts_with("done"));
