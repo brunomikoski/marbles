@@ -34,6 +34,7 @@ Say in the pull request which pillar the change serves and what it costs the oth
 - `MISTAKES.md`: mistakes already made once. Read the entries for the area you touch.
 - `CONTRIBUTING.md`: branches, commits, pull requests and releases.
 - `DISTRIBUTION.md`: the plan for updates, release automation, licensing and tamper resistance.
+- `CLOUD.md`: the plan for cloud services (claude.ai, Claude Duet, ChatGPT, CI) to show islands on the PC through our server.
 - `CHANGELOG.md`: add a line under Unreleased for every change a user would notice.
 
 ## Conventions

@@ -113,7 +113,7 @@ Sign-in is required, and the dock checks in with the server regularly.
 - Offline within those 24 hours, local widgets keep working and online ones show "offline". After that, the dock asks the user to sign in again. A refunded or shared account stops within a day.
 - Each account has a device limit; signing in on a new PC past the limit lists the others to sign out.
 
-Pieces the backend will need: sign-in, entitlement signing, the device list, profile sync, and a webhook from the payment provider. A merchant of record (Paddle, Lemon Squeezy, Polar and similar) collects VAT and sales tax in every country; compare them before building payments.
+Pieces the backend will need: sign-in, entitlement signing, the device list, profile sync, a webhook from the payment provider, and the cloud bridge (`CLOUD.md`). A merchant of record (Paddle, Lemon Squeezy, Polar and similar) collects VAT and sales tax in every country; compare them before building payments.
 
 ## Order of work
 
