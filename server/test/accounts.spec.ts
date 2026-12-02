@@ -175,5 +175,15 @@ describe("pass", () => {
 });
 
 it("answers 404 elsewhere", async () => {
-	expect((await call("GET", "/")).status).toBe(404);
+	expect((await call("GET", "/nothing")).status).toBe(404);
+});
+
+it("serves the homepage and the privacy policy Google's consent screen links to", async () => {
+	const home = await call("GET", "/");
+	expect(home.status).toBe(200);
+	expect(home.headers.get("content-type")).toContain("text/html");
+	expect(await home.text()).toContain('href="/privacy"');
+	const privacy = await call("GET", "/privacy");
+	expect(privacy.status).toBe(200);
+	expect(await privacy.text()).toContain("Limited Use requirements");
 });

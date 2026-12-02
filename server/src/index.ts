@@ -1,5 +1,6 @@
 import { verify } from "./google";
 import { encode } from "./jwt";
+import { home, privacy } from "./pages";
 import { issue } from "./pass";
 
 export interface Env {
@@ -21,6 +22,10 @@ export default {
 				return renew(request, env, now);
 			case "DELETE /v1/session":
 				return signOut(request, env);
+			case "GET /":
+				return html(home);
+			case "GET /privacy":
+				return html(privacy);
 			default:
 				return reply(404, "not_found", "Nothing here.");
 		}
@@ -78,6 +83,10 @@ async function signOut(request: Request, env: Env): Promise<Response> {
 	}
 	await env.DB.prepare("delete from devices where token_hash = ?").bind(await hash(token)).run();
 	return new Response(null, { status: 204 });
+}
+
+function html(body: string): Response {
+	return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
 }
 
 function removed(): Response {
