@@ -257,6 +257,7 @@ struct App {
     rotating: bool,
     over_island: bool,
     over_card: bool,
+    seen: POINT,
     handing: Option<Handoff>,
     inbox: Option<Receiver<Letter>>,
     hook: HWINEVENTHOOK,
@@ -1200,6 +1201,15 @@ fn track(hwnd: HWND) {
     }
 }
 
+// Windows also sends WM_MOUSEMOVE when a marble slides under a cursor that never moved.
+fn moved(seen: &mut POINT, cursor: POINT) -> bool {
+    if cursor == *seen {
+        return false;
+    }
+    *seen = cursor;
+    true
+}
+
 fn point_of(lparam: LPARAM) -> (f32, f32) {
     let x = (lparam.0 & 0xFFFF) as u16 as i16;
     let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16;
@@ -1306,6 +1316,9 @@ fn island_input(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
                 let Some(rail) = app.rail_of(hwnd) else {
                     return Ok(());
                 };
+                if !moved(&mut app.seen, menu::cursor()) {
+                    return Ok(());
+                }
                 app.hover_island(rail, x, y)
             });
             Some(LRESULT(0))
@@ -1753,6 +1766,7 @@ fn run() -> Result<()> {
             rotating: false,
             over_island: false,
             over_card: false,
+            seen: menu::cursor(),
             handing: None,
             inbox,
             hook,
@@ -1836,6 +1850,15 @@ mod tests {
         assert!(!capture_overlay("vlc.exe"));
         assert!(!capture_overlay("dota2.exe"));
         assert!(!capture_overlay(""));
+    }
+
+    #[test]
+    fn only_a_cursor_that_moved_hovers_a_marble() {
+        let mut seen = POINT { x: 3000, y: 2130 };
+        assert!(!moved(&mut seen, POINT { x: 3000, y: 2130 }), "a marble slid under a parked cursor");
+        assert!(moved(&mut seen, POINT { x: 3001, y: 2130 }));
+        assert!(!moved(&mut seen, POINT { x: 3001, y: 2130 }), "the same spot twice is still parked");
+        assert!(moved(&mut seen, POINT { x: 3000, y: 2130 }), "coming back to an old spot is a move");
     }
 
 }
