@@ -19,6 +19,7 @@ mod integrations;
 mod island;
 mod menu;
 mod morph;
+mod paste;
 mod popup;
 mod presence;
 mod process;
@@ -56,6 +57,7 @@ use windows::Win32::UI::Shell::{
     ABN_STATECHANGE, APPBARDATA, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, ASFW_ANY,
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindow, GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW,
     LoadIconW, PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetLayeredWindowAttributes,
     SetTimer, SetWindowPos, ShowWindow, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE,
@@ -1077,6 +1079,7 @@ fn perform(hwnd: HWND, action: &Action) {
         Action::Open(url) => {
             note!("open {url}");
             unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
                 ShellExecuteW(None, w!("open"), &HSTRING::from(url.as_str()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
             }
         }
@@ -1088,6 +1091,9 @@ fn perform(hwnd: HWND, action: &Action) {
             let copied = menu::copy(hwnd, text);
             note!("copied the answer: {copied}");
             perform(hwnd, then);
+            if copied && paste::follows(then) {
+                paste::arm();
+            }
         }
     }
 }
@@ -1226,6 +1232,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
     if event == EVENT_SYSTEM_FOREGROUND {
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        paste::front(pid);
         with_app(|app| {
             app.check_top(TOP_SOON_MS);
             app.raise()?;

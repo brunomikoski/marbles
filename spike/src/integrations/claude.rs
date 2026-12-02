@@ -34,6 +34,7 @@ const TITLE_REACH: [u64; 3] = [64 << 10, 1 << 20, 4 << 20];
 const APPS: [&str; 1] = ["claude.exe"];
 const CHOICE_LIMIT: usize = 4;
 const COPY_HINT: &str = "Copies your answer and opens the session to paste it.";
+const PASTE_HINT: &str = "Opens the session and pastes your answer, ready to send.";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mark {
@@ -376,7 +377,11 @@ impl Session {
         if self.action() != Action::None {
             options = self.choices.iter().map(|c| c.label.clone()).collect();
         }
-        let hint = Some(COPY_HINT.to_string()).filter(|_| !options.is_empty());
+        let hint = match self.host.is_empty() {
+            true => COPY_HINT,
+            false => PASTE_HINT,
+        };
+        let hint = Some(hint.to_string()).filter(|_| !options.is_empty());
         Some(Ask { text: cut(question, ASK_LIMIT), code: None, options, held: false, hint })
     }
 

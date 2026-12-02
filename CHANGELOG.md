@@ -45,7 +45,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Fixed
 
 - Taking a screenshot with Win+Shift+S or the Snipping Tool no longer hides the dock and closes its open card. Windows reports the screenshot overlay as a fullscreen app, so the dock vanished for as long as the overlay was up. Real fullscreen apps, such as games, video and a browser in F11, still hide it.
-- A Claude Desktop session's closing question now shows the same buttons as the app, such as "Commit changes" and "Not yet", about a second after the app draws them. A click copies what the app would send and opens the session, ready to paste.
+- A Claude Desktop session's closing question now shows the same buttons as the app, such as "Commit changes" and "Not yet", about a second after the app draws them. A click opens the session and pastes what the app would send into its message box; you press Enter to send it.
 - Hovering a card row that holds a question now lights the whole row, question and buttons included, not just its title line. The row stays lit while you point at one of its buttons, and clicking the question text opens the session like the rest of the row.
 - A Claude Desktop session that ended its turn with suggested next steps turned amber but showed no buttons. Each suggestion is now a button: a click copies it and opens the session, ready to paste, since Claude Desktop cannot take a reply from outside.
 - Claude Code sessions stay on the dock when the dock restarts. Before, a session that had finished or was waiting for you dropped off until its next event. Sessions whose Claude process has ended don't come back, and a prompt's command or file content is never written to disk.
