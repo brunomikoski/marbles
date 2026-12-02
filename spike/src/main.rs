@@ -31,6 +31,7 @@ mod sheet;
 mod stage;
 mod status;
 mod taskbar;
+mod tray;
 mod zone;
 
 use std::cell::{Cell, RefCell};
@@ -44,9 +45,9 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, Interface, Result, BOOL, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
-use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, PtInRect, SetWindowRgn, RGN_OR};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -57,15 +58,15 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ShellExecuteW, Shell_NotifyIconW, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED,
-    ABN_STATECHANGE, APPBARDATA, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    SHAppBarMessage, ShellExecuteW, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE,
+    APPBARDATA, NIM_ADD, NIM_MODIFY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ASFW_ANY,
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindow, GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW,
-    LoadIconW, PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetLayeredWindowAttributes,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW,
+    PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetLayeredWindowAttributes,
     SetTimer, SetWindowPos, ShowWindow, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE,
-    EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MSG,
+    EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, MA_NOACTIVATE, MSG,
     OBJID_WINDOW, PM_REMOVE, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_MOUSEWHEEL, WM_RBUTTONDOWN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNORMAL,
     WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT,
@@ -100,9 +101,9 @@ use sheet::{SettingsSheet, Tab};
 use stage::{Place, Stage, CAPTURE_MSG};
 use status::{Action, Integration, Item, Outcome, Part, Status, Tone};
 use taskbar::Taskbar;
+use tray::TRAY_MSG;
 
 const APPBAR_MSG: u32 = WM_APP + 1;
-const TRAY_MSG: u32 = WM_APP + 2;
 const INBOX_MSG: u32 = WM_APP + 3;
 const FETCH_MSG: u32 = WM_APP + 4;
 // windows-rs only exports this from the heavy Win32_UI_Controls feature.
@@ -362,6 +363,7 @@ impl App {
             self.card.rescale(self.painter.clone(), self.bar.scale, self.bar.light)?;
             self.stage.rebuild(self.bar.scale, self.capsule, self.bar.light)?;
             self.seat()?;
+            tray::show(self.hwnd, NIM_MODIFY, &self.bar);
             self.slot = None;
             self.pending = None;
             note!("rebuilt island: scale={} light={} capsule={} px", self.bar.scale, self.bar.light, self.capsule);
@@ -627,13 +629,7 @@ impl App {
     }
 
     fn let_go(&mut self) -> Result<()> {
-        if self.over_island || self.over_card {
-            return Ok(());
-        }
-        if self.outcome.is_some() {
-            return Ok(());
-        }
-        if self.popup.is_open() || self.sheet.is_open() {
+        if self.keeps_card() {
             return Ok(());
         }
         self.close_card()?;
@@ -882,6 +878,44 @@ impl App {
         }
     }
 
+    fn keeps_card(&mut self) -> bool {
+        if self.hovered() {
+            return true;
+        }
+        if self.outcome.is_some() {
+            return true;
+        }
+        if self.popup.is_open() {
+            return true;
+        }
+        self.sheet.is_open()
+    }
+
+    fn hovered(&mut self) -> bool {
+        if !self.over_island && !self.over_card {
+            return false;
+        }
+        if self.pointer_on() {
+            return true;
+        }
+        note!("pointer left without a leave message (island {}, card {})", self.over_island, self.over_card);
+        self.over_island = false;
+        self.over_card = false;
+        let _ = self.stage.hover(None);
+        false
+    }
+
+    fn pointer_on(&self) -> bool {
+        let cursor = menu::cursor();
+        if covers(self.hwnd, cursor) {
+            return true;
+        }
+        if !self.card.open {
+            return false;
+        }
+        covers(self.card.hwnd(), cursor)
+    }
+
     fn linger(&self, after: u32) {
         if !self.card.open {
             return;
@@ -895,9 +929,9 @@ impl App {
         }
         let cursor = menu::cursor();
         self.stage.hover(Some((cursor.x, cursor.y)))?;
+        track(self.hwnd);
         if !self.over_island {
             self.over_island = true;
-            track(self.hwnd);
             self.sync_rotation();
         }
         let under = self.lane_at(x, y).unwrap_or(self.focus);
@@ -944,10 +978,8 @@ impl App {
         }
         let cursor = menu::cursor();
         self.stage.hover(Some((cursor.x, cursor.y)))?;
-        if !self.over_card {
-            self.over_card = true;
-            track(self.card.hwnd());
-        }
+        track(self.card.hwnd());
+        self.over_card = true;
         self.card.hover(Some((x, y)))
     }
 
@@ -1114,13 +1146,7 @@ impl App {
             }
             CLOSE_TIMER => {
                 self.stop(id);
-                if self.over_island || self.over_card {
-                    return Ok(());
-                }
-                if self.outcome.is_some() {
-                    return Ok(());
-                }
-                if self.popup.is_open() || self.sheet.is_open() {
+                if self.keeps_card() {
                     return Ok(());
                 }
                 self.close_card()
@@ -1386,23 +1412,12 @@ fn appbar(hwnd: HWND, message: u32) {
     unsafe { SHAppBarMessage(message, &mut data) };
 }
 
-fn tray(hwnd: HWND, add: bool) {
-    let mut data = NOTIFYICONDATAW {
-        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: hwnd,
-        uID: 1,
-        uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
-        uCallbackMessage: TRAY_MSG,
-        hIcon: unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default(),
-        ..Default::default()
-    };
-    for (slot, unit) in data.szTip.iter_mut().zip("Island spike".encode_utf16()) {
-        *slot = unit;
+fn covers(hwnd: HWND, point: POINT) -> bool {
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+        return false;
     }
-    let message = if add { NIM_ADD } else { NIM_DELETE };
-    unsafe {
-        let _ = Shell_NotifyIconW(message, &data);
-    }
+    unsafe { PtInRect(&rect, point) }.as_bool()
 }
 
 fn open_log() {
@@ -1446,6 +1461,10 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
         with_app(|app| {
             app.check_top(TOP_SOON_MS);
             app.raise()?;
+            if app.card.open {
+                note!("{} came to the front: the card closes unless the pointer is on it", process::image(pid).unwrap_or_default());
+            }
+            app.linger(CLOSE_MS);
             if !app.presence.seen(pid) {
                 return Ok(());
             }
@@ -1531,7 +1550,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             schedule_layout(hwnd);
         }
         WM_DESTROY => {
-            tray(hwnd, false);
+            tray::hide(hwnd);
             appbar(hwnd, ABM_REMOVE);
             PostQuitMessage(0);
             return LRESULT(0);
@@ -1542,7 +1561,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         note!("explorer restarted: re-register and relayout");
         appbar(hwnd, ABM_REMOVE);
         appbar(hwnd, ABM_NEW);
-        tray(hwnd, true);
+        with_app(|app| {
+            tray::show(hwnd, NIM_ADD, &app.bar);
+            Ok(())
+        });
         schedule_layout(hwnd);
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -1807,7 +1829,7 @@ fn run() -> Result<()> {
     note!("window owned={owned} capsule={height} px gap={gap:?} build {} ms", started.elapsed().as_millis());
 
     appbar(hwnd, ABM_NEW);
-    tray(hwnd, true);
+    tray::show(hwnd, NIM_ADD, &bar);
     unsafe {
         SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,

@@ -6,6 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- The tray icon beside the clock is the Marbles mark instead of the generic Windows icon: light on a dark taskbar, dark on a light one, sized for the display scale, and it swaps when you change the Windows theme. Its tooltip reads "Marbles".
 - Unified Liquid Glass Settings Popup (`sheet.rs`) replacing the small cascading context menu behind each card's gear and adding a full Marbles Settings view (accessible from the tray icon, right-click menu or "All settings"):
   - Per-integration settings popups stay open as you toggle switches, pick currencies or add/remove multiple cities and coins, with removable selected pills, group filter tabs, live type-to-filter search, smooth mouse-wheel scrolling and inline feedback banners.
   - Built-in integrations expanded with unified settings: Claude Code and Antigravity get "Show limits when idle" (with rate limits persisted across restarts), Antigravity adds "Show current step on bubble", Markets expands to 20 crypto coins & currency conversions and alternates across watched pairs on its bubble, and World Clock alternates across picked timezones on its bubble.
@@ -56,6 +57,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- An open card no longer stays up after you move on to another app. Switching apps closes it unless the pointer is on it, and a lost mouse-leave message from Windows can no longer keep it open until the next hover.
 - Neighbouring islands stay optically separate in both glass tiers (per-island smooth union instead of blending across islands) and Tier 2 refraction now supports up to 16 shapes instead of dropping shapes past 4.
 - Empty taskbar space beside or between capsules passes clicks straight through to the Windows taskbar instead of being eaten by the invisible hit-test window.
 - Taking a screenshot with Win+Shift+S or the Snipping Tool no longer hides the dock and closes its open card. Windows reports the screenshot overlay as a fullscreen app, so the dock vanished for as long as the overlay was up. Real fullscreen apps, such as games, video and a browser in F11, still hide it.
