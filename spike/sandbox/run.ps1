@@ -70,8 +70,8 @@ function Run-Case([string]$name, [int]$location, [int]$align, [int]$size, [bool]
     Set-Taskbar $location $align $size $autohide
     $bar = Get-Bar
     "bar {0},{1} -> {2},{3}" -f $bar.Left, $bar.Top, $bar.Right, $bar.Bottom
-    Remove-Item C:\run\island-spike.log -ErrorAction SilentlyContinue
-    $p = Start-Process C:\run\island-spike.exe -PassThru
+    Remove-Item C:\run\marbles.log -ErrorAction SilentlyContinue
+    $p = Start-Process C:\run\Marbles.exe -PassThru
     Start-Sleep -Seconds 4
     Save-Screen $name
     $island = [Win]::FindWindow('IslandSpike', 'Island')
@@ -89,14 +89,14 @@ function Run-Case([string]$name, [int]$location, [int]$align, [int]$size, [bool]
         Save-Screen "$name-hidden-again"
     }
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-    Copy-Item C:\run\island-spike.log (Join-Path $out "$name.log") -ErrorAction SilentlyContinue
+    Copy-Item C:\run\marbles.log (Join-Path $out "$name.log") -ErrorAction SilentlyContinue
 }
 
 "build {0}, screen {1}x{2}, dpi {3}" -f [Environment]::OSVersion.Version, $screen.Width, $screen.Height, [Win]::GetDpiForSystem()
 "transparency {0}" -f (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction SilentlyContinue).EnableTransparency
 Wait-Taskbar
 New-Item -ItemType Directory -Force C:\run | Out-Null
-Copy-Item C:\spike\island-spike.exe C:\run\ -Force
+Copy-Item C:\spike\Marbles.exe C:\run\ -Force
 
 Run-Case 'bottom-centre' 3 1 0 $false $true
 Run-Case 'bottom-left' 3 0 0 $false $false

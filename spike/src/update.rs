@@ -194,7 +194,7 @@ fn check(hwnd: HWND, message: u32) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let child = Command::new(exe.with_file_name("dock.exe"))
+    let child = Command::new(exe.with_file_name("marbles-cli.exe"))
         .arg("update")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

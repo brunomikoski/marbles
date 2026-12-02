@@ -84,7 +84,7 @@ impl App {
         let mut rail = self.lane_of(&id).map_or(0, |lane| self.lanes[lane].rail);
         if let Some(name) = param(query, "bar") {
             let Some(found) = self.bar_named(&name) else {
-                return Ok(Err(format!("there is no taskbar \"{name}\": dock state lists them under bars")));
+                return Ok(Err(format!("there is no taskbar \"{name}\": marbles-cli state lists them under bars")));
             };
             rail = found;
         }

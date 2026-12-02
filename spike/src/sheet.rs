@@ -1569,7 +1569,7 @@ impl SettingsSheet {
         self.rule(&self.body, PAD, y, inner_w)?;
         y += 10.0;
         let pkg_note = self.painter.note(
-            &format!("Add custom marbles without rebuilding: drop JSON packages in {} or push via `dock send island/<id>`.", clip(&data.packages_dir, 36)),
+            &format!("Add custom marbles without rebuilding: drop JSON packages in {} or push via `marbles-cli send island/<id>`.", clip(&data.packages_dir, 36)),
             self.palette.ink2,
             inner_w * s,
         )?;

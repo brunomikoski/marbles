@@ -106,7 +106,7 @@ The user arranges the islands by hand, the dock sizes them, and an integration n
 5. Dropping an island on the middle of another merges them. Pressing and holding a merged island for 450 ms pulls out the member under the pointer, which then follows the pointer.
 6. An island nobody placed joins the group before the tray of the main taskbar, nearest the tray. "Reset position" in the right-click menu sends a placed island back there.
 
-From the command line, `dock move <island> <x> [bar]` drops an island `x` px from the start of a taskbar into the group there (negative: from its end, `auto`: back to the row), and `dock pointer down|move <x> <y>`, `dock pointer up` and `dock pointer hold` replay a drag. `dock state` lists every taskbar under `bars` with its free stretches, each island's `bar`, `rect` and `placed`, and while a drag is on, `held` and `floating`.
+From the command line, `marbles-cli move <island> <x> [bar]` drops an island `x` px from the start of a taskbar into the group there (negative: from its end, `auto`: back to the row), and `marbles-cli pointer down|move <x> <y>`, `marbles-cli pointer up` and `marbles-cli pointer hold` replay a drag. `marbles-cli state` lists every taskbar under `bars` with its free stretches, each island's `bar`, `rect` and `placed`, and while a drag is on, `held` and `floating`.
 
 An integration never draws a menu or a settings window. It declares **fields**, and the dock draws them, keeps their values and hands them back on the next start:
 
@@ -122,7 +122,7 @@ A setting the dock refuses (a city it does not know, a link that is not a web li
 
 A pushed island declares the same fields (with optional `description` and `help` text, and an optional island `summary`) in its body and reads their values back from the dock when it needs them; see "Settings for your island" under "Build an island". The dock never calls the program that pushed the island and never polls it.
 
-From the command line, `dock settings <island>` prints an island's fields, choices and values; `dock settings clocks '{"cities":["lisbon","tokyo"]}'` changes them. `dock settings open [target]` opens the settings popup (`integrations`, `browse`, `general` or an island id), `dock settings close` closes it, and `dock detect` scans this PC for known apps. `dock gear <island>` prints an island's settings entries as JSON and `dock gear open <island>` opens its card and settings popup. `dock menu` prints the right-click menu of the island on screen, and `dock pick <id>` runs an entry by id (`set:clocks:cities:tokyo`, `pin:claude`, `merge:clocks:markets`, `split:clocks`, `show:calendar`, `paste:calendar:links` to add the link on the clipboard, `drop:calendar:links:0` to remove the first one). `dock card next`, `dock card prev` and `dock card today` turn the open card's page. `dock state` shows the open popup under `settings`, the right-click menu under `menu`, the open card's page under `card.page` and a heads-up under `card.notice`; an agenda section lists its lines under `agenda`.
+From the command line, `marbles-cli settings <island>` prints an island's fields, choices and values; `marbles-cli settings clocks '{"cities":["lisbon","tokyo"]}'` changes them. `marbles-cli settings open [target]` opens the settings popup (`integrations`, `browse`, `general` or an island id), `marbles-cli settings close` closes it, and `marbles-cli detect` scans this PC for known apps. `marbles-cli gear <island>` prints an island's settings entries as JSON and `marbles-cli gear open <island>` opens its card and settings popup. `marbles-cli menu` prints the right-click menu of the island on screen, and `marbles-cli pick <id>` runs an entry by id (`set:clocks:cities:tokyo`, `pin:claude`, `merge:clocks:markets`, `split:clocks`, `show:calendar`, `paste:calendar:links` to add the link on the clipboard, `drop:calendar:links:0` to remove the first one). `marbles-cli card next`, `marbles-cli card prev` and `marbles-cli card today` turn the open card's page. `marbles-cli state` shows the open popup under `settings`, the right-click menu under `menu`, the open card's page under `card.page` and a heads-up under `card.notice`; an agenda section lists its lines under `agenda`.
 
 ## Islands follow their app
 
@@ -168,7 +168,7 @@ A price going up is not green and a price going down is not red. Market moves, K
 
 - An integration keeps only what it shows. The dock never stores prompt text, file contents or tool output on disk.
 - Network-polled widgets (prices, rates, dashboards) refresh at most once a minute unless the user asks for more. The dock makes the request for them: one request per address however many widgets want it, none while the island is hidden, and a source that fails waits twice as long each time, up to 30 minutes.
-- Settings stay on this PC, in `island-spike.settings.json` beside the dock. A secret link (a private calendar) is kept as typed there; the log names only its host.
+- Settings stay on this PC, in `marbles.settings.json` beside the dock. A secret link (a private calendar) is kept as typed there; the log names only its host.
 - A status that changes more than once a second is merged; the island shows the latest.
 
 ## Accounts and profiles (planned, not built)
@@ -197,8 +197,8 @@ For an AI client (Claude Code, Codex) or a script asked to "show my render progr
 
 - `POST http://127.0.0.1:47821/island/<id>` with a JSON body. `<id>` is yours: up to 32 characters of `a-z`, `0-9` and `-`. Each post replaces the island's whole state.
 - `POST /island/<id>/clear` removes the island.
-- The reply is `ok`, or `{"error": "..."}` with the reason. Use the `dock` command: it prints the reason and exits 1 on a refusal.
-- Post from a program (the `dock` command, curl, a script), not from a web page. The inbox answers 403 to any request whose `Host` or `Origin` is not this PC.
+- The reply is `ok`, or `{"error": "..."}` with the reason. Use the `marbles-cli` command: it prints the reason and exits 1 on a refusal.
+- Post from a program (the `marbles-cli` command, curl, a script), not from a web page. The inbox answers 403 to any request whose `Host` or `Origin` is not this PC.
 
 ```powershell
 dock send island/render '{"kind":"activity","title":"Blender","parts":[["glyph","spark"],["progress",0.4],["title","Shot 12"],["detail","40%"]]}'
@@ -206,7 +206,7 @@ dock send island/render @render.json
 dock state
 ```
 
-`dock state` shows what the dock is drawing: `source` is the island on screen, `items` are its rows.
+`marbles-cli state` shows what the dock is drawing: `source` is the island on screen, `items` are its rows.
 
 ### Body
 
@@ -323,12 +323,12 @@ Read the values when you are about to use them, such as right before a render st
 dock settings island/render
 ```
 
-The reply is `{"island": "island/render", "fields": [...], "values": {"notify": true, "quality": "draft", "farm": null}}`. Without the `dock` command, post an empty body to `/settings/island/<id>`. A link value is an `https://` or `http://` link (a `webcal://` link is kept as `https://`), or `null`; a links value is a list of them, `[]` when empty.
+The reply is `{"island": "island/render", "fields": [...], "values": {"notify": true, "quality": "draft", "farm": null}}`. Without the `marbles-cli` command, post an empty body to `/settings/island/<id>`. A link value is an `https://` or `http://` link (a `webcal://` link is kept as `https://`), or `null`; a links value is a list of them, `[]` when empty.
 
 - Read when you need a value, not on a timer. Each read wakes the dock, and the dock never calls your program back.
 - The user's value stays across your posts. `default` only fills a value the dock does not hold yet, so a later post never undoes the user's pick. A post that drops a field drops its value; a post whose choices no longer hold the value puts the default back.
 - Values come back after the dock restarts, once your island posts again.
-- `dock settings island/render '{"quality":"final"}'` sets a value from your program or the command line, and `dock pick set:island/render:notify` flips a toggle as a click in the panel would.
+- `marbles-cli settings island/render '{"quality":"final"}'` sets a value from your program or the command line, and `marbles-cli pick set:island/render:notify` flips a toggle as a click in the panel would.
 
 ### Rules the dock enforces
 

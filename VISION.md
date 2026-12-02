@@ -13,12 +13,12 @@ One bullet per pillar (`PRODUCT.md`, "Pillars").
 
 - **It does what it looks like it does.** Anything that looks clickable, draggable or answerable is, and every word is plain.
 - **It looks and moves better.** The free rivals look like stock Fluent, gamer neon or Task Manager graphs. Smart Dock follows one design system with real springs and glass.
-- **Anyone can extend it.** Any agent, script or tool can run the `dock` command or post to the local inbox, with nothing to install. A user asks their own AI client for a new island and the guidelines decide how it looks.
+- **Anyone can extend it.** Any agent, script or tool can run the `marbles-cli` command or post to the local inbox, with nothing to install. A user asks their own AI client for a new island and the guidelines decide how it looks.
 - **It stays light.** Native Rust drawing through the Windows compositor, with no browser engine. Nobody closes it to play a game or render a video. The memory target is under 20 MB; it is not measured on the full app yet.
 
 ## Where it is going
 
-1. **Spike (now).** A native island in the taskbar, the Claude Code integration, the card with every session, answering prompts from the card, the `dock` CLI, tests and CI.
+1. **Spike (now).** A native island in the taskbar, the Claude Code integration, the card with every session, answering prompts from the card, the `marbles-cli` tool, tests and CI.
 2. **Alpha.** Several islands that users drag, resize and merge; the first widgets (clocks, calendar, PC stats, BTC price); settings; the light taskbar look; an installer.
 3. **1.0, paid.** A product name, a price and a way to sell it (all undecided); accounts and profiles; third-party integrations built on the CLI and the inbox.
 

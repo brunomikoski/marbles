@@ -19,7 +19,7 @@ Two audiences, with agents as the hook:
 
 ## Product Purpose
 
-A widget system that lives in the empty space of the Windows 11 taskbar. Users arrange and size widgets (Claude Code status, world clocks, calendar, PC performance, crypto price and more), and anyone can build new widgets through the `dock` command-line tool and a local HTTP inbox. It is meant to be sold. Success: people pick it over the free rivals because it looks and moves better, and their agents can talk to it.
+A widget system that lives in the empty space of the Windows 11 taskbar. Users arrange and size widgets (Claude Code status, world clocks, calendar, PC performance, crypto price and more), and anyone can build new widgets through the `marbles-cli` command-line tool and a local HTTP inbox. It is meant to be sold. Success: people pick it over the free rivals because it looks and moves better, and their agents can talk to it.
 
 ## Positioning
 
@@ -38,7 +38,7 @@ The beautiful one: the design-first taskbar widget bar for Windows, with motion 
 - First widgets: Claude Code status, world clocks, calendar next event, PC performance, BTC price.
 - The Claude widget must show without opening anything: a session waiting on the user, a session that just finished, and usage limits. "Working" does not need to show in the strip.
 - Fully arrangeable: users set order, size and spacing; lower-priority widgets fold away when space runs out.
-- A command-line tool (`dock`) and a local HTTP inbox for third-party widgets, agents and tests. Chosen over an MCP server on 2026-12-01: every agent and shell can run a command with nothing to install, and the test suite drives the same surface. Cloud clients, which cannot run a command on the PC, get a remote MCP server instead (planned, `CLOUD.md`).
+- A command-line tool (`marbles-cli`) and a local HTTP inbox for third-party widgets, agents and tests. Chosen over an MCP server on 2026-12-01: every agent and shell can run a command with nothing to install, and the test suite drives the same surface. Cloud clients, which cannot run a command on the PC, get a remote MCP server instead (planned, `CLOUD.md`).
 - A platform with house rules, like Apple's: users customise a little, but every integration shows through the same kinds of island, presentations, parts and tones, written in `GUIDELINES.md`. Each integration is a module behind one interface; the core never knows a source's specifics.
 - Three kinds of island: a Main island holding calm widgets (calendar, Claude usage, BTC price, euro in reais), own islands for integrations that can need the user (Claude Code), and activity islands for tasks with a start and an end (Unity recompiling, a DaVinci Resolve render, a local video generation). A business dashboard cycling through numbers all day is a widget with pages.
 - Accounts and profiles (planned): one sign-in keeps connections and setups; each PC picks a profile, so a home laptop and a work laptop differ without being set up twice.
@@ -70,14 +70,14 @@ Smooth, animated and pretty. This is how we stand out from every free rival.
 - Every state change moves: springs for size and position, crossfades for content. Nothing pops in, jumps or flickers.
 - Motion holds the display's refresh rate. A dropped frame is a bug.
 - Integrations get the look for free: they hand over statuses and the dock draws them, so an island someone else built is as pretty as ours.
-- Check: a visual change is not done until it has been seen, in a `dock shot` or on screen.
+- Check: a visual change is not done until it has been seen, in a `marbles-cli shot` or on screen.
 
 ### 3. Expandable
 
 By us and by our users. A user asks their own AI client ("show my render progress", "show my shop's sales today") and gets a working island by following `GUIDELINES.md`.
 
 - Each integration is a module behind one interface; the core never knows a source's specifics.
-- Open to agents: anything a widget can show, an agent or script can push through the `dock` command and the local inbox, with nothing to install.
+- Open to agents: anything a widget can show, an agent or script can push through the `marbles-cli` command and the local inbox, with nothing to install.
 - The rules decide the look, so a user-built island still looks like ours. A need the rules cannot express changes `GUIDELINES.md` first, then the code.
 - Our own integrations get no private shortcut that a user's integration could not use.
 - Check: a new integration needs no change to the dock's core.

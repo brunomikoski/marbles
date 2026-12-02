@@ -107,7 +107,7 @@ pub fn auto_setup(detected: &[String], lanes: &mut Vec<Vec<String>>) -> Vec<Stri
 
 pub fn packages_dir() -> Option<PathBuf> {
     let folder = match std::env::var("SMART_DOCK_PORT") {
-        Ok(port) => format!("island-spike.{port}.packages"),
+        Ok(port) => format!("marbles.{port}.packages"),
         Err(_) => "packages".to_string(),
     };
     crate::update::home().map(|dir| dir.join(folder))

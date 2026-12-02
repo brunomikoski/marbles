@@ -14,7 +14,7 @@ A throwaway `claude` CLI session started from a Claude Desktop session's shell i
 
 ## A card looked blurred for a second in every shot
 
-With the founder away from the PC, `dock shot` showed the card still blurred and fading 1 s after it opened; it should be sharp at 0.4 s. The dock was not slow: its frame took 2 to 7 ms, but `DwmFlush` took about 255 ms, from any process. With the PC idle, Windows composed the desktop about 4 times a second, and the dock caps each frame's step at 34 ms, so its springs ran about 7 times slower in wall-clock time.
+With the founder away from the PC, `marbles-cli shot` showed the card still blurred and fading 1 s after it opened; it should be sharp at 0.4 s. The dock was not slow: its frame took 2 to 7 ms, but `DwmFlush` took about 255 ms, from any process. With the PC idle, Windows composed the desktop about 4 times a second, and the dock caps each frame's step at 34 ms, so its springs ran about 7 times slower in wall-clock time.
 **Rule:** before judging motion or frame cost from shots or timings, time `DwmFlush` from a separate process. Over 20 ms means the desktop is throttled: wait for someone at the PC, or judge the motion by its spring tests instead.
 
 ## A presence test would have closed every Notepad
@@ -40,7 +40,7 @@ On a drawing surface from a Direct3D-backed `CompositionGraphicsDevice`, `BeginD
 ## The glass rim never drew
 
 The island's rim stroke sat in a `ShapeVisual` sized relative to the stage root, which has no size. The visual was 0 x 0, so the stroke never rendered, and nobody noticed because glass without a 1 px line still looks like glass.
-**Rule:** give every visual in the stage an explicit offset and size each frame, as the shell's layers get. Zoom into a `dock shot` to confirm a new line or band is really there.
+**Rule:** give every visual in the stage an explicit offset and size each frame, as the shell's layers get. Zoom into a `marbles-cli shot` to confirm a new line or band is really there.
 
 ## Composition refused three lens attempts at runtime
 
@@ -50,7 +50,7 @@ Three ways to bend the backdrop at the edge compiled and then failed when the do
 ## A drop shadow painted a black box
 
 A `DropShadow` on a `LayerVisual` in the stage window painted the layer's whole bounds opaque black over the taskbar and the windows behind it, instead of a soft shadow of the shape inside.
-**Rule:** in the dock's windows, build a shadow as a blurred, offset copy of the shape (a `LayerVisual` with the Gaussian blur effect from `glass.rs` and an opacity), not with `DropShadow`. Look at a `dock shot` of every new composition effect before calling it done.
+**Rule:** in the dock's windows, build a shadow as a blurred, offset copy of the shape (a `LayerVisual` with the Gaussian blur effect from `glass.rs` and an opacity), not with `DropShadow`. Look at a `marbles-cli shot` of every new composition effect before calling it done.
 
 ## A UI Automation handler corrupted the heap
 
@@ -65,7 +65,7 @@ Two agent sessions edited one checkout at the same time, and `git add -A` would 
 ## Test clicks landed 25% off
 
 A test script posted a click at (70, 142) to the card, and the dock received (87, 178). The script was not DPI aware, so Windows scaled its coordinates by the 125% display scale.
-**Rule:** tools that post window messages or read window positions call `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` first. Better: use `dock press <key>`, which needs no pixels.
+**Rule:** tools that post window messages or read window positions call `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` first. Better: use `marbles-cli press <key>`, which needs no pixels.
 
 ## The card closed before the prompt could be answered
 

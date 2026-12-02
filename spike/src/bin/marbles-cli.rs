@@ -23,49 +23,49 @@ const MARGIN: i32 = 24;
 const FEED: &str = "https://github.com/brunomikoski/marbles-releases";
 
 const USAGE: &str = "\
-dock: drive a running Smart Dock from the command line
+marbles-cli: drive a running Marbles from the command line
 
 usage:
-  dock state                  print what the dock shows, as JSON
-  dock send <route> [body]    post to the dock's inbox and print the reply
-                              body: JSON text, @file, or stdin when left out
-                              route: island/<id> for your own island (GUIDELINES.md,
-                              \"Build an island\"), island/<id>/clear, sim/state, ...
-  dock card open|close        open or close the card
-  dock card open <island>     open the card of the island named, handing over from the
-                              card that is open
-  dock card next|prev|today   step the open card to the next or the previous day, or back
-                              to today (a card with days, such as the calendar)
-  dock press <key> [answer]   open a row, or answer its prompt (answers count from 0)
-  dock slide <key> <value>    set a slider on the open card, from 0 to 1: media|volume 0.4
-  dock menu [island]          print the right-click menu of an island, as JSON: the one
-                              named, else the one last pointed at
-  dock menu open|close        open the right-click menu over the island, or close it
-  dock menu key <key>         press a key in the open menu: up, down, left, right, enter,
-                              esc, home or end
-  dock gear [island]          print the settings panel behind an island's gear, as JSON
-  dock gear open [island]     open the card and its settings popup
-  dock settings open [target] open the settings popup (app, integrations, browse, general,
-                              or an island id)
-  dock settings close         close the settings popup
-  dock detect                 scan this PC for known apps and set up their marbles
-  dock pick <id>              run a menu entry by its id, such as set:clocks:cities:tokyo
-  dock settings <island> [body]
-                              print an island's settings and their choices; with a body,
-                              change them first: '{\"cities\":[\"lisbon\",\"tokyo\"]}'
-  dock move <island> <x> [bar]
-                              drop an island x pixels from the start of the taskbar: it
-                              joins the marbles at the nearer end of that free stretch; a
-                              negative x counts from its end, and auto sends it back to
-                              the row. bar: a taskbar's number or the end of its name,
-                              from `dock state` (bars). Marbles size themselves.
-  dock pointer down|move <x> <y>
-  dock pointer up|hold        press, drag and release the pointer at a screen point, or
-                              hold it still: drags, merges and splits as a mouse would
-  dock shot <file.png>        save the island, the open card and the open menu as a PNG
-  dock quit                   close the dock
-  dock update                 check for a new Marbles and download it; the dock applies it
-                              at the next quiet moment. Says so when Marbles is not installed
+  marbles-cli state                  print what the dock shows, as JSON
+  marbles-cli send <route> [body]    post to the dock's inbox and print the reply
+                                     body: JSON text, @file, or stdin when left out
+                                     route: island/<id> for your own island (GUIDELINES.md,
+                                     \"Build an island\"), island/<id>/clear, sim/state, ...
+  marbles-cli card open|close        open or close the card
+  marbles-cli card open <island>     open the card of the island named, handing over from the
+                                     card that is open
+  marbles-cli card next|prev|today   step the open card to the next or the previous day, or back
+                                     to today (a card with days, such as the calendar)
+  marbles-cli press <key> [answer]   open a row, or answer its prompt (answers count from 0)
+  marbles-cli slide <key> <value>    set a slider on the open card, from 0 to 1: media|volume 0.4
+  marbles-cli menu [island]          print the right-click menu of an island, as JSON: the one
+                                     named, else the one last pointed at
+  marbles-cli menu open|close        open the right-click menu over the island, or close it
+  marbles-cli menu key <key>         press a key in the open menu: up, down, left, right, enter,
+                                     esc, home or end
+  marbles-cli gear [island]          print the settings panel behind an island's gear, as JSON
+  marbles-cli gear open [island]     open the card and its settings popup
+  marbles-cli settings open [target] open the settings popup (app, integrations, browse, general,
+                                     or an island id)
+  marbles-cli settings close         close the settings popup
+  marbles-cli detect                 scan this PC for known apps and set up their marbles
+  marbles-cli pick <id>              run a menu entry by its id, such as set:clocks:cities:tokyo
+  marbles-cli settings <island> [body]
+                                     print an island's settings and their choices; with a body,
+                                     change them first: '{\"cities\":[\"lisbon\",\"tokyo\"]}'
+  marbles-cli move <island> <x> [bar]
+                                     drop an island x pixels from the start of the taskbar: it
+                                     joins the marbles at the nearer end of that free stretch; a
+                                     negative x counts from its end, and auto sends it back to
+                                     the row. bar: a taskbar's number or the end of its name,
+                                     from `marbles-cli state` (bars). Marbles size themselves.
+  marbles-cli pointer down|move <x> <y>
+  marbles-cli pointer up|hold        press, drag and release the pointer at a screen point, or
+                                     hold it still: drags, merges and splits as a mouse would
+  marbles-cli shot <file.png>        save the island, the open card and the open menu as a PNG
+  marbles-cli quit                   close the dock
+  marbles-cli update                 check for a new Marbles and download it; the dock applies it
+                                     at the next quiet moment. Says so when Marbles is not installed
 
 SMART_DOCK_PORT picks another port (default 47821), for a test dock beside the real one.
 exit codes: 0 done, 1 the dock is not running or failed, 2 bad usage
@@ -127,7 +127,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("dock: {error}");
+            eprintln!("marbles-cli: {error}");
             ExitCode::from(1)
         }
     }
