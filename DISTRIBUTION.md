@@ -120,7 +120,7 @@ Pieces the backend will need: sign-in, entitlement signing, the device list, pro
 
 ## Private beta: sign-in, invites and Google Calendar
 
-Proposed 2026-12-02; Cloudflare decided the same day, and the Worker in `server/` is built but not yet deployed. The founder sends the installer to a few named people. They sign in with Google, see their own Google calendars on the taskbar, and get every new version with no clicks. Nobody else can use the app. This is the first part of "Accounts": sign-in, the 24-hour pass and its renewal. The device limit, payments and profile sync come later.
+Proposed 2026-12-02; Cloudflare decided the same day, and the Worker in `server/` is live at `https://marbles-api.badawe.workers.dev`. It refuses every sign-in until the Google client ID is set. The founder sends the installer to a few named people. They sign in with Google, see their own Google calendars on the taskbar, and get every new version with no clicks. Nobody else can use the app. This is the first part of "Accounts": sign-in, the 24-hour pass and its renewal. The device limit, payments and profile sync come later.
 
 ### One place: Cloudflare
 
@@ -206,7 +206,7 @@ Every step can be skipped, and "Set up Marbles" in the tray menu opens the card 
 3. Velopack spike. Done 2026-12-01; results under "Updates".
 4. Velopack in the dock with the quiet-moment apply, "What's new" and start with Windows. 1 to 2 days. Can start now.
 5. Founder setup, about 45 minutes: a Google Cloud project with the Calendar API on, the consent screen published "In production" and a Desktop OAuth client; a Cloudflare account and the domain; `RELEASES_TOKEN`.
-6. Worker, D1 tables and `invite.ps1` in `server/`. Done 2026-12-02, with tests. Deploying it needs step 5; the steps are in `server/README.md`.
+6. Worker, D1 tables and `invite.ps1` in `server/`. Done and deployed 2026-12-02, with tests. Left: the Google client ID in `GOOGLE_CLIENT_IDS`, then `npx wrangler deploy` again.
 7. Sign-in in the dock: browser sign-in, POST and headers in `fetch.rs`, DPAPI storage, the 6-hour pass, the gate, Sign out in the tray. 2 to 3 days.
 8. Google as a Calendar source, with calendar picking. 1 to 2 days.
 9. First-run card. 1 to 2 days.

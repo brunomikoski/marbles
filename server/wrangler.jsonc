@@ -10,7 +10,7 @@
 		{
 			"binding": "DB",
 			"database_name": "marbles",
-			"database_id": "00000000-0000-0000-0000-000000000000",
+			"database_id": "dbd31d04-5358-420b-8621-6487b5c73eea",
 			"migrations_dir": "migrations"
 		}
 	],
