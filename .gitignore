@@ -12,3 +12,6 @@ mock/assets/taskbar.png
 
 # Sandbox test output
 spike/sandbox/out/
+
+# Local secrets and account details; .env.example lists the names
+.env.local
