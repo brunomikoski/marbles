@@ -322,7 +322,7 @@ impl Popup {
         }
         self.stop();
         let clock = self.clock;
-        let closing: Vec<Panel> = self.live.drain(..).collect();
+        let closing: Vec<Panel> = std::mem::take(&mut self.live);
         for mut panel in closing {
             panel.leave(clock);
             self.leaving.push(panel);

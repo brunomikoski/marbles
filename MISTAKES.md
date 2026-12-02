@@ -2,6 +2,16 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## CI failed on lints the PC never ran
+
+Three pushes in a row failed CI on clippy while `cargo clippy` passed on the PC. CI installs the newest stable Rust on every run (clippy for 1.100), and the PC had 1.93, which lacked two newer lints: `Some(x).filter(|_| ...)` and draining a whole `Vec` into a new one.
+**Rule:** when clippy passes here and fails in CI, compare the toolchains before reading the code: the CI log names its Rust version in the toolchain step.
+
+## A test CLI session posed as this Desktop session
+
+A throwaway `claude` CLI session started from a Claude Desktop session's shell inherited `CLAUDE_CODE_ENTRYPOINT=claude-desktop` and `CLAUDE_CODE_HOST_SESSION_ID`. The dock filed it as Desktop with the parent's host id, so a closing-question answer for it would have been pasted into the parent's message box.
+**Rule:** start a test CLI session with every `CLAUDE*` and `ANTHROPIC*` variable removed from its environment, and check that the dock logs it as `Cli`.
+
 ## A card looked blurred for a second in every shot
 
 With the founder away from the PC, `dock shot` showed the card still blurred and fading 1 s after it opened; it should be sharp at 0.4 s. The dock was not slow: its frame took 2 to 7 ms, but `DwmFlush` took about 255 ms, from any process. With the PC idle, Windows composed the desktop about 4 times a second, and the dock caps each frame's step at 34 ms, so its springs ran about 7 times slower in wall-clock time.

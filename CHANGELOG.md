@@ -6,6 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- Claude Code sessions in a terminal get answer buttons on the island too: Allow once, Always allow and Deny on a permission, and one button per option when Claude asks a question. The terminal still shows its own dialog, so you can answer in either place.
 - Your own pushed island can have settings: declare toggles, picks and links in its `fields`, and they show behind its gear like the built-in widgets' settings. The dock keeps what the user picks across your posts and its own restarts, and your program reads the values with `dock settings island/<id>`. See "Settings for your island" in `GUIDELINES.md`.
 - Every card has a small gear at its top right. It opens the island's settings in a glass panel beside the card, and the card stays open under it. The right-click menu keeps what belongs to the whole dock (merge, show, pause, refraction, quit) and its "Settings" item opens the same panel. `dock gear <island>` and `dock gear open <island>` do the same from the command line.
 - The Claude card always shows your usage under the session list: a "5-hour" and a "Weekly" bar with the percent and when it resets. A bar turns red from 80%.

@@ -391,7 +391,7 @@ impl Session {
             true => COPY_HINT,
             false => PASTE_HINT,
         };
-        let hint = Some(hint.to_string()).filter(|_| !options.is_empty());
+        let hint = (!options.is_empty()).then(|| hint.to_string());
         Some(Ask { text: cut(question, ASK_LIMIT), code: None, options, held: false, hint })
     }
 
@@ -624,7 +624,7 @@ impl Claude {
         let agent = text(input, "agent_id").to_string();
         let tool = text(input, "tool_name").to_string();
         session.asking.insert(agent.clone());
-        let hold = session.origin == Origin::Desktop;
+        let hold = matches!(session.origin, Origin::Desktop | Origin::Cli);
         note!("claude ask {} {tool} hold={hold}", short(id));
         session.pending = Some(Pending {
             agent,
@@ -1268,10 +1268,20 @@ mod tests {
     }
 
     #[test]
-    fn a_cli_prompt_is_not_held() {
+    fn a_cli_prompt_is_held_and_answered_like_a_desktop_one() {
         let mut claude = Claude::default();
         let answer = send(&mut claude, &format!("ask?{CLI}"), question());
-        assert!(answer.recv().is_err(), "the reply is dropped at once");
+        assert_eq!(only(&claude).ask.unwrap().options, ["Ship it", "Wait"]);
+        claude.answer("s1", 1, Instant::now());
+        let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
+        assert_eq!(reply["hookSpecificOutput"]["decision"]["updatedInput"]["answers"]["Ship tonight?"], "Wait");
+    }
+
+    #[test]
+    fn a_routine_prompt_is_not_held() {
+        let mut claude = Claude::default();
+        let answer = send(&mut claude, "ask?entry=cli&host=&attended=0&pid=", question());
+        assert!(answer.recv().is_err(), "nobody watches a routine, so the reply is dropped at once");
         assert!(only(&claude).ask.unwrap().options.is_empty());
     }
 

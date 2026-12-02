@@ -11,6 +11,7 @@ const PORT: &str = "47831";
 const IDLE_PORT: &str = "47899";
 const DESKTOP: &str = "claude/event?entry=claude-desktop&host=local_test&attended=1&pid=";
 const ASK: &str = "claude/ask?entry=claude-desktop&host=local_test&attended=1&pid=";
+const CLI_ASK: &str = "claude/ask?entry=cli&host=&attended=1&pid=";
 
 static ONE_DOCK: Mutex<()> = Mutex::new(());
 
@@ -200,6 +201,21 @@ fn a_desktop_permission_shows_its_command_and_can_be_denied() {
     assert_eq!(answered["card"]["result"], "Denied");
     let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
     assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_cli_permission_is_allowed_from_the_island() {
+    let dock = Dock::start();
+    let permission = hook("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo fmt" } }));
+    let held = thread::spawn(move || crate::dock(PORT, &["send", CLI_ASK], Some(&permission.to_string())).out);
+    let state = dock.wait_for("the CLI permission", |s| s["items"][0]["ask"]["code"] == "cargo fmt");
+    assert_eq!(state["items"][0]["source"], "CLI");
+    assert_eq!(state["items"][0]["ask"]["options"], json!(["Allow once", "Deny"]), "a CLI prompt gets the same buttons");
+    let answered: Value = serde_json::from_str(&dock.run(&["press", "e2e", "0"]).out).unwrap();
+    assert_eq!(answered["card"]["result"], "Allowed");
+    let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "allow");
 }
 
 #[test]
