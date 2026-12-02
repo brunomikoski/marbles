@@ -34,6 +34,8 @@ usage:
   dock card open|close        open or close the card
   dock card open <island>     open the card of the island named, handing over from the
                               card that is open
+  dock card next|prev|today   step the open card to the next or the previous day, or back
+                              to today (a card with days, such as the calendar)
   dock press <key> [answer]   open a row, or answer its prompt (answers count from 0)
   dock menu [island]          print the right-click menu of an island, as JSON: the one
                               named, else the one last pointed at
@@ -77,6 +79,9 @@ fn main() -> ExitCode {
         ["card", "open"] => post("dock/card/open", b""),
         ["card", "open", island] => post(&format!("dock/card/open?island={island}"), b""),
         ["card", "close"] => post("dock/card/close", b""),
+        ["card", "next"] => post("dock/card/turn?step=1", b""),
+        ["card", "prev"] => post("dock/card/turn?step=-1", b""),
+        ["card", "today"] => post("dock/card/turn?step=0", b""),
         ["press", key] => post(&format!("dock/press?key={key}"), b""),
         ["press", key, answer] => post(&format!("dock/press?key={key}&answer={answer}"), b""),
         ["menu"] => post("dock/menu", b""),

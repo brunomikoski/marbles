@@ -141,6 +141,7 @@ const CLOSE_MS: u32 = 400;
 const LINGER_MS: u32 = 6000;
 const HOLD_TIMER: usize = 25;
 const HOLD_MS: u32 = 7000;
+const WHEEL_NOTCH: i32 = 120;
 const SPLIT_TIMER: usize = 26;
 const SPLIT_MS: u32 = 450;
 const HIDE_MS: u32 = 160;
@@ -243,6 +244,8 @@ struct App {
     merge: Merge,
     fetcher: Fetcher,
     asking: Vec<String>,
+    noticed: Vec<String>,
+    wheel: i32,
     since: HashMap<String, Instant>,
     alerted: bool,
     counting: bool,
@@ -329,9 +332,18 @@ impl App {
             .min();
         let mut asking = Vec::new();
         let mut calling = None;
+        let mut noticed = Vec::new();
+        let mut noting = None;
         for lane in 0..self.lanes.len() {
             for index in self.members(lane) {
                 let source = &self.sources[index];
+                if let Some(notice) = source.notice(now) {
+                    let key = format!("{}|{}", source.id(), notice.key);
+                    if noting.is_none() && !self.noticed.contains(&key) {
+                        noting = Some(lane);
+                    }
+                    noticed.push(key);
+                }
                 for item in source.items(now) {
                     if item.status.tone != Tone::Attention {
                         continue;
@@ -345,6 +357,9 @@ impl App {
             }
         }
         self.asking = group::queue(&self.asking, asking);
+        self.noticed = noticed;
+        let watched = self.card.open.then_some(self.focus);
+        let calling = calling.or(noting.filter(|lane| Some(*lane) != watched));
         let queue = &self.asking;
         self.since.retain(|key, _| queue.contains(key));
         for key in queue {
@@ -421,6 +436,9 @@ impl App {
     }
 
     fn linger_open(&self) {
+        if self.card.noticing() {
+            return self.linger(HOLD_MS);
+        }
         if !self.card.asks() {
             return self.linger(LINGER_MS);
         }
@@ -446,6 +464,7 @@ impl App {
             self.alerted = false;
         }
         self.handing = Some(handoff);
+        self.rest_pages();
         self.card.hover(None)?;
         self.card.close();
         self.card.hide();
@@ -624,6 +643,7 @@ impl App {
         if !self.card.open {
             return Ok(());
         }
+        self.rest_pages();
         self.card.close();
         self.rails[self.card_rail].stage.close();
         unsafe {
@@ -634,6 +654,42 @@ impl App {
         self.sync_rotation();
         self.count();
         Ok(())
+    }
+
+    fn rest_pages(&mut self) {
+        let now = Instant::now();
+        for index in self.members(self.focus) {
+            self.sources[index].turn(0, now);
+        }
+    }
+
+    pub(crate) fn turn_card(&mut self, step: i32) -> Result<()> {
+        if !self.card.open {
+            return Ok(());
+        }
+        let members = self.members(self.focus);
+        let &[index] = members.as_slice() else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        if self.sources[index].pager(now).is_none() {
+            return Ok(());
+        }
+        self.sources[index].turn(step, now);
+        self.alerted = false;
+        self.stop(CLOSE_TIMER);
+        self.card.slide(step);
+        self.refresh()
+    }
+
+    fn wheel_card(&mut self, delta: i16) -> Result<()> {
+        self.wheel += delta as i32;
+        let steps = self.wheel / WHEEL_NOTCH;
+        if steps == 0 {
+            return Ok(());
+        }
+        self.wheel -= steps * WHEEL_NOTCH;
+        self.turn_card(-steps)
     }
 
     fn settle_outcome(&mut self) {
@@ -871,6 +927,7 @@ impl App {
                 self.close_card()
             }
             Hit::Gear => self.open_gear(),
+            Hit::Turn(step) => self.turn_card(step),
         }
     }
 
@@ -1396,6 +1453,11 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             with_app(|app| app.click_card(x, y));
             return LRESULT(0);
         }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+            with_app(|app| app.wheel_card(delta));
+            return LRESULT(0);
+        }
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -1676,6 +1738,8 @@ fn run() -> Result<()> {
             merge: Merge::default(),
             fetcher: Fetcher::new(hwnd, FETCH_MSG),
             asking: Vec::new(),
+            noticed: Vec::new(),
+            wheel: 0,
             since: HashMap::new(),
             alerted: false,
             counting: false,

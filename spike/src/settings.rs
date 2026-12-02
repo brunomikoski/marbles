@@ -6,6 +6,7 @@ use crate::App;
 const FILE: &str = "settings.json";
 pub const DOCK: &str = "dock";
 const LINK_LIMIT: usize = 2048;
+const LINKS_LIMIT: usize = 8;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Field {
@@ -20,6 +21,7 @@ pub enum Kind {
     Toggle,
     Pick { choices: Vec<Choice>, many: bool },
     Link { help: String },
+    Links { help: String, names: Vec<String> },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -63,6 +65,11 @@ impl Field {
                 out["kind"] = json!("link");
                 out["help"] = json!(help);
             }
+            Kind::Links { help, names } => {
+                out["kind"] = json!("links");
+                out["help"] = json!(help);
+                out["names"] = json!(names);
+            }
         }
         out
     }
@@ -91,7 +98,29 @@ impl Field {
             Kind::Pick { choices, many: false } => one(&values(choices), value).map(|choice| json!(choice)),
             Kind::Pick { choices, many: true } => many(&values(choices), value).map(|list| json!(list)),
             Kind::Link { .. } => link(value).map(|link| json!(link)),
+            Kind::Links { .. } => links(value).map(|links| json!(links)),
         }
+    }
+
+    pub fn pasted(&self, current: &Value, text: String) -> Value {
+        if !matches!(self.kind, Kind::Links { .. }) {
+            return json!(text);
+        }
+        let mut list: Vec<Value> = current.as_array().cloned().unwrap_or_default();
+        list.push(json!(text));
+        Value::Array(list)
+    }
+
+    pub fn dropped(&self, current: &Value, at: usize) -> Option<Value> {
+        if !matches!(self.kind, Kind::Links { .. }) {
+            return None;
+        }
+        let mut list: Vec<Value> = current.as_array().cloned().unwrap_or_default();
+        if at >= list.len() {
+            return None;
+        }
+        list.remove(at);
+        Some(Value::Array(list))
     }
 }
 
@@ -146,6 +175,27 @@ pub fn link(value: &Value) -> Result<Option<String>, String> {
         return Ok(Some(text.to_string()));
     }
     Err("the link must start with https://, http:// or webcal://".into())
+}
+
+pub fn links(value: &Value) -> Result<Vec<String>, String> {
+    let list = match value {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(list) => list,
+        _ => return Err("expected a list of links".into()),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for entry in list {
+        let Some(found) = link(entry)? else {
+            continue;
+        };
+        if !out.contains(&found) {
+            out.push(found);
+        }
+    }
+    if out.len() > LINKS_LIMIT {
+        return Err(format!("at most {LINKS_LIMIT} links: remove one first"));
+    }
+    Ok(out)
 }
 
 fn find<'a>(allowed: &[&'a str], text: &str) -> Result<&'a str, String> {
@@ -260,6 +310,23 @@ mod tests {
         assert_eq!(link(&Value::Null), Ok(None));
         assert!(link(&json!("file:///c:/secret")).is_err());
         assert!(link(&json!("https://x.example/a b")).is_err());
+    }
+
+    #[test]
+    fn a_links_field_keeps_each_web_link_once_and_takes_pastes_and_removals() {
+        let field = Field::new("l", "L", Kind::Links { help: String::new(), names: Vec::new() });
+        let two = json!(["webcal://x.example/a.ics", "https://y.example/b.ics", "https://x.example/a.ics", ""]);
+        assert_eq!(field.check(&two), Ok(json!(["https://x.example/a.ics", "https://y.example/b.ics"])));
+        assert_eq!(field.check(&Value::Null), Ok(json!([])));
+        assert!(field.check(&json!(["file:///c:/secret.ics"])).is_err());
+        assert!(field.check(&json!("https://x.example/a.ics")).is_err());
+        let many: Vec<String> = (0..9).map(|n| format!("https://x.example/{n}.ics")).collect();
+        assert!(links(&json!(many)).is_err());
+        assert_eq!(field.pasted(&json!(["https://a"]), "https://b".into()), json!(["https://a", "https://b"]));
+        assert_eq!(field.dropped(&json!(["https://a", "https://b"]), 0), Some(json!(["https://b"])));
+        assert_eq!(field.dropped(&json!(["https://a"]), 3), None);
+        let single = Field::new("l", "L", Kind::Link { help: String::new() });
+        assert_eq!(single.pasted(&json!("https://a"), "https://b".into()), json!("https://b"));
     }
 
     #[test]

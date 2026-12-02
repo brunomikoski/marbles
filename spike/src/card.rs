@@ -16,7 +16,7 @@ use windows_numerics::{Vector2, Vector3};
 use crate::draw::{self, Painter, Rgba};
 use crate::glass::{argb, color, ms, Motion};
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
-use crate::status::{Ask, Glyph, Item, Meter, Outcome, Part, Section, Tile, Tone};
+use crate::status::{Ask, Glyph, Item, Meter, Outcome, Pager, Part, Section, Slot, Tile, Tone};
 
 const MIN_WIDTH: f32 = 280.0;
 const ASK_WIDTH: f32 = 360.0;
@@ -75,6 +75,14 @@ const RESULT_LIMIT: usize = 44;
 const CHECK: [[(f32, f32); 2]; 2] = [[(9.5, 15.5), (13.5, 19.5)], [(13.5, 19.5), (20.5, 11.0)]];
 const CROSS: [[(f32, f32); 2]; 2] = [[(10.5, 10.5), (19.5, 19.5)], [(19.5, 10.5), (10.5, 19.5)]];
 const DRAW_MS: [(u32, u32); 2] = [(90, 160), (170, 250)];
+const AGENDA_ROW: f32 = 30.0;
+const AGENDA_GAP: f32 = 12.0;
+const NAV_BOX: f32 = 28.0;
+const NAV_REACH: f32 = 10.0;
+const NOTICE_WIDTH: f32 = 300.0;
+const NOTICE_GAP: f32 = 8.0;
+const SLIDE: f32 = 16.0;
+const SLIDE_FADE_MS: u32 = 160;
 
 const INK3: Rgba = Rgba(0.922, 0.922, 0.961, 0.46);
 const LIGHT_INK3: Rgba = Rgba(0.059, 0.078, 0.110, 0.40);
@@ -168,6 +176,16 @@ pub struct Content {
     pub sections: Vec<Section>,
     pub gear: bool,
     pub asked: Option<Asked>,
+    pub pager: Option<Pager>,
+    pub noted: Option<Noted>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Noted {
+    pub key: String,
+    pub head: Vec<Part>,
+    pub chip: String,
+    pub text: String,
 }
 
 #[derive(Clone, PartialEq)]
@@ -181,7 +199,7 @@ pub struct Asked {
 
 impl Content {
     pub fn empty() -> Self {
-        Self { head: Vec::new(), tail: Vec::new(), sections: Vec::new(), gear: false, asked: None }
+        Self { head: Vec::new(), tail: Vec::new(), sections: Vec::new(), gear: false, asked: None, pager: None, noted: None }
     }
 
     pub fn items(&self) -> Vec<Item> {
@@ -195,10 +213,12 @@ impl Content {
     }
 }
 
+#[derive(Clone)]
 pub enum Hit {
     Open(String),
     Answer(String, usize),
     Gear,
+    Turn(i32),
 }
 
 struct Spot {
@@ -206,7 +226,7 @@ struct Spot {
     top: f32,
     width: f32,
     height: f32,
-    key: Option<String>,
+    hit: Option<Hit>,
 }
 
 struct Button {
@@ -260,8 +280,23 @@ struct PlannedMeter {
     used: f32,
 }
 
+struct PlannedSlot {
+    when: draw::Line,
+    name: draw::Line,
+    note: Option<draw::Line>,
+    key: String,
+}
+
+struct Nav {
+    back: draw::Line,
+    forward: draw::Line,
+    label: draw::Line,
+    pager: Pager,
+}
+
 enum Block {
     Rows(Vec<Planned>),
+    Agenda(Vec<PlannedSlot>, Option<draw::Line>),
     Tiles(Vec<PlannedTile>),
     Meters(Vec<PlannedMeter>),
 }
@@ -286,6 +321,7 @@ pub struct Card {
     hot_button: Option<usize>,
     hot_gear: bool,
     pressed: Option<usize>,
+    slide: Option<i32>,
     size: Vector2,
     pub open: bool,
 }
@@ -314,6 +350,7 @@ impl Card {
             hot_button: None,
             hot_gear: false,
             pressed: None,
+            slide: None,
             size: Vector2::new(0.0, 0.0),
             open: false,
         })
@@ -361,6 +398,7 @@ impl Card {
     }
 
     pub fn show(&mut self, content: Content) -> Result<()> {
+        let slide = self.slide.take();
         if self.content.as_ref() == Some(&content) {
             return Ok(());
         }
@@ -369,13 +407,14 @@ impl Card {
         let mut buttons = Vec::new();
         let mut gear = None;
         let mut chip = None;
-        let size = match &content.asked {
-            Some(asked) => {
+        let size = match (&content.asked, &content.noted) {
+            (Some(asked), _) => {
                 let (size, made) = self.question(&sheet, asked, &mut spots, &mut buttons)?;
                 chip = Some(made);
                 size
             }
-            None => self.list(&sheet, &content, &mut spots, &mut buttons, &mut gear)?,
+            (None, Some(noted)) => self.notice(&sheet, noted, &mut spots)?,
+            (None, None) => self.list(&sheet, &content, slide, &mut spots, &mut buttons, &mut gear)?,
         };
         self.install(sheet, spots, buttons, gear, chip, size)?;
         self.content = Some(content);
@@ -466,10 +505,19 @@ impl Card {
         sheet.Children()?.InsertAtTop(&visual)
     }
 
+    pub fn slide(&mut self, step: i32) {
+        self.slide = Some(step.signum());
+    }
+
+    pub fn noticing(&self) -> bool {
+        self.content.as_ref().is_some_and(|content| content.asked.is_none() && content.noted.is_some())
+    }
+
     fn list(
         &self,
         sheet: &ContainerVisual,
         content: &Content,
+        slide: Option<i32>,
         spots: &mut Vec<Spot>,
         buttons: &mut Vec<Button>,
         gear: &mut Option<GearSpot>,
@@ -483,6 +531,10 @@ impl Card {
             false => None,
         };
         let blocks = self.plan(&content.sections, line_h)?;
+        let nav = match &content.pager {
+            Some(pager) => Some(self.plan_nav(pager, line_h)?),
+            None => None,
+        };
 
         let pad = (PAD * s).round();
         let gutter = (GUTTER * s).round();
@@ -493,6 +545,9 @@ impl Card {
             (MIN_WIDTH * s).round().max(pad * 2.0 + width_of(&head) + gutter + width_of(&tail) + gear_room);
         for block in &blocks {
             width = width.max(self.natural(block));
+        }
+        if let Some(nav) = &nav {
+            width = width.max(nav.label.width + ((NAV_BOX + NAV_REACH + INSET) * s).round() * 2.0);
         }
         let width = width.ceil();
         let head_h = (HEAD * s).round();
@@ -516,20 +571,152 @@ impl Card {
         }
         self.rule(sheet, pad, head_h - hair, width - pad * 2.0)?;
 
+        let body = self.comp.CreateContainerVisual()?;
+        sheet.Children()?.InsertAtTop(&body)?;
         let mut y = head_h + (SPACE * s).round();
+        if let Some(nav) = nav {
+            y = self.nav(sheet, &body, nav, y, width, spots)?;
+        }
         for (at, block) in blocks.into_iter().enumerate() {
             if at > 0 {
                 let gap = (SECTION_GAP * s).round();
-                self.rule(sheet, pad, y + gap, width - pad * 2.0)?;
+                self.rule(&body, pad, y + gap, width - pad * 2.0)?;
                 y += gap * 2.0 + hair;
             }
             y = match block {
-                Block::Rows(rows) => self.rows(sheet, rows, y, width, spots, buttons)?,
-                Block::Tiles(tiles) => self.tiles(sheet, tiles, y, width, spots)?,
-                Block::Meters(meters) => self.meters(sheet, meters, y, width)?,
+                Block::Rows(rows) => self.rows(&body, rows, y, width, spots, buttons)?,
+                Block::Agenda(slots, more) => self.agenda(&body, slots, more, y, width, spots)?,
+                Block::Tiles(tiles) => self.tiles(&body, tiles, y, width, spots)?,
+                Block::Meters(meters) => self.meters(&body, meters, y, width)?,
             };
         }
+        if let Some(from) = slide {
+            let target: CompositionObject = body.cast()?;
+            body.SetOffset(Vector3::new(from as f32 * (SLIDE * s).round(), 0.0, 0.0))?;
+            body.SetOpacity(0.0)?;
+            self.motion.spring(&target, h!("Offset.X"), 0.0, 0.32, 0.86)?;
+            self.motion.fade(&target, 1.0, SLIDE_FADE_MS, 0)?;
+        }
         Ok(Vector2::new(width, (y + (FOOT * s).round()).ceil()))
+    }
+
+    fn plan_nav(&self, pager: &Pager, line_h: f32) -> Result<Nav> {
+        let p = self.palette;
+        let ink = |on: bool| match on {
+            true => p.ink2,
+            false => p.ink3,
+        };
+        let mut label = vec![draw::Item::Text { text: pager.title.clone(), bold: true, color: p.ink }];
+        if !pager.detail.is_empty() {
+            label.push(draw::Item::Text { text: pager.detail.clone(), bold: false, color: p.ink2 });
+        }
+        Ok(Nav {
+            back: self.painter.line(&[draw::Item::Earlier(ink(pager.back))], line_h)?,
+            forward: self.painter.line(&[draw::Item::Chevron(ink(pager.forward))], line_h)?,
+            label: self.painter.line(&label, line_h)?,
+            pager: pager.clone(),
+        })
+    }
+
+    fn nav(&self, sheet: &ContainerVisual, body: &ContainerVisual, nav: Nav, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
+        let s = self.scale;
+        let inset = (INSET * s).round();
+        let row_h = (ROW * s).round();
+        let size = (NAV_BOX * s).round();
+        let reach = (NAV_REACH * s).round();
+        let line_h = self.painter.line_height();
+        let line_y = (top + (row_h - line_h) / 2.0).round();
+        let box_top = (top + (row_h - size) / 2.0).round();
+        let arrows = [(&nav.back, inset, nav.pager.back, -1), (&nav.forward, width - inset - size, nav.pager.forward, 1)];
+        for (line, left, on, step) in arrows {
+            self.put(sheet, line, left + ((size - line.width) / 2.0).round(), line_y)?;
+            spots.push(Spot { left, top: box_top, width: size, height: size, hit: on.then_some(Hit::Turn(step)) });
+        }
+        let left = ((width - nav.label.width) / 2.0).round();
+        self.put(body, &nav.label, left, line_y)?;
+        spots.push(Spot {
+            left: left - reach,
+            top: box_top,
+            width: nav.label.width + reach * 2.0,
+            height: size,
+            hit: nav.pager.away.then_some(Hit::Turn(0)),
+        });
+        Ok(top + row_h)
+    }
+
+    fn agenda(
+        &self,
+        body: &ContainerVisual,
+        slots: Vec<PlannedSlot>,
+        more: Option<draw::Line>,
+        top: f32,
+        width: f32,
+        spots: &mut Vec<Spot>,
+    ) -> Result<f32> {
+        let s = self.scale;
+        let pad = (PAD * s).round();
+        let inset = (INSET * s).round();
+        let line_h = self.painter.line_height();
+        let row_h = (AGENDA_ROW * s).round();
+        let name_left = pad + slots.iter().map(|slot| slot.when.width).fold(0.0, f32::max) + (AGENDA_GAP * s).round();
+        let mut y = top;
+        for slot in slots {
+            let line_y = (y + (row_h - line_h) / 2.0).round();
+            self.put(body, &slot.when, pad, line_y)?;
+            self.put(body, &slot.name, name_left, line_y)?;
+            if let Some(note) = &slot.note {
+                self.put(body, note, width - pad - note.width, line_y)?;
+            }
+            spots.push(Spot { left: inset, top: y, width: width - inset * 2.0, height: row_h, hit: Some(Hit::Open(slot.key)) });
+            y += row_h;
+        }
+        if let Some(more) = &more {
+            self.put(body, more, pad, (y + (row_h - line_h) / 2.0).round())?;
+            y += row_h;
+        }
+        Ok(y)
+    }
+
+    fn notice(&self, sheet: &ContainerVisual, noted: &Noted, spots: &mut Vec<Spot>) -> Result<Vector2> {
+        let s = self.scale;
+        let pad = (QUESTION_PAD.X * s).round();
+        let top = (QUESTION_PAD.Y * s).round();
+        let inset = (INSET * s).round();
+        let chip_h = (CHIP_H * s).round();
+        let line_h = self.painter.line_height();
+        let parts: Vec<Part> = noted
+            .head
+            .iter()
+            .map(|part| match part {
+                Part::Title(text) => Part::Title(clip(text, NAME_LIMIT)),
+                other => other.clone(),
+            })
+            .collect();
+        let head = self.header(&parts)?;
+        let head_w = head.as_ref().map_or(0.0, |line| line.width);
+        let chip_w = self.painter.measure(&[chip_text(&noted.chip, self.palette.ink)])?.ceil() + (CHIP_PAD * s).round() * 2.0;
+        let width = (NOTICE_WIDTH * s).round().max(pad * 2.0 + head_w + (GUTTER * s).round() + chip_w).ceil();
+        if let Some(head) = &head {
+            self.put(sheet, head, pad, (top + (chip_h - line_h) / 2.0).round())?;
+        }
+        let holder = self.comp.CreateContainerVisual()?;
+        sheet.Children()?.InsertAtTop(&holder)?;
+        self.draw_chip(&holder, &noted.chip, self.palette.ink, width - pad, top)?;
+        let mut bottom = top + chip_h;
+        if !noted.text.is_empty() {
+            let text = self.painter.note(&clip(&noted.text, ACTIVITY_LIMIT), self.palette.ink2, width - pad * 2.0)?;
+            self.put(sheet, &text, pad, bottom + (NOTICE_GAP * s).round())?;
+            bottom += (NOTICE_GAP * s).round() + text.height;
+        }
+        let height = (bottom + top).ceil();
+        spots.push(Spot {
+            left: inset,
+            top: inset,
+            width: width - inset * 2.0,
+            height: height - inset * 2.0,
+            hit: Some(Hit::Open(noted.key.clone())),
+        });
+        Ok(Vector2::new(width, height))
     }
 
     fn question(
@@ -566,14 +753,14 @@ impl Card {
         self.put(sheet, &head, pad, (top + (chip_h - line_h) / 2.0).round())?;
         let holder = self.comp.CreateContainerVisual()?;
         sheet.Children()?.InsertAtTop(&holder)?;
-        self.draw_chip(&holder, &text, width - pad, top)?;
+        self.draw_chip(&holder, &text, self.palette.amber, width - pad, top)?;
         let below = top + chip_h;
         spots.push(Spot {
             left: inset,
             top: inset,
             width: width - inset * 2.0,
             height: below + top - inset * 2.0,
-            key: Some(asked.key.clone()),
+            hit: Some(Hit::Open(asked.key.clone())),
         });
         let body = below + (QUESTION_GAP * s).round();
         let bottom = self.ask(sheet, &asked.ask, &asked.key, (pad, width - pad), body, buttons)?;
@@ -581,12 +768,12 @@ impl Card {
         Ok((Vector2::new(width, (bottom + top).ceil()), chip))
     }
 
-    fn draw_chip(&self, holder: &ContainerVisual, text: &str, right: f32, top: f32) -> Result<()> {
+    fn draw_chip(&self, holder: &ContainerVisual, text: &str, ink: Rgba, right: f32, top: f32) -> Result<()> {
         let s = self.scale;
         let height = (CHIP_H * s).round();
         let pad = (CHIP_PAD * s).round();
         holder.Children()?.RemoveAll()?;
-        let line = self.painter.line(&[chip_text(text, self.palette.amber)], height)?;
+        let line = self.painter.line(&[chip_text(text, ink)], height)?;
         let width = line.width + pad * 2.0;
         let left = right - width;
         self.plate(holder, Vector2::new(left, top), Vector2::new(width, height), height / 2.0, self.palette.chip, None)?;
@@ -600,7 +787,7 @@ impl Card {
         let text = waiting(now.saturating_duration_since(chip.since));
         let mut drawn = Ok(());
         if text != chip.text {
-            drawn = self.draw_chip(&chip.holder, &text, chip.right, chip.top);
+            drawn = self.draw_chip(&chip.holder, &text, self.palette.amber, chip.right, chip.top);
             chip.text = text;
         }
         self.chip = Some(chip);
@@ -627,6 +814,13 @@ impl Card {
                     }
                 }
                 width
+            }
+            Block::Agenda(slots, more) => {
+                let when = slots.iter().map(|slot| slot.when.width).fold(0.0, f32::max);
+                let note = |slot: &PlannedSlot| slot.note.as_ref().map_or(0.0, |note| note.width + (GUTTER * s).round());
+                let rest = slots.iter().map(|slot| slot.name.width + note(slot)).fold(0.0, f32::max);
+                let rows = pad * 2.0 + when + (AGENDA_GAP * s).round() + rest;
+                rows.max(pad * 2.0 + more.as_ref().map_or(0.0, |more| more.width))
             }
             Block::Tiles(tiles) => {
                 let columns = tiles.len().clamp(1, TILE_COLUMNS) as f32;
@@ -679,7 +873,7 @@ impl Card {
                 let lift = (ASK_LIFT * s).round();
                 y = self.ask(sheet, ask, key, (text_left, width - pad), y - lift, buttons)? + (ASK_FOOT * s).round();
             }
-            spots.push(Spot { left: inset, top: start, width: width - inset * 2.0, height: y - start, key: row.key });
+            spots.push(Spot { left: inset, top: start, width: width - inset * 2.0, height: y - start, hit: row.key.map(Hit::Open) });
         }
         Ok(y)
     }
@@ -713,7 +907,7 @@ impl Card {
             self.put(sheet, &tile.label, x, y + tile_pad)?;
             self.put(sheet, &tile.value, x, y + tile_pad + small)?;
             self.put(sheet, &tile.note, x, y + tile_pad + small + big)?;
-            spots.push(Spot { left, top: y, width: column, height, key: Some(tile.key) });
+            spots.push(Spot { left, top: y, width: column, height, hit: Some(Hit::Open(tile.key)) });
         }
         Ok(y + height)
     }
@@ -911,7 +1105,7 @@ impl Card {
                 self.motion.fade(&target, to, 120, 0)?;
             }
         }
-        let hot = point.and_then(|(x, y)| self.spot_at(x, y)).filter(|&i| self.spots[i].key.is_some());
+        let hot = point.and_then(|(x, y)| self.spot_at(x, y)).filter(|&i| self.spots[i].hit.is_some());
         if hot == self.hot {
             return Ok(());
         }
@@ -944,7 +1138,7 @@ impl Card {
         if self.on_gear(x, y) {
             return Some(Hit::Gear);
         }
-        self.spot_at(x, y).and_then(|i| self.spots[i].key.clone()).map(Hit::Open)
+        self.spot_at(x, y).and_then(|i| self.spots[i].hit.clone())
     }
 
     pub fn holds(&self) -> bool {
@@ -996,6 +1190,7 @@ impl Card {
         for section in sections {
             let block = match section {
                 Section::Rows(items) => Block::Rows(self.plan_rows(items, line_h, asks, &mut expanded)?),
+                Section::Agenda(slots) => self.plan_agenda(slots, line_h)?,
                 Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
                 Section::Meters(meters) => Block::Meters(self.plan_meters(meters, line_h)?),
             };
@@ -1072,6 +1267,33 @@ impl Card {
             planned.push(Planned { left, right: None, sub: None, dot: None, key: None, ask: None });
         }
         Ok(planned)
+    }
+
+    fn plan_agenda(&self, slots: &[Slot], line_h: f32) -> Result<Block> {
+        let p = self.palette;
+        let text = |text: String, bold: bool, color: Rgba| self.painter.line(&[draw::Item::Text { text, bold, color }], line_h);
+        let mut planned = Vec::new();
+        for slot in slots.iter().take(ROWS) {
+            let note_ink = match slot.hot {
+                true => p.ink,
+                false => p.ink2,
+            };
+            let note = match slot.note.is_empty() {
+                true => None,
+                false => Some(text(clip(&slot.note, TILE_TEXT_LIMIT), slot.hot, note_ink)?),
+            };
+            planned.push(PlannedSlot {
+                when: text(slot.when.clone(), false, p.ink2)?,
+                name: text(clip(&slot.name, NAME_LIMIT), false, p.ink)?,
+                note,
+                key: slot.key.clone(),
+            });
+        }
+        let more = match slots.len() > ROWS {
+            true => Some(text(format!("+{} more", slots.len() - ROWS), false, p.ink3)?),
+            false => None,
+        };
+        Ok(Block::Agenda(planned, more))
     }
 
     fn plan_tiles(&self, tiles: &[Tile]) -> Result<Vec<PlannedTile>> {
@@ -1312,6 +1534,8 @@ mod tests {
             sections: vec![Section::Rows(vec![item("a")]), Section::Tiles(vec![tile]), Section::Rows(vec![item("b")])],
             gear: false,
             asked: None,
+            pager: None,
+            noted: None,
         };
         let keys: Vec<String> = content.items().into_iter().map(|i| i.key).collect();
         assert_eq!(keys, ["a", "b"]);

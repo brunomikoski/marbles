@@ -111,8 +111,35 @@ pub struct Meter {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Slot {
+    pub key: String,
+    pub when: String,
+    pub name: String,
+    pub note: String,
+    pub hot: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Pager {
+    pub title: String,
+    pub detail: String,
+    pub back: bool,
+    pub forward: bool,
+    pub away: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Notice {
+    pub key: String,
+    pub name: String,
+    pub chip: String,
+    pub text: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub enum Section {
     Rows(Vec<Item>),
+    Agenda(Vec<Slot>),
     Tiles(Vec<Tile>),
     Meters(Vec<Meter>),
 }
@@ -121,6 +148,7 @@ impl Section {
     pub fn is_empty(&self) -> bool {
         match self {
             Section::Rows(items) => items.is_empty(),
+            Section::Agenda(slots) => slots.is_empty(),
             Section::Tiles(tiles) => tiles.is_empty(),
             Section::Meters(meters) => meters.is_empty(),
         }
@@ -220,6 +248,13 @@ pub trait Integration {
     }
     fn header(&self, _: Instant) -> Vec<Part> {
         Vec::new()
+    }
+    fn pager(&self, _: Instant) -> Option<Pager> {
+        None
+    }
+    fn turn(&mut self, _: i32, _: Instant) {}
+    fn notice(&self, _: Instant) -> Option<Notice> {
+        None
     }
     fn open(&mut self, key: &str, now: Instant) -> Action;
     fn answer(&mut self, _: &str, _: usize, _: Instant) -> (Action, Option<Outcome>) {

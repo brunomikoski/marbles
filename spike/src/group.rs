@@ -3,7 +3,7 @@ use std::time::Instant;
 use serde_json::{json, Map, Value};
 use windows::core::Result;
 
-use crate::card::{Asked, Content};
+use crate::card::{Asked, Content, Noted};
 use crate::island::Island;
 use crate::presence;
 use crate::settings::{self, DOCK};
@@ -117,6 +117,15 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
                 items.truncate(ROWS_EACH);
             }
             Section::Rows(items)
+        }
+        Section::Agenda(mut slots) => {
+            for slot in &mut slots {
+                slot.key = own(&slot.key);
+            }
+            if merged {
+                slots.truncate(ROWS_EACH);
+            }
+            Section::Agenda(slots)
         }
         Section::Tiles(mut tiles) => {
             for tile in &mut tiles {
@@ -480,16 +489,31 @@ impl App {
             of,
         });
         let gear = !self.gear_for(lane).is_empty();
+        let mut noted = None;
+        if alert {
+            noted = members.iter().find_map(|&index| self.noted(index, now));
+        }
         if merged {
             let titles: Vec<&str> = members.iter().map(|&index| self.sources[index].title()).collect();
             let head = vec![Part::Title(titles.join(" \u{00b7} "))];
-            return Content { head, tail: Vec::new(), sections, gear, asked };
+            return Content { head, tail: Vec::new(), sections, gear, asked, pager: None, noted };
         }
         let source = &self.sources[first];
-        let mut head: Vec<Part> =
-            source.idle(now).parts.into_iter().take(1).filter(|part| matches!(part, Part::Glyph(..))).collect();
+        let mut head = self.glyph(first, now);
         head.push(Part::Title(source.title().to_string()));
-        Content { head, tail: source.header(now), sections, gear, asked }
+        Content { head, tail: source.header(now), sections, gear, asked, pager: source.pager(now), noted }
+    }
+
+    fn glyph(&self, index: usize, now: Instant) -> Vec<Part> {
+        self.sources[index].idle(now).parts.into_iter().take(1).filter(|part| matches!(part, Part::Glyph(..))).collect()
+    }
+
+    fn noted(&self, index: usize, now: Instant) -> Option<Noted> {
+        let source = &self.sources[index];
+        let notice = source.notice(now)?;
+        let mut head = self.glyph(index, now);
+        head.push(Part::Title(notice.name));
+        Some(Noted { key: format!("{}|{}", source.id(), notice.key), head, chip: notice.chip, text: notice.text })
     }
 
     pub(crate) fn keep(&self) {

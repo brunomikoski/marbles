@@ -605,7 +605,7 @@ fn islands_sit_side_by_side_merge_with_a_divider_and_split_apart() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     dock.run(&["settings", "clocks", r#"{"cities":["lisbon"]}"#]);
-    dock.run(&["settings", "calendar", r#"{"link":""}"#]);
+    dock.run(&["settings", "calendar", r#"{"links":[]}"#]);
     dock.run(&["pick", "show:clocks"]);
     dock.run(&["pick", "show:calendar"]);
     let state = dock.wait_for("three islands", |s| texts_of(s, "calendar").last().is_some_and(|t| t == "Add your calendar"));
@@ -622,7 +622,7 @@ fn islands_sit_side_by_side_merge_with_a_divider_and_split_apart() {
     let menu: Value = serde_json::from_str(&dock.run(&["menu", "clocks"]).out).unwrap();
     assert!(entry(&menu, "split:clocks").is_some());
     let gear: Value = serde_json::from_str(&dock.run(&["gear", "clocks"]).out).unwrap();
-    assert!(entry(&gear, "paste:calendar:link").is_some());
+    assert!(entry(&gear, "paste:calendar:links").is_some());
     assert!(entry(&menu, "merge:clocks:calendar").is_none());
     assert!(entry(&menu, "merge:clocks:claude").is_some());
     let run = dock.run(&["pick", "merge:clocks:claude"]);
@@ -648,7 +648,7 @@ fn a_setting_that_breaks_the_rules_is_refused() {
     let run = dock.run(&["settings", "clocks", r#"{"cities":["atlantis"]}"#]);
     assert_eq!(run.code, 1);
     assert!(run.err.contains("atlantis"), "{}", run.err);
-    let run = dock.run(&["settings", "calendar", r#"{"link":"file:///c:/secret.ics"}"#]);
+    let run = dock.run(&["settings", "calendar", r#"{"links":["file:///c:/secret.ics"]}"#]);
     assert_eq!(run.code, 1);
     assert!(run.err.contains("https://"), "{}", run.err);
     let run = dock.run(&["settings", "nowhere"]);
@@ -659,6 +659,83 @@ fn a_setting_that_breaks_the_rules_is_refused() {
     assert!(run.err.contains("no setting"), "{}", run.err);
 }
 
+fn stamp(at: u64) -> String {
+    let days = (at / 86_400) as i64;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let rest = at % 86_400;
+    format!("{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+fn serve_calendar(events: &[(&str, u64, &str)]) -> String {
+    let mut text = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Work\r\n");
+    for (name, start, extra) in events {
+        let (from, to) = (stamp(*start), stamp(*start + 1800));
+        text.push_str(&format!("BEGIN:VEVENT\r\nUID:{name}\r\nSUMMARY:{name}\r\nDTSTART:{from}\r\nDTEND:{to}\r\n{extra}END:VEVENT\r\n"));
+    }
+    text.push_str("END:VCALENDAR\r\n");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port for the stand-in calendar");
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                continue;
+            };
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/calendar\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", text.len());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(text.as_bytes());
+        }
+    });
+    format!("http://127.0.0.1:{port}/day.ics")
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_calendar_rises_before_a_meeting_and_steps_through_the_days() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let meet = "X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij\r\nATTENDEE:mailto:a@x.example\r\nATTENDEE:mailto:b@x.example\r\n";
+    let link = serve_calendar(&[("Standup", now + 100, meet), ("Planning", now + 86_400, "LOCATION:Room 4\r\n")]);
+    let run = dock.run(&["settings", "calendar", &json!({ "links": [link] }).to_string()]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.run(&["pick", "show:calendar"]);
+    let state = dock.wait_for("the heads-up card", |s| !s["card"]["notice"].is_null() && s["card"]["open"] == true);
+    assert_eq!(state["source"], "calendar");
+    assert_eq!(state["card"]["notice"]["chip"], "in 2 min");
+    assert_eq!(state["card"]["notice"]["text"], "Google Meet \u{b7} 2 people");
+    assert_eq!(island(&state, "calendar")["status"]["tone"], "Calm", "an upcoming meeting never tints the island");
+    assert_eq!(texts_of(&state, "calendar"), ["Standup", "in 2m"]);
+    let next: Value = serde_json::from_str(&dock.run(&["card", "next"]).out).unwrap();
+    assert!(next["card"]["notice"].is_null(), "stepping to a day leaves the heads-up");
+    assert_eq!(next["card"]["page"]["title"], "Tomorrow");
+    assert_eq!(next["sections"][0]["agenda"][0]["name"], "Planning");
+    assert_eq!(next["sections"][0]["agenda"][0]["note"], "Room 4");
+    let today: Value = serde_json::from_str(&dock.run(&["card", "today"]).out).unwrap();
+    assert_eq!(today["card"]["page"]["title"], "Today");
+    let first = &today["sections"][0]["agenda"][0];
+    assert_eq!((first["name"].as_str(), first["hot"].as_bool()), (Some("Standup"), Some(true)));
+    let before: Value = serde_json::from_str(&dock.run(&["card", "prev"]).out).unwrap();
+    assert_eq!(before["card"]["page"]["title"], "Yesterday");
+    assert!(before["sections"][0]["agenda"].is_null(), "a day with nothing says so in one row");
+    dock.run(&["card", "close"]);
+    let again: Value = serde_json::from_str(&dock.run(&["card", "open", "calendar"]).out).unwrap();
+    assert_eq!(again["card"]["page"]["title"], "Today", "a closed card comes back on today");
+    let gear: Value = serde_json::from_str(&dock.run(&["gear", "calendar"]).out).unwrap();
+    assert!(entry(&gear, "drop:calendar:links:0").is_some());
+    let run = dock.run(&["pick", "drop:calendar:links:0"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.wait_for("the calendar without a link", |s| texts_of(s, "calendar").last().is_some_and(|t| t == "Add your calendar"));
+}
 fn menu_after(dock: &Dock, key: &str) -> Value {
     let run = dock.run(&["menu", "key", key]);
     assert_eq!(run.code, 0, "{}", run.err);
@@ -817,7 +894,7 @@ fn pointer(dock: &Dock, action: &str, at: Option<(i64, i64)>) -> Value {
 }
 
 fn with_calendar(dock: &Dock) -> Value {
-    dock.run(&["settings", "calendar", r#"{"link":""}"#]);
+    dock.run(&["settings", "calendar", r#"{"links":[]}"#]);
     dock.run(&["pick", "show:calendar"]);
     dock.wait_for("the calendar island", |s| !island(s, "calendar")["rect"].is_null())
 }

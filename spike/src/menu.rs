@@ -91,6 +91,13 @@ fn field_entries(id: &str, field: &Field, value: &Value) -> Vec<Entry> {
             }
             out
         }
+        Kind::Links { names, .. } => {
+            let mut entries = vec![Entry::command(format!("paste:{id}:{}", field.key), "Paste a new link", false)];
+            for (at, name) in names.iter().enumerate() {
+                entries.push(Entry::command(format!("drop:{id}:{}:{at}", field.key), format!("Remove {name}"), false));
+            }
+            vec![Entry::Sub(field.label.clone(), entries)]
+        }
     }
 }
 
@@ -190,9 +197,10 @@ impl App {
             ["set", island, field] => self.change(island, field, None),
             ["set", island, field, value] => self.change(island, field, Some(value)),
             ["paste", island, field] => match clipboard(self.hwnd) {
-                Some(text) => self.configure(island, field, json!(text)),
+                Some(text) => self.paste(island, field, text),
                 None => Err("Copy the link first, then pick Paste again.".into()),
             },
+            ["drop", island, field, at] => self.drop_entry(island, field, at),
             ["clear", island, field] => self.configure(island, field, Value::Null),
             ["do", island, key] => self.run(island, key),
             ["gear"] => {
@@ -647,6 +655,25 @@ impl App {
         self.configure(island, key, next)
     }
 
+    fn paste(&mut self, island: &str, key: &str, text: String) -> std::result::Result<(), String> {
+        let index = self.index(island).ok_or_else(|| format!("there is no island \"{island}\""))?;
+        let source = &self.sources[index];
+        let fields = source.fields();
+        let field = fields.iter().find(|field| field.key == key).ok_or_else(|| format!("{} has no setting \"{key}\"", source.title()))?;
+        let next = field.pasted(&source.settings()[key], text);
+        self.configure(island, key, next)
+    }
+
+    fn drop_entry(&mut self, island: &str, key: &str, at: &str) -> std::result::Result<(), String> {
+        let index = self.index(island).ok_or_else(|| format!("there is no island \"{island}\""))?;
+        let source = &self.sources[index];
+        let fields = source.fields();
+        let field = fields.iter().find(|field| field.key == key).ok_or_else(|| format!("{} has no setting \"{key}\"", source.title()))?;
+        let next = at.parse().ok().and_then(|at| field.dropped(&source.settings()[key], at));
+        let next = next.ok_or_else(|| format!("{key} has no entry {at}"))?;
+        self.configure(island, key, next)
+    }
+
     pub(crate) fn configure(&mut self, island: &str, key: &str, value: Value) -> std::result::Result<(), String> {
         let index = self.index(island).ok_or_else(|| format!("there is no island \"{island}\""))?;
         self.sources[index].set(key, &value)?;
@@ -761,6 +788,9 @@ mod tests {
     fn a_link_field_offers_paste_and_the_island_s_own_commands() {
         let mut all = Vec::new();
         ids(&island(&Calendar::new()), &mut all);
-        assert_eq!(all, ["paste:calendar:link", "do:calendar:help"]);
+        let lead = ["off", "2", "5", "10"].map(|lead| format!("set:calendar:lead:{lead}"));
+        assert_eq!(all[0], "paste:calendar:links");
+        assert_eq!(all[1..5], lead);
+        assert_eq!(all[5], "do:calendar:help");
     }
 }

@@ -22,6 +22,10 @@ impl App {
                 None => self.open_card()?,
             },
             "card/close" => self.close_card()?,
+            "card/turn" => {
+                let step = param(query, "step").and_then(|step| step.parse().ok()).unwrap_or(0);
+                self.turn_card(step)?;
+            }
             "quit" => unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))? },
             "reveal" => {
                 for rail in &mut self.rails {
@@ -248,7 +252,14 @@ impl App {
             "detected": self.detected,
             "islands": islands,
             "island": { "shown": self.shown(), "rect": island, "status": focus.map(|lane| status(lane.island.status())) },
-            "card": { "open": self.card.open, "rect": card, "question": content.asked.as_ref().map(|asked| asked.key.clone()), "result": self.outcome.as_ref().map(|outcome| outcome.title.clone()) },
+            "card": {
+                "open": self.card.open,
+                "rect": card,
+                "question": content.asked.as_ref().map(|asked| asked.key.clone()),
+                "result": self.outcome.as_ref().map(|outcome| outcome.title.clone()),
+                "page": content.pager.as_ref().map(|pager| json!({ "title": pager.title, "detail": pager.detail, "back": pager.back, "forward": pager.forward })),
+                "notice": content.noted.as_ref().map(|noted| json!({ "key": noted.key, "chip": noted.chip, "text": noted.text })),
+            },
             "menu": self.popup.describe(),
             "settings": self.sheet.describe(),
             "current": focus.and_then(|lane| lane.current.clone()),
@@ -290,6 +301,9 @@ fn item(i: &Item) -> Value {
 fn section(s: &Section) -> Value {
     match s {
         Section::Rows(items) => json!({ "rows": items.iter().map(|i| i.key.clone()).collect::<Vec<_>>() }),
+        Section::Agenda(slots) => json!({
+            "agenda": slots.iter().map(|s| json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot })).collect::<Vec<_>>()
+        }),
         Section::Tiles(tiles) => json!({
             "tiles": tiles.iter().map(|t| json!({ "key": t.key, "label": t.label, "value": t.value, "note": t.note })).collect::<Vec<_>>()
         }),

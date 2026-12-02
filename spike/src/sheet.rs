@@ -41,6 +41,7 @@ const CHOICE_H: f32 = 30.0;
 const PILL_H: f32 = 26.0;
 const SEARCH_H: f32 = 32.0;
 const BTN_H: f32 = 30.0;
+const LINK_ROW: f32 = 32.0;
 const ICON_BTN: f32 = 28.0;
 const SWITCH_W: f32 = 38.0;
 const SWITCH_H: f32 = 22.0;
@@ -1090,7 +1091,61 @@ impl SettingsSheet {
             Kind::Pick { choices, many: false } => self.draw_single_pick(island_id, field, choices, value, top, width),
             Kind::Pick { choices, many: true } => self.draw_multi_pick(island_id, field, choices, value, top, width),
             Kind::Link { help } => self.draw_link_field(island_id, field, help, value, top, width),
+            Kind::Links { names, .. } => self.draw_links_field(island_id, field, names, top, width),
         }
+    }
+
+    fn draw_links_field(&mut self, island_id: &str, field: &Field, names: &[String], top: f32, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let inner_w = width - PAD * 2.0;
+        let mut y = top;
+        let label = self.painter.line(&[draw::Item::Text { text: field.label.clone(), bold: true, color: self.palette.ink }], line_h)?;
+        self.put(&self.body, &label, PAD, y)?;
+        y += line_h / s + 3.0;
+        if !field.description.is_empty() {
+            let desc = self.painter.note(&field.description, self.palette.ink2, inner_w * s)?;
+            self.put(&self.body, &desc, PAD, y)?;
+            y += desc.height / s + 8.0;
+        } else {
+            y += 5.0;
+        }
+        if names.is_empty() {
+            let empty = Rect { x: PAD, y, w: inner_w, h: LINK_ROW };
+            self.plate(&self.body, empty, 10.0, self.palette.well, Some(self.palette.well_edge))?;
+            let text = self.painter.line(&[draw::Item::Small("Nothing added yet".into(), self.palette.ink3)], line_h)?;
+            self.put(&self.body, &text, empty.x + 10.0, empty.y + (LINK_ROW - line_h / s) / 2.0)?;
+            y += LINK_ROW + 6.0;
+        }
+        for (at, name) in names.iter().enumerate() {
+            let row = Rect { x: PAD, y, w: inner_w, h: LINK_ROW };
+            self.plate(&self.body, row, 10.0, self.palette.well, Some(self.palette.well_edge))?;
+            let text = self.painter.line(&[draw::Item::Small(clip(name, 38), self.palette.ink)], line_h)?;
+            self.put(&self.body, &text, row.x + 10.0, row.y + (LINK_ROW - line_h / s) / 2.0)?;
+            let remove = Rect { x: row.x + row.w - 30.0, y: row.y + 2.0, w: 28.0, h: LINK_ROW - 4.0 };
+            let cross = self.painter.line(&[draw::Item::Close(self.palette.ink2)], line_h)?;
+            self.put(&self.body, &cross, remove.x + (remove.w - cross.width / s) / 2.0, remove.y + (remove.h - line_h / s) / 2.0)?;
+            self.hits.push(HitBox {
+                rect: remove,
+                radius: 8.0,
+                in_body: true,
+                kind: HitKind::Pick(format!("drop:{island_id}:{}:{at}", field.key)),
+            });
+            y += LINK_ROW + 6.0;
+        }
+        y += 2.0;
+        let paste_label = self.painter.line(&[draw::Item::SmallBold("Paste link".into(), self.palette.solid_ink)], line_h)?;
+        let paste_w = (paste_label.width / s + 24.0).ceil();
+        let paste_rect = Rect { x: PAD, y, w: paste_w, h: BTN_H };
+        self.plate(&self.body, paste_rect, BTN_H / 2.0, self.palette.solid_bg, None)?;
+        self.put(&self.body, &paste_label, paste_rect.x + 12.0, paste_rect.y + (BTN_H - line_h / s) / 2.0)?;
+        self.hits.push(HitBox {
+            rect: paste_rect,
+            radius: BTN_H / 2.0,
+            in_body: true,
+            kind: HitKind::Pick(format!("paste:{island_id}:{}", field.key)),
+        });
+        Ok(y + BTN_H)
     }
 
     fn draw_toggle_row(&mut self, label: &str, description: &str, on: bool, kind: HitKind, top: f32, width: f32) -> Result<f32> {

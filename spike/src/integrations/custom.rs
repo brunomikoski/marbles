@@ -670,6 +670,7 @@ fn blank(kind: &FieldKind) -> Value {
         FieldKind::Pick { choices, many: false } => choices.first().map_or(Value::Null, |choice| json!(choice.value)),
         FieldKind::Pick { many: true, .. } => json!([]),
         FieldKind::Link { .. } => Value::Null,
+        FieldKind::Links { .. } => json!([]),
     }
 }
 

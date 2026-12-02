@@ -52,6 +52,7 @@ pub enum Item {
     Star(Rgba),
     Check(Rgba),
     Chevron(Rgba),
+    Earlier(Rgba),
     Clock(Rgba),
     Calendar(Rgba),
     Chart(Rgba),
@@ -200,6 +201,7 @@ impl Painter {
                     Item::Star(c) => self.star(dc, x, mid, *c)?,
                     Item::Check(c) => self.check(dc, x, mid, *c)?,
                     Item::Chevron(c) => self.chevron(dc, x, mid, *c)?,
+                    Item::Earlier(c) => self.earlier(dc, x, mid, *c)?,
                     Item::Clock(c) => self.clock(dc, x, mid, *c)?,
                     Item::Calendar(c) => self.calendar(dc, x, mid, *c)?,
                     Item::Chart(c) => self.chart(dc, x, mid, *c)?,
@@ -412,6 +414,16 @@ impl Painter {
         let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
         dc.DrawLine(p(6.5, 4.5), p(10.0, 8.0), &brush, STROKE * k, &self.round);
         dc.DrawLine(p(10.0, 8.0), p(6.5, 11.5), &brush, STROKE * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn earlier(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        dc.DrawLine(p(9.5, 4.5), p(6.0, 8.0), &brush, STROKE * k, &self.round);
+        dc.DrawLine(p(6.0, 8.0), p(9.5, 11.5), &brush, STROKE * k, &self.round);
         Ok(())
     }
 

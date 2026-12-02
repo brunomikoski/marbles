@@ -14,7 +14,7 @@ The rules grow as we build. A new integration either fits them, or the rule chan
 
 ## Kinds of island
 
-1. **Main island.** One per taskbar. It holds widgets: values that are always true and need no action (the time in Lisbon, the next meeting, Claude 5-hour usage, the BTC price, the euro in reais). Widgets are always calm: no tint, no pulse, no rise. When more widgets are switched on than fit, the Main island rotates through them. A widget can also stand alone as its own island. Every island the user shows sits beside the others in the taskbar gap, each in its own capsule. The user merges any island into another with "Merge with" in the right-click menu and parts them with "Split apart"; a merged island shows each member's values side by side, split by a thin divider, and takes the tone of its most urgent member.
+1. **Main island.** One per taskbar. It holds widgets: values that are always true and need no action (the time in Lisbon, the next meeting, Claude 5-hour usage, the BTC price, the euro in reais). Widgets are always calm: no tint, no pulse, no rise. The one exception is a heads-up (see "Expanded card"): a widget may raise a small calm card for something about to start, still with no tint and no pulse. When more widgets are switched on than fit, the Main island rotates through them. A widget can also stand alone as its own island. Every island the user shows sits beside the others in the taskbar gap, each in its own capsule. The user merges any island into another with "Merge with" in the right-click menu and parts them with "Split apart"; a merged island shows each member's values side by side, split by a thin divider, and takes the tone of its most urgent member.
 2. **Own island.** For an integration whose source can need the user (Claude Code waits on a permission). It may tint, pulse and rise into a card. An integration gets an own island only if it has a "needs you" moment; otherwise it is a widget.
 3. **Activity island.** For a task with a start and an end (Unity compiling, a DaVinci Resolve render, a local video generation). It appears when the task starts, shows progress, shows the result, and leaves.
 
@@ -22,7 +22,7 @@ The rules grow as we build. A new integration either fits them, or the rule chan
 
 - **Minimal:** a circle as tall as the capsule, showing the status's first part only (a glyph or a meter). Used on left and right taskbars, in gaps too small for Compact, and for islands waiting their turn.
 - **Compact:** the capsule in the taskbar, with the full list of parts.
-- **Expanded:** the card that rises above the island on hover, on a click when the island shows no item, or by itself for an Attention status outside quiet mode. See "Expanded card" below.
+- **Expanded:** the card that rises above the island on hover, on a click when the island shows no item, or by itself for an Attention status or a heads-up outside quiet mode. See "Expanded card" below.
 
 ## Parts of a Compact status
 
@@ -63,11 +63,15 @@ One integration can watch many things together: Claude sessions in four projects
 
 | Section | What it shows | Example |
 |---|---|---|
-| Rows | Items: things that can change state, need the user or be opened. Described below. | Claude sessions, calendar events |
+| Rows | Items: things that can change state, need the user or be opened. Described below. | Claude sessions |
+| Agenda | One line per thing at a time of day, in three columns: the time in quiet ink, the name, and on the right where it is or how soon it starts. Described below. | Calendar: "14:00", "Standup", "in 12m" |
 | Tiles | Up to three values side by side, each a small label, a large value and a small note. For values the user glances at more than acts on; a click on a tile runs its action, like a row. | World clock: "Lisbon", "14:02", "+0h". Markets: "BTC", "$96,120", "▲ 1.2%" |
 | Meters | One line per limit: label, a thin bar, the value in bold and a quiet note. The bar turns red from 80%. For limits worth seeing every time the card opens. | Claude: "5-hour", 62%, "resets 14:15", then "Weekly" |
 
-- Sections keep a fixed order: rows first (what may need the user), then tiles, then meters at the foot. A section with nothing in it is left out, so a card never shows an empty box.
+- Sections keep a fixed order: rows first (what may need the user), then tiles, then meters at the foot. An agenda stands where rows would. A section with nothing in it is left out, so a card never shows an empty box.
+- **Agenda:** one line per slot in time order, at most six; a seventh line says "+3 more". The right column is quiet ink, and turns to full ink in bold when the slot is hot: 5 minutes or less to its start. That is the only emphasis; an agenda never tints. A click on a line runs its action and closes the card, like a row.
+- **Days:** a card whose content has pages (the calendar's days) gets one line under the header: an arrow at each end and the page's name between them ("Today", "Wed 2 Dec"). A click on an arrow, or one notch of the mouse wheel over the card, turns the page; the new page slides in from the side it comes from and fades in, and the arrows stay still. An arrow at the end of the range dims. A click on the name goes back to the first page, and so does closing the card. The integration names the page and says whether there is an earlier and a later one; the dock draws the line and turns the page. A merged island's card has no page line and shows the first page.
+- **Heads-up:** a widget may say that something is about to start (a meeting in 2 minutes). The card then rises by itself, never in quiet, as a small card: the island's glyph and the name, a neutral chip ("in 2 min") and one quiet line ("Google Meet · 4 people"). It holds for 7 s, or for as long as the pointer is on it, then sinks. It is information only: no tint, no pulse, no buttons, and the island stays calm. A click runs the heads-up's action (join the meeting). Each heads-up rises once.
 - A widget with nothing set up yet shows one row that says how to set it up ("Pick cities under the gear at the top right") instead of empty tiles.
 - **Rows:** one per item, most urgent first, at most six; a seventh row says "+3 more". Line one is a state dot, the environment in quiet ink (CLI, Desktop, Routine), the item's name in bold and its status ("working 3m"). The name may run to 32 characters on the card; on the island, titles and details keep the 18-character limit. Line two, also quiet, may say what the item is doing now, up to 56 characters: the source's own step ("6/7 · Rebuild and test") before its current action ("Editing card.rs"). Done, failed and waiting rows have no line two; a waiting row shows its prompt instead. The integration supplies the name and the activity; the dock clips them.
 - **Click:** runs the row's action and closes the card. The integration names the action (open this session, focus this terminal, open this project); the dock performs it, so integrations still never touch a window.
@@ -75,7 +79,7 @@ One integration can watch many things together: Claude sessions in four projects
 - **Decision queue:** when several rows need a decision, they wait in the order they arrived, across every island merged into the card. Only the first shows its prompt and buttons, with "1 of 3" on its right; the rest wait as plain Attention rows below it. A click answers the first and the card stays open on the next one. The card closes after the last answer.
 - **Answers the source cannot take:** some sources offer choices but no way to answer from outside (Claude Desktop's closing question). The card still shows them as buttons, with a quiet line under them saying what happens: a click copies the answer to the clipboard and opens the source, so the user pastes it. For Claude Desktop the dock also puts it in the session's message box once the app is in front and sends it; when that box already holds a draft, it leaves the answer on the clipboard instead. Such a prompt is not held. A click clears the amber, since the answer is on its way.
 - A finished item stays as a calm "done" row until it is opened or 30 minutes pass.
-- A merged island's card stacks each member's sections under one header that names them all ("World clock · Markets"). Tiles stay tiles and meters stay meters; each member keeps at most three rows, so one busy member cannot push the others off the card. A decision from any member shows its buttons in place.
+- A merged island's card stacks each member's sections under one header that names them all ("World clock · Markets"). Tiles stay tiles and meters stay meters; each member keeps at most three rows or agenda lines, so one busy member cannot push the others off the card. A decision from any member shows its buttons in place.
 
 ## Settings: the gear, the settings popup and the right-click menu
 
@@ -109,13 +113,14 @@ An integration never draws a menu or a settings window. It declares **fields**, 
 | Toggle | A row with label, optional description and a pill switch. | "Show limits when idle", "24-hour clock" |
 | Pick (single) | A segmented pill bar (up to 4 choices) or a 2-column choice grid. | "Show crypto in": US dollars, Euros, Reais |
 | Pick (many) | Active removable pills, live type-to-filter search, region/category tabs and a 2-column selectable grid. | Cities by region, coins and currency pairs |
-| Link | Connection status by host, a "Paste link" button and "Remove" when set. Only `https://`, `http://` and `webcal://` links. | The calendar's secret iCal link |
+| Link | Connection status by host, a "Paste link" button and "Remove" when set. Only `https://`, `http://` and `webcal://` links. | A render farm's address |
+| Links | One line per link with its name and status and an × to remove it, then a "Paste link" button that adds one more. Up to 8 links, each kept once. Built-in islands only for now. | The calendar's secret iCal links: "Work · calendar.google.com" |
 
 A setting the dock refuses (a city it does not know, a link that is not a web link) shows in plain words in an inline banner at the bottom of the popup, and nothing else changes. An integration may also name **commands**: one-shot action rows such as "How to get your calendar link".
 
 A pushed island declares the same fields (with optional `description` and `help` text, and an optional island `summary`) in its body and reads their values back from the dock when it needs them; see "Settings for your island" under "Build an island". The dock never calls the program that pushed the island and never polls it.
 
-From the command line, `dock settings <island>` prints an island's fields, choices and values; `dock settings clocks '{"cities":["lisbon","tokyo"]}'` changes them. `dock settings open [target]` opens the settings popup (`integrations`, `browse`, `general` or an island id), `dock settings close` closes it, and `dock detect` scans this PC for known apps. `dock gear <island>` prints an island's settings entries as JSON and `dock gear open <island>` opens its card and settings popup. `dock menu` prints the right-click menu of the island on screen, and `dock pick <id>` runs an entry by id (`set:clocks:cities:tokyo`, `pin:claude`, `merge:clocks:markets`, `split:clocks`, `show:calendar`). `dock state` shows the open popup under `settings` and the right-click menu under `menu`.
+From the command line, `dock settings <island>` prints an island's fields, choices and values; `dock settings clocks '{"cities":["lisbon","tokyo"]}'` changes them. `dock settings open [target]` opens the settings popup (`integrations`, `browse`, `general` or an island id), `dock settings close` closes it, and `dock detect` scans this PC for known apps. `dock gear <island>` prints an island's settings entries as JSON and `dock gear open <island>` opens its card and settings popup. `dock menu` prints the right-click menu of the island on screen, and `dock pick <id>` runs an entry by id (`set:clocks:cities:tokyo`, `pin:claude`, `merge:clocks:markets`, `split:clocks`, `show:calendar`, `paste:calendar:links` to add the link on the clipboard, `drop:calendar:links:0` to remove the first one). `dock card next`, `dock card prev` and `dock card today` turn the open card's page. `dock state` shows the open popup under `settings`, the right-click menu under `menu`, the open card's page under `card.page` and a heads-up under `card.notice`; an agenda section lists its lines under `agenda`.
 
 ## Islands follow their app
 
@@ -177,7 +182,7 @@ One account keeps the user's connections and island setups. Each PC picks a prof
 | Unity recompiling | Activity | Unity glyph, "Compiling", project | Calm while compiling, Success when done, Alert on errors |
 | DaVinci Resolve render, local video generation | Activity | Glyph, job name, ring with percent | Calm, Success, Alert |
 | World clock (built) | Widget | Clock glyph, then city and time for the first two cities, split by a divider. The card lists every city with its offset. | Calm |
-| Calendar (built) | Widget | Next event, "in 12m", from any calendar's secret iCal link (Google, Outlook, iCloud) | Calm |
+| Calendar (built) | Widget | Calendar glyph, next event, "in 12m", from up to 8 secret iCal links (Google, Outlook, iCloud). From 5 minutes before, the time turns bold. The card is one day's agenda with arrows to the days before and after. A heads-up card rises 2 minutes before a meeting (off, 2, 5 or 10 minutes under the gear); a click on it, or on an event, opens its Meet, Zoom, Teams or Webex link. | Calm |
 | Markets (built): BTC price, euro in reais | Widget | Symbol, value, ▲ or ▼, two at a time | Calm |
 | Business dashboard cycling through numbers all day | Widget with pages | Metric name, value | Calm |
 
