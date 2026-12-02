@@ -18,6 +18,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- A Claude permission on the card looks like the motion mock: "Claude wants to run" with the command in a code box, then Deny, Always allow and Allow once on the right. The buttons press in under the pointer.
+- The island and its card read as glass: they keep the colour of what sits behind them, a brighter band of glass runs along the edge, and a thin rim catches light from the top left. Card text is also easier to read over bright windows.
 - The dock follows taskbar changes and stays above the taskbar through Windows events instead of polling. Idle CPU dropped from about 160 ms to 2 to 4 ms every 30 s, and while a fullscreen app runs the dock runs no timers at all.
 - The card rises out of the island as one glass shape joined by a neck, and sinks back into it when it closes, with the motion mock's springs. It springs to its new size when rows come and go, and the island's colour crossfades between states.
 - The island and its card cast a soft shadow, and their text blurs in and out as it changes, as in the motion mock.

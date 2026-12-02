@@ -158,6 +158,21 @@ fn a_desktop_question_is_answered_from_the_cli() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_desktop_permission_shows_its_command_and_can_be_denied() {
+    let dock = Dock::start();
+    let permission = hook("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build --release" } }));
+    let held = thread::spawn(move || dock_send_blocking(permission));
+    let state = dock.wait_for("the permission", |s| s["items"][0]["ask"]["code"] == "cargo build --release");
+    assert_eq!(state["items"][0]["ask"]["text"], "Claude wants to run");
+    assert_eq!(state["items"][0]["ask"]["options"], json!(["Allow once", "Deny"]));
+    assert_eq!(state["card"]["open"], true, "a new permission opens the card");
+    dock.run(&["press", "e2e", "1"]);
+    let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_finished_session_is_still_there_after_a_restart() {
     let live = format!("{DESKTOP}{}", std::process::id());
     let done = |s: &Value| s["items"][0]["status"]["texts"][1].as_str().is_some_and(|t| t.starts_with("done"));

@@ -18,7 +18,7 @@ use crate::island::{draw_part, DARK, INK, INK2, LIMIT_RED, TRACK};
 use crate::status::{Ask, Glyph, Item, Part, Tone};
 
 const MIN_WIDTH: f32 = 280.0;
-const ASK_WIDTH: f32 = 340.0;
+const ASK_WIDTH: f32 = 360.0;
 const PAD: f32 = 14.0;
 const HEAD: f32 = 42.0;
 const SPACE: f32 = 4.0;
@@ -33,9 +33,13 @@ const TEXT_GAP: f32 = 7.0;
 const ASK_LIFT: f32 = 6.0;
 const ASK_GAP: f32 = 8.0;
 const ASK_FOOT: f32 = 12.0;
-const BUTTON_H: f32 = 28.0;
-const BUTTON_PAD: f32 = 12.0;
-const BUTTON_GAP: f32 = 6.0;
+const ACTIONS_GAP: f32 = 14.0;
+const BUTTON_H: f32 = 30.0;
+const BUTTON_PAD: f32 = 15.0;
+const BUTTON_GAP: f32 = 8.0;
+const PRESS: f32 = 0.93;
+const CODE_PAD: Vector2 = Vector2 { X: 10.0, Y: 6.0 };
+const CODE_RADIUS: f32 = 9.0;
 const LABEL_LIMIT: usize = 24;
 const NAME_LIMIT: usize = 32;
 const ACTIVITY_LIMIT: usize = 56;
@@ -48,6 +52,8 @@ const AMBER: Rgba = Rgba(1.0, 0.831, 0.361, 1.0);
 const GREEN: Rgba = Rgba(0.188, 0.820, 0.345, 1.0);
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
 const GREY: Rgba = Rgba(1.0, 1.0, 1.0, 0.34);
+const PLATE: Color = Color { A: 23, R: 255, G: 255, B: 255 };
+const HAIR: Color = Color { A: 26, R: 255, G: 255, B: 255 };
 
 #[derive(Clone, PartialEq)]
 pub struct Content {
@@ -76,6 +82,7 @@ struct Button {
     index: usize,
     primary: bool,
     brush: CompositionColorBrush,
+    visual: ShapeVisual,
 }
 
 struct Planned {
@@ -101,6 +108,7 @@ pub struct Card {
     buttons: Vec<Button>,
     hot: Option<usize>,
     hot_button: Option<usize>,
+    pressed: Option<usize>,
     size: Vector2,
     pub open: bool,
 }
@@ -123,6 +131,7 @@ impl Card {
             buttons: Vec::new(),
             hot: None,
             hot_button: None,
+            pressed: None,
             size: Vector2::new(0.0, 0.0),
             open: false,
         })
@@ -155,6 +164,7 @@ impl Card {
         self.buttons.clear();
         self.hot = None;
         self.hot_button = None;
+        self.pressed = None;
         Ok(())
     }
 
@@ -231,6 +241,7 @@ impl Card {
         self.buttons = buttons;
         self.hot = None;
         self.hot_button = None;
+        self.pressed = None;
         self.glow.StopAnimation(h!("Opacity"))?;
         self.glow.SetOpacity(0.0)?;
         let inset = (INSET * s).round();
@@ -247,36 +258,72 @@ impl Card {
         let s = self.scale;
         let pad = (PAD * s).round();
         let left = pad + ((DOT_SLOT + TEXT_GAP) * s).round();
-        let room = width - left - pad;
+        let right = width - pad;
+        let room = right - left;
+        let gap = (ASK_GAP * s).round();
         let mut y = top - (ASK_LIFT * s).round();
         if !ask.text.is_empty() {
-            let block = self.painter.block(&ask.text, false, INK, room)?;
+            let ink = match ask.code {
+                Some(_) => INK2,
+                None => INK,
+            };
+            let block = self.painter.block(&ask.text, false, ink, room)?;
             self.put(sheet, &block, left, y)?;
-            y += block.height + (ASK_GAP * s).round();
+            y += block.height + gap;
+        }
+        if let Some(code) = &ask.code {
+            let inset = Vector2::new((CODE_PAD.X * s).round(), (CODE_PAD.Y * s).round());
+            let block = self.painter.code(code, INK, room - inset.X * 2.0)?;
+            let size = Vector2::new(block.width + inset.X * 2.0, block.height + inset.Y * 2.0);
+            self.plate(sheet, Vector2::new(left, y), size, (CODE_RADIUS * s).round(), PLATE, None)?;
+            self.put(sheet, &block, left + inset.X, y + inset.Y)?;
+            y += size.Y + gap;
         }
         if ask.options.is_empty() {
-            return Ok(y + (ASK_FOOT * s).round() - (ASK_GAP * s).round());
+            return Ok(y + (ASK_FOOT * s).round() - gap);
         }
         let line_h = self.painter.line_height();
         let height = (BUTTON_H * s).round();
-        let gap = (BUTTON_GAP * s).round();
-        let mut x = left;
+        let spacing = (BUTTON_GAP * s).round();
+        y += ((ACTIONS_GAP - ASK_GAP) * s).round();
+        let mut x = right;
         for (index, label) in ask.options.iter().enumerate() {
             let primary = index == 0;
-            let ink = if primary { DARK } else { INK };
-            let text = draw::Item::Text { text: clip(label, LABEL_LIMIT), bold: primary, color: ink };
+            let (ink, edge) = if primary { (DARK, None) } else { (INK, Some(HAIR)) };
+            let text = draw::Item::Text { text: clip(label, LABEL_LIMIT), bold: true, color: ink };
             let line = self.painter.line(&[text], line_h)?;
             let w = (line.width + (BUTTON_PAD * s).round() * 2.0).min(room).ceil();
-            if x > left && x + w > width - pad {
-                x = left;
-                y += height + gap;
+            if x < right && x - w < left {
+                x = right;
+                y += height + spacing;
             }
-            let brush = self.pill(sheet, x, y, w, height, fill(primary, false))?;
-            self.put(sheet, &line, x + ((w - line.width) / 2.0).round(), y + ((height - line.height) / 2.0).round())?;
-            buttons.push(Button { left: x, top: y, width: w, height, key: key.to_string(), index, primary, brush });
-            x += w + gap;
+            x -= w;
+            let size = Vector2::new(w, height);
+            let (visual, brush) = self.plate(sheet, Vector2::new(x, y), size, height / 2.0, fill(primary, false), edge)?;
+            self.put(&visual.cast()?, &line, ((w - line.width) / 2.0).round(), ((height - line.height) / 2.0).round())?;
+            buttons.push(Button { left: x, top: y, width: w, height, key: key.to_string(), index, primary, brush, visual });
+            x -= spacing;
         }
         Ok(y + height + (ASK_FOOT * s).round())
+    }
+
+    pub fn press(&mut self, point: Option<(f32, f32)>) -> Result<()> {
+        let button = point.and_then(|(x, y)| self.button_at(x, y));
+        if button == self.pressed {
+            return Ok(());
+        }
+        if let Some(old) = self.pressed.and_then(|i| self.buttons.get(i)) {
+            let target: CompositionObject = old.visual.cast()?;
+            self.motion.spring(&target, h!("Scale.X"), 1.0, 0.34, 0.6)?;
+            self.motion.spring(&target, h!("Scale.Y"), 1.0, 0.34, 0.6)?;
+        }
+        if let Some(new) = button.and_then(|i| self.buttons.get(i)) {
+            let target: CompositionObject = new.visual.cast()?;
+            self.motion.glide(&target, h!("Scale.X"), PRESS, 80, 0)?;
+            self.motion.glide(&target, h!("Scale.Y"), PRESS, 80, 0)?;
+        }
+        self.pressed = button;
+        Ok(())
     }
 
     pub fn open_at(&mut self, rect: RECT) -> Result<()> {
@@ -429,19 +476,39 @@ impl Card {
         sheet.Children()?.InsertAtTop(&sprite)
     }
 
-    fn pill(&self, sheet: &ContainerVisual, x: f32, y: f32, w: f32, h: f32, tone: Color) -> Result<CompositionColorBrush> {
+    fn plate(
+        &self,
+        sheet: &ContainerVisual,
+        at: Vector2,
+        size: Vector2,
+        radius: f32,
+        tone: Color,
+        edge: Option<Color>,
+    ) -> Result<(ShapeVisual, CompositionColorBrush)> {
         let shape = self.comp.CreateRoundedRectangleGeometry()?;
-        shape.SetSize(Vector2::new(w, h))?;
-        shape.SetCornerRadius(Vector2::new(h / 2.0, h / 2.0))?;
+        shape.SetSize(size)?;
+        shape.SetCornerRadius(Vector2::new(radius, radius))?;
         let brush = self.comp.CreateColorBrushWithColor(tone)?;
         let fill = self.comp.CreateSpriteShapeWithGeometry(&shape)?;
         fill.SetFillBrush(&brush)?;
         let v = self.comp.CreateShapeVisual()?;
-        v.SetSize(Vector2::new(w, h))?;
-        v.SetOffset(Vector3::new(x.round(), y.round(), 0.0))?;
+        v.SetSize(size)?;
+        v.SetOffset(Vector3::new(at.X.round(), at.Y.round(), 0.0))?;
+        v.SetCenterPoint(Vector3::new(size.X / 2.0, size.Y / 2.0, 0.0))?;
         v.Shapes()?.Append(&fill)?;
+        if let Some(edge) = edge {
+            let hair = self.scale.max(1.0).round();
+            let line = self.comp.CreateRoundedRectangleGeometry()?;
+            line.SetOffset(Vector2::new(hair / 2.0, hair / 2.0))?;
+            line.SetSize(Vector2::new(size.X - hair, size.Y - hair))?;
+            line.SetCornerRadius(Vector2::new(radius - hair / 2.0, radius - hair / 2.0))?;
+            let stroke = self.comp.CreateSpriteShapeWithGeometry(&line)?;
+            stroke.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(edge)?)?;
+            stroke.SetStrokeThickness(hair)?;
+            v.Shapes()?.Append(&stroke)?;
+        }
         sheet.Children()?.InsertAtTop(&v)?;
-        Ok(brush)
+        Ok((v, brush))
     }
 
     fn tint(&self, brush: &CompositionColorBrush, to: Color) -> Result<()> {
@@ -479,10 +546,10 @@ impl Card {
 
 fn fill(primary: bool, hot: bool) -> Color {
     match (primary, hot) {
-        (true, false) => argb(232, 255, 255, 255),
-        (true, true) => argb(255, 255, 255, 255),
-        (false, false) => argb(34, 255, 255, 255),
-        (false, true) => argb(62, 255, 255, 255),
+        (true, false) => argb(255, 255, 255, 255),
+        (true, true) => argb(255, 230, 230, 235),
+        (false, false) => argb(61, 0, 0, 0),
+        (false, true) => argb(87, 0, 0, 0),
     }
 }
 

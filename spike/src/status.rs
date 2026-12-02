@@ -57,6 +57,7 @@ pub enum Action {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Ask {
     pub text: String,
+    pub code: Option<String>,
     pub options: Vec<String>,
 }
 

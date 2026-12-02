@@ -2,6 +2,16 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## The glass rim never drew
+
+The island's rim stroke sat in a `ShapeVisual` sized relative to the stage root, which has no size. The visual was 0 x 0, so the stroke never rendered, and nobody noticed because glass without a 1 px line still looks like glass.
+**Rule:** give every visual in the stage an explicit offset and size each frame, as the shell's layers get. Zoom into a `dock shot` to confirm a new line or band is really there.
+
+## Composition refused three lens attempts at runtime
+
+Three ways to bend the backdrop at the edge compiled and then failed when the dock built the effect: "Duplicate effect name", "Backdrop brushes cannot be transformed" and "A layer visual cannot render an effect with backdrop input".
+**Rule:** a backdrop brush can only be filtered (colour, blur, mask) on a `SpriteVisual`, never moved or scaled. To mask it by a shape drawn in a layer, render that layer into a `CompositionVisualSurface` and pass it as a surface brush. Give every effect in one graph its own name. Read the dock log after every effect change: these errors only show at runtime.
+
 ## A drop shadow painted a black box
 
 A `DropShadow` on a `LayerVisual` in the stage window painted the layer's whole bounds opaque black over the taskbar and the windows behind it, instead of a soft shadow of the shape inside.

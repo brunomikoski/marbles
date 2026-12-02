@@ -157,8 +157,8 @@ enum Response {
 impl Response {
     fn label(&self) -> String {
         match self {
-            Response::Allow => "Allow".into(),
-            Response::Always => "Always".into(),
+            Response::Allow => "Allow once".into(),
+            Response::Always => "Always allow".into(),
             Response::Deny => "Deny".into(),
             Response::Pick(label) => label.clone(),
         }
@@ -194,11 +194,12 @@ impl Pending {
     }
 
     fn ask(&self) -> Ask {
-        let text = match self.tool.as_str() {
-            QUESTION_TOOL => self.question()["question"].as_str().unwrap_or("").to_string(),
+        let (text, code) = match self.tool.as_str() {
+            QUESTION_TOOL => (self.question()["question"].as_str().unwrap_or("").to_string(), String::new()),
             tool => describe(tool, &self.input),
         };
-        Ask { text: cut(&text, ASK_LIMIT), options: self.responses().iter().map(Response::label).collect() }
+        let code = Some(cut(&code, ASK_LIMIT)).filter(|code| !code.is_empty());
+        Ask { text: cut(&text, ASK_LIMIT), code, options: self.responses().iter().map(Response::label).collect() }
     }
 
     fn decision(&self, response: &Response) -> Value {
@@ -361,7 +362,7 @@ impl Session {
             return None;
         }
         let question = self.question.as_deref().filter(|q| !q.is_empty())?;
-        Some(Ask { text: cut(question, ASK_LIMIT), options: Vec::new() })
+        Some(Ask { text: cut(question, ASK_LIMIT), code: None, options: Vec::new() })
     }
 
     fn action(&self) -> Action {
@@ -802,16 +803,17 @@ fn window(value: &Value) -> Option<Window> {
     Some(Window { used, resets })
 }
 
-fn describe(tool: &str, input: &Value) -> String {
+fn describe(tool: &str, input: &Value) -> (String, String) {
     let field = |key: &str| input[key].as_str().unwrap_or("").to_string();
-    match tool {
-        "Bash" | "PowerShell" => format!("Run {}", field("command")),
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => format!("Edit {}", project(&field("file_path"))),
-        "Read" => format!("Read {}", project(&field("file_path"))),
-        "WebFetch" => format!("Fetch {}", field("url")),
-        "WebSearch" => format!("Search {}", field("query")),
-        _ => format!("Use {tool}"),
-    }
+    let (verb, detail) = match tool {
+        "Bash" | "PowerShell" => ("run", field("command")),
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ("edit", project(&field("file_path"))),
+        "Read" => ("read", project(&field("file_path"))),
+        "WebFetch" => ("open", field("url")),
+        "WebSearch" => ("search the web for", field("query")),
+        _ => ("use", tool.to_string()),
+    };
+    (format!("Claude wants to {verb}"), detail)
 }
 
 fn current(tool: &str, input: &Value) -> Option<String> {
@@ -1116,14 +1118,15 @@ mod tests {
         );
         let answer = send(&mut claude, &format!("ask?{DESKTOP}"), body);
         let ask = only(&claude).ask.unwrap();
-        assert_eq!(ask.text, "Run cargo build");
-        assert_eq!(ask.options, ["Allow", "Always", "Deny"]);
+        assert_eq!(ask.text, "Claude wants to run");
+        assert_eq!(ask.code.as_deref(), Some("cargo build"));
+        assert_eq!(ask.options, ["Allow once", "Always allow", "Deny"]);
         claude.answer("s1", 1, Instant::now());
         let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
         assert_eq!(reply["hookSpecificOutput"]["decision"]["updatedPermissions"], rules);
 
         let answer = send(&mut claude, &format!("ask?{DESKTOP}"), hook("PermissionRequest", json!({ "tool_name": "Bash" })));
-        assert_eq!(only(&claude).ask.unwrap().options, ["Allow", "Deny"]);
+        assert_eq!(only(&claude).ask.unwrap().options, ["Allow once", "Deny"]);
         claude.answer("s1", 1, Instant::now());
         let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
         assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");

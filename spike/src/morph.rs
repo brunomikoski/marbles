@@ -1,12 +1,14 @@
 use std::f32::consts::TAU;
 
-use windows::core::{implement, Interface, Ref, Result};
+use windows::core::{h, implement, Interface, Ref, Result};
+use windows::Graphics::Effects::IGraphicsEffect;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionBrush, CompositionColorGradientStop, CompositionGradientBrush, CompositionLinearGradientBrush,
+    CompositionBrush, CompositionColorGradientStop, CompositionEffectBrush, CompositionGradientBrush, CompositionLinearGradientBrush,
     CompositionMappingMode, CompositionPath, CompositionPathGeometry, CompositionRadialGradientBrush,
-    CompositionSpriteShape, Compositor, ContainerVisual, InsetClip, SpriteVisual,
+    CompositionSpriteShape, CompositionVisualSurface, Compositor, ContainerVisual, InsetClip, LayerVisual, ShapeVisual,
+    SpriteVisual,
 };
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED};
 use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Factory, ID2D1Geometry, D2D1_FACTORY_TYPE_MULTI_THREADED};
@@ -14,7 +16,7 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::{IGeometrySource2DInterop
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::Rgba;
-use crate::glass::{argb, color, Blur};
+use crate::glass::{alpha_mask, argb, color, color_matrix, gamma, input, over, saturate, Blur, Node};
 use crate::taskbar::Edge;
 
 const TEMPO: f32 = 0.72;
@@ -34,6 +36,20 @@ const SHADOW_ROOM: f32 = 48.0;
 const SHADOW_ON_BAR: f32 = 0.13;
 const SHADOW_ABOVE_BAR: f32 = 0.29;
 const SHADOW_LINE: f32 = 3.0;
+const DESK_AMPLITUDE: f32 = 0.30;
+const DESK_EXPONENT: f32 = 0.4;
+const DESK_SATURATION: f32 = 1.9;
+const BAR_GAIN: f32 = 0.78;
+const BAR_SATURATION: f32 = 1.35;
+const KEY: Vector2 = Vector2 { X: 0.35, Y: 1.2 };
+const BACK: Vector2 = Vector2 { X: -0.2, Y: -1.0 };
+const DOWN: Vector2 = Vector2 { X: 0.0, Y: 1.0 };
+const BAND: f32 = 4.0;
+const BAND_SOFTNESS: f32 = 2.5;
+const LENS_WIDTH: f32 = 4.0;
+const LENS_SOFTNESS: f32 = 3.0;
+const LENS_AMPLITUDE: f32 = 0.55;
+const LENS_GAIN: f32 = 1.0;
 
 #[derive(Clone, Copy)]
 pub struct Spring {
@@ -624,6 +640,79 @@ impl Shadow {
     }
 }
 
+struct Light {
+    shape: CompositionSpriteShape,
+    shift: Vector2,
+}
+
+impl Light {
+    fn new(comp: &Compositor, path: &CompositionPathGeometry, look: (Color, f32, Vector2), scale: f32) -> Result<Self> {
+        let (tone, width, shift) = look;
+        let shape = comp.CreateSpriteShapeWithGeometry(path)?;
+        shape.SetStrokeBrush(&comp.CreateColorBrushWithColor(tone)?)?;
+        shape.SetStrokeThickness(2.0 * width * scale)?;
+        Ok(Self { shape, shift: Vector2::new(shift.X * scale, shift.Y * scale) })
+    }
+
+    fn place(&self, origin: Vector2) -> Result<()> {
+        self.shape.SetOffset(Vector2::new(self.shift.X - origin.X, self.shift.Y - origin.Y))
+    }
+}
+
+fn lights(comp: &Compositor, path: &CompositionPathGeometry, looks: &[(Color, f32, Vector2)], scale: f32) -> Result<(ShapeVisual, Vec<Light>)> {
+    let visual = comp.CreateShapeVisual()?;
+    visual.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
+    let mut list = Vec::new();
+    for look in looks {
+        let light = Light::new(comp, path, *look, scale)?;
+        visual.Shapes()?.Append(&light.shape)?;
+        list.push(light);
+    }
+    Ok((visual, list))
+}
+
+struct Band {
+    layer: LayerVisual,
+    lights: Vec<Light>,
+    room: f32,
+}
+
+impl Band {
+    fn new(comp: &Compositor, path: &CompositionPathGeometry, looks: &[(Color, f32, Vector2)], effect: &CompositionEffectBrush, reach: f32, scale: f32) -> Result<Self> {
+        let (visual, lights) = lights(comp, path, looks, scale)?;
+        let layer = comp.CreateLayerVisual()?;
+        layer.SetEffect(effect)?;
+        layer.Children()?.InsertAtTop(&visual)?;
+        Ok(Self { layer, lights, room: (reach * scale).ceil() })
+    }
+
+    fn place(&self, low: Vector2, size: Vector2) -> Result<Vector2> {
+        let origin = Vector2::new(low.X - self.room, low.Y - self.room);
+        self.layer.SetOffset(Vector3::new(origin.X, origin.Y, 0.0))?;
+        self.layer.SetSize(Vector2::new(size.X + self.room * 2.0, size.Y + self.room * 2.0))?;
+        for light in &self.lights {
+            light.place(origin)?;
+        }
+        Ok(origin)
+    }
+}
+
+fn along(direction: Vector2, length: f32) -> Vector2 {
+    Vector2::new(direction.X * length, direction.Y * length)
+}
+
+fn tone(amplitude: f32, gain: f32) -> Result<Node> {
+    let desk = color_matrix(gamma(input("desk")?, amplitude, DESK_EXPONENT), saturate(DESK_SATURATION, 1.0));
+    let bar = color_matrix(input("bar")?, saturate(BAR_SATURATION, gain));
+    Ok(over(bar, alpha_mask(desk, input("mask")?)))
+}
+
+fn backdrop(brush: &CompositionEffectBrush, backdrop: &CompositionBrush, mask: &CompositionLinearGradientBrush) -> Result<()> {
+    brush.SetSourceParameter(h!("desk"), backdrop)?;
+    brush.SetSourceParameter(h!("bar"), backdrop)?;
+    brush.SetSourceParameter(h!("mask"), mask)
+}
+
 pub struct Shell {
     pub root: ContainerVisual,
     pub content: ContainerVisual,
@@ -631,11 +720,17 @@ pub struct Shell {
     above_bar: Shadow,
     path: CompositionPathGeometry,
     layers: Vec<SpriteVisual>,
-    shade: CompositionLinearGradientBrush,
+    lens: Band,
+    lens_light: SpriteVisual,
+    mirror: CompositionVisualSurface,
+    halo: Band,
+    edge: ShapeVisual,
+    rim: Vec<Light>,
+    desk: CompositionLinearGradientBrush,
+    lens_desk: CompositionLinearGradientBrush,
     tint: CompositionLinearGradientBrush,
     glow: CompositionRadialGradientBrush,
     sheen: CompositionLinearGradientBrush,
-    rim: CompositionLinearGradientBrush,
     stops: Vec<(CompositionColorGradientStop, f32)>,
     factory: ID2D1Factory,
 }
@@ -648,16 +743,18 @@ impl Shell {
         body.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
         let path = comp.CreatePathGeometry()?;
         body.SetClip(&comp.CreateGeometricClipWithGeometry(&path)?)?;
-        let blur = Blur::new(comp)?;
-        let on_bar = Shadow::new(comp, &blur, &path, SHADOW_ON_BAR, scale)?;
-        let above_bar = Shadow::new(comp, &blur, &path, SHADOW_ABOVE_BAR, scale)?;
+        let soften = Blur::new(comp)?;
+        let on_bar = Shadow::new(comp, &soften, &path, SHADOW_ON_BAR, scale)?;
+        let above_bar = Shadow::new(comp, &soften, &path, SHADOW_ABOVE_BAR, scale)?;
         root.Children()?.InsertAtTop(&on_bar.host)?;
         root.Children()?.InsertAtTop(&above_bar.host)?;
         root.Children()?.InsertAtTop(&body)?;
 
         let clear = argb(0, 0, 0, 0);
         let white = |alpha: u8| argb(alpha, 255, 255, 255);
-        let shade = linear(comp, &[(0.0, argb(170, 22, 22, 26)), (1.0, argb(56, 0, 0, 0))])?;
+        let black = |alpha: u8| argb(alpha, 0, 0, 0);
+        let desk = linear(comp, &[(0.0, white(255)), (1.0, clear)])?;
+        let lens_desk = linear(comp, &[(0.0, white(255)), (1.0, clear)])?;
         let tint = linear(comp, &[(0.0, clear), (1.0, clear)])?;
         let glow = comp.CreateRadialGradientBrush()?;
         glow.SetMappingMode(CompositionMappingMode::Absolute)?;
@@ -665,32 +762,64 @@ impl Shell {
             glow.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(offset, clear)?)?;
         }
         let sheen = linear(comp, &[(0.0, white(26)), (1.0, white(0))])?;
-        let rim = linear(comp, &[(0.0, white(150)), (0.5, white(26)), (1.0, white(46))])?;
 
-        let backdrop: CompositionBrush = comp.CreateHostBackdropBrush()?.cast()?;
+        let host: CompositionBrush = comp.CreateHostBackdropBrush()?.cast()?;
+        let glass = comp.CreateEffectFactory(&tone(DESK_AMPLITUDE, BAR_GAIN)?.cast::<IGraphicsEffect>()?)?.CreateBrush()?;
+        backdrop(&glass, &host, &desk)?;
+        let lens = Band::new(
+            comp,
+            &path,
+            &[(white(255), LENS_WIDTH, Vector2::new(0.0, 0.0))],
+            &soften.brush(LENS_SOFTNESS * scale)?,
+            LENS_WIDTH + LENS_SOFTNESS * 3.0,
+            scale,
+        )?;
+        let mirror = comp.CreateVisualSurface()?;
+        mirror.SetSourceVisual(&lens.layer)?;
+        let bright: IGraphicsEffect = alpha_mask(tone(LENS_AMPLITUDE, LENS_GAIN)?, input("band")?).cast()?;
+        let lens_brush = comp.CreateEffectFactory(&bright)?.CreateBrush()?;
+        backdrop(&lens_brush, &host, &lens_desk)?;
+        lens_brush.SetSourceParameter(h!("band"), &comp.CreateSurfaceBrushWithSurface(&mirror)?)?;
+        let lens_light = comp.CreateSpriteVisual()?;
+        lens_light.SetBrush(&lens_brush)?;
+
         let mut layers = Vec::new();
-        for brush in [backdrop, shade.cast()?, tint.cast()?, glow.cast()?, sheen.cast()?] {
+        for brush in [glass.cast::<CompositionBrush>()?, tint.cast()?, glow.cast()?, sheen.cast()?] {
             let layer = comp.CreateSpriteVisual()?;
             layer.SetBrush(&brush)?;
             body.Children()?.InsertAtTop(&layer)?;
             layers.push(layer);
+            if layers.len() == 1 {
+                body.Children()?.InsertAtTop(&lens_light)?;
+            }
         }
+
+        let halo = Band::new(
+            comp,
+            &path,
+            &[(white(20), BAND, along(DOWN, BAND * 0.75)), (black(30), BAND, along(DOWN, -BAND * 0.75))],
+            &soften.brush(BAND_SOFTNESS * scale)?,
+            BAND * 1.75 + BAND_SOFTNESS * 3.0,
+            scale,
+        )?;
+        body.Children()?.InsertAtTop(&halo.layer)?;
+
         let content = comp.CreateContainerVisual()?;
         content.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
         body.Children()?.InsertAtTop(&content)?;
 
-        let line = comp.CreateSpriteShapeWithGeometry(&path)?;
-        line.SetStrokeBrush(&rim)?;
-        line.SetStrokeThickness(2.0 * scale.max(1.0).round())?;
-        let edge = comp.CreateShapeVisual()?;
-        edge.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
-        edge.Shapes()?.Append(&line)?;
+        let (edge, rim) = lights(
+            comp,
+            &path,
+            &[(white(16), 0.5, Vector2::new(0.0, 0.0)), (white(96), 0.3, KEY), (white(44), 0.3, BACK)],
+            scale,
+        )?;
         body.Children()?.InsertAtTop(&edge)?;
 
         let mut stops: Vec<_> = gradient_stops(&tint.cast()?)?.into_iter().zip([0.0, 1.0]).collect();
         stops.extend(gradient_stops(&glow.cast()?)?.into_iter().zip(GLOW_STOPS.map(|(_, weight)| weight)));
         let factory = unsafe { D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
-        Ok(Self { root, content, on_bar, above_bar, path, layers, shade, tint, glow, sheen, rim, stops, factory })
+        Ok(Self { root, content, on_bar, above_bar, path, layers, lens, lens_light, mirror, halo, edge, rim, desk, lens_desk, tint, glow, sheen, stops, factory })
     }
 
     pub fn draw(&self, morph: &Morph, frame: Frame, scale: f32) -> Result<()> {
@@ -724,21 +853,33 @@ impl Shell {
         self.above_bar.place(origin, reach, drop)?;
         let line = frame.point(Vector2::new(0.0, (morph.bar_top() - SHADOW_LINE) * scale));
         self.above_bar.above(frame.edge, line, origin, reach)?;
+        self.halo.place(low, size)?;
+        self.edge.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
+        self.edge.SetSize(size)?;
+        for light in &self.rim {
+            light.place(low)?;
+        }
+        let bend = self.lens.place(low, size)?;
+        let span = self.lens.layer.Size()?;
+        self.mirror.SetSourceSize(span)?;
+        self.lens_light.SetOffset(Vector3::new(bend.X, bend.Y, 0.0))?;
+        self.lens_light.SetSize(span)?;
 
         let window = |u: f32, v: f32| frame.point(Vector2::new(u * scale, v * scale));
-        let local = |u: f32, v: f32| {
+        let from = |at: Vector2, u: f32, v: f32| {
             let p = window(u, v);
-            Vector2::new(p.X - low.X, p.Y - low.Y)
+            Vector2::new(p.X - at.X, p.Y - at.Y)
         };
+        let local = |u: f32, v: f32| from(low, u, v);
         let cx = morph.cx();
         let bar = morph.bar_top();
         let top = shapes.iter().map(|s| s.cy - s.hh).fold(f32::MAX, f32::min);
         let bottom = shapes.iter().map(|s| s.cy + s.hh).fold(f32::MIN, f32::max);
         let span = 0.55 * (bottom - top).min(72.0);
-        aim(&self.shade, local(cx, bar - 2.0), local(cx, bar + 8.0))?;
+        aim(&self.desk, local(cx, bar - 2.0), local(cx, bar + 8.0))?;
+        aim(&self.lens_desk, from(bend, cx, bar - 2.0), from(bend, cx, bar + 8.0))?;
         aim(&self.tint, local(cx, bar - 4.0), local(cx, bar + 6.0))?;
         aim(&self.sheen, local(cx, top), local(cx, top + span))?;
-        aim(&self.rim, window(cx, top), window(cx, bottom))?;
         self.glow.SetEllipseCenter(local(cx, bar - 4.0))?;
         let radius = frame.size(GLOW);
         self.glow.SetEllipseRadius(Vector2::new(radius.X * scale, radius.Y * scale))?;

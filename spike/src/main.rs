@@ -54,7 +54,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR,
     MF_STRING, MSG, OBJID_WINDOW, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
     SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WNDPROC,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     WS_POPUP,
@@ -615,8 +615,16 @@ impl App {
         self.card.hover(Some((x, y)))
     }
 
+    fn press_card(&mut self, x: f32, y: f32) -> Result<()> {
+        if !self.card.open {
+            return Ok(());
+        }
+        self.card.press(Some((x, y)))
+    }
+
     fn leave_card(&mut self) -> Result<()> {
         self.over_card = false;
+        self.card.press(None)?;
         self.card.hover(None)?;
         self.linger(CLOSE_MS);
         Ok(())
@@ -641,6 +649,7 @@ impl App {
             note!("card click {x},{y} while closed");
             return Ok(());
         }
+        self.card.press(None)?;
         match self.card.hit(x, y) {
             Some(hit) => self.choose(hit),
             None => {
@@ -1128,6 +1137,11 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         }
         WM_MOUSELEAVE => {
             with_app(App::leave_card);
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = point_of(lparam);
+            with_app(|app| app.press_card(x, y));
             return LRESULT(0);
         }
         WM_LBUTTONUP => {

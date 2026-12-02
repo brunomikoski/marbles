@@ -106,7 +106,7 @@ Windows Sandbox runs the same Windows build, clean, so taskbar settings can chan
 
 - The window is as wide as the widest state, so its invisible part eats clicks on the empty taskbar to the island's left.
 - Primary monitor only.
-- The glass rim is a flat gradient stroke. The mock's shader also bends the backdrop at the edge and adds a highlight from one light direction.
+- The glass cannot bend the backdrop at the edge or fringe its colours: Composition will not transform a backdrop brush. A `CompositionVisualSurface` of a host-backdrop visual can be moved and scaled (tested), but that backdrop is blurred so wide that a 48 px checker behind it reads as one flat colour, so a bend shows nothing. The edge shows a brighter lens band and a rim lit from the top left instead (`DESIGN.md`, Native recipe). The mock's bend needs tier 2.
 - Events sent while the island is closed are lost; a session reappears on its next event.
 - Cloud routines are invisible: they fire no hooks on this PC.
 - CLI prompts show on the card without buttons; only Desktop prompts are held.

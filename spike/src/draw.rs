@@ -1,4 +1,4 @@
-use windows::core::{w, Interface, Result};
+use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionGraphicsDevice, Compositor};
@@ -57,6 +57,7 @@ pub struct Painter {
     device: CompositionGraphicsDevice,
     regular: IDWriteTextFormat,
     bold: IDWriteTextFormat,
+    mono: IDWriteTextFormat,
     round: ID2D1StrokeStyle,
     scale: f32,
 }
@@ -81,19 +82,20 @@ impl Painter {
             let d2d = factory.CreateDevice(&dxgi)?;
             let device = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&d2d)?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let format = |weight: DWRITE_FONT_WEIGHT| {
+            let format = |family: PCWSTR, weight: DWRITE_FONT_WEIGHT, size: f32| {
                 dwrite.CreateTextFormat(
-                    w!("Segoe UI Variable Text"),
+                    family,
                     None,
                     weight,
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
-                    13.0 * scale,
+                    size * scale,
                     w!("en-us"),
                 )
             };
-            let regular = format(DWRITE_FONT_WEIGHT_NORMAL)?;
-            let bold = format(DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+            let regular = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 13.0)?;
+            let bold = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?;
+            let mono = format(w!("Cascadia Mono"), DWRITE_FONT_WEIGHT_NORMAL, 12.5)?;
             let round = factory.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES1 {
                     startCap: D2D1_CAP_STYLE_ROUND,
@@ -107,7 +109,7 @@ impl Painter {
                 },
                 None,
             )?;
-            Ok(Self { factory, dwrite, device, regular, bold, round: round.into(), scale })
+            Ok(Self { factory, dwrite, device, regular, bold, mono, round: round.into(), scale })
         }
     }
 
@@ -162,8 +164,16 @@ impl Painter {
     }
 
     pub fn block(&self, text: &str, bold: bool, color: Rgba, width: f32) -> Result<Line> {
-        let wide: Vec<u16> = text.encode_utf16().collect();
         let format = if bold { &self.bold } else { &self.regular };
+        self.wrap(text, format, color, width)
+    }
+
+    pub fn code(&self, text: &str, color: Rgba, width: f32) -> Result<Line> {
+        self.wrap(text, &self.mono, color, width)
+    }
+
+    fn wrap(&self, text: &str, format: &IDWriteTextFormat, color: Rgba, width: f32) -> Result<Line> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             let layout = self.dwrite.CreateTextLayout(&wide, format, width, 4096.0)?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
