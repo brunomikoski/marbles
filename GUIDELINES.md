@@ -14,7 +14,7 @@ The rules grow as we build. A new integration either fits them, or the rule chan
 
 ## Kinds of island
 
-1. **Main island.** One per taskbar. It holds widgets: values that are always true and need no action (the time in Lisbon, the next meeting, Claude 5-hour usage, the BTC price, the euro in reais). Widgets are always calm: no tint, no pulse, no rise. When more widgets are switched on than fit, the Main island rotates through them. A widget can also stand alone as its own island. The user merges widgets with "Merge with" in the right-click menu and parts them with "Split apart"; a merged island shows each widget's values side by side, split by a thin divider.
+1. **Main island.** One per taskbar. It holds widgets: values that are always true and need no action (the time in Lisbon, the next meeting, Claude 5-hour usage, the BTC price, the euro in reais). Widgets are always calm: no tint, no pulse, no rise. When more widgets are switched on than fit, the Main island rotates through them. A widget can also stand alone as its own island. Every island the user shows sits beside the others in the taskbar gap, each in its own capsule. The user merges any island into another with "Merge with" in the right-click menu and parts them with "Split apart"; a merged island shows each member's values side by side, split by a thin divider, and takes the tone of its most urgent member.
 2. **Own island.** For an integration whose source can need the user (Claude Code waits on a permission). It may tint, pulse and rise into a card. An integration gets an own island only if it has a "needs you" moment; otherwise it is a widget.
 3. **Activity island.** For a task with a start and an end (Unity compiling, a DaVinci Resolve render, a local video generation). It appears when the task starts, shows progress, shows the result, and leaves.
 
@@ -68,8 +68,8 @@ One integration can watch many things together: Claude sessions in four projects
 Right-click an island, or the tray icon, for its menu. The menu is built by the dock, so every island's menu reads the same:
 
 1. The island's own settings, then its own commands. A merged island gives each widget a submenu of its own.
-2. For a widget: "Merge with" the other widgets, and "Split apart" when it is merged.
-3. "Show" to pick the island on screen, "Pause alerts", "Open log" and "Quit".
+2. "Merge with" any other island, and "Split apart" when it is merged.
+3. "Show" to add islands to the dock or take them off (the last one stays), "Pause alerts", "Open log" and "Quit".
 
 The dock draws the menu in the island's glass, with check marks, submenus beside their item, and the arrow keys, Enter and Esc.
 
@@ -222,6 +222,6 @@ The dock refuses a post that breaks one of these and says which:
 - Clips text: 18 characters on the island, 32 for a card row's name, 56 for its second line. Send the full text.
 - Merges posts that come faster than once a second; the island shows the latest.
 - Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes; an activity with nothing left leaves the dock.
-- Ranks: the dock shows one island at a time for now. A pushed island takes the place when it is more urgent than the island picked under "Show" in the right-click menu (attention, then alert, then success, then an activity in progress, then calm), and waits otherwise. A widget or an own island at rest shows when the user picks it under "Show".
-- Merges: a pushed widget appears under "Merge with" like the built-in widgets, so the user can merge it with the world clock or the markets. Pushed islands have no settings in the dock's menu yet; your client keeps its own.
+- Layout: every island the user shows sits beside the others in the taskbar gap, in the order they were added. A pushed activity or own island joins the row by itself when it arrives and leaves with it; a pushed widget waits until the user picks it under "Show". When the row is wider than the gap, every island drops to its first part.
+- Merges: every island, pushed ones too, appears under "Merge with", so the user can merge yours with the world clock or with Claude Code. Pushed islands have no settings in the dock's menu yet; your client keeps its own.
 - Prompts with answer buttons are not open to pushed islands yet; an attention row opens its link instead.

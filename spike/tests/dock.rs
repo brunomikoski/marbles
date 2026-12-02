@@ -46,9 +46,24 @@ struct Dock {
     _turn: MutexGuard<'static, ()>,
 }
 
+fn settings_file() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_BIN_EXE_island-spike")).with_file_name(format!("island-spike.{PORT}.settings.json"))
+}
+
 impl Dock {
     fn start() -> Self {
+        Self::launch(true)
+    }
+
+    fn again() -> Self {
+        Self::launch(false)
+    }
+
+    fn launch(clean: bool) -> Self {
         let turn = ONE_DOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if clean {
+            let _ = std::fs::remove_file(settings_file());
+        }
         let island = Command::new(env!("CARGO_BIN_EXE_island-spike"))
             .env("SMART_DOCK_PORT", PORT)
             .spawn()
@@ -235,7 +250,7 @@ fn refraction_turns_off_and_stays_off_after_a_restart() {
         let off: Value = serde_json::from_str(&dock.run(&["refraction", "off"]).out).unwrap();
         assert_eq!(off["refraction"], false);
     }
-    let dock = Dock::start();
+    let dock = Dock::again();
     assert_eq!(dock.state()["refraction"], false, "the choice is kept after a restart");
     let file = std::env::temp_dir().join(format!("smart-dock-e2e-flat-{}.png", std::process::id()));
     let shot = dock.run(&["shot", &file.to_string_lossy()]);
@@ -257,18 +272,16 @@ fn render(tone: &str, fraction: f64, detail: &str) -> Value {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_pushed_render_shows_progress_then_success_then_leaves() {
+fn a_pushed_render_shows_beside_claude_then_succeeds_then_leaves() {
     let dock = Dock::start();
     let run = dock.send("island/render", render("calm", 0.4, "40%"));
     assert_eq!(run.code, 0, "{}", run.err);
-    let state = dock.wait_for("the render island", |s| s["island"]["status"]["texts"] == json!(["Shot 12", "40%"]));
-    assert_eq!(state["source"], "island/render");
-    assert_eq!(state["picked"], "claude");
-    assert_eq!(state["island"]["status"]["tone"], "Calm");
-    assert_eq!(state["items"][0]["busy"], true);
+    let state = dock.wait_for("the render island", |s| texts_of(s, "island/render") == ["Shot 12", "40%"]);
+    assert_eq!(state["lanes"], json!([["claude"], ["island/render"]]));
+    assert_eq!(island(&state, "island/render")["status"]["tone"], "Calm");
     let run = dock.send("island/render", render("success", 1.0, "done"));
     assert_eq!(run.code, 0, "{}", run.err);
-    dock.wait_for("the finished render", |s| s["island"]["status"]["tone"] == "Success");
+    dock.wait_for("the finished render", |s| island(s, "island/render")["status"]["tone"] == "Success");
     let file = std::env::temp_dir().join(format!("smart-dock-e2e-render-{}.png", std::process::id()));
     let shot = dock.run(&["shot", &file.to_string_lossy()]);
     assert_eq!(shot.code, 0, "{}", shot.err);
@@ -276,7 +289,7 @@ fn a_pushed_render_shows_progress_then_success_then_leaves() {
     let _ = std::fs::remove_file(&file);
     let run = dock.send("island/render/clear", json!({}));
     assert_eq!(run.code, 0, "{}", run.err);
-    let state = dock.wait_for("the render to leave", |s| s["source"] == "claude");
+    let state = dock.wait_for("the render to leave", |s| s["lanes"] == json!([["claude"]]));
     assert!(!state["sources"].as_array().unwrap().contains(&json!("island/render")));
 }
 
@@ -319,8 +332,14 @@ fn entry(menu: &Value, id: &str) -> Option<Value> {
     None
 }
 
-fn texts(state: &Value) -> Vec<String> {
-    let list = state["island"]["status"]["texts"].as_array().cloned().unwrap_or_default();
+fn island(state: &Value, id: &str) -> Value {
+    let list = state["islands"].as_array().cloned().unwrap_or_default();
+    let found = list.into_iter().find(|island| island["ids"].as_array().is_some_and(|ids| ids.contains(&json!(id))));
+    found.unwrap_or(Value::Null)
+}
+
+fn texts_of(state: &Value, id: &str) -> Vec<String> {
+    let list = island(state, id)["status"]["texts"].as_array().cloned().unwrap_or_default();
     list.iter().filter_map(Value::as_str).map(str::to_string).collect()
 }
 
@@ -329,7 +348,6 @@ fn texts(state: &Value) -> Vec<String> {
 fn the_world_clock_shows_the_cities_picked_from_the_cli() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
-    dock.run(&["pick", "split:clocks"]);
     let run = dock.run(&["settings", "clocks", r#"{"cities":["lisbon","tokyo"],"hour24":true}"#]);
     assert_eq!(run.code, 0, "{}", run.err);
     let reply: Value = serde_json::from_str(&run.out).unwrap();
@@ -337,42 +355,58 @@ fn the_world_clock_shows_the_cities_picked_from_the_cli() {
     assert!(reply["fields"].as_array().unwrap().iter().any(|field| field["key"] == "hour24"));
     let run = dock.run(&["pick", "show:clocks"]);
     assert_eq!(run.code, 0, "{}", run.err);
-    let state = dock.wait_for("the world clock", |s| texts(s).first().is_some_and(|t| t == "Lisbon"));
-    assert_eq!(state["source"], "clocks");
-    assert_eq!(texts(&state)[2], "Tokyo");
-    let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
+    let state = dock.wait_for("the world clock", |s| texts_of(s, "clocks").first().is_some_and(|t| t == "Lisbon"));
+    assert_eq!(state["lanes"], json!([["claude"], ["clocks"]]));
+    assert_eq!(texts_of(&state, "clocks")[2], "Tokyo");
+    let menu: Value = serde_json::from_str(&dock.run(&["menu", "clocks"]).out).unwrap();
     assert_eq!(entry(&menu, "set:clocks:cities:lisbon").unwrap()["checked"], true);
     assert_eq!(entry(&menu, "set:clocks:cities:paris").unwrap()["checked"], false);
     assert_eq!(entry(&menu, "show:clocks").unwrap()["checked"], true);
+    assert_eq!(entry(&menu, "show:markets").unwrap()["checked"], false);
     dock.run(&["pick", "set:clocks:cities:lisbon"]);
-    let state = dock.wait_for("Lisbon to leave", |s| texts(s).first().is_some_and(|t| t == "Tokyo"));
-    assert_eq!(texts(&state).len(), 2);
+    let state = dock.wait_for("Lisbon to leave", |s| texts_of(s, "clocks").first().is_some_and(|t| t == "Tokyo"));
+    assert_eq!(texts_of(&state, "clocks").len(), 2);
 }
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn widgets_merge_into_one_island_and_split_apart() {
+fn islands_sit_side_by_side_merge_with_a_divider_and_split_apart() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     dock.run(&["settings", "clocks", r#"{"cities":["lisbon"]}"#]);
     dock.run(&["settings", "calendar", r#"{"link":""}"#]);
-    dock.run(&["pick", "split:clocks"]);
     dock.run(&["pick", "show:clocks"]);
+    dock.run(&["pick", "show:calendar"]);
+    let state = dock.wait_for("three islands", |s| texts_of(s, "calendar").last().is_some_and(|t| t == "Add your calendar"));
+    assert_eq!(state["lanes"], json!([["claude"], ["clocks"], ["calendar"]]));
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-row-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", &file.to_string_lossy()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    let _ = std::fs::remove_file(&file);
     let run = dock.run(&["pick", "merge:clocks:calendar"]);
     assert_eq!(run.code, 0, "{}", run.err);
-    let state = dock.wait_for("the merged island", |s| texts(s).last().is_some_and(|t| t == "Add your calendar"));
-    assert_eq!(state["groups"], json!([["clocks", "calendar"]]));
-    assert_eq!(texts(&state)[0], "Lisbon");
-    let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
+    let state = dock.wait_for("the merged island", |s| texts_of(s, "clocks").last().is_some_and(|t| t == "Add your calendar"));
+    assert_eq!(state["lanes"], json!([["claude"], ["clocks", "calendar"]]));
+    assert_eq!(texts_of(&state, "clocks")[0], "Lisbon");
+    let menu: Value = serde_json::from_str(&dock.run(&["menu", "clocks"]).out).unwrap();
     assert!(entry(&menu, "split:clocks").is_some());
     assert!(entry(&menu, "paste:calendar:link").is_some());
     assert!(entry(&menu, "merge:clocks:calendar").is_none());
-    let refused = dock.run(&["pick", "merge:clocks:claude"]);
-    assert_eq!(refused.code, 1);
-    assert!(refused.err.contains("cannot be merged"), "{}", refused.err);
+    assert!(entry(&menu, "merge:clocks:claude").is_some());
+    let run = dock.run(&["pick", "merge:clocks:claude"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.wait_for("Claude in the merged island", |s| s["lanes"] == json!([["clocks", "calendar", "claude"]]));
     dock.run(&["pick", "split:clocks"]);
-    let state = dock.wait_for("the split", |s| texts(s).len() == 2);
-    assert_eq!(state["groups"], json!([]));
+    dock.wait_for("the split", |s| s["lanes"] == json!([["clocks"], ["calendar"], ["claude"]]));
+    let refused = dock.run(&["menu", "markets"]);
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("not on the dock"), "{}", refused.err);
+    dock.run(&["pick", "show:clocks"]);
+    dock.run(&["pick", "show:calendar"]);
+    dock.wait_for("Claude alone", |s| s["lanes"] == json!([["claude"]]));
+    let refused = dock.run(&["pick", "show:claude"]);
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("Keep one island"), "{}", refused.err);
 }
 
 #[test]
@@ -433,7 +467,7 @@ fn the_glass_menu_walks_into_a_submenu_by_keyboard_and_picks() {
     let menu = menu_after(&dock, "enter");
     assert_eq!(menu["open"], false);
     let state = dock.state();
-    assert_eq!(state["picked"], state["sources"][1]);
+    assert_eq!(state["lanes"][1], json!([state["sources"][1]]));
     assert_ne!(second, "Claude Code");
     let refused = dock.run(&["menu", "key", "sideways"]);
     assert_eq!(refused.code, 1);

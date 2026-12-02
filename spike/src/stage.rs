@@ -104,10 +104,13 @@ impl Stage {
         Ok(())
     }
 
-    pub fn hold(&self, island: &Island, card: &Card) -> Result<()> {
+    pub fn hold(&mut self, islands: &[&Island], card: &Card) -> Result<()> {
+        self.wake();
         let children = self.shell.content.Children()?;
         children.RemoveAll()?;
-        children.InsertAtTop(island.content())?;
+        for island in islands {
+            children.InsertAtTop(island.content())?;
+        }
         self.card.Children()?.RemoveAll()?;
         self.card.Children()?.InsertAtTop(card.holder())?;
         children.InsertAtTop(&self.card)?;
@@ -235,14 +238,21 @@ impl Stage {
         unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
     }
 
-    pub fn fit(&mut self, width: f32) {
+    pub fn fit(&mut self, row: &[(String, f32)]) {
         self.wake();
-        self.morph.fit(width / self.scale);
+        let s = self.scale;
+        let logical: Vec<(String, f32)> = row.iter().map(|(key, width)| (key.clone(), width / s)).collect();
+        self.morph.fit(&logical);
     }
 
-    pub fn tint(&mut self, tint: Option<(Rgba, f32)>) {
+    pub fn tint(&mut self, key: &str, tint: Option<(Rgba, f32)>) {
         self.wake();
-        self.morph.tint(tint);
+        self.morph.tint(key, tint);
+    }
+
+    pub fn focus(&mut self, key: &str) {
+        self.wake();
+        self.morph.focus(key);
     }
 
     pub fn open(&mut self, size: Vector2) -> RECT {
@@ -271,7 +281,7 @@ impl Stage {
         self.dirty || self.fresh || self.morph.moving()
     }
 
-    pub fn tick(&mut self, island: &Island, card: &Card) -> Result<()> {
+    pub fn tick(&mut self, islands: &[(&str, &Island)], card: &Card) -> Result<()> {
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f32().min(LONGEST_FRAME);
         self.last = now;
@@ -286,7 +296,7 @@ impl Stage {
             return Ok(());
         }
         if full {
-            return self.draw(island, card);
+            return self.draw(islands, card);
         }
         if !fresh {
             return Ok(());
@@ -304,18 +314,25 @@ impl Stage {
         self.dirty = true;
     }
 
-    fn draw(&mut self, island: &Island, card: &Card) -> Result<()> {
+    fn draw(&mut self, islands: &[(&str, &Island)], card: &Card) -> Result<()> {
         let s = self.scale;
         let glass = self.shell.draw(&self.morph, self.frame, s)?;
         if let (Some(glass), Some(r)) = (glass, &mut self.refract) {
             r.draw(glass, (self.rect.left, self.rect.top))?;
         }
 
-        let centre = self.frame.point(Vector2::new(self.morph.cx() * s, self.morph.bar_mid() * s));
-        let size = self.frame.size(Vector2::new(self.morph.width.x * s, island.height()));
-        let content = island.content();
-        content.SetOffset(Vector3::new((centre.X - size.X / 2.0).round(), (centre.Y - size.Y / 2.0).round(), 0.0))?;
-        content.SetSize(size)?;
+        for (key, island) in islands {
+            let content = island.content();
+            let Some((cx, width)) = self.morph.segment(key) else {
+                content.SetIsVisible(false)?;
+                continue;
+            };
+            content.SetIsVisible(true)?;
+            let centre = self.frame.point(Vector2::new(cx * s, self.morph.bar_mid() * s));
+            let size = self.frame.size(Vector2::new(width * s, island.height()));
+            content.SetOffset(Vector3::new((centre.X - size.X / 2.0).round(), (centre.Y - size.Y / 2.0).round(), 0.0))?;
+            content.SetSize(size)?;
+        }
 
         let layer = &self.card;
         let head = &self.morph.head;

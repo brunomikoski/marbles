@@ -33,7 +33,8 @@ usage:
                               \"Build an island\"), island/<id>/clear, sim/state, ...
   dock card open|close        open or close the card
   dock press <key> [answer]   open a row, or answer its prompt (answers count from 0)
-  dock menu                   print the right-click menu of the island on screen, as JSON
+  dock menu [island]          print the right-click menu of an island, as JSON: the one
+                              named, else the one last pointed at
   dock menu open|close        open the right-click menu over the island, or close it
   dock menu key <key>         press a key in the open menu: up, down, left, right, enter,
                               esc, home or end
@@ -63,6 +64,7 @@ fn main() -> ExitCode {
         ["menu", "open"] => post("dock/menu/open", b""),
         ["menu", "close"] => post("dock/menu/close", b""),
         ["menu", "key", name] => post(&format!("dock/menu/key?name={name}"), b""),
+        ["menu", island] => post(&format!("dock/menu?island={island}"), b""),
         ["pick", id] => post(&format!("dock/pick?id={id}"), b""),
         ["settings", island] => post(&format!("settings/{island}"), b""),
         ["settings", island, body] => load(body).and_then(|body| post(&format!("settings/{island}"), &body)),

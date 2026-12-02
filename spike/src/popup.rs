@@ -17,7 +17,7 @@ use windows::UI::Composition::{CompositionEffectBrush, CompositionObject, Compos
 use windows_numerics::{Vector2, Vector3};
 
 use crate::card::clip;
-use crate::draw::{self, Painter, Rgba};
+use crate::draw::{self, Painter};
 use crate::glass::{Blur, Motion, BLUR_AMOUNT};
 use crate::island::{INK, INK2};
 use crate::menu::Entry;
@@ -47,7 +47,6 @@ const RISE_BLUR: f32 = 7.0;
 const SHARP: f32 = 0.985;
 const LONGEST_FRAME: f32 = 0.034;
 const FLAT: Frame = Frame { edge: Edge::Bottom, depth: 0.0 };
-const CLEAR: Rgba = Rgba(0.0, 0.0, 0.0, 0.0);
 const GLOW: Color = Color { A: 26, R: 255, G: 255, B: 255 };
 const HAIR: Color = Color { A: 26, R: 255, G: 255, B: 255 };
 
@@ -681,7 +680,7 @@ impl Popup {
         let shapes: Vec<Shape> = self.live.iter().chain(&self.leaving).map(Panel::shape).collect();
         let below = self.room().Y + RADIUS * 8.0;
         let centre = shapes.first().map_or(0.0, |shape| shape.cx);
-        self.shell.paint(&shapes, centre, below, (CLEAR, 0.0), FLAT, s)?;
+        self.shell.paint(&shapes, centre, below, &[], FLAT, s)?;
         for panel in self.live.iter().chain(&self.leaving) {
             panel.place(s)?;
         }

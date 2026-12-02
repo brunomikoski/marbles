@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::f32::consts::TAU;
 
 use windows::core::{h, implement, Interface, Ref, Result};
@@ -28,6 +29,9 @@ const SEED_H: f32 = 20.0;
 const RISE_GAP: f32 = 4.0;
 const SINK_DEPTH: f32 = 10.0;
 const NECK: f32 = 46.0;
+pub const SPACE: f32 = 12.0;
+
+pub type Tinted = (f32, f32, (Rgba, f32));
 const GLOW: Vector2 = Vector2 { X: 70.0, Y: 18.0 };
 const GLOW_STOPS: [(f32, f32); 4] = [(0.0, 1.0), (0.3, 0.75), (0.7, 0.25), (1.0, 0.0)];
 const CLEAR: Rgba = Rgba(0.0, 0.0, 0.0, 0.0);
@@ -122,6 +126,7 @@ pub struct Head {
     pub w: Spring,
     pub h: Spring,
     pub b: Spring,
+    pub x: Spring,
 }
 
 #[derive(Clone, Copy)]
@@ -133,17 +138,87 @@ enum Cue {
     Swell(f32),
 }
 
-// One island in edge space, in logical px: u runs along the taskbar, v grows towards the screen edge,
-// so the head always rises towards smaller v whichever edge the taskbar is on.
-pub struct Morph {
-    pub width: Spring,
-    pub bulge: Spring,
-    pub fade: Spring,
-    pub head: Head,
+struct Tint {
     amount: Spring,
     blend: Spring,
     from: Rgba,
     to: Rgba,
+}
+
+impl Tint {
+    fn new() -> Self {
+        Self { amount: Spring::new(0.0, 0.4, 1.0), blend: Spring::new(1.0, 0.4, 1.0), from: CLEAR, to: CLEAR }
+    }
+
+    fn set(&mut self, tint: Option<(Rgba, f32)>) {
+        let Some((colour, strength)) = tint else {
+            self.amount.to(0.0, 0.4, 1.0);
+            return;
+        };
+        if colour != self.to {
+            if self.amount.x < 0.01 {
+                self.from = colour;
+                self.blend.snap(1.0);
+            } else {
+                self.from = self.colour();
+                self.blend.snap(0.0);
+                self.blend.to(1.0, 0.4, 1.0);
+            }
+            self.to = colour;
+        }
+        self.amount.to(strength, 0.4, 1.0);
+    }
+
+    fn colour(&self) -> Rgba {
+        let t = self.blend.x.clamp(0.0, 1.0);
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Rgba(mix(self.from.0, self.to.0), mix(self.from.1, self.to.1), mix(self.from.2, self.to.2), 1.0)
+    }
+
+    fn tinted(&self) -> (Rgba, f32) {
+        (self.colour(), self.amount.x.clamp(0.0, 1.0))
+    }
+}
+
+struct Segment {
+    key: String,
+    width: Spring,
+    tint: Tint,
+    gone: bool,
+}
+
+impl Segment {
+    fn new(key: &str, width: f32) -> Self {
+        Self { key: key.to_string(), width: Spring::new(width, 0.46, 0.8), tint: Tint::new(), gone: false }
+    }
+
+    fn moving(&self) -> bool {
+        self.width.moving() || self.tint.amount.moving() || self.tint.blend.moving()
+    }
+
+    fn step(&mut self, dt: f32) {
+        self.width.step(dt);
+        self.tint.amount.step(dt);
+        self.tint.blend.step(dt);
+    }
+}
+
+fn reach(spring: &Spring, target: bool) -> f32 {
+    if target {
+        return spring.target().max(0.0);
+    }
+    spring.x.max(0.0)
+}
+
+// A row of islands in edge space, in logical px: u runs along the taskbar, v grows towards the screen edge,
+// so the head always rises towards smaller v whichever edge the taskbar is on. Each segment is one capsule;
+// the head rises from the focused one.
+pub struct Morph {
+    pub bulge: Spring,
+    pub fade: Spring,
+    pub head: Head,
+    segments: Vec<Segment>,
+    focus: String,
     fitted: bool,
     anchor: f32,
     centred: bool,
@@ -159,7 +234,6 @@ pub struct Morph {
 impl Morph {
     pub fn new(stem: f32) -> Self {
         Self {
-            width: Spring::new(stem, 0.46, 0.8),
             bulge: Spring::new(0.0, 0.3, 0.6),
             fade: Spring::new(0.0, 0.24, 1.0),
             head: Head {
@@ -169,11 +243,10 @@ impl Morph {
                 w: Spring::new(SEED_W, 0.5, 0.76),
                 h: Spring::new(SEED_H, 0.52, 0.78),
                 b: Spring::new(SINK_DEPTH, 0.34, 0.8),
+                x: Spring::new(0.0, 0.36, 0.82),
             },
-            amount: Spring::new(0.0, 0.4, 1.0),
-            blend: Spring::new(1.0, 0.4, 1.0),
-            from: CLEAR,
-            to: CLEAR,
+            segments: Vec::new(),
+            focus: String::new(),
             fitted: false,
             anchor: 0.0,
             centred: false,
@@ -212,53 +285,109 @@ impl Morph {
         self.lane = (start, end);
     }
 
-    pub fn fit(&mut self, width: f32) {
-        if !self.fitted {
-            self.fitted = true;
-            self.width.snap(width);
+    pub fn fit(&mut self, list: &[(String, f32)]) {
+        let first = !self.fitted;
+        self.fitted = true;
+        let old: Vec<String> = self.segments.iter().map(|segment| segment.key.clone()).collect();
+        let mut pool: Vec<Option<Segment>> = std::mem::take(&mut self.segments).into_iter().map(Some).collect();
+        let mut next: Vec<Segment> = Vec::new();
+        for (key, width) in list {
+            let found = old.iter().position(|k| k == key).and_then(|at| pool[at].take());
+            let mut segment = match found {
+                Some(segment) => segment,
+                None if first => Segment::new(key, *width),
+                None => Segment::new(key, 0.0),
+            };
+            segment.gone = false;
+            segment.width.to(*width, 0.46, 0.78);
+            next.push(segment);
+        }
+        for (at, slot) in pool.into_iter().enumerate() {
+            let Some(mut segment) = slot else {
+                continue;
+            };
+            segment.gone = true;
+            segment.width.to(0.0, 0.4, 0.9);
+            let before = old[..at].iter().rev().find_map(|k| next.iter().position(|s| &s.key == k));
+            next.insert(before.map_or(0, |i| i + 1), segment);
+        }
+        self.segments = next;
+        let held = list.iter().any(|(key, _)| *key == self.focus);
+        if held {
             return;
         }
-        self.width.to(width, 0.46, 0.78);
+        if let Some((key, _)) = list.first() {
+            self.focus(key);
+        }
     }
 
-    pub fn tint(&mut self, tint: Option<(Rgba, f32)>) {
-        let Some((colour, strength)) = tint else {
-            self.amount.to(0.0, 0.4, 1.0);
+    pub fn tint(&mut self, key: &str, tint: Option<(Rgba, f32)>) {
+        let Some(segment) = self.segments.iter_mut().find(|segment| segment.key == key && !segment.gone) else {
             return;
         };
-        if colour != self.to {
-            if self.amount.x < 0.01 {
-                self.from = colour;
-                self.blend.snap(1.0);
-            } else {
-                self.from = self.colour();
-                self.blend.snap(0.0);
-                self.blend.to(1.0, 0.4, 1.0);
-            }
-            self.to = colour;
+        segment.tint.set(tint);
+    }
+
+    pub fn focus(&mut self, key: &str) {
+        if self.focus == key {
+            return;
         }
-        self.amount.to(strength, 0.4, 1.0);
+        self.focus = key.to_string();
+        let to = self.focus_cx(false);
+        if !self.head.on {
+            self.head.x.snap(to);
+            return;
+        }
+        self.head.x.to(to, 0.36, 0.82);
     }
 
-    pub fn tinted(&self) -> (Rgba, f32) {
-        (self.colour(), self.amount.x.clamp(0.0, 1.0))
+    pub fn tints(&self) -> Vec<(f32, f32, (Rgba, f32))> {
+        self.layout(false)
+            .into_iter()
+            .zip(&self.segments)
+            .filter(|((_, width), _)| *width > 0.5)
+            .map(|((cx, width), segment)| (cx, width / 2.0, segment.tint.tinted()))
+            .collect()
     }
 
-    fn colour(&self) -> Rgba {
-        let t = self.blend.x.clamp(0.0, 1.0);
-        let mix = |a: f32, b: f32| a + (b - a) * t;
-        Rgba(mix(self.from.0, self.to.0), mix(self.from.1, self.to.1), mix(self.from.2, self.to.2), 1.0)
+    pub fn segment(&self, key: &str) -> Option<(f32, f32)> {
+        let at = self.segments.iter().position(|segment| segment.key == key && !segment.gone)?;
+        self.layout(false).get(at).copied()
+    }
+
+    fn layout(&self, target: bool) -> Vec<(f32, f32)> {
+        let widths: Vec<f32> = self.segments.iter().map(|segment| reach(&segment.width, target)).collect();
+        let presence: Vec<f32> = widths.iter().map(|width| (width / self.stem).clamp(0.0, 1.0)).collect();
+        let mut total = 0.0;
+        let mut starts = Vec::new();
+        for (at, width) in widths.iter().enumerate() {
+            if at > 0 {
+                total += SPACE * presence[at - 1].min(presence[at]);
+            }
+            starts.push(total);
+            total += width;
+        }
+        let mut left = self.anchor - total;
+        if self.centred {
+            left = self.anchor - total / 2.0;
+        }
+        starts.iter().zip(&widths).map(|(start, width)| (left + start + width / 2.0, *width)).collect()
     }
 
     pub fn cx(&self) -> f32 {
-        self.cx_for(self.width.x)
+        let placed = self.layout(false);
+        let (Some(first), Some(last)) = (placed.first(), placed.last()) else {
+            return self.anchor;
+        };
+        (first.0 - first.1 / 2.0 + last.0 + last.1 / 2.0) / 2.0
     }
 
-    fn cx_for(&self, width: f32) -> f32 {
-        if self.centred {
-            return self.anchor;
+    fn focus_cx(&self, target: bool) -> f32 {
+        let at = self.segments.iter().position(|segment| segment.key == self.focus);
+        match at.and_then(|at| self.layout(target).get(at).copied()) {
+            Some((cx, _)) => cx,
+            None => self.cx(),
         }
-        self.anchor - width / 2.0
     }
 
     fn sunk(&self) -> f32 {
@@ -280,14 +409,14 @@ impl Morph {
     }
 
     pub fn head_centre(&self) -> Vector2 {
-        let cx = self.cx();
+        let cx = self.head.x.x;
         let target = self.in_lane(cx, self.head.size.X);
         let grown = ((self.head.w.x - SEED_W) / (self.head.size.X - SEED_W).max(1.0)).clamp(0.0, 1.0);
         Vector2::new(cx + (target - cx) * grown, self.head.b.x - self.head.h.x / 2.0)
     }
 
     pub fn rest_centre(&self) -> Vector2 {
-        let cx = self.cx_for(self.width.target());
+        let cx = self.focus_cx(true);
         Vector2::new(self.in_lane(cx, self.head.size.X), self.risen() - self.head.size.Y / 2.0)
     }
 
@@ -309,6 +438,7 @@ impl Morph {
         self.head.w.snap(SEED_W);
         self.head.h.snap(SEED_H);
         self.head.b.snap(sunk);
+        self.head.x.snap(self.focus_cx(false));
         self.fade.snap(0.0);
         self.swell(4.0);
         self.head.b.to(risen, 0.36, 0.8);
@@ -329,17 +459,17 @@ impl Morph {
     }
 
     pub fn moving(&self) -> bool {
-        let springs = [
-            &self.width,
-            &self.bulge,
-            &self.fade,
-            &self.amount,
-            &self.blend,
-            &self.head.w,
-            &self.head.h,
-            &self.head.b,
-        ];
-        !self.cues.is_empty() || self.relax.is_some() || springs.iter().any(|s| s.moving())
+        let springs = [&self.bulge, &self.fade, &self.head.w, &self.head.h, &self.head.b, &self.head.x];
+        if !self.cues.is_empty() {
+            return true;
+        }
+        if self.relax.is_some() {
+            return true;
+        }
+        if springs.iter().any(|s| s.moving()) {
+            return true;
+        }
+        self.segments.iter().any(Segment::moving)
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -354,17 +484,19 @@ impl Morph {
             self.relax = None;
             self.bulge.to(0.0, 0.5, 0.42);
         }
-        for spring in [
-            &mut self.width,
-            &mut self.bulge,
-            &mut self.fade,
-            &mut self.amount,
-            &mut self.blend,
-            &mut self.head.w,
-            &mut self.head.h,
-            &mut self.head.b,
-        ] {
+        for spring in [&mut self.bulge, &mut self.fade, &mut self.head.w, &mut self.head.h, &mut self.head.b] {
             spring.step(dt);
+        }
+        for segment in &mut self.segments {
+            segment.step(dt);
+        }
+        self.segments.retain(|segment| !segment.gone || segment.width.moving());
+        let to = self.focus_cx(false);
+        if self.head.on {
+            self.head.x.to(to, 0.36, 0.82);
+            self.head.x.step(dt);
+        } else {
+            self.head.x.snap(to);
         }
         let head = &self.head;
         let settled = !head.w.moving() && !head.h.moving() && !head.b.moving();
@@ -375,9 +507,22 @@ impl Morph {
 
     pub fn shapes(&self) -> Vec<Shape> {
         let g = self.bulge.x;
-        let half = self.stem / 2.0 + g * 0.75;
-        let cx = self.cx();
-        let mut out = vec![Shape { cx, cy: self.bar_mid, hw: self.width.x / 2.0 + g * 1.5, hh: half, r: half }];
+        let mut out = Vec::new();
+        let mut focus = None;
+        for ((cx, width), segment) in self.layout(false).into_iter().zip(&self.segments) {
+            if width < 0.5 {
+                continue;
+            }
+            let mut swell = 0.0;
+            if segment.key == self.focus {
+                swell = g;
+            }
+            let half = (self.stem / 2.0).min(width / 2.0) + swell * 0.75;
+            out.push(Shape { cx, cy: self.bar_mid, hw: width / 2.0 + swell * 1.5, hh: half, r: half });
+            if segment.key == self.focus {
+                focus = Some((cx, width, half));
+            }
+        }
         if !self.head.on {
             return out;
         }
@@ -385,12 +530,17 @@ impl Morph {
         let centre = self.head_centre();
         let r = HEAD_R.min(hh / 2.0).min(hw / 2.0);
         out.push(Shape { cx: centre.X, cy: centre.Y, hw: hw / 2.0, hh: hh / 2.0, r });
+        let Some((cx, width, half)) = focus else {
+            return out;
+        };
         let top = self.bar_mid - half;
         let gap = top - self.head.b.x;
-        let room = (self.width.x - 30.0).max(self.width.x / 2.0);
+        let room = (width - 30.0).max(width / 2.0);
         let nw = NECK.min(hw - 8.0).min(room);
+        let slack = ((width - nw) / 2.0).max(0.0);
+        let nx = self.head.x.x.clamp(cx - slack, cx + slack);
         if gap > 1.0 && nw > 4.0 {
-            out.push(Shape { cx, cy: (top + self.head.b.x) / 2.0, hw: nw / 2.0, hh: gap / 2.0 + 4.0, r: (nw / 2.0).min(8.0) });
+            out.push(Shape { cx: nx, cy: (top + self.head.b.x) / 2.0, hw: nw / 2.0, hh: gap / 2.0 + 4.0, r: (nw / 2.0).min(8.0) });
         }
         out
     }
@@ -730,11 +880,45 @@ pub struct Shell {
     rim: Vec<Light>,
     desk: CompositionLinearGradientBrush,
     lens_desk: CompositionLinearGradientBrush,
-    tint: CompositionLinearGradientBrush,
-    glow: CompositionRadialGradientBrush,
     sheen: CompositionLinearGradientBrush,
-    stops: Vec<(CompositionColorGradientStop, f32)>,
+    wash: ContainerVisual,
+    washes: RefCell<Vec<Wash>>,
+    comp: Compositor,
     factory: ID2D1Factory,
+}
+
+struct Wash {
+    tint: SpriteVisual,
+    glow: SpriteVisual,
+    tint_brush: CompositionLinearGradientBrush,
+    glow_brush: CompositionRadialGradientBrush,
+    stops: Vec<(CompositionColorGradientStop, f32)>,
+}
+
+impl Wash {
+    fn new(comp: &Compositor, wash: &ContainerVisual) -> Result<Self> {
+        let clear = argb(0, 0, 0, 0);
+        let tint_brush = linear(comp, &[(0.0, clear), (1.0, clear)])?;
+        let glow_brush = comp.CreateRadialGradientBrush()?;
+        glow_brush.SetMappingMode(CompositionMappingMode::Absolute)?;
+        for (offset, _) in GLOW_STOPS {
+            glow_brush.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(offset, clear)?)?;
+        }
+        let tint = comp.CreateSpriteVisual()?;
+        tint.SetBrush(&tint_brush)?;
+        let glow = comp.CreateSpriteVisual()?;
+        glow.SetBrush(&glow_brush)?;
+        wash.Children()?.InsertAtTop(&tint)?;
+        wash.Children()?.InsertAtTop(&glow)?;
+        let mut stops: Vec<_> = gradient_stops(&tint_brush.cast()?)?.into_iter().zip([0.0, 1.0]).collect();
+        stops.extend(gradient_stops(&glow_brush.cast()?)?.into_iter().zip(GLOW_STOPS.map(|(_, weight)| weight)));
+        Ok(Self { tint, glow, tint_brush, glow_brush, stops })
+    }
+
+    fn hide(&self) -> Result<()> {
+        self.tint.SetIsVisible(false)?;
+        self.glow.SetIsVisible(false)
+    }
 }
 
 impl Shell {
@@ -757,13 +941,7 @@ impl Shell {
         let black = |alpha: u8| argb(alpha, 0, 0, 0);
         let desk = linear(comp, &[(0.0, white(255)), (1.0, clear)])?;
         let lens_desk = linear(comp, &[(0.0, white(255)), (1.0, clear)])?;
-        let tint = linear(comp, &[(0.0, clear), (1.0, clear)])?;
-        let glow = comp.CreateRadialGradientBrush()?;
-        glow.SetMappingMode(CompositionMappingMode::Absolute)?;
-        for (offset, _) in GLOW_STOPS {
-            glow.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(offset, clear)?)?;
-        }
-        let sheen = linear(comp, &[(0.0, white(26)), (1.0, white(0))])?;
+        let sheen = linear(comp, &[(0.0, white(38)), (0.18, white(20)), (0.58, white(5)), (1.0, clear)])?;
 
         let host: CompositionBrush = comp.CreateHostBackdropBrush()?.cast()?;
         let glass = comp.CreateEffectFactory(&tone(DESK_AMPLITUDE, BAR_GAIN)?.cast::<IGraphicsEffect>()?)?.CreateBrush()?;
@@ -785,21 +963,24 @@ impl Shell {
         let lens_light = comp.CreateSpriteVisual()?;
         lens_light.SetBrush(&lens_brush)?;
 
+        let wash = comp.CreateContainerVisual()?;
+        wash.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
         let mut layers = Vec::new();
-        for brush in [glass.cast::<CompositionBrush>()?, tint.cast()?, glow.cast()?, sheen.cast()?] {
+        for brush in [glass.cast::<CompositionBrush>()?, sheen.cast()?] {
             let layer = comp.CreateSpriteVisual()?;
             layer.SetBrush(&brush)?;
             body.Children()?.InsertAtTop(&layer)?;
             layers.push(layer);
             if layers.len() == 1 {
                 body.Children()?.InsertAtTop(&lens_light)?;
+                body.Children()?.InsertAtTop(&wash)?;
             }
         }
 
         let halo = Band::new(
             comp,
             &path,
-            &[(white(20), BAND, along(DOWN, BAND * 0.75)), (black(30), BAND, along(DOWN, -BAND * 0.75))],
+            &[(white(28), BAND, along(DOWN, BAND * 0.75)), (black(24), BAND, along(DOWN, -BAND * 0.75))],
             &soften.brush(BAND_SOFTNESS * scale)?,
             BAND * 1.75 + BAND_SOFTNESS * 3.0,
             scale,
@@ -813,15 +994,15 @@ impl Shell {
         let (edge, rim) = lights(
             comp,
             &path,
-            &[(white(16), 0.5, Vector2::new(0.0, 0.0)), (white(96), 0.3, KEY), (white(44), 0.3, BACK)],
+            &[(white(24), 0.5, Vector2::new(0.0, 0.0)), (white(120), 0.4, KEY), (white(52), 0.3, BACK)],
             scale,
         )?;
         body.Children()?.InsertAtTop(&edge)?;
 
-        let mut stops: Vec<_> = gradient_stops(&tint.cast()?)?.into_iter().zip([0.0, 1.0]).collect();
-        stops.extend(gradient_stops(&glow.cast()?)?.into_iter().zip(GLOW_STOPS.map(|(_, weight)| weight)));
         let factory = unsafe { D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
-        Ok(Self { root, content, on_bar, above_bar, path, layers, glass: glass.cast()?, lens, lens_light, mirror, halo, edge, rim, desk, lens_desk, tint, glow, sheen, stops, factory })
+        let washes = RefCell::new(Vec::new());
+        let comp = comp.clone();
+        Ok(Self { root, content, on_bar, above_bar, path, layers, glass: glass.cast()?, lens, lens_light, mirror, halo, edge, rim, desk, lens_desk, sheen, wash, washes, comp, factory })
     }
 
     pub fn refract(&self, brush: Option<&CompositionBrush>) -> Result<()> {
@@ -830,10 +1011,10 @@ impl Shell {
     }
 
     pub fn draw(&self, morph: &Morph, frame: Frame, scale: f32) -> Result<Option<Glass>> {
-        self.paint(&morph.shapes(), morph.cx(), morph.bar_top(), morph.tinted(), frame, scale)
+        self.paint(&morph.shapes(), morph.cx(), morph.bar_top(), &morph.tints(), frame, scale)
     }
 
-    pub fn paint(&self, shapes: &[Shape], cx: f32, bar: f32, tint: (Rgba, f32), frame: Frame, scale: f32) -> Result<Option<Glass>> {
+    pub fn paint(&self, shapes: &[Shape], cx: f32, bar: f32, tints: &[Tinted], frame: Frame, scale: f32) -> Result<Option<Glass>> {
         let loops: Vec<Vec<Vector2>> =
             trace(shapes, scale).into_iter().map(|points| points.into_iter().map(|p| frame.point(p)).collect()).collect();
         let Some(first) = loops.first().and_then(|points| points.first()) else {
@@ -886,15 +1067,37 @@ impl Shell {
         let span = 0.55 * (bottom - top).min(72.0);
         aim(&self.desk, local(cx, bar - 2.0), local(cx, bar + 8.0))?;
         aim(&self.lens_desk, from(bend, cx, bar - 2.0), from(bend, cx, bar + 8.0))?;
-        aim(&self.tint, local(cx, bar - 4.0), local(cx, bar + 6.0))?;
         aim(&self.sheen, local(cx, top), local(cx, top + span))?;
-        self.glow.SetEllipseCenter(local(cx, bar - 4.0))?;
         let radius = frame.size(GLOW);
-        self.glow.SetEllipseRadius(Vector2::new(radius.X * scale, radius.Y * scale))?;
-
-        let (ink, amount) = tint;
-        for (stop, weight) in &self.stops {
-            stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount * weight)))?;
+        let mut washes = self.washes.borrow_mut();
+        while washes.len() < tints.len() {
+            washes.push(Wash::new(&self.comp, &self.wash)?);
+        }
+        for (at, wash) in washes.iter().enumerate() {
+            let Some(&(tx, half, (ink, amount))) = tints.get(at) else {
+                wash.hide()?;
+                continue;
+            };
+            if amount <= 0.0 {
+                wash.hide()?;
+                continue;
+            }
+            let reach = half + K / 2.0;
+            let a = window(tx - reach, top - K);
+            let b = window(tx + reach, bottom + K);
+            let corner = Vector2::new(a.X.min(b.X).floor(), a.Y.min(b.Y).floor());
+            let extent = Vector2::new(a.X.max(b.X).ceil() - corner.X, a.Y.max(b.Y).ceil() - corner.Y);
+            for sprite in [&wash.tint, &wash.glow] {
+                sprite.SetIsVisible(true)?;
+                sprite.SetOffset(Vector3::new(corner.X, corner.Y, 0.0))?;
+                sprite.SetSize(extent)?;
+            }
+            aim(&wash.tint_brush, from(corner, tx, bar - 4.0), from(corner, tx, bar + 6.0))?;
+            wash.glow_brush.SetEllipseCenter(from(corner, tx, bar - 4.0))?;
+            wash.glow_brush.SetEllipseRadius(Vector2::new(radius.X * scale, radius.Y * scale))?;
+            for (stop, weight) in &wash.stops {
+                stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount * weight)))?;
+            }
         }
         let lens = shapes
             .iter()
@@ -939,8 +1142,12 @@ mod tests {
         let mut morph = Morph::new(32.0);
         morph.bar(BAR_TOP, BAR_TOP + 24.0);
         morph.anchor(260.0, false);
-        morph.fit(120.0);
+        morph.fit(&row(&[("a", 120.0)]));
         morph
+    }
+
+    fn row(list: &[(&str, f32)]) -> Vec<(String, f32)> {
+        list.iter().map(|(key, width)| (key.to_string(), *width)).collect()
     }
 
     fn settle(morph: &mut Morph) {
@@ -1038,7 +1245,7 @@ mod tests {
         let mut morph = Morph::new(32.0);
         morph.bar(BAR_TOP, BAR_TOP + 24.0);
         morph.anchor(100.0, true);
-        morph.fit(32.0);
+        morph.fit(&row(&[("a", 32.0)]));
         morph.rise(CARD);
         settle(&mut morph);
         assert_eq!(morph.shapes().len(), 3);
@@ -1050,16 +1257,64 @@ mod tests {
         let mut morph = morph();
         let amber = Rgba(1.0, 0.75, 0.5, 1.0);
         let green = Rgba(0.25, 0.75, 0.5, 1.0);
-        morph.tint(Some((amber, 0.9)));
-        assert_eq!(morph.tinted().0, amber);
+        let tinted = |morph: &Morph| morph.tints()[0].2;
+        morph.tint("a", Some((amber, 0.9)));
+        assert_eq!(tinted(&morph).0, amber);
         settle(&mut morph);
-        morph.tint(Some((green, 0.9)));
-        assert_eq!(morph.tinted().0, amber);
+        morph.tint("a", Some((green, 0.9)));
+        assert_eq!(tinted(&morph).0, amber);
         settle(&mut morph);
-        assert_eq!(morph.tinted(), (green, 0.9));
-        morph.tint(None);
+        assert_eq!(tinted(&morph), (green, 0.9));
+        morph.tint("a", None);
         settle(&mut morph);
-        assert_eq!(morph.tinted().1, 0.0);
+        assert_eq!(tinted(&morph).1, 0.0);
+    }
+
+    #[test]
+    fn islands_sit_side_by_side_as_separate_capsules() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 120.0), ("b", 80.0)]));
+        settle(&mut morph);
+        let (a, a_width) = morph.segment("a").unwrap();
+        let (b, b_width) = morph.segment("b").unwrap();
+        assert_eq!((a_width, b_width), (120.0, 80.0));
+        assert_eq!(b + 40.0, 260.0);
+        assert_eq!(b - 40.0 - SPACE, a + 60.0);
+        assert_eq!(trace(&morph.shapes(), 1.25).len(), 2);
+        assert_eq!(morph.tints().len(), 2);
+    }
+
+    #[test]
+    fn a_new_island_grows_from_nothing_and_a_hidden_one_shrinks_away() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 120.0), ("b", 80.0)]));
+        assert_eq!(morph.segment("b").unwrap().1, 0.0);
+        settle(&mut morph);
+        morph.fit(&row(&[("b", 80.0)]));
+        assert!(morph.segment("a").is_none());
+        assert_eq!(morph.shapes().len(), 2);
+        settle(&mut morph);
+        assert_eq!(morph.shapes().len(), 1);
+        assert_eq!(morph.segment("b").unwrap().0, 220.0);
+    }
+
+    #[test]
+    fn the_card_rises_from_the_focused_island_and_glides_to_another() {
+        let mut morph = morph();
+        morph.lane(-1000.0, 2000.0);
+        morph.fit(&row(&[("a", 120.0), ("b", 80.0)]));
+        settle(&mut morph);
+        morph.focus("a");
+        morph.rise(CARD);
+        settle(&mut morph);
+        let a = morph.segment("a").unwrap().0;
+        assert_eq!(morph.head_centre().X, a);
+        morph.focus("b");
+        settle(&mut morph);
+        let b = morph.segment("b").unwrap().0;
+        assert_eq!(morph.head_centre().X, b);
+        assert_eq!(morph.shapes()[3].cx, b);
+        assert_eq!(trace(&morph.shapes(), 1.5).len(), 2);
     }
 
     #[test]

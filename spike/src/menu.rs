@@ -93,8 +93,7 @@ fn field_entries(id: &str, field: &Field, value: &Value) -> Vec<Entry> {
 
 impl App {
     pub(crate) fn menu(&self) -> Vec<Entry> {
-        let members = self.members();
-        let shown = &self.sources[self.showing];
+        let members = self.members(self.focus);
         let mut entries = Vec::new();
         if members.len() > 1 {
             for &index in &members {
@@ -104,16 +103,16 @@ impl App {
                     entries.push(Entry::Sub(source.title().into(), own));
                 }
             }
-        } else {
-            entries = island(shown.as_ref());
+        } else if let Some(&index) = members.first() {
+            entries = island(self.sources[index].as_ref());
         }
-        if shown.widget() {
-            let id = shown.id();
+        if let Some(&first) = members.first() {
+            let id = self.sources[first].id();
             let others: Vec<Entry> = self
                 .sources
                 .iter()
                 .enumerate()
-                .filter(|(index, source)| source.widget() && !members.contains(index))
+                .filter(|(index, _)| !members.contains(index))
                 .map(|(_, source)| Entry::command(format!("merge:{id}:{}", source.id()), source.title(), false))
                 .collect();
             if !entries.is_empty() {
@@ -129,11 +128,11 @@ impl App {
         if !entries.is_empty() {
             entries.push(Entry::Separator);
         }
+        let plan = self.plan();
         let show: Vec<Entry> = self
             .sources
             .iter()
-            .enumerate()
-            .map(|(index, source)| Entry::command(format!("show:{}", source.id()), source.title(), index == self.active))
+            .map(|source| Entry::command(format!("show:{}", source.id()), source.title(), group::of(&plan, source.id()).is_some()))
             .collect();
         entries.push(Entry::Sub("Show".into(), show));
         entries.push(Entry::command("pause".into(), "Pause alerts", self.paused));
@@ -155,17 +154,9 @@ impl App {
             },
             ["clear", island, field] => self.configure(island, field, Value::Null),
             ["do", island, key] => self.run(island, key),
-            ["merge", a, b] => self.join(a, b),
-            ["split", a] => {
-                group::split(&mut self.groups, a);
-                note!("split {a}'s island apart");
-                self.keep();
-                Ok(())
-            }
-            ["show", island] => match self.index(island) {
-                Some(index) => return self.select(index).map(Ok),
-                None => Err(format!("there is no island \"{island}\"")),
-            },
+            ["merge", a, b] => self.join(a, b)?,
+            ["split", a] => self.part(a)?,
+            ["show", island] => self.show(island)?,
             ["pause"] => {
                 self.paused = !self.paused;
                 note!("pause alerts: {}", self.paused);
@@ -195,6 +186,13 @@ impl App {
         let (command, query) = path.split_once('?').unwrap_or((path, ""));
         match command {
             "menu" => {
+                if let Some(id) = query.strip_prefix("island=") {
+                    let Some(lane) = group::of(&self.plan(), id) else {
+                        let reason = format!("\"{id}\" is not on the dock: show it first");
+                        return Ok(Some(Answer::Now(json!({ "error": reason }).to_string())));
+                    };
+                    self.point(lane);
+                }
                 let list: Vec<Value> = self.menu().iter().map(Entry::describe).collect();
                 Ok(Some(Answer::Now(Value::Array(list).to_string())))
             }

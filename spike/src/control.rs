@@ -45,17 +45,20 @@ impl App {
             rect(r)
         });
         let items: Vec<Value> = self.content(Instant::now()).items.iter().map(item).collect();
+        let focus = self.lanes.get(self.focus);
+        let islands: Vec<Value> =
+            self.lanes.iter().map(|lane| json!({ "ids": lane.ids, "status": status(lane.island.status()) })).collect();
         json!({
-            "source": self.sources[self.showing].id(),
-            "picked": self.sources[self.active].id(),
+            "source": focus.map(|lane| lane.key()),
             "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
             "paused": self.paused,
             "refraction": self.stage.refracting(),
-            "groups": self.groups,
-            "island": { "shown": self.shown, "rect": island, "status": status(self.island.status()) },
+            "lanes": self.plan(),
+            "islands": islands,
+            "island": { "shown": self.shown, "rect": island, "status": focus.map(|lane| status(lane.island.status())) },
             "card": { "open": self.card.open, "rect": card },
             "menu": self.popup.describe(),
-            "current": self.current,
+            "current": focus.and_then(|lane| lane.current.clone()),
             "items": items,
         })
     }

@@ -90,21 +90,6 @@ impl Item {
     }
 }
 
-pub fn lead(ranks: &[Option<u8>], picked: usize) -> usize {
-    let mut best = picked;
-    let mut top = ranks.get(picked).copied().flatten().unwrap_or(u8::MAX);
-    for (index, rank) in ranks.iter().enumerate() {
-        let Some(rank) = *rank else {
-            continue;
-        };
-        if rank < top {
-            best = index;
-            top = rank;
-        }
-    }
-    best
-}
-
 #[derive(Clone, PartialEq, Debug)]
 pub struct Status {
     pub tone: Tone,
@@ -138,13 +123,17 @@ impl Status {
 
     pub fn join(statuses: impl IntoIterator<Item = Status>) -> Self {
         let mut parts = Vec::new();
+        let mut tone = Tone::Calm;
         for status in statuses {
+            if status.tone.rank(false) < tone.rank(false) {
+                tone = status.tone;
+            }
             if !parts.is_empty() {
                 parts.push(Part::Divider);
             }
             parts.extend(status.parts);
         }
-        Self::new(Tone::Calm, parts).conform()
+        Self::new(tone, parts).conform()
     }
 
     pub fn summary(&self) -> String {
@@ -300,19 +289,9 @@ mod tests {
     }
 
     #[test]
-    fn lead_keeps_the_picked_source_on_a_tie() {
-        assert_eq!(lead(&[Some(4), Some(4)], 0), 0);
-        assert_eq!(lead(&[Some(3), Some(3)], 1), 1);
-    }
-
-    #[test]
-    fn lead_moves_to_a_more_urgent_source() {
-        assert_eq!(lead(&[Some(4), Some(3), Some(3)], 0), 1);
-        assert_eq!(lead(&[Some(3), Some(4), Some(0)], 1), 2);
-    }
-
-    #[test]
-    fn lead_skips_sources_with_nothing_live() {
-        assert_eq!(lead(&[Some(4), None, None], 0), 0);
+    fn a_merged_island_takes_the_most_urgent_tone() {
+        let calm = Status::new(Tone::Calm, vec![Part::Title("a".into())]);
+        let asking = Status::new(Tone::Attention, vec![Part::Title("b".into())]);
+        assert_eq!(Status::join([calm, asking]).tone, Tone::Attention);
     }
 }

@@ -1,45 +1,88 @@
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
+use windows::core::Result;
 
 use crate::card::Content;
+use crate::island::Island;
 use crate::settings::{self, DOCK};
 use crate::status::Part;
 use crate::App;
 
 const ROWS_EACH: usize = 2;
+const FIRST: &str = "claude";
+
+pub struct Lane {
+    pub ids: Vec<String>,
+    pub island: Island,
+    pub current: Option<String>,
+}
+
+impl Lane {
+    pub fn key(&self) -> &str {
+        &self.ids[0]
+    }
+}
 
 pub fn load(saved: &Value) -> Vec<Vec<String>> {
-    let Some(list) = saved[DOCK]["groups"].as_array() else {
+    let lanes = read(&saved[DOCK]["lanes"], 1);
+    if !lanes.is_empty() {
+        return lanes;
+    }
+    let mut lanes = vec![vec![FIRST.to_string()]];
+    lanes.extend(read(&saved[DOCK]["groups"], 2));
+    lanes
+}
+
+fn read(value: &Value, least: usize) -> Vec<Vec<String>> {
+    let Some(list) = value.as_array() else {
         return Vec::new();
     };
     list.iter()
         .filter_map(Value::as_array)
-        .map(|group| group.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>())
-        .filter(|group| group.len() > 1)
+        .map(|lane| lane.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>())
+        .filter(|lane| lane.len() >= least)
         .collect()
 }
 
-pub fn of<'a>(groups: &'a [Vec<String>], id: &str) -> Option<&'a Vec<String>> {
-    groups.iter().find(|group| group.iter().any(|member| member == id))
+pub fn of(lanes: &[Vec<String>], id: &str) -> Option<usize> {
+    lanes.iter().position(|lane| lane.iter().any(|member| member == id))
 }
 
-pub fn merge(groups: &mut Vec<Vec<String>>, into: &str, id: &str) {
+fn remove(lanes: &mut Vec<Vec<String>>, id: &str) {
+    for lane in lanes.iter_mut() {
+        lane.retain(|member| member != id);
+    }
+    lanes.retain(|lane| !lane.is_empty());
+}
+
+pub fn merge(lanes: &mut Vec<Vec<String>>, into: &str, id: &str) {
     if into == id {
         return;
     }
-    for group in groups.iter_mut() {
-        group.retain(|member| member != id);
+    remove(lanes, id);
+    match of(lanes, into) {
+        Some(at) => lanes[at].push(id.to_string()),
+        None => lanes.push(vec![into.to_string(), id.to_string()]),
     }
-    match groups.iter_mut().find(|group| group.iter().any(|member| member == into)) {
-        Some(group) => group.push(id.to_string()),
-        None => groups.push(vec![into.to_string(), id.to_string()]),
-    }
-    groups.retain(|group| group.len() > 1);
 }
 
-pub fn split(groups: &mut Vec<Vec<String>>, id: &str) {
-    groups.retain(|group| !group.iter().any(|member| member == id));
+pub fn split(lanes: &mut Vec<Vec<String>>, id: &str) {
+    let Some(at) = of(lanes, id) else {
+        return;
+    };
+    let lane = lanes.remove(at);
+    for (offset, member) in lane.into_iter().enumerate() {
+        lanes.insert(at + offset, vec![member]);
+    }
+}
+
+pub fn toggle(lanes: &mut Vec<Vec<String>>, id: &str) {
+    if of(lanes, id).is_some() {
+        remove(lanes, id);
+        return;
+    }
+    lanes.push(vec![id.to_string()]);
 }
 
 impl App {
@@ -47,45 +90,127 @@ impl App {
         self.sources.iter().position(|source| source.id() == id)
     }
 
-    pub(crate) fn join(&mut self, into: &str, id: &str) -> Result<(), String> {
-        self.mergeable(into)?;
-        self.mergeable(id)?;
-        merge(&mut self.groups, into, id);
+    pub(crate) fn plan(&self) -> Vec<Vec<String>> {
+        self.lanes.iter().map(|lane| lane.ids.clone()).collect()
+    }
+
+    pub(crate) fn arrange(&mut self, plan: Vec<Vec<String>>) -> Result<()> {
+        let mut plan: Vec<Vec<String>> = plan
+            .into_iter()
+            .map(|lane| lane.into_iter().filter(|id| self.index(id).is_some()).collect::<Vec<_>>())
+            .filter(|lane| !lane.is_empty())
+            .collect();
+        if plan.is_empty() {
+            plan.push(vec![FIRST.to_string()]);
+        }
+        let mut old: Vec<Option<Lane>> = std::mem::take(&mut self.lanes).into_iter().map(Some).collect();
+        let mut lanes = Vec::new();
+        for ids in plan {
+            let at = old.iter().position(|lane| lane.as_ref().is_some_and(|lane| lane.key() == ids[0]));
+            let lane = match at.and_then(|at| old[at].take()) {
+                Some(mut lane) => {
+                    lane.ids = ids;
+                    lane
+                }
+                None => {
+                    let members: Vec<usize> = ids.iter().filter_map(|id| self.index(id)).collect();
+                    let status = self.choice(&members, Instant::now()).status;
+                    let island = Island::new(&self.comp, self.painter.clone(), self.bar.scale, self.capsule, status)?;
+                    Lane { ids, island, current: None }
+                }
+            };
+            lanes.push(lane);
+        }
+        self.lanes = lanes;
+        self.focus = self.focus.min(self.lanes.len() - 1);
+        self.arranged = true;
+        self.seat()
+    }
+
+    pub(crate) fn seat(&mut self) -> Result<()> {
+        let islands: Vec<&Island> = self.lanes.iter().map(|lane| &lane.island).collect();
+        self.stage.hold(&islands, &self.card)
+    }
+
+    pub(crate) fn join(&mut self, into: &str, id: &str) -> Result<std::result::Result<(), String>> {
+        for name in [into, id] {
+            if self.index(name).is_none() {
+                return Ok(Err(format!("there is no island \"{name}\"")));
+            }
+        }
+        let mut plan = self.plan();
+        merge(&mut plan, into, id);
         note!("merged {id} into {into}'s island");
+        self.arrange(plan)?;
         self.keep();
-        Ok(())
+        Ok(Ok(()))
     }
 
-    fn mergeable(&self, id: &str) -> Result<(), String> {
-        let Some(index) = self.index(id) else {
-            return Err(format!("there is no island \"{id}\""));
-        };
-        if !self.sources[index].widget() {
-            return Err(format!("{} cannot be merged, only widgets such as the world clock can", self.sources[index].title()));
-        }
-        Ok(())
+    pub(crate) fn part(&mut self, id: &str) -> Result<std::result::Result<(), String>> {
+        let mut plan = self.plan();
+        split(&mut plan, id);
+        note!("split {id}'s island apart");
+        self.arrange(plan)?;
+        self.keep();
+        Ok(Ok(()))
     }
 
-    pub(crate) fn members(&self) -> Vec<usize> {
-        let alone = vec![self.showing];
-        let Some(group) = of(&self.groups, self.sources[self.showing].id()) else {
-            return alone;
-        };
-        let list: Vec<usize> =
-            group.iter().filter_map(|id| self.index(id)).filter(|&index| self.sources[index].widget()).collect();
-        if list.len() < 2 {
-            return alone;
+    pub(crate) fn show(&mut self, id: &str) -> Result<std::result::Result<(), String>> {
+        if self.index(id).is_none() {
+            return Ok(Err(format!("there is no island \"{id}\"")));
         }
-        list
+        let mut plan = self.plan();
+        toggle(&mut plan, id);
+        if plan.is_empty() {
+            return Ok(Err("Keep one island on the dock: show another one first.".into()));
+        }
+        note!("show {id}: {}", of(&plan, id).is_some());
+        self.arrange(plan)?;
+        self.keep();
+        Ok(Ok(()))
+    }
+
+    pub(crate) fn adopt(&mut self, before: &[String]) -> Result<()> {
+        let fresh: Vec<String> = self
+            .sources
+            .iter()
+            .filter(|source| !source.widget())
+            .map(|source| source.id().to_string())
+            .filter(|id| !before.contains(id))
+            .collect();
+        if fresh.is_empty() {
+            return Ok(());
+        }
+        let mut plan = self.plan();
+        for id in fresh {
+            plan.push(vec![id]);
+        }
+        self.arrange(plan)
+    }
+
+    pub(crate) fn point(&mut self, lane: usize) {
+        let Some(key) = self.lanes.get(lane).map(|lane| lane.key().to_string()) else {
+            return;
+        };
+        self.focus = lane;
+        self.stage.focus(&key);
+    }
+
+    pub(crate) fn members(&self, lane: usize) -> Vec<usize> {
+        let Some(lane) = self.lanes.get(lane) else {
+            return Vec::new();
+        };
+        lane.ids.iter().filter_map(|id| self.index(id)).collect()
     }
 
     pub(crate) fn route<'a>(&self, key: &'a str) -> (usize, &'a str) {
+        let fallback = self.members(self.focus).first().copied().unwrap_or(0);
         let Some((id, rest)) = key.split_once('|') else {
-            return (self.showing, key);
+            return (fallback, key);
         };
         match self.index(id) {
             Some(index) => (index, rest),
-            None => (self.showing, key),
+            None => (fallback, key),
         }
     }
 
@@ -110,7 +235,7 @@ impl App {
                 all.insert(source.id().to_string(), values);
             }
         }
-        all.insert(DOCK.to_string(), json!({ "groups": self.groups, "refraction": self.stage.refracting() }));
+        all.insert(DOCK.to_string(), json!({ "lanes": self.plan(), "refraction": self.stage.refracting() }));
         settings::store(&all);
     }
 }
@@ -119,36 +244,53 @@ impl App {
 mod tests {
     use super::*;
 
-    fn ids(groups: &[Vec<String>]) -> Vec<Vec<&str>> {
-        groups.iter().map(|group| group.iter().map(String::as_str).collect()).collect()
+    fn ids(lanes: &[Vec<String>]) -> Vec<Vec<&str>> {
+        lanes.iter().map(|lane| lane.iter().map(String::as_str).collect()).collect()
+    }
+
+    fn lanes(list: &[&[&str]]) -> Vec<Vec<String>> {
+        list.iter().map(|lane| lane.iter().map(|id| id.to_string()).collect()).collect()
     }
 
     #[test]
-    fn merging_builds_one_group_in_order() {
-        let mut groups = Vec::new();
-        merge(&mut groups, "clocks", "calendar");
-        merge(&mut groups, "calendar", "markets");
-        assert_eq!(ids(&groups), [["clocks", "calendar", "markets"]]);
+    fn showing_adds_an_island_at_the_end_and_again_hides_it() {
+        let mut row = lanes(&[&["claude"]]);
+        toggle(&mut row, "clocks");
+        toggle(&mut row, "markets");
+        assert_eq!(ids(&row), [vec!["claude"], vec!["clocks"], vec!["markets"]]);
+        toggle(&mut row, "clocks");
+        assert_eq!(ids(&row), [vec!["claude"], vec!["markets"]]);
     }
 
     #[test]
-    fn merging_moves_an_island_out_of_its_old_group() {
-        let mut groups = vec![vec!["a".to_string(), "b".to_string()], vec!["c".to_string(), "d".to_string()]];
-        merge(&mut groups, "a", "c");
-        assert_eq!(ids(&groups), [vec!["a", "b", "c"]]);
+    fn merging_pulls_an_island_into_another_one_in_order() {
+        let mut row = lanes(&[&["claude"], &["clocks"], &["markets"]]);
+        merge(&mut row, "claude", "markets");
+        merge(&mut row, "claude", "clocks");
+        assert_eq!(ids(&row), [vec!["claude", "markets", "clocks"]]);
     }
 
     #[test]
-    fn splitting_frees_every_member() {
-        let mut groups = vec![vec!["a".to_string(), "b".to_string(), "c".to_string()]];
-        split(&mut groups, "b");
-        assert!(groups.is_empty());
-        assert!(of(&groups, "a").is_none());
+    fn merging_a_hidden_island_shows_it_inside_the_other() {
+        let mut row = lanes(&[&["claude"]]);
+        merge(&mut row, "claude", "calendar");
+        assert_eq!(ids(&row), [vec!["claude", "calendar"]]);
     }
 
     #[test]
-    fn saved_groups_need_two_members() {
-        let saved = json!({ "dock": { "groups": [["clocks", "markets"], ["calendar"]] } });
-        assert_eq!(ids(&load(&saved)), [["clocks", "markets"]]);
+    fn splitting_frees_every_member_where_the_island_was() {
+        let mut row = lanes(&[&["a", "b", "c"], &["d"]]);
+        split(&mut row, "b");
+        assert_eq!(ids(&row), [vec!["a"], vec!["b"], vec!["c"], vec!["d"]]);
+        assert_eq!(of(&row, "c"), Some(2));
+    }
+
+    #[test]
+    fn saved_lanes_win_and_old_groups_are_brought_over() {
+        let saved = json!({ "dock": { "lanes": [["clocks"], ["claude", "markets"], []] } });
+        assert_eq!(ids(&load(&saved)), [vec!["clocks"], vec!["claude", "markets"]]);
+        let old = json!({ "dock": { "groups": [["clocks", "markets"], ["calendar"]] } });
+        assert_eq!(ids(&load(&old)), [vec!["claude"], vec!["clocks", "markets"]]);
+        assert_eq!(ids(&load(&Value::Null)), [vec!["claude"]]);
     }
 }

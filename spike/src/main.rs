@@ -29,7 +29,6 @@ mod taskbar;
 mod zone;
 
 use std::cell::{Cell, RefCell};
-use std::cmp::Ordering;
 use std::io::Write;
 use std::mem::size_of;
 use std::path::PathBuf;
@@ -82,6 +81,7 @@ use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
 use integrations::markets::Markets;
 use integrations::sim::Sim;
+use group::Lane;
 use island::{Form, Island};
 use menu::Answer;
 use popup::{Key, Popup};
@@ -203,16 +203,16 @@ struct App {
     gap: Option<Gap>,
     slot: Option<Slot>,
     pending: Option<Slot>,
-    island: Island,
+    lanes: Vec<Lane>,
+    focus: usize,
+    arranged: bool,
+    painter: Rc<Painter>,
+    capsule: f32,
     card: Card,
     popup: Popup,
     sources: Vec<Box<dyn Integration>>,
-    active: usize,
-    showing: usize,
     merge: Merge,
-    groups: Vec<Vec<String>>,
     fetcher: Fetcher,
-    current: Option<String>,
     asking: Vec<String>,
     turn: usize,
     cycling: bool,
@@ -231,7 +231,8 @@ struct App {
 
 impl App {
     fn tick(&mut self) -> Result<()> {
-        self.stage.tick(&self.island, &self.card)?;
+        let islands: Vec<(&str, &Island)> = self.lanes.iter().map(|lane| (lane.key(), &lane.island)).collect();
+        self.stage.tick(&islands, &self.card)?;
         self.popup.tick()
     }
 
@@ -294,31 +295,43 @@ impl App {
             self.hook = hook_bar(&bar);
         }
         let rect = bar.rect()?;
-        let rebuild = bar.scale != self.bar.scale || capsule(&bar, &rect) != self.island.height();
+        let rebuild = bar.scale != self.bar.scale || capsule(&bar, &rect) != self.capsule;
         self.bar = bar;
         self.thickness = self.bar.thickness(&rect);
-        let status = self.island.status().clone();
         if rebuild {
-            let quiet = self.island.quiet;
-            let (island, painter) = build(&self.comp, &self.bar, &rect, status.clone())?;
-            self.island = island;
-            self.island.quiet = quiet;
-            self.popup.rescale(painter.clone(), self.bar.scale)?;
-            self.card.rescale(painter, self.bar.scale)?;
-            self.stage.rebuild(self.bar.scale, self.island.height())?;
-            self.stage.hold(&self.island, &self.card)?;
+            self.capsule = capsule(&self.bar, &rect);
+            self.painter = Rc::new(Painter::new(&self.comp, self.bar.scale)?);
+            for lane in &mut self.lanes {
+                let quiet = lane.island.quiet;
+                let status = lane.island.status().clone();
+                lane.island = Island::new(&self.comp, self.painter.clone(), self.bar.scale, self.capsule, status)?;
+                lane.island.quiet = quiet;
+            }
+            self.popup.rescale(self.painter.clone(), self.bar.scale)?;
+            self.card.rescale(self.painter.clone(), self.bar.scale)?;
+            self.stage.rebuild(self.bar.scale, self.capsule)?;
+            self.seat()?;
             self.slot = None;
             self.pending = None;
-            note!("rebuilt island: scale={} capsule={} px", self.bar.scale, self.island.height());
+            note!("rebuilt island: scale={} capsule={} px", self.bar.scale, self.capsule);
         }
-        self.gap = scan(&self.bar, &self.scanner, self.island.height())?;
+        self.gap = scan(&self.bar, &self.scanner, self.capsule)?;
         note!("layout edge={:?} autohide={} bar={rect:?} gap={:?}", self.bar.edge, self.bar.autohide, self.gap);
-        self.place(status)
+        self.place(self.statuses())
     }
 
-    fn place(&mut self, status: Status) -> Result<()> {
-        let wide = self.island.wide_width(&status)?;
-        let target = slot_for(&self.bar, self.gap, wide, self.island.height());
+    fn statuses(&self) -> Vec<Status> {
+        self.lanes.iter().map(|lane| lane.island.status().clone()).collect()
+    }
+
+    fn place(&mut self, statuses: Vec<Status>) -> Result<()> {
+        let mut wide = 0.0;
+        for (lane, status) in self.lanes.iter().zip(&statuses) {
+            wide += lane.island.wide_width(status)?;
+        }
+        let count = self.lanes.len() as f32;
+        let space = morph::SPACE * self.bar.scale * (count - 1.0).max(0.0);
+        let target = slot_for(&self.bar, self.gap, wide + space, self.capsule * count + space);
         self.pending = None;
         let window = match (self.slot, target) {
             (Some(now), Some(next))
@@ -332,11 +345,41 @@ impl App {
         };
         self.slot = window;
         let form = window.map_or(Form::Compact, |slot| slot.form);
-        let tint = island::tint(status.tone);
-        self.island.show(status, form)?;
-        self.stage.fit(self.island.width());
-        self.stage.tint(tint);
+        let mut row = Vec::new();
+        let mut tints = Vec::new();
+        for (lane, status) in self.lanes.iter_mut().zip(statuses) {
+            tints.push((lane.key().to_string(), island::tint(status.tone)));
+            lane.island.show(status, form)?;
+            row.push((lane.key().to_string(), lane.island.width()));
+        }
+        self.stage.fit(&row);
+        for (key, tint) in tints {
+            self.stage.tint(&key, tint);
+        }
         self.follow()
+    }
+
+    fn lane_at(&self, x: f32, y: f32) -> Option<usize> {
+        let slot = self.slot?;
+        let mut along = x;
+        if !self.bar.horizontal() {
+            along = y;
+        }
+        let space = morph::SPACE * self.bar.scale;
+        let widths: Vec<f32> = self.lanes.iter().map(|lane| lane.island.width()).collect();
+        let total = widths.iter().sum::<f32>() + space * (widths.len() as f32 - 1.0).max(0.0);
+        let mut edge = slot.length as f32 - total;
+        if slot.form == Form::Compact {
+            edge = (slot.length as f32 - total) / 2.0;
+        }
+        for (at, width) in widths.iter().enumerate() {
+            edge += width + space / 2.0;
+            if along < edge {
+                return Some(at);
+            }
+            edge += space / 2.0;
+        }
+        self.lanes.len().checked_sub(1)
     }
 
     fn settle(&mut self) -> Result<()> {
@@ -367,22 +410,28 @@ impl App {
             return Ok(());
         }
         let started = Instant::now();
-        let gap = scan(&self.bar, &self.scanner, self.island.height())?;
+        let gap = scan(&self.bar, &self.scanner, self.capsule)?;
         if gap == self.gap {
             return Ok(());
         }
         note!("gap changed: {:?} -> {gap:?} (scan {} ms)", self.gap, started.elapsed().as_millis());
         self.gap = gap;
-        let status = self.island.status().clone();
-        self.place(status)
+        self.place(self.statuses())
     }
 
     fn content(&self, now: Instant) -> Content {
-        let members = self.members();
+        self.lane_content(self.focus, now)
+    }
+
+    fn lane_content(&self, lane: usize, now: Instant) -> Content {
+        let members = self.members(lane);
         if members.len() > 1 {
             return self.group_content(&members, now);
         }
-        let source = &self.sources[self.showing];
+        let Some(&index) = members.first() else {
+            return Content { head: Vec::new(), tail: Vec::new(), items: Vec::new() };
+        };
+        let source = &self.sources[index];
         let mut items = source.items(now);
         items.sort_by_key(Item::rank);
         let mut head: Vec<Part> =
@@ -391,39 +440,68 @@ impl App {
         Content { head, tail: source.header(now), items }
     }
 
+    fn choice(&self, members: &[usize], now: Instant) -> Choice {
+        let mut statuses = Vec::new();
+        let mut key = None;
+        let mut rotating = false;
+        for &index in members {
+            let source = &self.sources[index];
+            if source.widget() {
+                statuses.push(source.idle(now));
+                continue;
+            }
+            let mut items = source.items(now);
+            items.sort_by_key(Item::rank);
+            let choice = choose(&items, source.idle(now), self.turn);
+            rotating |= choice.rotating;
+            if key.is_none() {
+                key = choice.key.map(|key| format!("{}|{key}", source.id()));
+            }
+            statuses.push(choice.status);
+        }
+        if statuses.len() == 1 {
+            return Choice { status: statuses.remove(0), key, rotating };
+        }
+        Choice { status: Status::join(statuses), key, rotating }
+    }
+
     fn refresh(&mut self) -> Result<()> {
         let now = Instant::now();
-        self.lead(now);
-        let content = self.content(now);
-        let source = &self.sources[self.showing];
-        let id = source.id().to_string();
-        let members = self.members();
-        let choice = if source.widget() {
-            let status = Status::join(members.iter().map(|&index| self.sources[index].idle(now)));
-            Choice { status, key: None, rotating: false }
-        } else {
-            choose(&content.items, source.idle(now), self.turn)
-        };
+        self.leave(now)?;
+        let choices: Vec<Choice> = (0..self.lanes.len()).map(|lane| self.choice(&self.members(lane), now)).collect();
+        let shown: Vec<usize> = (0..self.lanes.len()).flat_map(|lane| self.members(lane)).collect();
         let wake = self
             .sources
             .iter()
             .enumerate()
-            .filter(|(index, source)| !source.widget() || members.contains(index))
+            .filter(|(index, source)| !source.widget() || shown.contains(index))
             .filter_map(|(_, source)| source.wake(now))
             .min();
-        let asking: Vec<String> =
-            content.items.iter().filter(|item| item.status.tone == Tone::Attention).map(|item| item.key.clone()).collect();
-        let arrived = asking.iter().any(|key| !self.asking.contains(key));
+        let mut asking = Vec::new();
+        let mut calling = None;
+        for lane in 0..self.lanes.len() {
+            for item in self.lane_content(lane, now).items {
+                if item.status.tone != Tone::Attention {
+                    continue;
+                }
+                if calling.is_none() && !self.asking.contains(&item.key) {
+                    calling = Some(lane);
+                }
+                asking.push(item.key);
+            }
+        }
         self.asking = asking;
-        self.cycling = choice.rotating;
-        self.current = choice.key;
+        self.cycling = choices.iter().any(|choice| choice.rotating);
+        for (lane, choice) in self.lanes.iter_mut().zip(&choices) {
+            lane.current = choice.key.clone();
+        }
         self.sync_rotation();
         if !self.shown {
             self.stop(WAKE_TIMER);
             self.stop(FETCH_TIMER);
             return Ok(());
         }
-        self.fetch(&members, now);
+        self.fetch(&shown, now);
         match wake {
             Some(after) => {
                 let delay = after.as_millis().min(TIMER_MAX_MS) as u32 + WAKE_SLACK_MS;
@@ -434,7 +512,7 @@ impl App {
         if self.card.open {
             let held = self.card.holds();
             let size = self.card.size();
-            self.card.show(content)?;
+            self.card.show(self.content(now))?;
             if self.card.size() != size {
                 let landing = self.stage.open(self.card.size());
                 self.card.open_at(landing)?;
@@ -443,22 +521,34 @@ impl App {
                 self.linger(CLOSE_MS);
             }
         }
-        let status = choice.status;
-        if status != *self.island.status() {
-            if status.alerts() {
-                let quiet = Quiet::read();
-                self.island.quiet = self.paused || quiet.quiet();
-                let mode = if self.island.quiet { "quiet: colour only, no auto-rise, no pulse" } else { "normal: auto-rise and pulse" };
-                note!("{id} {} {quiet:?} paused={} -> {mode}", status.summary(), self.paused);
-            } else {
-                note!("{id} {}", status.summary());
+        let statuses: Vec<Status> = choices.into_iter().map(|choice| choice.status).collect();
+        let mut changed = std::mem::take(&mut self.arranged);
+        for (lane, status) in self.lanes.iter_mut().zip(&statuses) {
+            if *status == *lane.island.status() {
+                continue;
             }
-            self.place(status)?;
+            changed = true;
+            if !status.alerts() {
+                note!("{} {}", lane.key(), status.summary());
+                continue;
+            }
+            let quiet = Quiet::read();
+            lane.island.quiet = self.paused || quiet.quiet();
+            let mode = if lane.island.quiet { "quiet: colour only, no auto-rise, no pulse" } else { "normal: auto-rise and pulse" };
+            note!("{} {} {quiet:?} paused={} -> {mode}", lane.key(), status.summary(), self.paused);
         }
-        if arrived && !self.paused && !Quiet::read().quiet() {
-            self.open_card()?;
-            self.linger(LINGER_MS);
+        if changed {
+            self.place(statuses)?;
         }
+        let Some(lane) = calling else {
+            return Ok(());
+        };
+        if self.paused || Quiet::read().quiet() {
+            return Ok(());
+        }
+        self.focus = lane;
+        self.open_card()?;
+        self.linger(LINGER_MS);
         Ok(())
     }
 
@@ -471,6 +561,7 @@ impl App {
         let mut asked = Vec::new();
         let mut pushed = false;
         let mut other = false;
+        let before: Vec<String> = self.sources.iter().map(|source| source.id().to_string()).collect();
         for Letter { route, path, body, reply } in letters {
             if route == "island" {
                 custom::deliver(&mut self.sources, &path, &body, reply, now);
@@ -495,6 +586,9 @@ impl App {
                 Some(source) => source.receive(&path, &body, reply, now),
                 None => note!("inbox: nothing listens on /{route}"),
             }
+        }
+        if pushed {
+            self.adopt(&before)?;
         }
         if self.merging(pushed, other, now) {
             return Ok(());
@@ -525,35 +619,17 @@ impl App {
         true
     }
 
-    fn lead(&mut self, now: Instant) {
-        let before = self.sources[self.showing].id().to_string();
-        self.leave(now);
-        let ranks: Vec<Option<u8>> = self
-            .sources
-            .iter()
-            .enumerate()
-            .map(|(index, source)| {
-                let top = source.items(now).iter().map(Item::rank).min();
-                if index != self.active {
-                    return top;
-                }
-                top.or(Some(source.idle(now).tone.rank(false)))
-            })
-            .collect();
-        self.showing = status::lead(&ranks, self.active);
-        if self.sources[self.showing].id() == before {
-            return;
-        }
-        self.turn = 0;
-        note!("showing {}", self.sources[self.showing].id());
-    }
-
-    fn leave(&mut self, now: Instant) {
+    fn leave(&mut self, now: Instant) -> Result<()> {
+        let mut left = false;
         while let Some(index) = self.sources.iter().position(|source| source.gone(now)) {
             note!("{} left", self.sources[index].id());
             self.sources.remove(index);
-            self.active = shift(self.active, index);
+            left = true;
         }
+        if !left {
+            return Ok(());
+        }
+        self.arrange(self.plan())
     }
 
     fn sync_rotation(&mut self) {
@@ -586,6 +662,7 @@ impl App {
         let rows = content.items.len();
         self.card.show(content)?;
         let was = self.card.open;
+        self.point(self.focus);
         let landing = self.stage.open(self.card.size());
         self.card.open_at(landing)?;
         if !was {
@@ -618,7 +695,7 @@ impl App {
         unsafe { SetTimer(Some(self.hwnd), CLOSE_TIMER, after, None) };
     }
 
-    fn hover_island(&mut self) -> Result<()> {
+    fn hover_island(&mut self, x: f32, y: f32) -> Result<()> {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), CLOSE_TIMER);
         }
@@ -626,6 +703,13 @@ impl App {
             self.over_island = true;
             track(self.hwnd);
             self.sync_rotation();
+        }
+        let under = self.lane_at(x, y).unwrap_or(self.focus);
+        if under != self.focus {
+            self.point(under);
+            if self.card.open {
+                return self.open_card();
+            }
         }
         if self.card.open {
             return Ok(());
@@ -684,7 +768,7 @@ impl App {
             self.popup.close(true);
             return Ok(());
         }
-        let Some(key) = self.current.clone() else {
+        let Some(key) = self.lanes.get(self.focus).and_then(|lane| lane.current.clone()) else {
             if self.card.open {
                 return self.close_card();
             }
@@ -730,16 +814,6 @@ impl App {
         let (source, key) = self.route(key);
         let action = self.sources[source].open(key, Instant::now());
         perform(&action);
-        self.refresh()
-    }
-
-    fn select(&mut self, index: usize) -> Result<()> {
-        if index >= self.sources.len() {
-            return Ok(());
-        }
-        self.active = index;
-        self.turn = 0;
-        note!("picked {}", self.sources[index].id());
         self.refresh()
     }
 
@@ -890,23 +964,11 @@ fn choose(items: &[Item], idle: Status, turn: usize) -> Choice {
     Choice { status, key: Some(pick.key.clone()), rotating: top.len() > 1 }
 }
 
-fn pick_start(sources: &[Box<dyn Integration>]) -> usize {
-    let wanted = std::env::args().skip(1).find_map(|arg| match arg.as_str() {
+fn pick_start() -> Option<String> {
+    std::env::args().skip(1).find_map(|arg| match arg.as_str() {
         "demo" => Some("demo".to_string()),
         _ => arg.strip_prefix("show=").map(str::to_string),
-    });
-    let Some(wanted) = wanted else {
-        return 0;
-    };
-    sources.iter().position(|source| source.id() == wanted).unwrap_or(0)
-}
-
-fn shift(slot: usize, removed: usize) -> usize {
-    match slot.cmp(&removed) {
-        Ordering::Greater => slot - 1,
-        Ordering::Equal => 0,
-        Ordering::Less => slot,
-    }
+    })
 }
 
 fn perform(action: &Action) {
@@ -939,11 +1001,11 @@ fn scan(bar: &Taskbar, scanner: &Scanner, height: f32) -> Result<Option<Gap>> {
     bar.gap(scanner, height as i32 + margin(bar) * 2)
 }
 
-fn slot_for(bar: &Taskbar, gap: Option<Gap>, wide: f32, height: f32) -> Option<Slot> {
+fn slot_for(bar: &Taskbar, gap: Option<Gap>, wide: f32, compact: f32) -> Option<Slot> {
     let gap = gap?;
     let margin = margin(bar);
     let wide = wide.ceil() as i32;
-    let compact = height as i32;
+    let compact = compact.ceil() as i32;
     let room = gap.end - gap.start - margin * 2;
     let form = if bar.horizontal() && room >= wide { Form::Wide } else { Form::Compact };
     let length = match form {
@@ -951,12 +1013,6 @@ fn slot_for(bar: &Taskbar, gap: Option<Gap>, wide: f32, height: f32) -> Option<S
         Form::Compact => compact,
     };
     Some(Slot { form, along: gap.end - margin - length, length })
-}
-
-fn build(comp: &Compositor, bar: &Taskbar, rect: &RECT, status: Status) -> Result<(Island, Rc<Painter>)> {
-    let painter = Rc::new(Painter::new(comp, bar.scale)?);
-    let island = Island::new(comp, painter.clone(), bar.scale, capsule(bar, rect), status)?;
-    Ok((island, painter))
 }
 
 fn busy() -> bool {
@@ -1077,7 +1133,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
-            with_app(App::hover_island);
+            let (x, y) = point_of(lparam);
+            with_app(|app| app.hover_island(x, y));
             return LRESULT(0);
         }
         WM_MOUSELEAVE => {
@@ -1312,8 +1369,12 @@ fn run() -> Result<()> {
     restore(&mut sources);
     let saved = settings::load();
     settings::apply(&mut sources, &saved);
-    let groups = group::load(&saved);
-    let active = pick_start(&sources);
+    let mut plan = group::load(&saved);
+    if let Some(id) = pick_start() {
+        if group::of(&plan, &id).is_none() {
+            plan.push(vec![id]);
+        }
+    }
     let inbox = match inbox::start(hwnd, INBOX_MSG) {
         Ok(receiver) => {
             note!("inbox listening on 127.0.0.1:{}", inbox::port());
@@ -1326,18 +1387,13 @@ fn run() -> Result<()> {
     };
 
     let started = Instant::now();
-    let status = choose(&[], sources[active].idle(started), 0).status;
-    let (island, painter) = build(&comp, &bar, &rect, status)?;
+    let height = capsule(&bar, &rect);
+    let painter = Rc::new(Painter::new(&comp, bar.scale)?);
     let popup = Popup::new(&comp, menu_hwnd, menu_target, menu_root, painter.clone(), bar.scale)?;
-    let card = Card::new(&comp, card_hwnd, painter, bar.scale)?;
-    let stage = Stage::new(&comp, stage_hwnd, target, root, bar.scale, island.height(), refraction_wanted(&saved))?;
-    stage.hold(&island, &card)?;
-    let gap = scan(&bar, &scanner, island.height())?;
-    note!(
-        "window owned={owned} capsule={} px gap={gap:?} build {} ms",
-        island.height(),
-        started.elapsed().as_millis()
-    );
+    let card = Card::new(&comp, card_hwnd, painter.clone(), bar.scale)?;
+    let stage = Stage::new(&comp, stage_hwnd, target, root, bar.scale, height, refraction_wanted(&saved))?;
+    let gap = scan(&bar, &scanner, height)?;
+    note!("window owned={owned} capsule={height} px gap={gap:?} build {} ms", started.elapsed().as_millis());
 
     appbar(hwnd, ABM_NEW);
     tray(hwnd, true);
@@ -1366,16 +1422,16 @@ fn run() -> Result<()> {
             gap,
             slot: None,
             pending: None,
-            island,
+            lanes: Vec::new(),
+            focus: 0,
+            arranged: false,
+            painter,
+            capsule: height,
             card,
             popup,
             sources,
-            active,
-            showing: active,
             merge: Merge::default(),
-            groups,
             fetcher: Fetcher::new(hwnd, FETCH_MSG),
-            current: None,
             asking: Vec::new(),
             turn: 0,
             cycling: false,
@@ -1393,8 +1449,8 @@ fn run() -> Result<()> {
         })
     });
     with_app(|app| {
-        let status = app.island.status().clone();
-        app.place(status)?;
+        app.arrange(plan)?;
+        app.place(app.statuses())?;
         app.refresh()
     });
 
