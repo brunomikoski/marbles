@@ -59,7 +59,7 @@ fn run(root: &Path, post: &Post) -> Result<()> {
     }
 }
 
-fn names(buffer: &[u32], bytes: usize) -> Vec<String> {
+pub(crate) fn names(buffer: &[u32], bytes: usize) -> Vec<String> {
     let mut names = Vec::new();
     let base = buffer.as_ptr().cast::<u8>();
     let head = std::mem::offset_of!(FILE_NOTIFY_INFORMATION, FileName);

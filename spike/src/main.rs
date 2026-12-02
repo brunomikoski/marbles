@@ -10,6 +10,7 @@ mod catalog;
 mod clock;
 mod control;
 mod desktop;
+mod codex_watch;
 mod draw;
 mod fetch;
 mod gap;
@@ -88,6 +89,7 @@ use grab::Grab;
 use inbox::Letter;
 use fetch::Fetcher;
 use integrations::antigravity::Antigravity;
+use integrations::codex::Codex;
 use integrations::calendar::Calendar;
 use integrations::claude::Claude;
 use integrations::clocks::Clocks;
@@ -1566,6 +1568,7 @@ fn run() -> Result<()> {
     let mut sources: Vec<Box<dyn Integration>> = vec![
         Box::new(Claude::default()),
         Box::new(Antigravity::default()),
+        Box::new(Codex::default()),
         Box::new(Clocks::new()),
         Box::new(Calendar::new()),
         Box::new(Markets::new()),
@@ -1587,7 +1590,8 @@ fn run() -> Result<()> {
     let inbox = match inbox::start(hwnd, INBOX_MSG) {
         Ok((receiver, post)) => {
             note!("inbox listening on 127.0.0.1:{}", inbox::port());
-            desktop::watch(post);
+            desktop::watch(post.clone());
+            codex_watch::watch(post);
             Some(receiver)
         }
         Err(e) => {

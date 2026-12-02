@@ -728,6 +728,22 @@ fn web_pages_cannot_reach_the_inbox() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn codex_turns_drive_its_island() {
+    let dock = Dock::start();
+    assert_eq!(dock.run(&["pick", "show:codex"]).code, 0);
+    let event = |kind| json!({"id": "codex-e2e", "cwd": "D:/Projects/Example", "desktop": true, "event": kind});
+    assert_eq!(dock.send("codex/event", event("task_started")).code, 0);
+    assert_eq!(dock.run(&["card", "open", "codex"]).code, 0);
+    let state = dock.state();
+    assert_eq!(state["source"], "codex");
+    assert_eq!(state["items"][0]["name"], "Example");
+    assert_eq!(state["items"][0]["status"]["texts"], json!(["Example", "working"]));
+    dock.send("codex/event", event("task_complete"));
+    assert_eq!(dock.state()["items"][0]["status"]["tone"], "Success");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn antigravity_events_drive_its_own_island() {
     let dock = Dock::start();
     assert_eq!(dock.run(&["pick", "show:antigravity"]).code, 0);

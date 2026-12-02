@@ -31,7 +31,7 @@ pub struct CatalogEntry {
 
 pub fn category_of(id: &str) -> &'static str {
     match id {
-        "claude" | "antigravity" => "AI & Agents",
+        "claude" | "antigravity" | "codex" => "AI & Agents",
         "clocks" | "calendar" => "Productivity",
         "markets" => "Finance",
         "demo" | "sim" => "Developer",
@@ -42,7 +42,7 @@ pub fn category_of(id: &str) -> &'static str {
 
 pub fn origin_of(id: &str, packages: &[String]) -> Origin {
     match id {
-        "claude" | "antigravity" | "clocks" | "calendar" | "markets" => Origin::Verified,
+        "claude" | "antigravity" | "codex" | "clocks" | "calendar" | "markets" => Origin::Verified,
         "demo" | "sim" => Origin::Developer,
         _ if packages.iter().any(|p| p == id) => Origin::Package,
         _ => Origin::Custom,
@@ -84,6 +84,9 @@ pub fn detect_with(
         || has(&local, &["Programs", "Antigravity"]);
     if antigravity {
         found.push("antigravity".to_string());
+    }
+    if running("codex.exe") || has(&home, &[".codex", "sessions"]) {
+        found.push("codex".to_string());
     }
     found
 }
