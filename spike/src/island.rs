@@ -15,7 +15,7 @@ use windows_numerics::{Vector2, Vector3};
 use crate::draw::{Item, Painter, Rgba};
 use crate::glass::{argb, ms, Blur, Motion, BLUR_AMOUNT};
 use crate::spot;
-use crate::status::{Glyph, Part, Status, Tone};
+use crate::status::{Glyph, Part, Status, Tone, TEXT_LIMIT};
 
 const LEAVE_AFTER: Duration = Duration::from_millis(400);
 const SWAP_BLUR: f32 = 5.0;
@@ -53,8 +53,9 @@ pub struct Island {
     view: Option<View>,
     leaving: Vec<(LayerVisual, Instant)>,
     status: Status,
+    drawn: Status,
     count: usize,
-    sizes: RefCell<Option<(Status, Vec<f32>)>>,
+    sizes: RefCell<Vec<(Status, Vec<f32>)>>,
     height: f32,
     pad: f32,
     line_h: f32,
@@ -80,9 +81,10 @@ impl Island {
             content,
             view: None,
             leaving: Vec::new(),
+            drawn: status.clone(),
             status,
             count,
-            sizes: RefCell::new(None),
+            sizes: RefCell::new(Vec::new()),
             height,
             pad,
             line_h,
@@ -101,7 +103,7 @@ impl Island {
     }
 
     fn sizes(&self, status: &Status) -> Result<Vec<f32>> {
-        if let Some((_, sizes)) = self.sizes.borrow().as_ref().filter(|(known, _)| known == status) {
+        if let Some((_, sizes)) = self.sizes.borrow().iter().find(|(known, _)| known == status) {
             return Ok(sizes.clone());
         }
         let all = status.parts.len().max(1);
@@ -112,7 +114,9 @@ impl Island {
         if all == 1 {
             sizes[0] = self.painter.measure(&items(status, 1, self.light))? + self.pad * 2.0;
         }
-        *self.sizes.borrow_mut() = Some((status.clone(), sizes.clone()));
+        let mut known = self.sizes.borrow_mut();
+        known.insert(0, (status.clone(), sizes.clone()));
+        known.truncate(2);
         Ok(sizes)
     }
 
@@ -137,12 +141,17 @@ impl Island {
     }
 
     pub fn show(&mut self, status: Status, length: f32) -> Result<()> {
-        let count = self.fitting(&status, length)?;
-        if self.view.is_some() && status == self.status && count == self.count {
+        let mut drawn = status.clone();
+        if self.natural(&status)? > length + 0.5 {
+            drawn = status.clipped(TEXT_LIMIT);
+        }
+        let count = self.fitting(&drawn, length)?;
+        if self.view.is_some() && status == self.status && drawn == self.drawn && count == self.count {
             return Ok(());
         }
         let pop = status.tone != self.status.tone || (count == 1) != (self.count == 1);
         self.status = status;
+        self.drawn = drawn;
         self.count = count;
 
         let new = self.render()?;
@@ -215,7 +224,7 @@ impl Island {
     }
 
     fn render(&self) -> Result<View> {
-        let list = items(&self.status, self.count, self.light);
+        let list = items(&self.drawn, self.count, self.light);
         let line = self.painter.line(&list, self.line_h)?;
         let room = (BLUR_ROOM * self.scale).ceil();
         let size = Vector2::new(line.width + room * 2.0, line.height + room * 2.0);

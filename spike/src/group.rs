@@ -7,7 +7,7 @@ use crate::card::{Asked, Content, Noted};
 use crate::island::Island;
 use crate::presence;
 use crate::settings::{self, DOCK};
-use crate::spot::{self, Seat, Spot};
+use crate::spot::{self, Seat};
 use crate::status::{Ask, Item, Part, Section, Tone};
 use crate::App;
 
@@ -281,7 +281,6 @@ impl App {
             self.rails[self.lanes[lane].rail].stage.melt(id, &onto);
         }
         if of(&plan, id).is_some_and(|lane| plan[lane].len() == 1) {
-            self.widen(into, id)?;
             self.set_spot(id, None);
         }
         merge(&mut plan, into, id);
@@ -291,63 +290,9 @@ impl App {
         Ok(Ok(()))
     }
 
-    pub(crate) fn widen(&mut self, onto: &str, id: &str) -> Result<()> {
-        let Some(a) = self.lane_of(onto) else {
-            return Ok(());
-        };
-        let Some(b) = self.lane_of(id) else {
-            return Ok(());
-        };
-        let widths = [a, b].map(|at| self.spot(self.lanes[at].key()).and_then(|spot| spot.width));
-        let scale = |at: usize| self.rails[self.lanes[at].rail].bar.scale;
-        let lengths = [a, b].map(|at| self.lanes[at].seat.map_or(0.0, |seat| seat.length / scale(at)));
-        let Some(width) = spot::joined(widths, lengths) else {
-            return Ok(());
-        };
-        let lane = &self.lanes[a];
-        let key = lane.key().to_string();
-        note!("{key} takes the width of both: {width} px");
-        if let Some(home) = self.spot(&key).cloned() {
-            self.set_spot(&key, Some(Spot { width: Some(width), ..home }));
-            return Ok(());
-        }
-        let Some(seat) = lane.seat else {
-            return Ok(());
-        };
-        let bar = &self.rails[lane.rail].bar;
-        let home = Spot::at(&bar.id, seat, bar.length(&bar.rect()?) as f32, bar.scale, Some(width));
-        self.set_spot(&key, Some(home));
-        Ok(())
-    }
-
-    pub(crate) fn remaining(&self, at: usize, gone: &[String]) -> Result<Option<f32>> {
-        let lane = &self.lanes[at];
-        let Some(width) = self.spot(lane.key()).and_then(|spot| spot.width) else {
-            return Ok(None);
-        };
-        let rail = &self.rails[lane.rail];
-        let now = Instant::now();
-        let alone = |ids: &[&String]| {
-            let members: Vec<usize> = ids.iter().filter_map(|id| self.index(id)).collect();
-            lane.island.natural(&self.choice(&members, now).status)
-        };
-        let mut left = width * rail.bar.scale;
-        for id in gone {
-            left -= alone(&[id])?;
-        }
-        let rest: Vec<&String> = lane.ids.iter().filter(|id| !gone.contains(*id)).collect();
-        let natural = alone(&rest)?.max(rail.capsule);
-        Ok(spot::chosen(left.max(rail.capsule), natural, rail.bar.scale))
-    }
-
     pub(crate) fn part(&mut self, id: &str) -> Result<std::result::Result<(), String>> {
         let mut plan = self.plan();
         let freed = of(&plan, id).map(|lane| plan[lane].clone()).unwrap_or_default();
-        let mut width = None;
-        if let Some(at) = self.lane_of(id) {
-            let gone: Vec<String> = freed.iter().filter(|member| *member != self.lanes[at].key()).cloned().collect();
-            width = self.remaining(at, &gone)?;
-        }
         let from = self.lane_of(id).map(|lane| (self.lanes[lane].key().to_string(), self.lanes[lane].rail, self.lanes[lane].seat));
         let home = self.spot(id).cloned();
         split(&mut plan, id);
@@ -360,11 +305,8 @@ impl App {
         }
         self.arrange(plan)?;
         if let Some(home) = home {
-            for member in freed.iter().skip(1) {
-                self.set_spot(member, Some(Spot { width: None, ..home.clone() }));
-            }
-            if let Some(first) = freed.first() {
-                self.set_spot(first, Some(Spot { width, ..home }));
+            for member in &freed {
+                self.set_spot(member, Some(home.clone()));
             }
         }
         self.keep();

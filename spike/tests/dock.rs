@@ -989,7 +989,6 @@ fn an_island_goes_where_it_is_put_but_never_onto_the_taskbar_s_buttons() {
         let rect = rect_of(&state, "calendar");
         assert!(on_free_space(&state, &rect), "put at {x}, the island covers a taskbar button: {rect:?} in {}", state["bars"]);
         assert_eq!(island(&state, "calendar")["placed"], true);
-        assert_eq!(island(&state, "claude")["placed"], false, "the others stay in the row");
     }
     let run = dock.run(&["move", "calendar", "-40"]);
     assert_eq!(run.code, 0, "{}", run.err);
@@ -1014,41 +1013,41 @@ fn an_island_goes_where_it_is_put_but_never_onto_the_taskbar_s_buttons() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn an_island_s_width_is_set_by_hand_and_goes_back_to_fitting_its_text() {
+fn an_island_dropped_near_others_lines_up_beside_them_one_space_apart() {
     let dock = Dock::start();
+    dock.run(&["settings", "clocks", r#"{"cities":["lisbon"]}"#]);
+    dock.run(&["pick", "show:clocks"]);
     let state = with_calendar(&dock);
+    assert_eq!(dock.run(&["resize", "calendar", "300"]).code, 2, "marbles size themselves: there is no resize");
     if state["bars"][0]["edge"] == "Left" || state["bars"][0]["edge"] == "Right" {
-        let refused = dock.run(&["resize", "calendar", "300"]);
-        assert_eq!(refused.code, 1, "islands on a side taskbar stay round");
         return;
     }
-    let width = |state: &Value| {
-        let rect = rect_of(state, "calendar");
-        rect[2] - rect[0]
-    };
-    let natural = width(&state);
     let scale = state["bars"][0]["scale"].as_f64().unwrap();
-    let asked = (natural as f64 / scale + 60.0).round();
-    let run = dock.run(&["resize", "calendar", &asked.to_string()]);
-    assert_eq!(run.code, 0, "{}", run.err);
-    let state: Value = serde_json::from_str(&run.out).unwrap();
-    assert_eq!(island(&state, "calendar")["width"], asked);
-    assert!((width(&state) - (asked * scale).round() as i64).abs() <= 1, "asked for {asked}, got {} px", width(&state));
-    assert!(on_free_space(&state, &rect_of(&state, "calendar")), "a wider island still keeps off the taskbar's buttons");
-    let run = dock.run(&["resize", "calendar", "1"]);
-    assert_eq!(run.code, 0, "{}", run.err);
-    let state: Value = serde_json::from_str(&run.out).unwrap();
-    let rect = rect_of(&state, "calendar");
-    assert!(width(&state) < natural, "the smallest island is the round one");
-    assert!(width(&state) <= rect[3] - rect[1], "it is no wider than the taskbar is tall");
-    let run = dock.run(&["resize", "calendar", "auto"]);
-    assert_eq!(run.code, 0, "{}", run.err);
-    let state: Value = serde_json::from_str(&run.out).unwrap();
-    assert!(island(&state, "calendar")["width"].is_null());
-    assert_eq!(width(&state), natural);
-    let refused = dock.run(&["resize", "calendar", "wide"]);
-    assert_eq!(refused.code, 1);
-    assert!(refused.err.contains("not a width"), "{}", refused.err);
+    let gap = (12.0 * scale).round() as i64;
+    let free = numbers(state["bars"][0]["free"].as_array().and_then(|free| free.last()).expect("a free stretch"));
+    let centre = |rect: &[i64]| ((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2);
+    let (x, y) = centre(&rect_of(&state, "calendar"));
+    pointer(&dock, "down", Some((x, y)));
+    pointer(&dock, "move", Some((x - 40, y)));
+    pointer(&dock, "move", Some((free[0] + 20, y)));
+    let state = pointer(&dock, "up", None);
+    let calendar = rect_of(&state, "calendar");
+    assert!((calendar[0] - free[0]).abs() <= 3, "dropped near the start of the stretch, it hugs that end: {calendar:?} in {free:?}");
+    assert_eq!(island(&state, "calendar")["placed"], true);
+
+    let (x, y) = centre(&rect_of(&state, "clocks"));
+    pointer(&dock, "down", Some((x, y)));
+    pointer(&dock, "move", Some((x - 40, y)));
+    pointer(&dock, "move", Some((calendar[2] + 3 * gap, y)));
+    let state = pointer(&dock, "up", None);
+    let clocks = rect_of(&state, "clocks");
+    assert_eq!(rect_of(&state, "calendar"), calendar, "the first one stays where it is");
+    assert!((clocks[0] - calendar[2] - gap).abs() <= 1, "the second lines up one space after it: {clocks:?} after {calendar:?}");
+    assert!(on_free_space(&state, &clocks));
+    drop(dock);
+    let dock = Dock::again();
+    let state = dock.wait_for("both islands after a restart", |s| !island(s, "clocks")["rect"].is_null());
+    assert_eq!((rect_of(&state, "calendar"), rect_of(&state, "clocks")), (calendar, clocks), "the group is kept");
 }
 
 #[test]
@@ -1115,8 +1114,8 @@ fn an_island_moves_to_another_screen_s_taskbar_and_opens_its_card_there() {
     assert_eq!(dock.run(&["card", "open", "calendar"]).code, 0);
     let state = dock.wait_for("the card on the second screen", |s| s["card"]["open"] == true);
     let card = numbers(&state["card"]["rect"]);
-    let middle = (card[0] + card[2]) / 2;
-    assert!(rect[0] <= middle && middle <= rect[2], "the card rises from its island: {card:?} over {rect:?}");
+    let middle = (rect[0] + rect[2]) / 2;
+    assert!(card[0] <= middle && middle <= card[2], "the card rises over its island: {card:?} over {rect:?}");
     dock.run(&["card", "close"]);
     let run = dock.run(&["move", "calendar", "auto"]);
     assert_eq!(run.code, 0, "{}", run.err);
@@ -1126,56 +1125,35 @@ fn an_island_moves_to_another_screen_s_taskbar_and_opens_its_card_there() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn merged_islands_add_their_widths_and_a_split_gives_them_back() {
+fn an_island_let_go_over_the_taskbar_s_buttons_floats_and_goes_back() {
     let dock = Dock::start();
-    dock.run(&["settings", "clocks", r#"{"cities":["lisbon"]}"#]);
-    dock.run(&["pick", "show:clocks"]);
     let state = with_calendar(&dock);
     if state["bars"][0]["edge"] == "Left" || state["bars"][0]["edge"] == "Right" {
         return;
     }
-    let scale = state["bars"][0]["scale"].as_f64().unwrap();
-    let span = |state: &Value, id: &str| {
-        let rect = rect_of(state, id);
-        (rect[2] - rect[0]) as f64 / scale
+    let free: Vec<Vec<i64>> = state["bars"][0]["free"].as_array().cloned().unwrap_or_default().iter().map(numbers).collect();
+    let Some(buttons) = free.windows(2).find(|pair| pair[1][0] - pair[0][2] > 200).map(|pair| (pair[0][2] + pair[1][0]) / 2) else {
+        return;
     };
-    let width = |state: &Value, id: &str| island(state, id)["width"].as_f64();
-    let members = |state: &Value, id: &str| island(state, id)["ids"].as_array().map_or(0, Vec::len);
-    let near = |a: f64, b: f64| (a - b).abs() <= 1.5;
-    let asked = (span(&state, "calendar") + 60.0).round();
-    let run = dock.run(&["resize", "calendar", &asked.to_string()]);
-    assert_eq!(run.code, 0, "{}", run.err);
-    let clock = span(&dock.state(), "clocks");
-
-    dock.run(&["pick", "merge:calendar:clocks"]);
-    let state = dock.wait_for("the two in one island", |s| members(s, "calendar") == 2);
-    let both = width(&state, "calendar").expect("a merged island with a sized member has a width");
-    assert!(near(both, asked + clock), "the merged island is as wide as both: {both} for {asked} + {clock}");
-    assert!(near(span(&state, "calendar"), both), "and it is drawn that wide: {}", span(&state, "calendar"));
-    assert!(on_free_space(&state, &rect_of(&state, "calendar")));
-
-    let rect = rect_of(&state, "calendar");
-    let y = (rect[1] + rect[3]) / 2;
-    pointer(&dock, "down", Some((rect[2] - (rect[2] - rect[0]) / 6, y)));
-    let state = pointer(&dock, "hold", None);
-    assert_eq!(state["held"], "clocks");
-    let left = width(&state, "calendar").expect("the calendar keeps the width it was given");
-    assert!(near(left, asked), "pulled apart, the calendar is as wide as it was set: {left} for {asked}");
-    assert!(width(&state, "clocks").is_none(), "the clock fits its text again");
-    pointer(&dock, "up", None);
-
-    dock.run(&["pick", "merge:calendar:clocks"]);
-    let state = dock.wait_for("the two in one island again", |s| members(s, "calendar") == 2);
-    assert!(near(width(&state, "calendar").unwrap_or(0.0), asked + clock));
-    dock.run(&["pick", "split:calendar"]);
-    let state = dock.wait_for("the two apart", |s| members(s, "calendar") == 1);
-    assert!(near(width(&state, "calendar").unwrap_or(0.0), asked), "Split apart gives the width back: {:?}", width(&state, "calendar"));
-    assert!(width(&state, "clocks").is_none());
+    let home = rect_of(&state, "calendar");
+    let claude = rect_of(&state, "claude");
+    let (x, y) = ((home[0] + home[2]) / 2, (home[1] + home[3]) / 2);
+    pointer(&dock, "down", Some((x, y)));
+    let state = pointer(&dock, "move", Some((x - 40, y)));
+    assert_eq!(state["floating"], false, "over free space it stays on the taskbar");
+    let state = pointer(&dock, "move", Some((buttons, y)));
+    assert_eq!(state["held"], "calendar");
+    assert_eq!(state["floating"], true, "over the taskbar's buttons it floats");
+    assert_eq!(rect_of(&state, "claude"), claude, "the others keep its place for it");
+    let state = pointer(&dock, "up", None);
+    assert_eq!(state["floating"], false);
+    assert_eq!(rect_of(&state, "calendar"), home, "let go there, it goes back where it was");
+    assert_eq!(island(&state, "calendar")["placed"], false, "and nothing was saved");
 }
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn an_island_dragged_past_the_end_of_another_gets_room_made_for_it() {
+fn the_others_make_room_while_an_island_is_dragged_among_them() {
     let dock = Dock::start();
     dock.run(&["settings", "clocks", r#"{"cities":["lisbon"]}"#]);
     dock.run(&["pick", "show:clocks"]);
@@ -1185,6 +1163,7 @@ fn an_island_dragged_past_the_end_of_another_gets_room_made_for_it() {
     }
     let bar = numbers(&state["bars"][0]["rect"]);
     let scale = state["bars"][0]["scale"].as_f64().unwrap();
+    let gap = (12.0 * scale).round() as i64;
     let free = numbers(state["bars"][0]["free"].as_array().and_then(|free| free.last()).expect("a free stretch"));
     let first = ((free[0] - bar[0]) as f64 / scale).ceil().to_string();
     let run = dock.run(&["move", "clocks", &first]);
@@ -1194,21 +1173,21 @@ fn an_island_dragged_past_the_end_of_another_gets_room_made_for_it() {
     assert!(clock[0] - free[0] <= 3, "the clock sits at the start of the free stretch: {clock:?} in {free:?}");
 
     let calendar = rect_of(&state, "calendar");
+    let width = calendar[2] - calendar[0];
     let (x, y) = ((calendar[0] + calendar[2]) / 2, (calendar[1] + calendar[3]) / 2);
     pointer(&dock, "down", Some((x, y)));
     pointer(&dock, "move", Some((x - 40, y)));
     let state = pointer(&dock, "move", Some(((clock[0] + clock[2]) / 2, y)));
     assert_eq!(rect_of(&state, "clocks"), clock, "over its middle the clock waits to be merged with");
-    let state = pointer(&dock, "move", Some((free[0] - 30, y)));
-    let held = rect_of(&state, "calendar");
+    let state = pointer(&dock, "move", Some((free[0] + 2, y)));
     let aside = rect_of(&state, "clocks");
-    assert!(held[0] - free[0] <= 3, "past the clock's end the calendar takes the first place: {held:?} in {free:?}");
-    assert!(aside[0] >= held[2], "and the clock steps aside for it: {aside:?} after {held:?}");
+    assert!((aside[0] - (free[0] + width + gap)).abs() <= 2, "the clock steps aside to make room before it: {aside:?} in {free:?}");
     assert_eq!(aside[2] - aside[0], clock[2] - clock[0], "at its own width");
 
     let state = pointer(&dock, "up", None);
     assert_eq!(state["lanes"], json!([["claude"], ["clocks"], ["calendar"]]), "nothing merged");
-    assert_eq!(rect_of(&state, "calendar"), held, "it lands where it was shown");
+    let held = rect_of(&state, "calendar");
+    assert!((held[0] - free[0]).abs() <= 3, "it lands in the room made for it: {held:?} in {free:?}");
     assert_eq!(rect_of(&state, "clocks"), aside, "and the clock stays where it stepped to");
     assert_eq!(island(&state, "calendar")["placed"], true);
     assert!(on_free_space(&state, &held) && on_free_space(&state, &aside));

@@ -16,9 +16,9 @@ use windows::UI::Composition::Compositor;
 use crate::draw::Painter;
 use crate::gap::{Gap, Scanner};
 use crate::island::{self, Island};
-use crate::spot::{self, Seat, Spot, Want};
+use crate::spot::{self, Aim, Place, Seat, Spot, Want};
 use crate::stage::{Look, Stage};
-use crate::status::Status;
+use crate::status::{Status, TEXT_LIMIT};
 use crate::taskbar::Taskbar;
 use crate::{morph, tray, App, TOP_FALLBACK_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS, WATCH_TIMER};
 
@@ -113,6 +113,17 @@ impl Rail {
     }
 }
 
+fn settle_without(spans: &[(f32, f32)], wants: &[Want], space: f32, away: Option<usize>) -> Vec<Option<Seat>> {
+    let Some(away) = away else {
+        return spot::settle(spans, wants, space);
+    };
+    let mut rest = wants.to_vec();
+    rest.remove(away);
+    let mut seats = spot::settle(spans, &rest, space);
+    seats.insert(away, None);
+    seats
+}
+
 pub(crate) fn seat_rects(seats: &[Seat], thickness: i32, horizontal: bool) -> Vec<RECT> {
     seats
         .iter()
@@ -183,15 +194,6 @@ impl App {
 
     pub(crate) fn statuses(&self) -> Vec<Status> {
         self.lanes.iter().map(|lane| lane.island.status().clone()).collect()
-    }
-
-    pub(crate) fn seats_but(&self, rail: usize, but: usize) -> Vec<Seat> {
-        self.lanes
-            .iter()
-            .enumerate()
-            .filter(|(at, lane)| *at != but && lane.rail == rail)
-            .filter_map(|(_, lane)| lane.seat)
-            .collect()
     }
 
     pub(crate) fn lane_under(&self, rail: usize, along: f32) -> Option<usize> {
@@ -329,6 +331,17 @@ impl App {
         self.place(self.statuses())
     }
 
+    fn widths(&self, at: usize, status: &Status) -> Result<(f32, f32)> {
+        let lane = &self.lanes[at];
+        let rail = &self.rails[lane.rail];
+        if !rail.bar.horizontal() {
+            return Ok((rail.capsule, rail.capsule));
+        }
+        let roomy = lane.island.natural(status)?.max(rail.capsule);
+        let full = lane.island.natural(&status.clipped(TEXT_LIMIT))?.max(rail.capsule);
+        Ok((roomy, full))
+    }
+
     pub(crate) fn place(&mut self, statuses: Vec<Status>) -> Result<()> {
         self.rehome()?;
         for r in 0..self.rails.len() {
@@ -337,39 +350,58 @@ impl App {
             let scale = rail.bar.scale;
             let capsule = rail.capsule;
             let length = rail.bar.length(&rail.bar.rect()?) as f32;
+            let held = self.grab.as_ref().filter(|grab| grab.moved && grab.rail == r);
             let mut wants = Vec::new();
+            let mut ends = Vec::new();
             let mut lifted = None;
             for (slot, &at) in on.iter().enumerate() {
-                let lane = &self.lanes[at];
-                let spot = self.spot(lane.key());
-                let mut full = capsule;
-                if rail.bar.horizontal() {
-                    full = lane.island.natural(&statuses[at])?.max(capsule);
-                }
-                if let Some(width) = spot.and_then(|spot| spot.width).filter(|_| rail.bar.horizontal()) {
-                    full = (width * scale).max(capsule);
-                }
-                let mut wish = spot.map(|spot| spot.wish(length, full, scale));
-                if let Some(grab) = self.grab.as_ref().filter(|grab| grab.moved && grab.key == lane.key()) {
+                let key = self.lanes[at].key();
+                let (roomy, full) = self.widths(at, &statuses[at])?;
+                let place = self.spot(key).filter(|spot| spot.bar == rail.bar.id).map(|spot| spot.place(length, full, scale));
+                wants.push(Want { place, roomy, full, least: capsule });
+                ends.push(self.hugs_end(key, r));
+                if held.is_some_and(|grab| grab.key == key) {
                     lifted = Some(slot);
-                    wish = Some(grab.wish);
-                    full = grab.length.unwrap_or(full);
                 }
-                wants.push(Want { wish, full, least: capsule });
             }
-            let hollow = self.grab.as_ref().filter(|grab| grab.rail == r).and_then(|grab| grab.hollow);
             let spans = rail.open_spans();
             let space = morph::SPACE * scale;
-            let mut seats = spot::settle(&spans, &wants, space, lifted, hollow);
-            let aim = self.grab.as_ref().filter(|grab| grab.rail == r).and_then(|grab| grab.aim);
+            let away = lifted.filter(|_| held.is_some_and(|grab| grab.home != Some(r)));
+            let rest = settle_without(&spans, &wants, space, away);
+            let mut seats = rest.clone();
             let mut target = None;
-            let mut pushed = Vec::new();
-            if let (Some(slot), Some(pointer)) = (lifted, aim) {
-                let rest = seats.clone();
-                let onto = spot::make_way(&spans, &mut seats, slot, pointer, capsule / 2.0, space);
-                target = onto.map(|slot| self.lanes[on[slot]].key().to_string());
-                let moved = (0..on.len()).filter(|&other| other != slot && rest[other] != seats[other]);
-                pushed = moved.map(|other| self.lanes[on[other]].key().to_string()).collect();
+            let mut landing = None;
+            let mut floating = false;
+            let mut left_parent = false;
+            if let (Some(slot), Some(grab)) = (lifted, held) {
+                let pointer = grab.aim.unwrap_or(grab.wish);
+                let reach = wants[slot].full / 2.0 + space;
+                let parent = grab.parent.as_deref().and_then(|key| on.iter().position(|&at| self.lanes[at].key() == key));
+                left_parent = parent.and_then(|at| rest[at]).is_some_and(|seat| !seat.holds(pointer));
+                let mut aimed = spot::aim(&spans, &rest, &ends, slot, pointer, capsule / 2.0, reach);
+                if let (Aim::Onto(other), Some(span)) = (aimed, spans.get(spot::nearest(&spans, pointer))) {
+                    if Some(other) == parent {
+                        aimed = Aim::Slot(Place { along: pointer, end: spot::side(*span, &rest, &ends, slot, pointer, reach) });
+                    }
+                }
+                match aimed {
+                    Aim::Onto(other) => target = Some(self.lanes[on[other]].key().to_string()),
+                    Aim::Float => floating = true,
+                    Aim::Slot(place) => {
+                        let mut moved = wants.clone();
+                        for (other, seat) in rest.iter().enumerate() {
+                            let Some(seat) = seat else {
+                                continue;
+                            };
+                            moved[other].place = Some(Place { along: seat.centre(), end: ends[other] });
+                        }
+                        moved[slot].place = Some(place);
+                        seats = spot::settle(&spans, &moved, space);
+                        landing = seats[slot].map(|seat| (seat, place.end));
+                    }
+                }
+                let size = seats[slot].map_or(wants[slot].full, |seat| seat.length);
+                seats[slot] = Some(Seat { along: grab.wish, length: size });
             }
             let mut fit = Vec::new();
             let mut tints = Vec::new();
@@ -389,10 +421,18 @@ impl App {
             for (key, tint) in tints {
                 stage.tint(&key, tint);
             }
-            let Some(grab) = self.grab.as_mut().filter(|grab| grab.rail == r && grab.aim.is_some()) else {
+            let Some(grab) = self.grab.as_mut().filter(|grab| grab.moved && grab.rail == r) else {
                 continue;
             };
-            grab.pushed = pushed;
+            grab.slot = landing;
+            if left_parent {
+                grab.parent = None;
+            }
+            let mut float = None;
+            if floating {
+                float = Some(grab.key.as_str());
+            }
+            stage.float(float);
             if grab.onto == target {
                 continue;
             }

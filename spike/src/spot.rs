@@ -2,15 +2,11 @@ use serde_json::{json, Map, Value};
 
 use crate::settings::DOCK;
 
-const SNAP: f32 = 6.0;
-const EDGE: f32 = 8.0;
-
 #[derive(Clone, PartialEq, Debug)]
 pub struct Spot {
     pub bar: String,
     pub from_end: bool,
     pub offset: f32,
-    pub width: Option<f32>,
 }
 
 impl Spot {
@@ -21,13 +17,16 @@ impl Spot {
         self.offset * scale
     }
 
-    pub fn at(bar_id: &str, seat: Seat, bar: f32, scale: f32, width: Option<f32>) -> Spot {
-        let from_end = seat.along + seat.length / 2.0 > bar / 2.0;
+    pub fn place(&self, bar: f32, length: f32, scale: f32) -> Place {
+        Place { along: self.wish(bar, length, scale) + length / 2.0, end: self.from_end }
+    }
+
+    pub fn at(bar_id: &str, seat: Seat, bar: f32, scale: f32, end: bool) -> Spot {
         let mut offset = seat.along / scale;
-        if from_end {
-            offset = (bar - seat.along - seat.length) / scale;
+        if end {
+            offset = (bar - seat.end()) / scale;
         }
-        Spot { bar: bar_id.to_string(), from_end, offset, width }
+        Spot { bar: bar_id.to_string(), from_end: end, offset }
     }
 }
 
@@ -51,193 +50,141 @@ impl Seat {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
+    pub along: f32,
+    pub end: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Want {
-    pub wish: Option<f32>,
+    pub place: Option<Place>,
+    pub roomy: f32,
     pub full: f32,
     pub least: f32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Grip {
-    Start,
-    Body,
-    End,
-}
-
 #[derive(Clone, Copy)]
-struct Open {
-    start: f32,
-    end: f32,
-    last: bool,
+enum Size {
+    Roomy,
+    Full,
+    Least,
 }
 
-fn opened(free: &[(f32, f32)]) -> Vec<Open> {
-    let count = free.len();
-    free.iter().enumerate().map(|(at, &(start, end))| Open { start, end, last: at + 1 == count }).collect()
-}
-
-fn take(open: &mut Vec<Open>, wish: f32, length: f32, space: f32, last_only: bool) -> Option<Seat> {
-    let mut best: Option<(usize, f32, f32)> = None;
-    for (at, slot) in open.iter().enumerate() {
-        if last_only && !slot.last {
-            continue;
+impl Want {
+    fn length(&self, size: Size) -> f32 {
+        match size {
+            Size::Roomy => self.roomy,
+            Size::Full => self.full,
+            Size::Least => self.least,
         }
-        if slot.end - slot.start < length {
-            continue;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Aim {
+    Onto(usize),
+    Slot(Place),
+    Float,
+}
+
+type Home = Option<(usize, bool)>;
+
+pub fn stretch(free: &[(f32, f32)], along: f32, reach: f32) -> Option<usize> {
+    free.iter().position(|(start, end)| along >= start - reach && along <= end + reach)
+}
+
+pub fn nearest(free: &[(f32, f32)], along: f32) -> usize {
+    let far = |at: &usize| (free[*at].0 - along).max(along - free[*at].1).max(0.0);
+    (0..free.len()).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0)
+}
+
+fn group(homes: &[Home], order: &[f32], k: usize, end: bool) -> Vec<usize> {
+    let mut list: Vec<usize> = (0..homes.len()).filter(|&at| homes[at] == Some((k, end))).collect();
+    list.sort_by(|a, b| order[*a].total_cmp(&order[*b]));
+    list
+}
+
+fn extent(wants: &[Want], list: &[usize], size: Size, space: f32) -> f32 {
+    if list.is_empty() {
+        return 0.0;
+    }
+    list.iter().map(|&at| wants[at].length(size) + space).sum::<f32>() - space
+}
+
+fn fits(span: (f32, f32), wants: &[Want], starts: &[usize], ends: &[usize], size: Size, space: f32) -> bool {
+    let mut used = extent(wants, starts, size, space) + extent(wants, ends, size, space);
+    if !starts.is_empty() && !ends.is_empty() {
+        used += space;
+    }
+    used <= span.1 - span.0 + 0.5
+}
+
+fn refuge(free: &[(f32, f32)], from: usize, tried: &[usize]) -> Home {
+    let far = |at: &usize| {
+        if *at < from {
+            return free[from].0 - free[*at].1;
         }
-        let along = wish.clamp(slot.start, slot.end - length);
-        let far = (along - wish).abs();
-        if best.is_some_and(|(_, _, nearest)| nearest <= far) {
-            continue;
-        }
-        best = Some((at, along, far));
-    }
-    let (at, along, _) = best?;
-    let slot = open.remove(at);
-    let before = Open { end: along - space, ..slot };
-    let after = Open { start: along + length + space, ..slot };
-    if after.end > after.start {
-        open.insert(at, after);
-    }
-    if before.end > before.start {
-        open.insert(at, before);
-    }
-    Some(Seat { along, length })
+        free[*at].0 - free[from].1
+    };
+    let at = (0..free.len()).filter(|at| !tried.contains(at)).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+    Some((at, at < from))
 }
 
-fn seat(open: &mut Vec<Open>, want: &Want, wish: f32, space: f32) -> Option<Seat> {
-    take(open, wish, want.full, space, false).or_else(|| take(open, wish, want.least, space, false))
-}
-
-fn far(open: &[Open]) -> f32 {
-    open.iter().map(|slot| slot.end).fold(f32::MIN, f32::max)
-}
-
-fn flows(open: &[Open], wants: &[&Want], space: f32) -> bool {
-    let mut open = open.to_vec();
-    wants.iter().rev().all(|want| {
-        let end = far(&open);
-        take(&mut open, end, want.full, space, true).is_some()
-    })
-}
-
-fn carve(open: Vec<Open>, low: f32, high: f32) -> Vec<Open> {
-    open.into_iter()
-        .flat_map(|slot| {
-            let before = Open { end: slot.end.min(low), ..slot };
-            let after = Open { start: slot.start.max(high), ..slot };
-            [before, after]
-        })
-        .filter(|slot| slot.end > slot.start)
-        .collect()
-}
-
-// Seats every island in the free stretches of one taskbar. Islands the user placed go nearest their wish, in
-// order; the rest line up from the end of the last stretch, as the row always did. The lifted one is being
-// dragged: it only avoids the taskbar's own buttons, so it can pass over another island to merge with it.
-// The hollow is where the lifted island was picked up: the others keep out of it until the drop.
-pub fn settle(
-    free: &[(f32, f32)],
-    wants: &[Want],
-    space: f32,
-    lifted: Option<usize>,
-    hollow: Option<(f32, f32)>,
-) -> Vec<Option<Seat>> {
+// Seats every island in the free stretches of one taskbar. Each island belongs to a group that hugs one end of
+// a stretch: the stretch around its place, or the nearest one. Groups pack from their end with one space between
+// islands, in the order of their places. Islands nobody placed join the group against the tray, nearest the
+// tray. A stretch shows its islands roomy when they all fit, at their usual size when that fits, and round
+// otherwise; when even round ones overflow, the innermost moves to the nearest stretch it has not tried.
+pub fn settle(free: &[(f32, f32)], wants: &[Want], space: f32) -> Vec<Option<Seat>> {
     let mut seats = vec![None; wants.len()];
-    let mut open = opened(free);
-    if let Some((low, high)) = hollow {
-        open = carve(open, low, high);
-    }
-    for (at, want) in wants.iter().enumerate() {
-        let Some(wish) = want.wish else {
-            continue;
+    let Some(&(_, tray)) = free.last() else {
+        return seats;
+    };
+    let last = free.len() - 1;
+    let mut homes: Vec<Home> =
+        wants.iter().map(|want| Some(want.place.map_or((last, true), |place| (nearest(free, place.along), place.end)))).collect();
+    let order: Vec<f32> =
+        wants.iter().enumerate().map(|(at, want)| want.place.map_or(tray + 1.0 + at as f32, |place| place.along)).collect();
+    let mut tried: Vec<Vec<usize>> = vec![Vec::new(); wants.len()];
+    loop {
+        let crowded = (0..free.len()).find_map(|k| {
+            let starts = group(&homes, &order, k, false);
+            let ends = group(&homes, &order, k, true);
+            if fits(free[k], wants, &starts, &ends, Size::Least, space) {
+                return None;
+            }
+            Some((k, starts, ends))
+        });
+        let Some((k, starts, ends)) = crowded else {
+            break;
         };
-        if lifted == Some(at) {
-            seats[at] = seat(&mut opened(free), want, wish, space);
-            continue;
-        }
-        seats[at] = seat(&mut open, want, wish, space);
+        let Some(&victim) = ends.first().or(starts.last()) else {
+            break;
+        };
+        tried[victim].push(k);
+        homes[victim] = refuge(free, k, &tried[victim]);
     }
-    let loose: Vec<usize> = (0..wants.len()).filter(|&at| wants[at].wish.is_none()).collect();
-    let row: Vec<&Want> = loose.iter().map(|&at| &wants[at]).collect();
-    let wide = flows(&open, &row, space);
-    for &at in loose.iter().rev() {
-        let want = &wants[at];
-        let mut length = want.least;
-        if wide {
-            length = want.full;
+    for (k, &(start, end)) in free.iter().enumerate() {
+        let starts = group(&homes, &order, k, false);
+        let ends = group(&homes, &order, k, true);
+        let sizes = [Size::Roomy, Size::Full, Size::Least];
+        let size = sizes.into_iter().find(|size| fits((start, end), wants, &starts, &ends, *size, space)).unwrap_or(Size::Least);
+        let mut along = start;
+        for &at in &starts {
+            let length = wants[at].length(size);
+            seats[at] = Some(Seat { along, length });
+            along += length + space;
         }
-        let end = far(&open);
-        seats[at] = take(&mut open, end, length, space, true)
-            .or_else(|| take(&mut open, end, want.least, space, true))
-            .or_else(|| seat(&mut open, want, end, space));
+        let mut along = end;
+        for &at in ends.iter().rev() {
+            let length = wants[at].length(size);
+            along -= length;
+            seats[at] = Some(Seat { along, length });
+            along -= space;
+        }
     }
     seats
-}
-
-pub fn land(free: &[(f32, f32)], others: &[Seat], want: &Want, wish: f32, space: f32) -> Option<Seat> {
-    let mut open = opened(free);
-    for other in others {
-        open = carve(open, other.along - space, other.end() + space);
-    }
-    seat(&mut open, want, wish, space)
-}
-
-pub fn room(free: &[(f32, f32)], others: &[Seat], seat: Seat, space: f32) -> (f32, f32) {
-    let within = free.iter().find(|(start, end)| seat.centre() >= *start && seat.centre() <= *end);
-    let (mut low, mut high) = within.copied().unwrap_or((seat.along, seat.end()));
-    for other in others {
-        if other.end() <= seat.along {
-            low = low.max(other.end() + space);
-        }
-        if other.along >= seat.end() {
-            high = high.min(other.along - space);
-        }
-    }
-    (low.min(seat.along), high.max(seat.end()))
-}
-
-pub fn grip(seat: Seat, along: f32, scale: f32, sizable: bool) -> Grip {
-    if !sizable {
-        return Grip::Body;
-    }
-    let edge = (EDGE * scale).min(seat.length / 4.0);
-    if along < seat.along + edge {
-        return Grip::Start;
-    }
-    if along >= seat.end() - edge {
-        return Grip::End;
-    }
-    Grip::Body
-}
-
-pub fn stretch(seat: Seat, grip: Grip, along: f32, least: f32, room: (f32, f32)) -> Seat {
-    match grip {
-        Grip::Body => seat,
-        Grip::End => {
-            let end = along.clamp(seat.along + least, room.1.max(seat.along + least));
-            Seat { along: seat.along, length: end - seat.along }
-        }
-        Grip::Start => {
-            let start = along.clamp(room.0.min(seat.end() - least), seat.end() - least);
-            Seat { along: start, length: seat.end() - start }
-        }
-    }
-}
-
-pub fn chosen(length: f32, natural: f32, scale: f32) -> Option<f32> {
-    if (length - natural).abs() <= SNAP * scale {
-        return None;
-    }
-    Some(length / scale)
-}
-
-pub fn joined(widths: [Option<f32>; 2], lengths: [f32; 2]) -> Option<f32> {
-    if widths[0].is_none() && widths[1].is_none() {
-        return None;
-    }
-    Some(widths[0].unwrap_or(lengths[0]) + widths[1].unwrap_or(lengths[1]))
 }
 
 fn middle(seat: Seat, margin: f32) -> Seat {
@@ -245,52 +192,43 @@ fn middle(seat: Seat, margin: f32) -> Seat {
     Seat { along: seat.along + edge, length: seat.length - 2.0 * edge }
 }
 
-// Fits the dragged island in among the others, which rest where settle left them. Pointing at the middle of
-// one picks it to merge with and nothing moves. Anywhere else the dragged island docks beside its neighbours,
-// and only when it has no room there do they step aside. The middle is measured where an island rests, not
-// where it stepped aside to, so it can still be reached.
-pub fn make_way(
-    free: &[(f32, f32)],
-    seats: &mut [Option<Seat>],
-    lifted: usize,
-    pointer: f32,
-    margin: f32,
-    space: f32,
-) -> Option<usize> {
-    let others = || seats.iter().enumerate().filter(|(at, _)| *at != lifted).filter_map(|(at, seat)| seat.map(|seat| (at, seat)));
-    if let Some((at, _)) = others().find(|(_, seat)| middle(*seat, margin).holds(pointer)) {
-        return Some(at);
+fn distance(others: &[(usize, Seat)], ends: &[bool], span: (f32, f32), hug: bool, pointer: f32) -> Option<f32> {
+    let members: Vec<Seat> = others
+        .iter()
+        .filter(|(at, seat)| ends[*at] == hug && seat.centre() >= span.0 && seat.centre() <= span.1)
+        .map(|(_, seat)| *seat)
+        .collect();
+    let low = members.iter().map(|seat| seat.along).reduce(f32::min)?;
+    let high = members.iter().map(|seat| seat.end()).reduce(f32::max)?;
+    Some((low - pointer).max(pointer - high).max(0.0))
+}
+
+// Where a dragged island would go, read from where the others rest. Over the middle of one it merges with it.
+// Over the taskbar's own buttons it has nowhere to go and floats. In a free stretch it joins the group within
+// reach of the pointer, or else the group at the nearer end of the stretch, in the order the pointer shows.
+pub fn aim(free: &[(f32, f32)], seats: &[Option<Seat>], ends: &[bool], lifted: usize, pointer: f32, margin: f32, reach: f32) -> Aim {
+    let others: Vec<(usize, Seat)> =
+        seats.iter().enumerate().filter(|(at, _)| *at != lifted).filter_map(|(at, seat)| seat.map(|seat| (at, seat))).collect();
+    if let Some((at, _)) = others.iter().find(|(_, seat)| middle(*seat, margin).holds(pointer)) {
+        return Aim::Onto(*at);
     }
-    let held = seats[lifted]?;
-    let &(start, end) = free.iter().find(|(start, end)| *start - 0.5 <= held.along && held.end() <= *end + 0.5)?;
-    let inside: Vec<(usize, Seat)> = others().filter(|(_, seat)| seat.along >= start && seat.end() <= end).collect();
-    let (mut before, mut after): (Vec<_>, Vec<_>) = inside.into_iter().partition(|(_, seat)| seat.centre() <= pointer);
-    before.sort_by(|a, b| b.1.along.total_cmp(&a.1.along));
-    after.sort_by(|a, b| a.1.along.total_cmp(&b.1.along));
-    let mut low = before.first().map_or(start, |(_, seat)| seat.end() + space);
-    let mut high = after.first().map_or(end, |(_, seat)| seat.along - space) - held.length;
-    if low > high {
-        low = start + before.iter().map(|(_, seat)| seat.length + space).sum::<f32>();
-        high = end - held.length - after.iter().map(|(_, seat)| seat.length + space).sum::<f32>();
+    let Some(k) = stretch(free, pointer, reach) else {
+        return Aim::Float;
+    };
+    Aim::Slot(Place { along: pointer, end: side(free[k], seats, ends, lifted, pointer, reach) })
+}
+
+pub fn side(span: (f32, f32), seats: &[Option<Seat>], ends: &[bool], lifted: usize, pointer: f32, reach: f32) -> bool {
+    let others: Vec<(usize, Seat)> =
+        seats.iter().enumerate().filter(|(at, _)| *at != lifted).filter_map(|(at, seat)| seat.map(|seat| (at, seat))).collect();
+    let to_start = distance(&others, ends, span, false, pointer).filter(|far| *far <= reach);
+    let to_end = distance(&others, ends, span, true, pointer).filter(|far| *far <= reach);
+    match (to_start, to_end) {
+        (Some(start), Some(end)) => end < start,
+        (Some(_), None) => false,
+        (None, Some(_)) => true,
+        (None, None) => span.1 - pointer < pointer - span.0,
     }
-    if low > high {
-        return None;
-    }
-    let along = held.along.clamp(low, high);
-    let mut limit = along - space;
-    for (at, seat) in before {
-        let pushed = seat.along.min(limit - seat.length);
-        seats[at] = Some(Seat { along: pushed, ..seat });
-        limit = pushed - space;
-    }
-    let mut limit = along + held.length + space;
-    for (at, seat) in after {
-        let pushed = seat.along.max(limit);
-        seats[at] = Some(Seat { along: pushed, ..seat });
-        limit = pushed + seat.length + space;
-    }
-    seats[lifted] = Some(Seat { along, ..held });
-    None
 }
 
 pub fn member(widths: &[f32], fraction: f32) -> usize {
@@ -340,7 +278,6 @@ pub fn load(saved: &Value) -> Vec<(String, Spot)> {
                 bar: value["bar"].as_str()?.to_string(),
                 from_end: value["end"].as_bool()?,
                 offset: value["at"].as_f64()? as f32,
-                width: value["width"].as_f64().map(|width| width as f32),
             };
             Some((key.clone(), spot))
         })
@@ -348,12 +285,8 @@ pub fn load(saved: &Value) -> Vec<(String, Spot)> {
 }
 
 pub fn store(spots: &[(String, Spot)]) -> Value {
-    let map: Map<String, Value> = spots
-        .iter()
-        .map(|(key, spot)| {
-            (key.clone(), json!({ "bar": spot.bar, "end": spot.from_end, "at": spot.offset, "width": spot.width }))
-        })
-        .collect();
+    let map: Map<String, Value> =
+        spots.iter().map(|(key, spot)| (key.clone(), json!({ "bar": spot.bar, "end": spot.from_end, "at": spot.offset }))).collect();
     Value::Object(map)
 }
 
@@ -364,73 +297,115 @@ mod tests {
     const SPACE: f32 = 12.0;
 
     fn loose(full: f32) -> Want {
-        Want { wish: None, full, least: 40.0 }
+        Want { place: None, roomy: full, full, least: 40.0 }
     }
 
-    fn placed(wish: f32, full: f32) -> Want {
-        Want { wish: Some(wish), full, least: 40.0 }
+    fn placed(along: f32, end: bool, full: f32) -> Want {
+        Want { place: Some(Place { along, end }), roomy: full, full, least: 40.0 }
     }
 
     fn at(seats: &[Option<Seat>]) -> Vec<(f32, f32)> {
         seats.iter().map(|seat| seat.map_or((-1.0, 0.0), |seat| (seat.along, seat.length))).collect()
     }
 
+    fn row(seats: &[(f32, f32)]) -> Vec<Option<Seat>> {
+        seats.iter().map(|&(along, length)| Some(Seat { along, length })).collect()
+    }
+
     #[test]
     fn islands_nobody_placed_line_up_before_the_tray() {
-        let seats = settle(&[(100.0, 400.0), (900.0, 1500.0)], &[loose(120.0), loose(80.0)], SPACE, None, None);
+        let seats = settle(&[(100.0, 400.0), (900.0, 1500.0)], &[loose(120.0), loose(80.0)], SPACE);
         assert_eq!(at(&seats), [(1288.0, 120.0), (1420.0, 80.0)]);
     }
 
     #[test]
-    fn a_tight_row_goes_round_together_then_spills_into_the_gap_before() {
+    fn a_tight_row_goes_round_together_then_spills_into_the_stretch_before() {
         let free = [(100.0, 400.0), (900.0, 1040.0)];
-        let seats = settle(&free, &[loose(120.0), loose(80.0)], SPACE, None, None);
+        let seats = settle(&free, &[loose(120.0), loose(80.0)], SPACE);
         assert_eq!(at(&seats), [(948.0, 40.0), (1000.0, 40.0)]);
-        let seats = settle(&free, &[loose(120.0), loose(80.0), loose(90.0)], SPACE, None, None);
-        assert_eq!(at(&seats), [(280.0, 120.0), (948.0, 40.0), (1000.0, 40.0)]);
+        let seats = settle(&free, &[loose(120.0), loose(80.0), loose(90.0)], SPACE);
+        assert_eq!(at(&seats), [(280.0, 120.0), (948.0, 40.0), (1000.0, 40.0)], "the innermost moves to the end facing its stretch");
     }
 
     #[test]
-    fn a_placed_island_stays_off_the_taskbar_s_own_buttons() {
+    fn a_placed_island_joins_the_end_of_its_stretch_and_never_the_buttons() {
         let free = [(100.0, 400.0), (900.0, 1500.0)];
-        let seats = settle(&free, &[placed(500.0, 120.0)], SPACE, None, None);
-        assert_eq!(at(&seats), [(280.0, 120.0)], "the nearest free stretch is the one before the buttons");
-        let seats = settle(&free, &[placed(800.0, 120.0)], SPACE, None, None);
-        assert_eq!(at(&seats), [(900.0, 120.0)]);
-        let seats = settle(&free, &[placed(1000.0, 120.0)], SPACE, None, None);
-        assert_eq!(at(&seats), [(1000.0, 120.0)], "free space is taken as asked");
+        let seats = settle(&free, &[placed(500.0, true, 120.0)], SPACE);
+        assert_eq!(at(&seats), [(280.0, 120.0)], "over the buttons it goes to the nearest stretch");
+        let seats = settle(&free, &[placed(1000.0, false, 120.0)], SPACE);
+        assert_eq!(at(&seats), [(900.0, 120.0)], "it hugs the start of the stretch");
+        let seats = settle(&free, &[placed(1000.0, true, 120.0)], SPACE);
+        assert_eq!(at(&seats), [(1380.0, 120.0)], "or its end");
     }
 
     #[test]
-    fn placed_islands_keep_their_distance_and_the_row_flows_around_them() {
+    fn islands_in_a_group_sit_side_by_side_in_the_order_of_their_places() {
         let free = [(900.0, 1500.0)];
-        let seats = settle(&free, &[placed(1000.0, 120.0), placed(1050.0, 100.0), loose(80.0)], SPACE, None, None);
-        assert_eq!(at(&seats), [(1000.0, 120.0), (1132.0, 100.0), (1420.0, 80.0)]);
-        let seats = settle(&free, &[placed(1400.0, 100.0), loose(80.0)], SPACE, None, None);
-        assert_eq!(at(&seats), [(1400.0, 100.0), (1308.0, 80.0)]);
+        let wants = [placed(1100.0, false, 100.0), placed(1000.0, false, 120.0), loose(80.0)];
+        assert_eq!(at(&settle(&free, &wants, SPACE)), [(1032.0, 100.0), (900.0, 120.0), (1420.0, 80.0)]);
+        let wants = [placed(1300.0, true, 100.0), placed(1450.0, true, 80.0), loose(60.0)];
+        assert_eq!(at(&settle(&free, &wants, SPACE)), [(1236.0, 100.0), (1348.0, 80.0), (1440.0, 60.0)], "new islands go nearest the tray");
     }
 
     #[test]
-    fn a_dragged_island_passes_over_others_but_never_over_buttons() {
+    fn a_busy_island_grows_only_when_its_whole_stretch_has_room() {
+        let busy = Want { place: None, roomy: 150.0, full: 120.0, least: 40.0 };
+        let wants = [busy, loose(100.0)];
+        assert_eq!(at(&settle(&[(900.0, 1200.0)], &wants, SPACE)), [(938.0, 150.0), (1100.0, 100.0)]);
+        assert_eq!(at(&settle(&[(900.0, 1150.0)], &wants, SPACE)), [(918.0, 120.0), (1050.0, 100.0)], "short of room, its usual size");
+        assert_eq!(at(&settle(&[(900.0, 1000.0)], &wants, SPACE)), [(908.0, 40.0), (960.0, 40.0)], "shorter still, both go round");
+    }
+
+    #[test]
+    fn groups_at_both_ends_of_a_stretch_keep_a_space_between_them() {
+        let free = [(900.0, 1150.0)];
+        let wants = [placed(950.0, false, 120.0), loose(100.0)];
+        assert_eq!(at(&settle(&free, &wants, SPACE)), [(900.0, 120.0), (1050.0, 100.0)]);
+        let free = [(900.0, 1120.0)];
+        assert_eq!(at(&settle(&free, &wants, SPACE)), [(900.0, 40.0), (1080.0, 40.0)]);
+    }
+
+    #[test]
+    fn an_island_with_no_room_at_all_is_left_out() {
+        assert_eq!(settle(&[(0.0, 30.0)], &[loose(120.0)], SPACE), [None]);
+        assert_eq!(settle(&[], &[placed(10.0, false, 50.0)], SPACE), [None]);
+    }
+
+    #[test]
+    fn over_the_middle_of_an_island_the_dragged_one_merges() {
+        let free = [(900.0, 1500.0)];
+        let seats = row(&[(1000.0, 200.0), (1070.0, 60.0)]);
+        assert_eq!(aim(&free, &seats, &[true, true], 1, 1100.0, 20.0, SPACE), Aim::Onto(0));
+        let small = row(&[(1000.0, 40.0), (1000.0, 60.0)]);
+        assert_eq!(aim(&free, &small, &[true, true], 1, 1020.0, 20.0, SPACE), Aim::Onto(0), "a round island keeps a middle to drop on");
+        assert_eq!(aim(&free, &seats, &[true, true], 0, 1150.0, 20.0, SPACE), Aim::Slot(Place { along: 1150.0, end: false }), "not onto itself");
+    }
+
+    #[test]
+    fn over_the_taskbar_s_buttons_the_dragged_island_floats() {
         let free = [(100.0, 400.0), (900.0, 1500.0)];
-        let wants = [placed(1000.0, 120.0), placed(1040.0, 100.0)];
-        let seats = settle(&free, &wants, SPACE, Some(1), None);
-        assert_eq!(at(&seats), [(1000.0, 120.0), (1040.0, 100.0)]);
-        let seats = settle(&free, &[placed(1000.0, 120.0), placed(700.0, 100.0)], SPACE, Some(1), None);
-        assert_eq!(at(&seats)[1], (900.0, 100.0));
+        let seats = row(&[(1000.0, 100.0), (300.0, 60.0)]);
+        assert_eq!(aim(&free, &seats, &[true, true], 1, 650.0, 20.0, SPACE), Aim::Float);
+        assert_eq!(aim(&free, &seats, &[true, true], 1, 408.0, 20.0, SPACE), Aim::Slot(Place { along: 408.0, end: true }));
     }
 
     #[test]
-    fn the_row_keeps_out_of_the_place_a_lifted_island_left() {
+    fn in_a_free_stretch_the_dragged_island_joins_the_group_near_it_or_the_nearer_end() {
         let free = [(900.0, 1500.0)];
-        let wants = [loose(120.0), loose(100.0), placed(1300.0, 200.0)];
-        let seats = settle(&free, &wants, SPACE, Some(2), None);
-        assert_eq!(at(&seats), [(1268.0, 120.0), (1400.0, 100.0), (1300.0, 200.0)], "left alone the row sits under it");
-        let seats = settle(&free, &wants, SPACE, Some(2), Some((1288.0, 1512.0)));
-        assert_eq!(at(&seats), [(1056.0, 120.0), (1188.0, 100.0), (1300.0, 200.0)]);
-        let pinned = [placed(1400.0, 100.0), placed(1300.0, 200.0)];
-        let seats = settle(&free, &pinned, SPACE, Some(1), Some((1288.0, 1512.0)));
-        assert_eq!(at(&seats), [(1188.0, 100.0), (1300.0, 200.0)], "an island the user placed steps aside too");
+        let seats = row(&[(900.0, 100.0), (1400.0, 100.0), (700.0, 60.0)]);
+        let ends = [false, true, false];
+        let aim_at = |pointer: f32| aim(&free, &seats, &ends, 2, pointer, 20.0, SPACE);
+        assert_eq!(aim_at(1005.0), Aim::Slot(Place { along: 1005.0, end: false }), "beside the group at the start");
+        assert_eq!(aim_at(1390.0), Aim::Slot(Place { along: 1390.0, end: true }), "beside the group at the end");
+        assert_eq!(aim_at(1150.0), Aim::Slot(Place { along: 1150.0, end: false }), "away from both, the nearer end");
+        assert_eq!(aim_at(1250.0), Aim::Slot(Place { along: 1250.0, end: true }));
+    }
+
+    #[test]
+    fn a_dropped_island_opens_a_slot_where_the_pointer_is() {
+        let free = [(900.0, 1500.0)];
+        let wants = [placed(1450.0, true, 100.0), placed(1330.0, true, 100.0), placed(1400.0, true, 60.0)];
+        assert_eq!(at(&settle(&free, &wants, SPACE)), [(1400.0, 100.0), (1216.0, 100.0), (1328.0, 60.0)]);
     }
 
     #[test]
@@ -440,106 +415,17 @@ mod tests {
         assert_eq!(kept(whole, 120.0, 250.0), Seat { along: 380.0, length: 120.0 });
     }
 
-    fn row(seats: &[(f32, f32)]) -> Vec<Option<Seat>> {
-        seats.iter().map(|&(along, length)| Some(Seat { along, length })).collect()
-    }
-
     #[test]
-    fn pointing_at_the_middle_of_an_island_merges_and_at_its_ends_docks_beside_it() {
-        let free = [(900.0, 1500.0)];
-        let mut seats = row(&[(1000.0, 200.0), (1070.0, 60.0)]);
-        assert_eq!(make_way(&free, &mut seats, 1, 1100.0, 20.0, SPACE), Some(0));
-        assert_eq!(at(&seats), [(1000.0, 200.0), (1070.0, 60.0)], "over the middle nothing moves");
-        let mut seats = row(&[(1000.0, 200.0), (1160.0, 60.0)]);
-        assert_eq!(make_way(&free, &mut seats, 1, 1190.0, 20.0, SPACE), None);
-        assert_eq!(at(&seats), [(1000.0, 200.0), (1212.0, 60.0)], "at the right end it waits after it");
-        let mut seats = row(&[(1000.0, 200.0), (980.0, 60.0)]);
-        assert_eq!(make_way(&free, &mut seats, 1, 1010.0, 20.0, SPACE), None);
-        assert_eq!(at(&seats), [(1000.0, 200.0), (928.0, 60.0)], "at the left end it waits before it");
-        let mut small = row(&[(1000.0, 40.0), (1000.0, 60.0)]);
-        assert_eq!(make_way(&free, &mut small, 1, 1020.0, 20.0, SPACE), Some(0), "a round island keeps a middle to drop on");
-    }
-
-    #[test]
-    fn an_island_with_no_room_beside_it_makes_its_neighbours_step_aside() {
-        let free = [(900.0, 1500.0)];
-        let mut seats = row(&[(900.0, 300.0), (900.0, 60.0)]);
-        assert_eq!(make_way(&free, &mut seats, 1, 880.0, 20.0, SPACE), None);
-        assert_eq!(at(&seats), [(972.0, 300.0), (900.0, 60.0)], "the first island moves right to let it in before");
-        let mut seats = row(&[(900.0, 100.0), (1040.0, 100.0), (1150.0, 100.0), (990.0, 60.0)]);
-        assert_eq!(make_way(&free, &mut seats, 3, 1020.0, 20.0, SPACE), None);
-        assert_eq!(at(&seats), [(900.0, 100.0), (1084.0, 100.0), (1196.0, 100.0), (1012.0, 60.0)], "the ones after it shuffle along");
-        let mut seats = row(&[(1300.0, 100.0), (1412.0, 88.0), (1380.0, 60.0)]);
-        assert_eq!(make_way(&free, &mut seats, 2, 1405.0, 20.0, SPACE), None);
-        assert_eq!(at(&seats), [(1228.0, 100.0), (1412.0, 88.0), (1340.0, 60.0)], "against the tray the ones before it move instead");
-        let tight = [(900.0, 1000.0)];
-        let mut seats = row(&[(900.0, 100.0), (900.0, 60.0)]);
-        assert_eq!(make_way(&tight, &mut seats, 1, 880.0, 20.0, SPACE), None);
-        assert_eq!(at(&seats), [(900.0, 100.0), (900.0, 60.0)], "with no room for both nothing moves");
-    }
-
-    #[test]
-    fn a_dropped_island_gives_way_to_the_ones_already_there() {
-        let free = [(900.0, 1500.0)];
-        let others = [Seat { along: 1000.0, length: 120.0 }];
-        let seat = land(&free, &others, &placed(0.0, 100.0), 1090.0, SPACE).unwrap();
-        assert_eq!((seat.along, seat.length), (1132.0, 100.0));
-        let seat = land(&free, &others, &placed(0.0, 100.0), 960.0, SPACE).unwrap();
-        assert_eq!((seat.along, seat.length), (1132.0, 100.0), "88 px before it are too few: it lands after");
-        let seat = land(&[(900.0, 1160.0)], &others, &placed(0.0, 100.0), 960.0, SPACE).unwrap();
-        assert_eq!((seat.along, seat.length), (948.0, 40.0), "with no room for its width anywhere, it goes round");
-    }
-
-    #[test]
-    fn an_island_with_no_room_at_all_is_left_out() {
-        let seats = settle(&[(0.0, 30.0)], &[loose(120.0)], SPACE, None, None);
-        assert_eq!(seats, [None]);
-        assert_eq!(settle(&[], &[placed(10.0, 50.0)], SPACE, None, None), [None]);
-    }
-
-    #[test]
-    fn a_spot_is_kept_from_the_nearer_end_of_the_taskbar() {
+    fn a_spot_keeps_the_end_its_island_hugs() {
         let seat = Seat { along: 3000.0, length: 200.0 };
-        let spot = Spot::at("one", seat, 3840.0, 1.25, None);
+        let spot = Spot::at("one", seat, 3840.0, 1.25, true);
         assert!(spot.from_end);
         assert_eq!(spot.offset, 512.0);
         assert_eq!(spot.wish(3840.0, 200.0, 1.25), 3000.0);
-        assert_eq!(spot.wish(3840.0, 300.0, 1.25), 2900.0, "a wider island grows away from the tray");
-        let spot = Spot::at("one", Seat { along: 250.0, length: 100.0 }, 3840.0, 1.25, Some(80.0));
+        assert_eq!(spot.place(3840.0, 200.0, 1.25), Place { along: 3100.0, end: true });
+        let spot = Spot::at("one", Seat { along: 250.0, length: 100.0 }, 3840.0, 1.25, false);
         assert!(!spot.from_end);
-        assert_eq!(spot.wish(1920.0, 100.0, 1.25), 250.0);
-    }
-
-    #[test]
-    fn the_ends_of_an_island_resize_it_and_the_middle_moves_it() {
-        let seat = Seat { along: 100.0, length: 200.0 };
-        assert_eq!(grip(seat, 104.0, 1.0, true), Grip::Start);
-        assert_eq!(grip(seat, 200.0, 1.0, true), Grip::Body);
-        assert_eq!(grip(seat, 296.0, 1.0, true), Grip::End);
-        assert_eq!(grip(seat, 104.0, 1.0, false), Grip::Body, "an island on a side taskbar only moves");
-        let round = Seat { along: 100.0, length: 40.0 };
-        assert_eq!(grip(round, 120.0, 1.25, true), Grip::Body, "a round island keeps a middle to drag");
-    }
-
-    #[test]
-    fn stretching_stops_at_the_neighbours_and_at_the_round_size() {
-        let seat = Seat { along: 100.0, length: 200.0 };
-        let room = (40.0, 420.0);
-        assert_eq!(stretch(seat, Grip::End, 380.0, 40.0, room), Seat { along: 100.0, length: 280.0 });
-        assert_eq!(stretch(seat, Grip::End, 900.0, 40.0, room), Seat { along: 100.0, length: 320.0 });
-        assert_eq!(stretch(seat, Grip::End, 0.0, 40.0, room), Seat { along: 100.0, length: 40.0 });
-        assert_eq!(stretch(seat, Grip::Start, 60.0, 40.0, room), Seat { along: 60.0, length: 240.0 });
-        assert_eq!(stretch(seat, Grip::Start, -50.0, 40.0, room), Seat { along: 40.0, length: 260.0 });
-        assert_eq!(stretch(seat, Grip::Start, 900.0, 40.0, room), Seat { along: 260.0, length: 40.0 });
-    }
-
-    #[test]
-    fn room_to_stretch_ends_at_the_next_island_or_button() {
-        let free = [(50.0, 800.0)];
-        let others = [Seat { along: 60.0, length: 20.0 }, Seat { along: 500.0, length: 100.0 }];
-        let seat = Seat { along: 200.0, length: 100.0 };
-        assert_eq!(room(&free, &others, seat, SPACE), (92.0, 488.0));
-        assert_eq!(room(&free, &[], seat, SPACE), (50.0, 800.0));
+        assert_eq!(spot.place(1920.0, 100.0, 1.25), Place { along: 300.0, end: false });
     }
 
     #[test]
@@ -553,25 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn merged_islands_add_their_widths_once_one_was_sized_by_hand() {
-        assert_eq!(joined([None, None], [150.0, 200.0]), None, "two that fit their text still fit their text");
-        assert_eq!(joined([Some(400.0), None], [400.0, 200.0]), Some(600.0));
-        assert_eq!(joined([None, Some(90.0)], [150.0, 90.0]), Some(240.0));
-        assert_eq!(joined([Some(400.0), Some(90.0)], [380.0, 90.0]), Some(490.0), "a squeezed island still counts as asked");
-    }
-
-    #[test]
-    fn a_width_near_the_natural_one_goes_back_to_automatic() {
-        assert_eq!(chosen(204.0, 200.0, 1.25), None);
-        assert_eq!(chosen(250.0, 200.0, 1.25), Some(200.0));
-    }
-
-    #[test]
-    fn the_pointer_picks_the_island_under_it_and_the_member_inside_it() {
-        let free = [(0.0, 400.0)];
-        let mut seats = [Some(Seat { along: 100.0, length: 100.0 }), Some(Seat { along: 150.0, length: 80.0 })];
-        assert_eq!(make_way(&free, &mut seats, 1, 150.0, 20.0, SPACE), Some(0));
-        assert_eq!(make_way(&free, &mut seats, 1, 220.0, 20.0, SPACE), None, "it is not over itself");
+    fn the_pointer_picks_the_member_inside_a_merged_island() {
         assert_eq!(member(&[100.0, 50.0, 50.0], 0.2), 0);
         assert_eq!(member(&[100.0, 50.0, 50.0], 0.6), 1);
         assert_eq!(member(&[100.0, 50.0, 50.0], 0.99), 2);
@@ -588,10 +456,12 @@ mod tests {
     }
 
     #[test]
-    fn spots_survive_a_save() {
-        let spots = vec![("clocks".to_string(), Spot { bar: "\\\\.\\DISPLAY1".into(), from_end: true, offset: 40.5, width: Some(180.0) })];
+    fn spots_survive_a_save_and_old_widths_are_ignored() {
+        let spots = vec![("clocks".to_string(), Spot { bar: "\\\\.\\DISPLAY1".into(), from_end: true, offset: 40.5 })];
         let saved = json!({ "dock": { "spots": store(&spots) } });
         assert_eq!(load(&saved), spots);
+        let old = json!({ "dock": { "spots": { "clocks": { "bar": "\\\\.\\DISPLAY1", "end": true, "at": 40.5, "width": 300.0 } } } });
+        assert_eq!(load(&old), spots);
         assert!(load(&Value::Null).is_empty());
     }
 }

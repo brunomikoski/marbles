@@ -50,7 +50,6 @@ impl App {
         let (command, query) = path.split_once('?').unwrap_or((path, ""));
         let outcome = match command {
             "move" => self.move_island(query)?,
-            "resize" => self.resize_island(query)?,
             "pointer" => self.pointer(query)?,
             _ => return Ok(None),
         };
@@ -93,8 +92,7 @@ impl App {
             rail = found;
         }
         let before = self.spot(&id).cloned();
-        let width = before.as_ref().and_then(|spot| spot.width);
-        let spot = Spot { bar: self.rails[rail].bar.id.clone(), from_end: x.starts_with('-'), offset: offset.abs(), width };
+        let spot = Spot { bar: self.rails[rail].bar.id.clone(), from_end: x.starts_with('-'), offset: offset.abs() };
         self.set_spot(&id, Some(spot.clone()));
         let Some(lane) = self.lane_of(&id) else {
             self.keep();
@@ -103,8 +101,9 @@ impl App {
         self.rails[rail].scan(&self.scanner)?;
         self.rehome()?;
         let bar = &self.rails[rail].bar;
-        let wish = spot.wish(bar.length(&bar.rect()?) as f32, self.full(lane)?, bar.scale);
-        self.land(lane, wish)?;
+        let size = self.lanes[lane].seat.map_or(self.rails[rail].capsule, |seat| seat.length);
+        let centre = spot.wish(bar.length(&bar.rect()?) as f32, size, bar.scale) + size / 2.0;
+        self.put(lane, centre)?;
         if self.lanes[lane].seat.is_some() {
             return Ok(Ok(()));
         }
@@ -112,39 +111,6 @@ impl App {
         self.keep();
         self.place(self.statuses())?;
         Ok(Err("that taskbar has no free space for an island".into()))
-    }
-
-    fn resize_island(&mut self, query: &str) -> Result<std::result::Result<(), String>> {
-        let id = param(query, "island").unwrap_or_default();
-        let Some(lane) = self.lane_of(&id) else {
-            return Ok(Err(format!("\"{id}\" is not on the dock: show it first")));
-        };
-        let rail = &self.rails[self.lanes[lane].rail];
-        if !rail.bar.horizontal() {
-            return Ok(Err("islands on a side taskbar stay round".into()));
-        }
-        let Some(seat) = self.lanes[lane].seat else {
-            return Ok(Err(format!("\"{id}\" has no room on the taskbar right now")));
-        };
-        let text = param(query, "width").unwrap_or_default();
-        let mut width = None;
-        if text != "auto" {
-            let Ok(pixels) = text.parse::<f32>() else {
-                return Ok(Err(format!("\"{text}\" is not a width: give pixels, or auto to fit the text")));
-            };
-            width = Some(pixels.max(rail.capsule / rail.bar.scale));
-        }
-        let placed = self.spot(&id).cloned();
-        if width.is_none() && placed.is_none() {
-            return Ok(Ok(()));
-        }
-        let length = rail.bar.length(&rail.bar.rect()?) as f32;
-        let mut spot = placed.unwrap_or_else(|| Spot::at(&rail.bar.id, seat, length, rail.bar.scale, None));
-        spot.width = width;
-        note!("{id} resized: width {width:?}");
-        self.set_spot(&id, Some(spot));
-        self.land(lane, seat.along)?;
-        Ok(Ok(()))
     }
 
     fn pointer(&mut self, query: &str) -> Result<std::result::Result<(), String>> {
@@ -155,7 +121,7 @@ impl App {
                 let Some(rail) = self.rail_under(point) else {
                     return Ok(Err("that point is on no screen with a taskbar".into()));
                 };
-                self.press(rail, point)?;
+                self.press(rail, point, true)?;
                 if self.grab.is_none() {
                     return Ok(Err("there is no island at that point".into()));
                 }
@@ -234,7 +200,6 @@ impl App {
                     "bar": self.rails[lane.rail].bar.id,
                     "rect": self.seat_rect(lane).map(rect),
                     "placed": spot.is_some(),
-                    "width": spot.and_then(|spot| spot.width),
                 })
             })
             .collect();
@@ -245,6 +210,7 @@ impl App {
             "refraction": self.refracting(),
             "bars": bars,
             "held": self.grab.as_ref().filter(|grab| grab.moved).map(|grab| grab.key.clone()),
+            "floating": self.grab.as_ref().is_some_and(|grab| grab.moved && grab.slot.is_none() && grab.onto.is_none()),
             "lanes": self.plan(),
             "visible": self.lanes.iter().map(|lane| lane.ids.clone()).collect::<Vec<_>>(),
             "pinned": self.pinned,

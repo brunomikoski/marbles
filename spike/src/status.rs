@@ -10,6 +10,7 @@ use crate::inbox::Reply;
 use crate::settings::Field;
 
 pub const TEXT_LIMIT: usize = 18;
+const ROOMY_LIMIT: usize = 22;
 const MAX_PARTS: usize = 4;
 const MAX_TEXTS: usize = 2;
 pub const MAX_SEGMENTS: usize = 6;
@@ -187,10 +188,28 @@ impl Status {
         self.tone != Tone::Calm
     }
 
-    pub fn conform(mut self) -> Self {
+    pub fn conform(self) -> Self {
+        self.within(TEXT_LIMIT)
+    }
+
+    pub fn roomy(self) -> Self {
+        self.within(ROOMY_LIMIT)
+    }
+
+    pub fn clipped(&self, limit: usize) -> Self {
+        let mut status = self.clone();
+        for part in &mut status.parts {
+            if let Part::Title(text) | Part::Detail(text) = part {
+                *text = clip(text, limit);
+            }
+        }
+        status
+    }
+
+    fn within(mut self, limit: usize) -> Self {
         let mut parts = Vec::new();
         for segment in self.parts.split(|part| *part == Part::Divider).take(MAX_SEGMENTS) {
-            let kept = fit(segment, self.tone);
+            let kept = fit(segment, self.tone, limit);
             if kept.is_empty() {
                 continue;
             }
@@ -296,7 +315,7 @@ pub trait Integration {
     fn fetched(&mut self, _: &str, _: Option<&str>, _: Instant) {}
 }
 
-fn fit(segment: &[Part], tone: Tone) -> Vec<Part> {
+fn fit(segment: &[Part], tone: Tone, limit: usize) -> Vec<Part> {
     let mut texts = 0;
     let mut kept: Vec<Part> = segment
         .iter()
@@ -316,17 +335,17 @@ fn fit(segment: &[Part], tone: Tone) -> Vec<Part> {
     kept.truncate(MAX_PARTS);
     for part in &mut kept {
         if let Part::Title(text) | Part::Detail(text) = part {
-            *text = clip(text);
+            *text = clip(text, limit);
         }
     }
     kept
 }
 
-fn clip(text: &str) -> String {
-    if text.chars().count() <= TEXT_LIMIT {
+fn clip(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
         return text.to_string();
     }
-    let mut cut: String = text.chars().take(TEXT_LIMIT - 1).collect();
+    let mut cut: String = text.chars().take(limit - 1).collect();
     cut.push('…');
     cut
 }
@@ -339,6 +358,14 @@ mod tests {
     fn conform_clips_texts() {
         let status = Status::new(Tone::Calm, vec![Part::Title("Magic Taskbar widget system".into())]).conform();
         assert_eq!(status.parts, [Part::Title("Magic Taskbar wid\u{2026}".into())]);
+    }
+
+    #[test]
+    fn a_roomy_status_keeps_more_text_and_clips_back_to_the_usual_size() {
+        let text = || vec![Part::Title("Magic Taskbar widget system".into())];
+        let roomy = Status::new(Tone::Calm, text()).roomy();
+        assert_eq!(roomy.parts, [Part::Title("Magic Taskbar widget \u{2026}".into())]);
+        assert_eq!(roomy.clipped(TEXT_LIMIT), Status::new(Tone::Calm, text()).conform());
     }
 
     #[test]

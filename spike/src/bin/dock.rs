@@ -53,12 +53,11 @@ usage:
                               print an island's settings and their choices; with a body,
                               change them first: '{\"cities\":[\"lisbon\",\"tokyo\"]}'
   dock move <island> <x> [bar]
-                              put an island x pixels from the start of the taskbar, where
-                              there is free space; a negative x counts from its end, and
-                              auto sends it back to the row. bar: a taskbar's number or
-                              the end of its name, from `dock state` (bars)
-  dock resize <island> <width>
-                              set an island's width in pixels, or auto to fit its text
+                              drop an island x pixels from the start of the taskbar: it
+                              joins the marbles at the nearer end of that free stretch; a
+                              negative x counts from its end, and auto sends it back to
+                              the row. bar: a taskbar's number or the end of its name,
+                              from `dock state` (bars). Marbles size themselves.
   dock pointer down|move <x> <y>
   dock pointer up|hold        press, drag and release the pointer at a screen point, or
                               hold it still: drags, merges and splits as a mouse would
@@ -102,7 +101,6 @@ fn main() -> ExitCode {
         ["settings", island, body] => load(body).and_then(|body| post(&format!("settings/{island}"), &body)),
         ["move", island, x] => post(&format!("dock/move?island={island}&x={x}"), b""),
         ["move", island, x, bar] => post(&format!("dock/move?island={island}&x={x}&bar={bar}"), b""),
-        ["resize", island, width] => post(&format!("dock/resize?island={island}&width={width}"), b""),
         ["pointer", action @ ("down" | "move"), x, y] => post(&format!("dock/pointer?do={action}&x={x}&y={y}"), b""),
         ["pointer", action @ ("up" | "hold")] => post(&format!("dock/pointer?do={action}"), b""),
         ["refraction", "on"] => post("dock/refraction?on=1", b""),

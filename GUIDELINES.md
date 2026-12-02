@@ -95,16 +95,16 @@ The gear shows only when the island has something to set. Left-clicking the tray
 2. "Merge with" any other island, and "Split apart" when it is merged.
 3. "Show" to add islands to the dock or take them off (the last one stays), "Pause alerts", "Glass refraction", "Open log" and "Quit". An island whose app is closed reads "Claude Code (shows when open)" under Show; ticking it keeps it on the dock.
 
-The user arranges the islands by hand, and an integration never picks its own place or width:
+The user arranges the islands by hand, the dock sizes them, and an integration never picks its own place or width:
 
-1. Dragging an island's middle moves it along any free stretch of any taskbar, on any monitor. The dock keeps it where it was dropped, measured from the nearer end of that taskbar, and its card opens on that taskbar.
-2. An island never covers the taskbar's own buttons: Start, pinned and open apps, the tray. When they grow, the island steps aside; when there is no room for its text it goes round.
-3. Dragging an end of an island sets its width, down to the round capsule. A width close to the text's own goes back to fitting the text.
-4. While an island is dragged, the others rest where they were. Pointing at the middle of one offers a merge and nothing moves. Anywhere else, the ends of an island included, the dragged island waits beside its neighbours on the pointer's side, and when it has no room there they step aside for it. An island lands exactly where it was shown, and the ones that stepped aside stay where they stepped to.
-5. Dropping an island on the middle of another merges them. Pressing and holding a merged island for 450 ms pulls out the member under the pointer, which then follows the pointer. A merged island never hides a member behind a width set earlier: when either island was sized by hand, the merged one is as wide as both together, and a split takes the leaving member's width off again.
-6. An island nobody placed sits in the row before the tray of the main taskbar. "Reset position" in the right-click menu sends a placed island back there.
+1. Islands live in groups. Each group hugs one end of a free stretch of a taskbar, on any monitor, and its islands sit side by side 12 px apart in the order the user gave them. Dropped in a stretch, an island joins the group it is near, or else the group at the nearer end of that stretch, and its card opens on that taskbar.
+2. An island never covers the taskbar's own buttons: Start, pinned and open apps, the tray. When they grow, the group closes up; when its stretch has no room for every island's text they all go round together, and when even round ones overflow the innermost moves to the nearest other stretch.
+3. Nobody sets a width. An island fits its text. One that is busy or alerting may keep a little more of its text (22 characters instead of 18), but only while every island in its stretch still fits; otherwise it shows the usual 18.
+4. While an island is dragged it follows the pointer. Over a free stretch the others open a slot for it where the pointer is, and it springs into that slot when let go. Pointing at the middle of another island offers a merge and nothing moves. Over the taskbar's own buttons it floats just above the taskbar, the others keep its old place, and let go there it springs back to where it was.
+5. Dropping an island on the middle of another merges them. Pressing and holding a merged island for 450 ms pulls out the member under the pointer, which then follows the pointer.
+6. An island nobody placed joins the group before the tray of the main taskbar, nearest the tray. "Reset position" in the right-click menu sends a placed island back there.
 
-From the command line, `dock move <island> <x> [bar]` puts an island `x` px from the start of a taskbar (negative: from its end, `auto`: back to the row), `dock resize <island> <width|auto>` sets its width, and `dock pointer down|move <x> <y>`, `dock pointer up` and `dock pointer hold` replay a drag. `dock state` lists every taskbar under `bars` with its free stretches, and each island's `bar`, `rect`, `placed` and `width`.
+From the command line, `dock move <island> <x> [bar]` drops an island `x` px from the start of a taskbar into the group there (negative: from its end, `auto`: back to the row), and `dock pointer down|move <x> <y>`, `dock pointer up` and `dock pointer hold` replay a drag. `dock state` lists every taskbar under `bars` with its free stretches, each island's `bar`, `rect` and `placed`, and while a drag is on, `held` and `floating`.
 
 An integration never draws a menu or a settings window. It declares **fields**, and the dock draws them, keeps their values and hands them back on the next start:
 

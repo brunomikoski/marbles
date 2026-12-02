@@ -286,6 +286,11 @@ impl Stage {
         self.morph.near(key);
     }
 
+    pub fn float(&mut self, key: Option<&str>) {
+        self.wake();
+        self.morph.float(key);
+    }
+
     pub fn bud(&mut self, key: &str, from: &str, along: f32) {
         self.wake();
         self.morph.bud(key, from, along / self.scale);
@@ -432,7 +437,7 @@ impl Stage {
             };
             content.SetIsVisible(true)?;
             content.SetOpacity(self.morph.veil(key))?;
-            let centre = self.frame.point(Vector2::new(cx * s, self.morph.bar_mid() * s));
+            let centre = self.frame.point(Vector2::new(cx * s, self.morph.cy(key) * s));
             content.SetOffset(Vector3::new(centre.X.round(), centre.Y.round(), 0.0))?;
         }
 

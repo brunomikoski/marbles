@@ -11,7 +11,7 @@ Run these from `spike/`.
 - Unit tests, as CI runs them: `cargo test`
 - Lint, as CI runs it: `cargo clippy --all-targets -- -D warnings`
 - Full check before a release, on a Windows desktop: `cargo test --release -- --include-ignored`. It starts its own test docks on port 47831, so the real dock can keep running.
-- Drive a running dock: `./target/release/dock.exe help`. Commands: `state`, `send`, `card open|close`, `press`, `move`, `resize`, `pointer`, `shot`, `quit`.
+- Drive a running dock: `./target/release/dock.exe help`. Commands: `state`, `send`, `card open|close`, `press`, `move`, `pointer`, `shot`, `quit`.
 
 ## Pillars
 

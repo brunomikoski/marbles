@@ -84,7 +84,7 @@ use windows::UI::Composition::{Compositor, ContainerVisual};
 
 use serde_json::{Map, Value};
 use windows::Win32::Foundation::ERROR_CLASS_ALREADY_EXISTS;
-use windows::Win32::UI::WindowsAndMessaging::{SetCursor, IDC_SIZEWE, WM_CAPTURECHANGED, WM_SETCURSOR};
+use windows::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED;
 
 use card::{Card, Content, Hit};
 use gap::Scanner;
@@ -108,7 +108,7 @@ use presence::{Presence, PRESENCE_MSG};
 use quiet::Quiet;
 use rail::Rail;
 use sheet::{SettingsSheet, Tab};
-use spot::{Grip, Spot};
+use spot::Spot;
 use stage::CAPTURE_MSG;
 use status::{Action, Integration, Item, Outcome, Part, Status, Tone};
 use taskbar::Taskbar;
@@ -1056,13 +1056,6 @@ impl App {
             _ => Ok(()),
         }
     }
-
-    fn sizing(&self, hwnd: HWND) -> bool {
-        let Some(rail) = self.rail_of(hwnd) else {
-            return false;
-        };
-        matches!(self.grip_at(rail, menu::cursor()), Some(Grip::Start | Grip::End))
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -1084,6 +1077,9 @@ fn choose(items: &[Item], idle: Status, turn: usize) -> Choice {
     let top: Vec<&Item> = items.iter().take_while(|item| item.rank() == first.rank()).collect();
     let pick = top[turn % top.len()];
     let mut status = pick.status.clone().conform();
+    if pick.busy || pick.status.alerts() {
+        status = pick.status.clone().roomy();
+    }
     if items.len() > 1 {
         status.parts.push(Part::Count(items.len() - 1));
     }
@@ -1301,6 +1297,9 @@ fn island_input(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
         WM_MOUSEMOVE => {
             let (x, y) = point_of(lparam);
             with_app(|app| {
+                if app.grab.as_ref().is_some_and(|grab| grab.scripted) {
+                    return Ok(());
+                }
                 if app.grab.is_some() {
                     return app.drag(menu::cursor());
                 }
@@ -1320,7 +1319,7 @@ fn island_input(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
                 let Some(rail) = app.rail_of(hwnd) else {
                     return Ok(());
                 };
-                app.press(rail, menu::cursor())
+                app.press(rail, menu::cursor(), false)
             });
             Some(LRESULT(0))
         }
@@ -1335,18 +1334,6 @@ fn island_input(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
         WM_RBUTTONUP => {
             with_app(|app| app.open_menu(menu::cursor()));
             Some(LRESULT(0))
-        }
-        WM_SETCURSOR => {
-            let mut sizing = false;
-            with_app(|app| {
-                sizing = app.sizing(hwnd);
-                Ok(())
-            });
-            if !sizing {
-                return None;
-            }
-            unsafe { SetCursor(LoadCursorW(None, IDC_SIZEWE).ok()) };
-            Some(LRESULT(1))
         }
         APPBAR_MSG => {
             with_app(|app| {

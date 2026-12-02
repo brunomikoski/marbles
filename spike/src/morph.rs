@@ -32,6 +32,7 @@ const NECK: f32 = 38.0;
 pub const SPACE: f32 = 12.0;
 const LIFT: f32 = 2.0;
 const PULL: f32 = 2.5;
+const FLOAT_GAP: f32 = 6.0;
 
 pub type Tinted = (f32, f32, (Rgba, f32));
 const GLOW: Vector2 = Vector2 { X: 64.0, Y: 18.0 };
@@ -198,6 +199,7 @@ struct Segment {
     x: Spring,
     width: Spring,
     lift: Spring,
+    rise: Spring,
     tint: Tint,
     gone: bool,
     kin: Option<String>,
@@ -210,6 +212,7 @@ impl Segment {
             x: Spring::new(x, 0.46, 0.8),
             width: Spring::new(width, 0.46, 0.8),
             lift: Spring::new(0.0, 0.3, 0.6),
+            rise: Spring::new(0.0, 0.34, 0.74),
             tint: Tint::new(),
             gone: false,
             kin: None,
@@ -217,7 +220,7 @@ impl Segment {
     }
 
     fn moving(&self) -> bool {
-        let springs = [&self.x, &self.width, &self.lift, &self.tint.amount, &self.tint.blend];
+        let springs = [&self.x, &self.width, &self.lift, &self.rise, &self.tint.amount, &self.tint.blend];
         springs.iter().any(|spring| spring.moving())
     }
 
@@ -225,6 +228,7 @@ impl Segment {
         self.x.step(dt);
         self.width.step(dt);
         self.lift.step(dt);
+        self.rise.step(dt);
         self.tint.amount.step(dt);
         self.tint.blend.step(dt);
     }
@@ -303,10 +307,6 @@ impl Morph {
         self.bar_top
     }
 
-    pub fn bar_mid(&self) -> f32 {
-        self.bar_mid
-    }
-
     pub fn lane(&mut self, start: f32, end: f32) {
         self.lane = (start, end);
     }
@@ -360,10 +360,33 @@ impl Morph {
                 continue;
             }
             segment.lift.to(0.0, 0.42, 0.45);
+            segment.rise.to(0.0, 0.42, 0.74);
         }
         if key.is_none() {
             self.near(None);
         }
+    }
+
+    pub fn float(&mut self, key: Option<&str>) {
+        let key = key.unwrap_or_default();
+        for segment in &mut self.segments {
+            if !key.is_empty() && segment.key == key {
+                segment.rise.to(1.0, 0.34, 0.74);
+                continue;
+            }
+            segment.rise.to(0.0, 0.42, 0.74);
+        }
+    }
+
+    fn float_height(&self) -> f32 {
+        self.bar_mid - self.bar_top + self.stem / 2.0 + FLOAT_GAP
+    }
+
+    pub fn cy(&self, key: &str) -> f32 {
+        let Some(segment) = self.segments.iter().find(|segment| segment.key == key && !segment.gone) else {
+            return self.bar_mid;
+        };
+        self.bar_mid - segment.rise.x * self.float_height()
     }
 
     pub fn near(&mut self, key: Option<&str>) {
@@ -678,7 +701,8 @@ impl Morph {
                 swell += self.pull.x * PULL;
             }
             let half = (self.stem / 2.0).min(width / 2.0) + swell * 0.75;
-            out.push(Shape { cx, cy: self.bar_mid, hw: width / 2.0 + swell * 1.5, hh: half, r: half, group });
+            let cy = self.bar_mid - segment.rise.x * self.float_height();
+            out.push(Shape { cx, cy, hw: width / 2.0 + swell * 1.5, hh: half, r: half, group });
             if segment.key == self.focus {
                 focus = Some((cx, width, half, group));
             }
@@ -1745,6 +1769,26 @@ mod tests {
         settle(&mut morph);
         assert_eq!(morph.segment("a").unwrap(), (480.0, 120.0));
         assert_eq!(morph.shapes()[0].hh, 16.0);
+    }
+
+    #[test]
+    fn a_held_island_floats_above_the_taskbar_and_comes_back_down() {
+        let mut morph = morph();
+        let bar_mid = BAR_TOP + 24.0;
+        morph.lift(Some("a"));
+        morph.float(Some("a"));
+        settle(&mut morph);
+        let shape = morph.shapes()[0];
+        assert!(shape.cy + shape.hh <= BAR_TOP, "it clears the taskbar: its bottom is at {}", shape.cy + shape.hh);
+        assert_eq!(morph.cy("a"), shape.cy, "its text rises with it");
+        morph.float(None);
+        settle(&mut morph);
+        assert_eq!(morph.cy("a"), bar_mid, "back over free space it sits on the bar again");
+        morph.float(Some("a"));
+        morph.lift(None);
+        settle(&mut morph);
+        assert_eq!(morph.shapes()[0].cy, bar_mid, "let go, it lands");
+        assert_eq!(morph.cy("gone"), bar_mid);
     }
 
     #[test]
