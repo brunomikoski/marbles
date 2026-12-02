@@ -184,6 +184,11 @@ impl Island {
                 let enter = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
                 self.motion.fade(&new.holder.cast()?, 1.0, 220, 60)?;
                 self.motion.glide(&new_blur.cast()?, BLUR_AMOUNT, 0.0, 220, 60)?;
+                if pop {
+                    new.holder.SetScale(Vector3::new(0.9, 0.9, 1.0))?;
+                    self.motion.spring(&new.holder.cast()?, h!("Scale.X"), 1.0, 0.38, 0.62)?;
+                    self.motion.spring(&new.holder.cast()?, h!("Scale.Y"), 1.0, 0.38, 0.62)?;
+                }
                 enter.End()?;
                 let sharp_holder = new.holder.clone();
                 let sharp_active = new.active.clone();
@@ -193,15 +198,12 @@ impl Island {
                         return Ok(());
                     }
                     let _ = sharp_holder.SetEffect(None);
+                    // A spring settles a hair short of 1, which leaves the text soft.
+                    let _ = sharp_holder.SetScale(Vector3::new(1.0, 1.0, 1.0));
                     *sharp_blur.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     Ok(())
                 }))?;
 
-                if pop {
-                    new.holder.SetScale(Vector3::new(0.9, 0.9, 1.0))?;
-                    self.motion.spring(&new.holder.cast()?, h!("Scale.X"), 1.0, 0.38, 0.62)?;
-                    self.motion.spring(&new.holder.cast()?, h!("Scale.Y"), 1.0, 0.38, 0.62)?;
-                }
                 self.leaving.push((old.holder, Instant::now()));
             }
         }

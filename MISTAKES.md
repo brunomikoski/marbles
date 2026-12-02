@@ -97,6 +97,11 @@ The taskbar gap was only measured again when the taskbar moved, so a wider tray 
 The taskbar sometimes moves above other topmost windows with no click at all.
 **Rule:** walk the z-order 300 ms after every foreground change and taskbar event, and every 5 s as a fallback, because Windows raises no event when another window moves above ours. Raise the island again and log each drop with the check that caught it.
 
+## Marble text stayed soft after every colour change
+
+A marble that pops on a tone change scales from 0.9 back to 1 with a Composition spring. The spring reports 1.0 when it ends, but the text it leaves behind measured 197 at its sharpest edge, against 208 after a plain swap. The founder's soft text was also, in part, a dock built before the earlier sharpness fix: it had run since 12:57 while the fix landed at 13:40.
+**Rule:** when a spring or keyframe animation must end pixel-exact, put it in the scoped batch and set the final value yourself in `Completed`. To judge text sharpness, capture the screen with a per-monitor DPI aware `CopyFromScreen` and compare the sharpest left-right step with the sharpest top-bottom step: about half means the text sits half a pixel off. Before chasing a bug the founder sees, check that the running dock was built after the last fix in that area.
+
 ## The exe would not start on a clean Windows
 
 `VCRUNTIME140.dll` is not on a fresh install.
