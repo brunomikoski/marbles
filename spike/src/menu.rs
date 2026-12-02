@@ -2,16 +2,16 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 use windows::core::Result;
-use windows::Win32::Foundation::{HGLOBAL, HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
-use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, PostMessageW, WM_CLOSE};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, PostMessageW, WM_CLOSE};
 
 use crate::popup::Key;
 use crate::settings::{Choice, Field, Kind};
 use crate::status::Integration;
 use crate::taskbar::Edge;
-use crate::{group, perform, App};
+use crate::{group, perform, App, CLOSE_MS};
 
 const UNICODE_TEXT: u32 = 13;
 const CLIPBOARD_LIMIT: usize = 4096;
@@ -92,19 +92,44 @@ fn field_entries(id: &str, field: &Field, value: &Value) -> Vec<Entry> {
 }
 
 impl App {
+    pub(crate) fn gear(&self) -> Vec<Entry> {
+        self.gear_for(self.focus)
+    }
+
+    pub(crate) fn gear_for(&self, lane: usize) -> Vec<Entry> {
+        let members = self.members(lane);
+        if members.len() == 1 {
+            return self.own(members[0]);
+        }
+        let mut entries = Vec::new();
+        for &index in &members {
+            let own = self.own(index);
+            if !own.is_empty() {
+                entries.push(Entry::Sub(self.sources[index].title().into(), own));
+            }
+        }
+        entries
+    }
+
+    fn own(&self, index: usize) -> Vec<Entry> {
+        let source = self.sources[index].as_ref();
+        let mut entries = island(source);
+        if source.apps().is_empty() {
+            return entries;
+        }
+        if !entries.is_empty() {
+            entries.push(Entry::Separator);
+        }
+        let pinned = self.pinned.iter().any(|pin| pin == source.id());
+        entries.push(Entry::command(format!("pin:{}", source.id()), "Keep on the dock when closed", pinned));
+        entries
+    }
+
     pub(crate) fn menu(&self) -> Vec<Entry> {
         let members = self.members(self.focus);
         let mut entries = Vec::new();
-        if members.len() > 1 {
-            for &index in &members {
-                let source = &self.sources[index];
-                let own = island(source.as_ref());
-                if !own.is_empty() {
-                    entries.push(Entry::Sub(source.title().into(), own));
-                }
-            }
-        } else if let Some(&index) = members.first() {
-            entries = island(self.sources[index].as_ref());
+        if !self.gear().is_empty() {
+            entries.push(Entry::command("gear".into(), "Settings", false));
         }
         if let Some(&first) = members.first() {
             let id = self.sources[first].id();
@@ -132,7 +157,16 @@ impl App {
         let show: Vec<Entry> = self
             .sources
             .iter()
-            .map(|source| Entry::command(format!("show:{}", source.id()), source.title(), group::of(&plan, source.id()).is_some()))
+            .map(|source| {
+                let id = source.id();
+                let placed = group::of(&plan, id).is_some();
+                let shown = self.lane_of(id).is_some();
+                let mut label = source.title().to_string();
+                if placed && !shown {
+                    label.push_str(" (shows when open)");
+                }
+                Entry::command(format!("show:{id}"), label, shown)
+            })
             .collect();
         entries.push(Entry::Sub("Show".into(), show));
         entries.push(Entry::command("pause".into(), "Pause alerts", self.paused));
@@ -154,9 +188,14 @@ impl App {
             },
             ["clear", island, field] => self.configure(island, field, Value::Null),
             ["do", island, key] => self.run(island, key),
+            ["gear"] => {
+                self.open_gear()?;
+                Ok(())
+            }
             ["merge", a, b] => self.join(a, b)?,
             ["split", a] => self.part(a)?,
             ["show", island] => self.show(island)?,
+            ["pin", island] => self.pin(island),
             ["pause"] => {
                 self.paused = !self.paused;
                 note!("pause alerts: {}", self.paused);
@@ -187,7 +226,7 @@ impl App {
         match command {
             "menu" => {
                 if let Some(id) = query.strip_prefix("island=") {
-                    let Some(lane) = group::of(&self.plan(), id) else {
+                    let Some(lane) = self.lane_of(id) else {
                         let reason = format!("\"{id}\" is not on the dock: show it first");
                         return Ok(Some(Answer::Now(json!({ "error": reason }).to_string())));
                     };
@@ -210,6 +249,28 @@ impl App {
             }
             "menu/close" => {
                 self.popup.close(true);
+                Ok(Some(Answer::State))
+            }
+            "gear" => {
+                if let Some(id) = query.strip_prefix("island=") {
+                    let Some(lane) = self.lane_of(id) else {
+                        let reason = format!("\"{id}\" is not on the dock: show it first");
+                        return Ok(Some(Answer::Now(json!({ "error": reason }).to_string())));
+                    };
+                    self.point(lane);
+                }
+                let list: Vec<Value> = self.gear().iter().map(Entry::describe).collect();
+                Ok(Some(Answer::Now(Value::Array(list).to_string())))
+            }
+            "gear/open" => {
+                if let Some(id) = query.strip_prefix("island=") {
+                    let Some(lane) = self.lane_of(id) else {
+                        let reason = format!("\"{id}\" is not on the dock: show it first");
+                        return Ok(Some(Answer::Now(json!({ "error": reason }).to_string())));
+                    };
+                    self.point(lane);
+                }
+                self.open_gear()?;
                 Ok(Some(Answer::State))
             }
             "menu/key" => {
@@ -235,6 +296,35 @@ impl App {
         self.popup.open(entries, at, region)
     }
 
+    pub(crate) fn open_gear(&mut self) -> Result<()> {
+        let entries = self.gear();
+        if entries.is_empty() {
+            return Ok(());
+        }
+        if !self.card.open {
+            self.open_card()?;
+        }
+        let at = self.gear_anchor().or_else(|| self.island_top()).unwrap_or_else(cursor);
+        let region = self.region()?;
+        note!("settings panel open");
+        self.popup.open(entries, at, region)
+    }
+
+    fn gear_anchor(&self) -> Option<POINT> {
+        if !self.card.open {
+            return None;
+        }
+        let point = self.card.gear_point()?;
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(self.card.hwnd(), &mut r).ok()? };
+        Some(POINT { x: r.left + point.X.round() as i32, y: r.top })
+    }
+
+    pub(crate) fn menu_closed(&mut self) {
+        self.popup.close(false);
+        self.linger(CLOSE_MS);
+    }
+
     pub(crate) fn menu_click(&mut self, x: f32, y: f32) -> Result<()> {
         let picked = self.popup.click(x, y)?;
         self.act(picked)
@@ -249,9 +339,13 @@ impl App {
         let Some(id) = picked else {
             return Ok(());
         };
+        if id == "gear" {
+            return self.open_gear();
+        }
         match self.pick(&id)? {
             Ok(()) => {
                 self.popup.close(!hands_off(&id));
+                self.linger(CLOSE_MS);
                 Ok(())
             }
             Err(reason) => {
@@ -304,7 +398,7 @@ impl App {
     fn run(&mut self, island: &str, key: &str) -> std::result::Result<(), String> {
         let index = self.index(island).ok_or_else(|| format!("there is no island \"{island}\""))?;
         let action = self.sources[index].command(key, Instant::now());
-        perform(&action);
+        perform(self.hwnd, &action);
         Ok(())
     }
 }
@@ -319,6 +413,33 @@ pub fn cursor() -> POINT {
 
 fn hands_off(id: &str) -> bool {
     id == "log" || id.starts_with("do:")
+}
+
+pub fn copy(hwnd: HWND, text: &str) -> bool {
+    let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) else {
+            return false;
+        };
+        let pointer = GlobalLock(memory) as *mut u16;
+        if pointer.is_null() {
+            let _ = GlobalFree(Some(memory));
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), pointer, wide.len());
+        let _ = GlobalUnlock(memory);
+        if OpenClipboard(Some(hwnd)).is_err() {
+            let _ = GlobalFree(Some(memory));
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let placed = SetClipboardData(UNICODE_TEXT, Some(HANDLE(memory.0))).is_ok();
+        let _ = CloseClipboard();
+        if !placed {
+            let _ = GlobalFree(Some(memory));
+        }
+        placed
+    }
 }
 
 fn clipboard(hwnd: HWND) -> Option<String> {

@@ -9,7 +9,7 @@ use crate::clock;
 use crate::draw::Rgba;
 use crate::inbox::Reply;
 use crate::process;
-use crate::status::{Action, Ask, Glyph, Integration, Item, Part, Status, Tone};
+use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Part, Section, Status, Tone};
 
 const ORANGE: Rgba = Rgba(0.851, 0.467, 0.341, 1.0);
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
@@ -31,6 +31,9 @@ const WAITING: &str = "waiting for you";
 const TODO_TOOL: &str = "TodoWrite";
 const TITLE_MARK: &[u8] = b"\"type\":\"custom-title\"";
 const TITLE_REACH: [u64; 3] = [64 << 10, 1 << 20, 4 << 20];
+const APPS: [&str; 1] = ["claude.exe"];
+const CHOICE_LIMIT: usize = 4;
+const COPY_HINT: &str = "Copies your answer and opens the session to paste it.";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mark {
@@ -135,6 +138,7 @@ struct Session {
     pending: Option<Pending>,
     prompted: Option<Instant>,
     question: Option<String>,
+    choices: Vec<String>,
     finished: Option<Finished>,
     failed: bool,
 }
@@ -199,7 +203,8 @@ impl Pending {
             tool => describe(tool, &self.input),
         };
         let code = Some(cut(&code, ASK_LIMIT)).filter(|code| !code.is_empty());
-        Ask { text: cut(&text, ASK_LIMIT), code, options: self.responses().iter().map(Response::label).collect() }
+        let options: Vec<String> = self.responses().iter().map(Response::label).collect();
+        Ask { text: cut(&text, ASK_LIMIT), code, options, held: self.reply.is_some(), hint: None }
     }
 
     fn decision(&self, response: &Response) -> Value {
@@ -362,7 +367,33 @@ impl Session {
             return None;
         }
         let question = self.question.as_deref().filter(|q| !q.is_empty())?;
-        Some(Ask { text: cut(question, ASK_LIMIT), code: None, options: Vec::new() })
+        let mut options = Vec::new();
+        if self.action() != Action::None {
+            options = self.choices.clone();
+        }
+        let hint = Some(COPY_HINT.to_string()).filter(|_| !options.is_empty());
+        Some(Ask { text: cut(question, ASK_LIMIT), code: None, options, held: false, hint })
+    }
+
+    fn reply(&self, index: usize) -> Action {
+        if self.prompted.is_some() {
+            return Action::None;
+        }
+        if self.question.is_none() {
+            return Action::None;
+        }
+        let Some(choice) = self.choices.get(index) else {
+            return Action::None;
+        };
+        match self.action() {
+            Action::None => Action::None,
+            then => Action::Copy(choice.clone(), Box::new(then)),
+        }
+    }
+
+    fn ask_over(&mut self) {
+        self.question = None;
+        self.choices.clear();
     }
 
     fn action(&self) -> Action {
@@ -408,6 +439,7 @@ impl Session {
             pending: None,
             prompted: None,
             question: saved["waiting"].as_bool().unwrap_or(false).then(String::new),
+            choices: Vec::new(),
             finished: back(&finished["at"]).map(|at| Finished { at, took: finished["took"].as_u64().map(Duration::from_secs) }),
             failed: saved["failed"].as_bool().unwrap_or(false),
         };
@@ -456,13 +488,14 @@ impl Claude {
                 if session.prompted.is_none() {
                     session.prompted = Some(now);
                     session.finished = None;
-                    session.question = None;
+                    session.ask_over();
                 }
                 if let Some(doing) = current(tool, &event["tool_input"]) {
                     session.doing = Some(doing);
                 }
                 if tool == WRAP_TOOL {
                     session.question = event["tool_input"]["ask"].as_str().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
+                    session.choices = labels(&event["tool_input"]["actions"]);
                 }
             }
             "PostToolUse" => session.follow(tool, &event["tool_input"]),
@@ -495,7 +528,7 @@ impl Claude {
             "UserPromptSubmit" => {
                 session.asking.clear();
                 session.prompted = Some(now);
-                session.question = None;
+                session.ask_over();
                 session.finished = None;
                 session.failed = false;
             }
@@ -529,7 +562,7 @@ impl Claude {
             "StopFailure" => {
                 session.asking.clear();
                 session.prompted = None;
-                session.question = None;
+                session.ask_over();
                 session.failed = text(event, "error") != "rate_limit";
             }
             _ => {}
@@ -696,21 +729,36 @@ impl Integration for Claude {
         }
     }
 
-    fn header(&self, _: Instant) -> Vec<Part> {
+    fn header(&self, now: Instant) -> Vec<Part> {
+        let live = self.sessions.values().filter(|s| s.status(now).is_some() && s.live()).count();
+        match live {
+            0 => Vec::new(),
+            1 => vec![Part::Detail("1 session".into())],
+            n => vec![Part::Detail(format!("{n} sessions"))],
+        }
+    }
+
+    fn sections(&self, now: Instant) -> Vec<Section> {
+        let mut sections = vec![Section::Rows(self.items(now))];
         let epoch = clock::epoch();
-        let mut parts = Vec::new();
-        let mut text = Vec::new();
-        if let Some(w) = self.five_hour.filter(|w| w.resets > epoch) {
-            parts.push(Part::Usage(w.used / 100.0));
-            text.push(format!("5h {:.0}%", w.used));
+        let meters: Vec<Meter> = [("5-hour", self.five_hour), ("Weekly", self.seven_day)]
+            .into_iter()
+            .filter_map(|(label, window)| window.filter(|w| w.resets > epoch).map(|w| (label, w)))
+            .map(|(label, w)| Meter {
+                label: label.into(),
+                used: w.used / 100.0,
+                value: format!("{:.0}%", w.used),
+                note: format!("resets {}", clock::local_time(w.resets)),
+            })
+            .collect();
+        if !meters.is_empty() {
+            sections.push(Section::Meters(meters));
         }
-        if let Some(w) = self.seven_day.filter(|w| w.resets > epoch) {
-            text.push(format!("7d {:.0}%", w.used));
-        }
-        if !text.is_empty() {
-            parts.push(Part::Detail(text.join(" · ")));
-        }
-        parts
+        sections
+    }
+
+    fn apps(&self) -> Vec<&str> {
+        APPS.to_vec()
     }
 
     fn open(&mut self, key: &str, _: Instant) -> Action {
@@ -722,23 +770,32 @@ impl Integration for Claude {
         session.action()
     }
 
-    fn answer(&mut self, key: &str, index: usize, _: Instant) {
+    fn answer(&mut self, key: &str, index: usize, _: Instant) -> Action {
         let Some(session) = self.sessions.get_mut(key) else {
-            return;
+            return Action::None;
         };
+        if session.asking.is_empty() {
+            let reply = session.reply(index);
+            note!("claude closing answer {} #{index}: {}", short(key), reply != Action::None);
+            if reply != Action::None {
+                session.ask_over();
+            }
+            return reply;
+        }
         let Some(mut pending) = session.pending.take() else {
-            return;
+            return Action::None;
         };
         let Some(response) = pending.responses().into_iter().nth(index) else {
             session.pending = Some(pending);
-            return;
+            return Action::None;
         };
         let Some(reply) = pending.reply.take() else {
-            return;
+            return Action::None;
         };
         reply.send(pending.decision(&response).to_string());
         session.asking.remove(&pending.agent);
         note!("claude answered {} {} with {}", short(key), pending.tool, response.label());
+        Action::None
     }
 
     fn wake(&self, now: Instant) -> Option<Duration> {
@@ -795,6 +852,19 @@ fn project(cwd: &str) -> String {
     let path = cwd.replace('\\', "/");
     let base = path.split("/.claude/worktrees/").next().unwrap_or(&path);
     base.trim_end_matches('/').rsplit('/').next().unwrap_or(base).to_string()
+}
+
+fn labels(actions: &Value) -> Vec<String> {
+    actions
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|action| action["label"].as_str())
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .take(CHOICE_LIMIT)
+        .map(str::to_string)
+        .collect()
 }
 
 fn window(value: &Value) -> Option<Window> {
@@ -1100,7 +1170,8 @@ mod tests {
         let ask = only(&claude).ask.expect("the question shows");
         assert_eq!(ask.text, "Ship tonight?");
         assert_eq!(ask.options, ["Ship it", "Wait"]);
-        claude.answer("s1", 1, Instant::now());
+        assert!(ask.held, "the session waits on the dock's answer, so the card stays open");
+        assert_eq!(claude.answer("s1", 1, Instant::now()), Action::None);
         let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
         let decision = &reply["hookSpecificOutput"]["decision"];
         assert_eq!(decision["behavior"], "allow");
@@ -1210,6 +1281,43 @@ mod tests {
         let item = only(&claude);
         assert_eq!(texts(&item), ["match-defense", WAITING]);
         assert_eq!(item.ask.unwrap().text, "Push both commits");
+    }
+
+    #[test]
+    fn a_wrap_up_offers_its_actions_and_a_pick_copies_the_answer_and_opens_the_session() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        let wrap = json!({ "ask": "Push both commits?", "actions": [{ "label": " Push both " }, { "label": "" }, { "label": "Wait" }] });
+        event(&mut claude, hook("PreToolUse", json!({ "tool_name": WRAP_TOOL, "tool_input": wrap })));
+        event(&mut claude, hook("Stop", json!({})));
+        let ask = only(&claude).ask.expect("the question shows");
+        assert_eq!(ask.options, ["Push both", "Wait"]);
+        assert!(!ask.held, "nothing waits on the dock, so the card may close");
+        assert!(ask.hint.is_some(), "the card says what a press does");
+        let open = Action::Open("claude://code/continue?session=local_test".into());
+        assert_eq!(claude.answer("s1", 1, Instant::now()), Action::Copy("Wait".into(), Box::new(open)));
+        let item = only(&claude);
+        assert!(item.ask.is_none(), "a picked answer stops asking");
+        assert_ne!(item.status.tone, Tone::Attention);
+    }
+
+    #[test]
+    fn the_card_shows_usage_under_the_sessions() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        assert_eq!(claude.sections(Instant::now()).len(), 1, "no usage known yet, no meters");
+        let body = json!({ "session_id": "s1",
+            "rate_limits": { "five_hour": { "used_percentage": 62.0, "resets_at": 4102444800u64 },
+                             "seven_day": { "used_percentage": 84.0, "resets_at": 4102444800u64 } } });
+        send(&mut claude, &format!("status?{DESKTOP}"), body);
+        let sections = claude.sections(Instant::now());
+        assert!(matches!(&sections[0], Section::Rows(rows) if rows.len() == 1));
+        let Section::Meters(meters) = &sections[1] else {
+            panic!("usage comes second, as meters");
+        };
+        let shown: Vec<(&str, &str)> = meters.iter().map(|m| (m.label.as_str(), m.value.as_str())).collect();
+        assert_eq!(shown, [("5-hour", "62%"), ("Weekly", "84%")]);
+        assert!(meters[1].used > 0.8 && meters[1].note.starts_with("resets "));
     }
 
     #[test]

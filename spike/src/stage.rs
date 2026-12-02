@@ -277,6 +277,11 @@ impl Stage {
         self.morph.sink();
     }
 
+    pub fn hand_over(&mut self) {
+        self.wake();
+        self.morph.hand_over();
+    }
+
     pub fn busy(&self) -> bool {
         self.dirty || self.fresh || self.morph.moving()
     }

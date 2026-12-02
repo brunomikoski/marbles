@@ -16,7 +16,8 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 6] = ["kind", "title", "accent", "tone", "parts", "items"];
+const ISLAND_FIELDS: [&str; 7] = ["kind", "title", "accent", "app", "tone", "parts", "items"];
+const APP_LIMIT: usize = 64;
 const ITEM_FIELDS: [&str; 7] = ["key", "name", "tone", "parts", "activity", "open", "focus"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,6 +33,7 @@ pub struct Custom {
     kind: Kind,
     title: String,
     accent: Rgba,
+    app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
 }
@@ -50,6 +52,7 @@ struct Spec {
     kind: Kind,
     title: String,
     accent: Rgba,
+    app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
 }
@@ -122,6 +125,7 @@ impl Custom {
             kind: Kind::Activity,
             title: name.to_string(),
             accent: WHITE,
+            app: None,
             resting: None,
             entries: Vec::new(),
         })
@@ -156,6 +160,7 @@ impl Custom {
         self.kind = spec.kind;
         self.title = spec.title;
         self.accent = spec.accent;
+        self.app = spec.app;
         self.resting = spec.resting;
         self.entries = entries;
     }
@@ -197,6 +202,10 @@ impl Integration for Custom {
 
     fn widget(&self) -> bool {
         self.kind == Kind::Widget
+    }
+
+    fn apps(&self) -> Vec<&str> {
+        self.app.iter().map(String::as_str).collect()
     }
 
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant) {
@@ -275,6 +284,7 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     let kind = kind(map.get("kind"))?;
     let title = title(map.get("title"))?;
     let accent = accent(map.get("accent"))?;
+    let app = app(map.get("app"))?;
     if map.contains_key("tone") && !map.contains_key("parts") {
         return Err("tone needs parts: send both, or neither".into());
     }
@@ -284,7 +294,7 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     };
     let items = entries(map.get("items"), kind, accent)?;
     let (resting, entries) = shape(name, kind, &title, status, items)?;
-    Ok(Spec { kind, title, accent, resting, entries })
+    Ok(Spec { kind, title, accent, app, resting, entries })
 }
 
 fn shape(
@@ -348,6 +358,24 @@ fn title(value: Option<&Value>) -> Result<String, String> {
         Some(text) if !text.trim().is_empty() => Ok(text.to_string()),
         _ => Err("title must name the island, such as \"Blender\"".into()),
     }
+}
+
+fn app(value: Option<&Value>) -> Result<Option<String>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let problem = || "app must name the program the island belongs to, such as \"blender.exe\"".to_string();
+    let name = value.as_str().ok_or_else(problem)?.to_lowercase();
+    if !name.ends_with(".exe") {
+        return Err(problem());
+    }
+    if name.len() > APP_LIMIT {
+        return Err(problem());
+    }
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_') {
+        return Err(problem());
+    }
+    Ok(Some(name))
 }
 
 fn accent(value: Option<&Value>) -> Result<Rgba, String> {

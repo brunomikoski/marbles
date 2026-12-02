@@ -6,13 +6,19 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
-- Show as many islands as you like: tick them under Show in the right-click menu and each gets its own glass capsule beside the others in the taskbar gap. Hover one to open its card; move along the row and the card glides to the next. A Claude session that needs you tints only its own capsule, and your own pushed activities join the row by themselves.
+- Every card has a small gear at its top right. It opens the island's settings in a glass panel beside the card, and the card stays open under it. The right-click menu keeps what belongs to the whole dock (merge, show, pause, refraction, quit) and its "Settings" item opens the same panel. `dock gear <island>` and `dock gear open <island>` do the same from the command line.
+- The Claude card always shows your usage under the session list: a "5-hour" and a "Weekly" bar with the percent and when it resets. A bar turns red from 80%.
+- When several Claude prompts wait, they queue in the order they arrived. The first shows its buttons with "1 of 3"; answer it and the card stays open on the next one, then closes after the last.
+- A card opens by itself when something needs you, such as Claude waiting on a permission or a question, and stays up while the prompt waits. Pause alerts still stops it.
+- Islands follow their app: the Claude island shows while Claude is running or a session is live, and leaves when you close Claude. "Keep on the dock when closed" in its gear panel keeps it there. Your own pushed island can name its program with `"app": "blender.exe"`.
+- `dock card open <island>` opens a given island's card.
+- Show as many islands as you like: tick them under Show in the right-click menu and each gets its own glass capsule beside the others in the taskbar gap. Hover one to open its card. A Claude session that needs you tints only its own capsule, and your own pushed activities join the row by themselves.
 - Turn glass refraction off from the right-click menu ("Glass refraction") or with `dock refraction off`, for the lighter glass from before: the dock stops reading the screen, its CPU use drops to zero and it shows in screenshots again. It is on by default, and the dock remembers the choice.
-- World clock widget: pick cities by region from the right-click menu; the island shows two of them, the card lists every city with how far ahead or behind it is. Starts with the Windows 12- or 24-hour setting; "24-hour time" in the menu switches it.
-- Calendar widget: paste your calendar's secret iCal link (Google, Outlook, iCloud) from the right-click menu. The island shows the next event and "in 12m", the card the coming week. Repeating events, cancelled dates and moved events are handled, and a link that is not a calendar says so.
-- Markets widget: watch Bitcoin, Ether, Solana and currency pairs such as euro in reais, with ▲ or ▼ for the day. Crypto can show in dollars, euros or reais. Prices refresh once a minute while the island shows, and never while it is hidden.
-- Merge islands: "Merge with" in the right-click menu melts any two islands, Claude Code included, into one capsule, split by a thin line; "Split apart" undoes it. Your own pushed islands can merge too, and a widget can show two values with `["divider"]`.
-- The right-click menu shows the island's own settings (check marks, choices grouped in submenus, paste a link) and remembers them across restarts. `dock settings`, `dock menu` and `dock pick` do the same from the command line.
+- World clock widget: pick cities by region under the card's gear; the island shows two of them, the card shows every city as a tile with its time and how far ahead or behind it is. Starts with the Windows 12- or 24-hour setting; "24-hour time" under the gear switches it.
+- Calendar widget: paste your calendar's secret iCal link (Google, Outlook, iCloud) under the card's gear. The island shows the next event and "in 12m", the card the coming week. Repeating events, cancelled dates and moved events are handled, and a link that is not a calendar says so.
+- Markets widget: watch Bitcoin, Ether, Solana and currency pairs such as euro in reais, with ▲ or ▼ for the day, each as a tile on the card. Crypto can show in dollars, euros or reais. Prices refresh once a minute while the island shows, and never while it is hidden.
+- Merge islands: "Merge with" in the right-click menu melts any two islands, Claude Code included, into one capsule, split by a thin line; "Split apart" undoes it. The merged card stacks each member's part under one header: the clock's tiles, then the markets' tiles, then the next events. Your own pushed islands can merge too, and a widget can show two values with `["divider"]`.
+- Each island's settings (check marks, choices grouped in submenus, paste a link) are remembered across restarts. `dock settings`, `dock menu` and `dock pick` work with them from the command line.
 - A Claude Code session that ends its turn with a question shows "waiting for you" in amber and stays on the dock until you reply. The card shows the question. Both Claude Desktop's closing question and a last line ending in "?" count.
 - Put your own island on the dock: post an activity, an own island or a widget to `island/<id>` (`dock send island/<id> @file.json`). The dock checks every rule in `GUIDELINES.md` and refuses with a plain reason, merges updates faster than once a second, and shows the island while it is the most urgent one. See "Build an island" in `GUIDELINES.md`.
 - `dock` command-line tool for agents, scripts and tests: `state`, `send`, `card open|close`, `press`, `shot` and `quit`. `SMART_DOCK_PORT` runs a test dock beside the real one.
@@ -25,6 +31,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- Moving the pointer from one island to the next no longer drags the open card along: it sinks into the island you left and a fresh card rises from the one you are on.
 - Refined the glass across islands, cards and menus with a softer layered highlight and a more defined light-catching rim.
 - The right-click menu is drawn in the island's glass instead of the plain Windows menu. It rises from the pointer, submenus bud out beside their item, the highlight glides under the pointer, and arrows, Enter and Esc work. A setting the dock refuses ("Copy the link first, then pick Paste again.") shows in a small glass note beside the item instead of a Windows message box. `dock menu open|close` and `dock menu key <key>` drive it from the command line.
 - A Claude permission on the card looks like the motion mock: "Claude wants to run" with the command in a code box, then Deny, Always allow and Allow once on the right. The buttons press in under the pointer.
@@ -36,6 +43,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- A Claude Desktop session that ended its turn with suggested next steps turned amber but showed no buttons. Each suggestion is now a button: a click copies it and opens the session, ready to paste, since Claude Desktop cannot take a reply from outside.
 - Claude Code sessions stay on the dock when the dock restarts. Before, a session that had finished or was waiting for you dropped off until its next event. Sessions whose Claude process has ended don't come back, and a prompt's command or file content is never written to disk.
 - A new Claude Desktop session shows its conversation name within seconds. Before, it showed its folder name until its first turn ended. A session's folder name also no longer changes when it moves to a subfolder.
 

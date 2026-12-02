@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::mem::size_of;
 
-use windows::core::BOOL;
+use windows::core::{BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, STILL_ACTIVE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{
+    GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow,
     GW_OWNER, SW_RESTORE,
@@ -60,6 +62,24 @@ fn raise(window: HWND) {
         }
         let _ = SetForegroundWindow(window);
     }
+}
+
+pub fn named(names: &[String]) -> Vec<(u32, String)> {
+    processes().into_iter().filter(|(_, entry)| names.contains(&entry.name)).map(|(pid, entry)| (pid, entry.name)).collect()
+}
+
+pub fn image(pid: u32) -> Option<String> {
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buffer = [0u16; 1024];
+    let mut length = buffer.len() as u32;
+    let read = unsafe { QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length) };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    read.ok()?;
+    let path = String::from_utf16_lossy(&buffer[..length as usize]);
+    let name = path.rsplit('\\').next().unwrap_or(&path);
+    Some(name.to_lowercase())
 }
 
 fn processes() -> HashMap<u32, Entry> {

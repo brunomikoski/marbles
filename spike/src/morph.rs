@@ -229,6 +229,7 @@ pub struct Morph {
     clock: f32,
     cues: Vec<(f32, Cue)>,
     relax: Option<f32>,
+    handing: bool,
 }
 
 impl Morph {
@@ -257,6 +258,7 @@ impl Morph {
             clock: 0.0,
             cues: Vec::new(),
             relax: None,
+            handing: false,
         }
     }
 
@@ -422,7 +424,8 @@ impl Morph {
 
     pub fn rise(&mut self, size: Vector2) {
         self.cues.clear();
-        let fresh = !self.head.on;
+        let fresh = !self.head.on || self.handing;
+        self.handing = false;
         self.head.want = true;
         self.head.size = size;
         let risen = self.risen();
@@ -456,6 +459,20 @@ impl Morph {
         self.later(70.0, Cue::Shrink);
         self.later(200.0, Cue::Lower);
         self.later(380.0, Cue::Swell(3.0));
+    }
+
+    pub fn hand_over(&mut self) {
+        if !self.head.on {
+            return;
+        }
+        self.cues.clear();
+        self.handing = true;
+        self.head.want = false;
+        self.fade.to(0.0, 0.1, 1.0);
+        self.head.w.to(SEED_W, 0.18, 1.0);
+        self.head.h.to(SEED_H, 0.18, 1.0);
+        let sunk = self.sunk();
+        self.head.b.to(sunk, 0.18, 1.0);
     }
 
     pub fn moving(&self) -> bool {
@@ -1315,6 +1332,47 @@ mod tests {
         assert_eq!(morph.head_centre().X, b);
         assert_eq!(morph.shapes()[3].cx, b);
         assert_eq!(trace(&morph.shapes(), 1.5).len(), 2);
+    }
+
+    #[test]
+    fn a_hand_over_sinks_into_the_old_island_fast_and_rises_fresh_from_the_new_one() {
+        let mut morph = morph();
+        morph.lane(-1000.0, 2000.0);
+        morph.fit(&row(&[("a", 120.0), ("b", 80.0)]));
+        settle(&mut morph);
+        morph.focus("a");
+        morph.rise(CARD);
+        settle(&mut morph);
+        let a = morph.segment("a").unwrap().0;
+        morph.hand_over();
+        for _ in 0..20 {
+            morph.step(STEP);
+            assert_eq!(morph.head.x.x, a, "the old card sinks where it stood");
+        }
+        assert!(morph.head.w.x < SEED_W + 3.0, "gone small within the hand over: {}", morph.head.w.x);
+        assert!(morph.fade.x < 0.02, "faded within the hand over: {}", morph.fade.x);
+        morph.focus("b");
+        morph.rise(CARD);
+        let b = morph.segment("b").unwrap().0;
+        assert_eq!(morph.head.x.x, b, "the new card starts on the new island");
+        assert_eq!(morph.head.w.x, SEED_W);
+        settle(&mut morph);
+        assert_eq!(morph.head_centre().X, b);
+        assert_eq!(morph.fade.x, 1.0);
+    }
+
+    #[test]
+    fn a_hand_over_cut_short_still_rises_fresh() {
+        let mut morph = morph();
+        morph.rise(CARD);
+        settle(&mut morph);
+        morph.hand_over();
+        for _ in 0..6 {
+            morph.step(STEP);
+        }
+        morph.rise(CARD);
+        assert_eq!(morph.head.w.x, SEED_W);
+        assert_eq!(morph.fade.x, 0.0);
     }
 
     #[test]

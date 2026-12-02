@@ -47,8 +47,11 @@ pub enum Item {
     Calendar(Rgba),
     Chart(Rgba),
     Rule(Rgba),
+    Gear(Rgba),
     Ring { value: f32, track: Rgba, fill: Rgba },
     Text { text: String, bold: bool, color: Rgba },
+    Big(String, Rgba),
+    Small(String, Rgba),
     Slot(f32),
 }
 
@@ -67,6 +70,8 @@ pub struct Painter {
     device: CompositionGraphicsDevice,
     regular: IDWriteTextFormat,
     bold: IDWriteTextFormat,
+    big: IDWriteTextFormat,
+    small: IDWriteTextFormat,
     mono: IDWriteTextFormat,
     round: ID2D1StrokeStyle,
     scale: f32,
@@ -105,6 +110,8 @@ impl Painter {
             };
             let regular = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 13.0)?;
             let bold = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?;
+            let big = format(w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0)?;
+            let small = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 12.0)?;
             let mono = format(w!("Cascadia Mono"), DWRITE_FONT_WEIGHT_NORMAL, 12.5)?;
             let round = factory.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES1 {
@@ -119,7 +126,7 @@ impl Painter {
                 },
                 None,
             )?;
-            Ok(Self { factory, dwrite, device, regular, bold, mono, round: round.into(), scale })
+            Ok(Self { factory, dwrite, device, regular, bold, big, small, mono, round: round.into(), scale })
         }
     }
 
@@ -133,7 +140,15 @@ impl Painter {
         for item in items {
             let part = match item {
                 Item::Text { text, bold, .. } => {
-                    let (layout, width, h) = self.layout(text, *bold)?;
+                    let (layout, width, h) = self.layout(text, self.face(*bold))?;
+                    (width, Some((layout, h)))
+                }
+                Item::Big(text, _) => {
+                    let (layout, width, h) = self.layout(text, &self.big)?;
+                    (width, Some((layout, h)))
+                }
+                Item::Small(text, _) => {
+                    let (layout, width, h) = self.layout(text, &self.small)?;
                     (width, Some((layout, h)))
                 }
                 Item::Slot(w) => (w * s, None),
@@ -163,9 +178,10 @@ impl Painter {
                     Item::Clock(c) => self.clock(dc, x, mid, *c)?,
                     Item::Calendar(c) => self.calendar(dc, x, mid, *c)?,
                     Item::Chart(c) => self.chart(dc, x, mid, *c)?,
+                    Item::Gear(c) => self.gear(dc, x, mid, *c)?,
                     Item::Rule(c) => self.rule(dc, x, mid, *c)?,
                     Item::Ring { value, track, fill } => self.ring(dc, x, mid, *value, *track, *fill)?,
-                    Item::Text { color, .. } => {
+                    Item::Text { color, .. } | Item::Big(_, color) | Item::Small(_, color) => {
                         let (layout, h) = layout.as_ref().unwrap();
                         let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
                         dc.DrawTextLayout(Vector2::new(x, (mid - h / 2.0).round()), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
@@ -182,6 +198,10 @@ impl Painter {
     pub fn block(&self, text: &str, bold: bool, color: Rgba, width: f32) -> Result<Line> {
         let format = if bold { &self.bold } else { &self.regular };
         self.wrap(text, format, color, width)
+    }
+
+    pub fn note(&self, text: &str, color: Rgba, width: f32) -> Result<Line> {
+        self.wrap(text, &self.small, color, width)
     }
 
     pub fn code(&self, text: &str, color: Rgba, width: f32) -> Result<Line> {
@@ -234,9 +254,15 @@ impl Painter {
         (LINE * self.scale).ceil()
     }
 
-    fn layout(&self, text: &str, bold: bool) -> Result<(IDWriteTextLayout, f32, f32)> {
+    fn face(&self, bold: bool) -> &IDWriteTextFormat {
+        if bold {
+            return &self.bold;
+        }
+        &self.regular
+    }
+
+    fn layout(&self, text: &str, format: &IDWriteTextFormat) -> Result<(IDWriteTextLayout, f32, f32)> {
         let wide: Vec<u16> = text.encode_utf16().collect();
-        let format = if bold { &self.bold } else { &self.regular };
         unsafe {
             let layout = self.dwrite.CreateTextLayout(&wide, format, 4096.0, 4096.0)?;
             let typography = self.dwrite.CreateTypography()?;
@@ -319,6 +345,22 @@ impl Painter {
         }
         dc.DrawLine(p(10.4, 5.5), p(13.5, 5.5), &brush, STROKE * k, &self.round);
         dc.DrawLine(p(13.5, 5.5), p(13.5, 8.6), &brush, STROKE * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn gear(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let c = Vector2::new(x + 8.0 * k, mid);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        let body = D2D1_ELLIPSE { point: c, radiusX: 4.6 * k, radiusY: 4.6 * k };
+        dc.DrawEllipse(&body, &brush, STROKE * k, None);
+        let hub = D2D1_ELLIPSE { point: c, radiusX: 1.9 * k, radiusY: 1.9 * k };
+        dc.DrawEllipse(&hub, &brush, STROKE * k, None);
+        for tooth in 0..8 {
+            let angle = (tooth as f32 * 45.0 + 22.5).to_radians();
+            let at = |r: f32| Vector2::new(c.X + r * k * angle.cos(), c.Y + r * k * angle.sin());
+            dc.DrawLine(at(5.2), at(6.9), &brush, 2.0 * k, &self.round);
+        }
         Ok(())
     }
 

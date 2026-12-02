@@ -6,7 +6,7 @@ use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PostMessageW, WM_CLOSE};
 
 use crate::card::Hit;
-use crate::status::{Item, Part, Status};
+use crate::status::{Item, Part, Section, Status};
 use crate::App;
 
 impl App {
@@ -14,7 +14,10 @@ impl App {
         let (command, query) = path.split_once('?').unwrap_or((path, ""));
         match command {
             "state" => {}
-            "card/open" => self.open_card()?,
+            "card/open" => match param(query, "island").and_then(|id| self.lane_of(&id)) {
+                Some(lane) => self.summon(lane)?,
+                None => self.open_card()?,
+            },
             "card/close" => self.close_card()?,
             "quit" => unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))? },
             "reveal" => self.stage.reveal(param(query, "on").as_deref() == Some("1"))?,
@@ -44,7 +47,9 @@ impl App {
             }
             rect(r)
         });
-        let items: Vec<Value> = self.content(Instant::now()).items.iter().map(item).collect();
+        let content = self.content(Instant::now());
+        let items: Vec<Value> = content.items().iter().map(item).collect();
+        let sections: Vec<Value> = content.sections.iter().map(section).collect();
         let focus = self.lanes.get(self.focus);
         let islands: Vec<Value> =
             self.lanes.iter().map(|lane| json!({ "ids": lane.ids, "status": status(lane.island.status()) })).collect();
@@ -54,12 +59,17 @@ impl App {
             "paused": self.paused,
             "refraction": self.stage.refracting(),
             "lanes": self.plan(),
+            "visible": self.lanes.iter().map(|lane| lane.ids.clone()).collect::<Vec<_>>(),
+            "pinned": self.pinned,
+            "running": self.presence.names(),
             "islands": islands,
             "island": { "shown": self.shown, "rect": island, "status": focus.map(|lane| status(lane.island.status())) },
             "card": { "open": self.card.open, "rect": card },
             "menu": self.popup.describe(),
             "current": focus.and_then(|lane| lane.current.clone()),
             "items": items,
+            "sections": sections,
+            "queue": self.asking,
         })
     }
 }
@@ -90,6 +100,18 @@ fn item(i: &Item) -> Value {
         "activity": i.activity,
         "ask": i.ask.as_ref().map(|a| json!({ "text": a.text, "code": a.code, "options": a.options })),
     })
+}
+
+fn section(s: &Section) -> Value {
+    match s {
+        Section::Rows(items) => json!({ "rows": items.iter().map(|i| i.key.clone()).collect::<Vec<_>>() }),
+        Section::Tiles(tiles) => json!({
+            "tiles": tiles.iter().map(|t| json!({ "key": t.key, "label": t.label, "value": t.value, "note": t.note })).collect::<Vec<_>>()
+        }),
+        Section::Meters(meters) => json!({
+            "meters": meters.iter().map(|m| json!({ "label": m.label, "used": m.used, "value": m.value, "note": m.note })).collect::<Vec<_>>()
+        }),
+    }
 }
 
 fn param(query: &str, name: &str) -> Option<String> {

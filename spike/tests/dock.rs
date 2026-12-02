@@ -223,6 +223,123 @@ fn dock_send_blocking(body: Value) -> String {
     dock(PORT, &["send", ASK], Some(&body.to_string())).out
 }
 
+fn hook_for(session: &str, name: &str, extra: Value) -> Value {
+    let mut body = hook(name, extra);
+    body["session_id"] = json!(session);
+    body
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn decisions_queue_up_and_the_card_stays_on_the_next_one() {
+    let dock = Dock::start();
+    let run = |session: &str, command: &str| {
+        hook_for(session, "PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": command } }))
+    };
+    let first = run("e2e", "cargo build");
+    let one = thread::spawn(move || dock_send_blocking(first));
+    dock.wait_for("the first decision", |s| s["queue"] == json!(["claude|e2e"]));
+    let second = run("e2e-two", "cargo test");
+    let two = thread::spawn(move || dock_send_blocking(second));
+    let state = dock.wait_for("both decisions", |s| s["queue"] == json!(["claude|e2e", "claude|e2e-two"]));
+    assert_eq!(state["items"][0]["key"], "claude|e2e", "the first to arrive is answered first");
+    assert_eq!(state["card"]["open"], true);
+    let after: Value = serde_json::from_str(&dock.run(&["press", "claude|e2e", "0"]).out).unwrap();
+    assert_eq!(after["card"]["open"], true, "the card stays open on the next decision");
+    assert_eq!(after["queue"], json!(["claude|e2e-two"]));
+    let after: Value = serde_json::from_str(&dock.run(&["press", "claude|e2e-two", "1"]).out).unwrap();
+    assert_eq!(after["card"]["open"], false, "the last answer closes the card");
+    let reply: Value = serde_json::from_str(&one.join().unwrap()).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "allow");
+    let reply: Value = serde_json::from_str(&two.join().unwrap()).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_claude_card_keeps_usage_under_the_sessions() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    let status = "claude/status?entry=claude-desktop&host=local_test&attended=1&pid=";
+    dock.send(
+        status,
+        json!({ "session_id": "e2e",
+            "rate_limits": { "five_hour": { "used_percentage": 62.0, "resets_at": 4102444800u64 },
+                             "seven_day": { "used_percentage": 84.0, "resets_at": 4102444800u64 } } }),
+    );
+    let state = dock.wait_for("the usage meters", |s| s["sections"][1]["meters"].is_array());
+    assert_eq!(state["sections"][0]["rows"], json!(["claude|e2e"]));
+    assert_eq!(state["sections"][1]["meters"][0]["label"], "5-hour");
+    assert_eq!(state["sections"][1]["meters"][1]["value"], "84%");
+    let opened: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
+    assert_eq!(opened["card"]["open"], true);
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-usage-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", &file.to_string_lossy()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    let _ = std::fs::remove_file(&file);
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+}
+
+fn labels(state: &Value, at: usize) -> Vec<String> {
+    let tiles = state["sections"][at]["tiles"].as_array().cloned().unwrap_or_default();
+    tiles.iter().filter_map(|tile| tile["label"].as_str()).map(str::to_string).collect()
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn widgets_show_tiles_alone_and_stacked_in_one_merged_card() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    dock.run(&["settings", "clocks", r#"{"cities":["lisbon","tokyo"],"hour24":true}"#]);
+    dock.run(&["pick", "show:clocks"]);
+    dock.run(&["pick", "show:markets"]);
+    let alone: Value = serde_json::from_str(&dock.run(&["card", "open", "clocks"]).out).unwrap();
+    assert_eq!(alone["source"], "clocks");
+    assert_eq!(labels(&alone, 0), ["Lisbon", "Tokyo"]);
+    dock.run(&["card", "open", "markets"]);
+    let handed = dock.wait_for("the markets card", |s| s["source"] == "markets" && s["card"]["open"] == true);
+    assert_eq!(handed["sections"][0]["tiles"][0]["key"], "markets|btc");
+    dock.run(&["pick", "merge:clocks:markets"]);
+    dock.wait_for("the merged island", |s| s["lanes"].as_array().is_some_and(|l| l.contains(&json!(["clocks", "markets"]))));
+    let merged: Value = serde_json::from_str(&dock.run(&["card", "open", "clocks"]).out).unwrap();
+    assert_eq!(labels(&merged, 0), ["Lisbon", "Tokyo"]);
+    assert_eq!(merged["sections"][1]["tiles"][0]["key"], "markets|btc");
+    let gear: Value = serde_json::from_str(&dock.run(&["gear", "open", "clocks"]).out).unwrap();
+    assert_eq!(gear["menu"]["open"], true);
+    assert_eq!(gear["card"]["open"], true, "the card stays open under its settings");
+    dock.run(&["menu", "close"]);
+}
+
+fn shown(state: &Value, id: &str) -> bool {
+    state["visible"].as_array().is_some_and(|lanes| lanes.iter().any(|lane| lane.as_array().is_some_and(|ids| ids.contains(&json!(id)))))
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn an_app_island_waits_for_its_app_unless_kept() {
+    let dock = Dock::start();
+    let island = json!({ "kind": "own", "title": "Ghost", "app": "smart-dock-e2e-none.exe",
+        "tone": "calm", "parts": [["glyph", "spark"], ["title", "Ghost"]] });
+    let run = dock.send("island/ghost", island);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the ghost in the row", |s| s["lanes"].as_array().is_some_and(|l| l.contains(&json!(["island/ghost"]))));
+    assert!(!shown(&state, "island/ghost"), "its app is not running");
+    let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
+    assert_eq!(entry(&menu, "show:island/ghost").unwrap()["label"], "Ghost (shows when open)");
+    let refused = dock.run(&["gear", "island/ghost"]);
+    assert_eq!(refused.code, 1);
+    dock.run(&["pick", "show:island/ghost"]);
+    let state = dock.wait_for("the kept ghost", |s| shown(s, "island/ghost"));
+    assert_eq!(state["pinned"], json!(["island/ghost"]));
+    let gear: Value = serde_json::from_str(&dock.run(&["gear", "island/ghost"]).out).unwrap();
+    assert_eq!(entry(&gear, "pin:island/ghost").unwrap()["checked"], true);
+    dock.run(&["pick", "pin:island/ghost"]);
+    dock.wait_for("the ghost to hide again", |s| !shown(s, "island/ghost"));
+    let run = dock.send("island/ghost", json!({ "kind": "own", "title": "Ghost", "app": "Ghost" }));
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("blender.exe"), "{}", run.err);
+}
+
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_card_opens_closes_and_shoots() {
@@ -358,9 +475,12 @@ fn the_world_clock_shows_the_cities_picked_from_the_cli() {
     let state = dock.wait_for("the world clock", |s| texts_of(s, "clocks").first().is_some_and(|t| t == "Lisbon"));
     assert_eq!(state["lanes"], json!([["claude"], ["clocks"]]));
     assert_eq!(texts_of(&state, "clocks")[2], "Tokyo");
+    let gear: Value = serde_json::from_str(&dock.run(&["gear", "clocks"]).out).unwrap();
+    assert_eq!(entry(&gear, "set:clocks:cities:lisbon").unwrap()["checked"], true);
+    assert_eq!(entry(&gear, "set:clocks:cities:paris").unwrap()["checked"], false);
     let menu: Value = serde_json::from_str(&dock.run(&["menu", "clocks"]).out).unwrap();
-    assert_eq!(entry(&menu, "set:clocks:cities:lisbon").unwrap()["checked"], true);
-    assert_eq!(entry(&menu, "set:clocks:cities:paris").unwrap()["checked"], false);
+    assert!(entry(&menu, "set:clocks:cities:lisbon").is_none(), "settings live behind the gear");
+    assert!(entry(&menu, "gear").is_some());
     assert_eq!(entry(&menu, "show:clocks").unwrap()["checked"], true);
     assert_eq!(entry(&menu, "show:markets").unwrap()["checked"], false);
     dock.run(&["pick", "set:clocks:cities:lisbon"]);
@@ -390,7 +510,8 @@ fn islands_sit_side_by_side_merge_with_a_divider_and_split_apart() {
     assert_eq!(texts_of(&state, "clocks")[0], "Lisbon");
     let menu: Value = serde_json::from_str(&dock.run(&["menu", "clocks"]).out).unwrap();
     assert!(entry(&menu, "split:clocks").is_some());
-    assert!(entry(&menu, "paste:calendar:link").is_some());
+    let gear: Value = serde_json::from_str(&dock.run(&["gear", "clocks"]).out).unwrap();
+    assert!(entry(&gear, "paste:calendar:link").is_some());
     assert!(entry(&menu, "merge:clocks:calendar").is_none());
     assert!(entry(&menu, "merge:clocks:claude").is_some());
     let run = dock.run(&["pick", "merge:clocks:claude"]);

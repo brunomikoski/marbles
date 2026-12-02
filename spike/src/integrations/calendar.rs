@@ -130,7 +130,7 @@ impl Integration for Calendar {
         };
         if self.link.is_none() {
             let mut help = row("help".into(), "Add your calendar".into(), "click for help".into());
-            help.activity = Some("Copy its iCal link, right-click, Paste calendar link".into());
+            help.activity = Some("Copy its iCal link, then pick Paste under the gear".into());
             return vec![help];
         }
         let rows: Vec<Item> = self

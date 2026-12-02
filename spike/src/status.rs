@@ -59,6 +59,7 @@ pub enum Action {
     None,
     Open(String),
     Focus(u32),
+    Copy(String, Box<Action>),
 }
 
 pub struct Command {
@@ -71,6 +72,41 @@ pub struct Ask {
     pub text: String,
     pub code: Option<String>,
     pub options: Vec<String>,
+    pub held: bool,
+    pub hint: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Tile {
+    pub key: String,
+    pub label: String,
+    pub value: String,
+    pub note: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Meter {
+    pub label: String,
+    pub used: f32,
+    pub value: String,
+    pub note: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Section {
+    Rows(Vec<Item>),
+    Tiles(Vec<Tile>),
+    Meters(Vec<Meter>),
+}
+
+impl Section {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Section::Rows(items) => items.is_empty(),
+            Section::Tiles(tiles) => tiles.is_empty(),
+            Section::Meters(meters) => meters.is_empty(),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -154,12 +190,20 @@ pub trait Integration {
     fn title(&self) -> &str;
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant);
     fn items(&self, now: Instant) -> Vec<Item>;
+    fn sections(&self, now: Instant) -> Vec<Section> {
+        vec![Section::Rows(self.items(now))]
+    }
     fn idle(&self, now: Instant) -> Status;
     fn header(&self, _: Instant) -> Vec<Part> {
         Vec::new()
     }
     fn open(&mut self, key: &str, now: Instant) -> Action;
-    fn answer(&mut self, _: &str, _: usize, _: Instant) {}
+    fn answer(&mut self, _: &str, _: usize, _: Instant) -> Action {
+        Action::None
+    }
+    fn apps(&self) -> Vec<&str> {
+        Vec::new()
+    }
     fn wake(&self, now: Instant) -> Option<Duration>;
     fn gone(&self, _: Instant) -> bool {
         false

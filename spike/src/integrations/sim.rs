@@ -87,13 +87,14 @@ impl Integration for Sim {
         Action::None
     }
 
-    fn answer(&mut self, key: &str, index: usize, _: Instant) {
+    fn answer(&mut self, key: &str, index: usize, _: Instant) -> Action {
         let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
-            return;
+            return Action::None;
         };
         let label = item.ask.as_ref().and_then(|ask| ask.options.get(index)).cloned().unwrap_or_default();
         note!("sim answer {key} with {label}");
         item.ask = None;
+        Action::None
     }
 
     fn wake(&self, _: Instant) -> Option<Duration> {
@@ -176,5 +177,5 @@ fn ask(value: &Value) -> Option<Ask> {
         .map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
     let code = value["code"].as_str().map(str::to_string);
-    Some(Ask { text, code, options })
+    Some(Ask { text, code, options, held: false, hint: None })
 }

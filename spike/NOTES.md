@@ -93,11 +93,15 @@ Integrations never touch windows. Each one turns what it hears into a `Status` (
 7. Click a Desktop row: does `claude://code/continue` open that session? Click a CLI row: does its terminal come forward?
 8. The next scheduled task run: does it show with the Routine tag (`attended=0`)?
 9. A real permission prompt: in a Desktop session in Ask permissions mode, have Claude run a new Bash command, then click Allow, Always allow and Deny on the card (one run each). Does Desktop's own prompt clear when the card answers?
-10. Right-click the island, Show, World clock. Then Cities: tick a city in each region and check the island and the card. Does the menu read well in light and dark mode?
-11. Copy your Google Calendar's secret iCal address, then right-click, Calendar, Paste calendar link. Does the next event show within a few seconds, and do the card rows match Google Calendar for the next week?
+10. Right-click the island, Show, World clock. Hover it, click the gear at the card's top right, then Cities: tick a city in each region and check the island and the tiles on the card. Does the panel read well in light and dark mode?
+11. Copy your Google Calendar's secret iCal address, then the calendar card's gear, Paste calendar link. Does the next event show within a few seconds, and do the card rows match Google Calendar for the next week?
 12. Show, Markets: a second capsule should grow beside the clock. Then right-click the clock, Merge with, Markets: the two should melt into one, split by a thin line. Then Split apart.
 13. Right-click the island: the glass menu should rise from the pointer, and hovering Show should bud its submenu out beside it after about a quarter second. Try the arrows, Enter and Esc, then a click off the menu. Does it read well over a bright and a dark window?
 14. Right-click menu, Glass refraction: untick it over a striped or busy window. The edge bend should go at once, and the dock should show in a Snipping Tool capture. Tick it again: the bend comes back and the dock leaves captures.
+15. Hand over: open the clock's card, then sweep the pointer fast onto the markets island. The clock card should sink into the clock and the markets card rise from the markets island, never slide across. Not seen: shots are too slow for the 170 ms between the two.
+16. Two Desktop sessions asking at once (two new Bash commands in Ask mode): the card should open by itself on the first with "1 of 2", stay open after Allow, and show the second.
+17. End a Desktop turn where Claude offers next steps: the island turns amber and the card shows each step as a button. A click should copy it and open the session; paste it with Ctrl+V and send.
+18. Quit Claude Desktop with no session working: the Claude island should leave within a second. Open Claude again: it comes back in its old place. Then gear, "Keep on the dock when closed", and quit Claude: it stays.
 
 ## Sandbox tests
 
@@ -159,6 +163,9 @@ Cheaper next steps, not tried: cap capture at 30 fps (`FRAME_INTERVAL` in `captu
 - The tray icon is the generic Windows application icon.
 - The row has no overflow yet: when the islands are wider than the gap they all drop to their first part, and a row too long even for that runs past the gap. Islands cannot be dragged into a new order; the row keeps the order they were shown in.
 - A Claude Code island taken off under Show stays off, even when a session needs you.
-- A merged island's card lists two rows per widget under one header; the card has no sections yet.
+- Claude Desktop's closing question cannot be answered from the card: `claude://code/continue` carries only the session, so a pick copies the answer and opens the session for the user to paste.
+- Pushed islands cannot add fields to the gear panel: the dock has no way to hand a changed value back to the program that pushed the island. Only "Keep on the dock when closed" shows for them, when they name an `app`.
+- An app is noticed when one of its windows comes to the front, or at the next scan when the island list changes. An app started minimised, or with no window, is not seen until then.
+- In a merged card, if two members both have a prompt waiting, the first one drawn opens its buttons, which may not be the first that arrived.
 - The calendar is parsed on the UI thread, once per fetch (every 10 min). The log shows how long it took; a very large calendar could stall a frame.
 - A settings change through the inbox that names several keys keeps the keys applied before the one refused.

@@ -54,36 +54,64 @@ One integration can watch many things together: Claude sessions in four projects
 
 ## Expanded card
 
-- Opens when the pointer rests on the island for 300 ms. A click on the island opens the item it shows; with no item showing, the click opens the card. Closes 400 ms after the pointer leaves both the island and the card. It opens by itself for 6 s only when an item turns Attention, never in quiet. While a prompt on it waits, it stays open until the prompt is answered, on the card or in the source.
+- Opens when the pointer rests on the island for 300 ms. A click on the island opens the item it shows; with no item showing, the click opens the card. Closes 400 ms after the pointer leaves both the island and the card, or the gear panel over it.
+- Opens by itself when an item turns Attention, never in quiet: for 12 s when the item carries a prompt, 6 s otherwise. While a prompt the source is holding waits (a permission, a question), the card stays open until it is answered, on the card or in the source.
+- One card at a time. When the pointer moves on to another island while a card is open, the open card sinks back into its own island at once, and the new island's card rises from the new island. A card never slides sideways from one island to the next.
 - Rises above the island (below it on a top taskbar) in the same glass. The card's glass stays neutral; tone colours only each row's dot.
-- **Header:** the integration's glyph and title, and on the right at most one meter and one text (Claude: the 5-hour ring and "7d 41%").
+- **Header:** the integration's glyph and title, on the right at most one meter and one text (Claude: "2 sessions"), and the gear at the top right corner.
+- **Sections:** under the header a card holds one or more sections, split by a hairline. An integration picks the kind of section for what it shows; it never lays out a card itself.
+
+| Section | What it shows | Example |
+|---|---|---|
+| Rows | Items: things that can change state, need the user or be opened. Described below. | Claude sessions, calendar events |
+| Tiles | Up to three values side by side, each a small label, a large value and a small note. For values the user glances at more than acts on; a click on a tile runs its action, like a row. | World clock: "Lisbon", "14:02", "+0h". Markets: "BTC", "$96,120", "▲ 1.2%" |
+| Meters | One line per limit: label, a thin bar, the value in bold and a quiet note. The bar turns red from 80%. For limits worth seeing every time the card opens. | Claude: "5-hour", 62%, "resets 14:15", then "Weekly" |
+
+- Sections keep a fixed order: rows first (what may need the user), then tiles, then meters at the foot. A section with nothing in it is left out, so a card never shows an empty box.
+- A widget with nothing set up yet shows one row that says how to set it up ("Pick cities under the gear at the top right") instead of empty tiles.
 - **Rows:** one per item, most urgent first, at most six; a seventh row says "+3 more". Line one is a state dot, the environment in quiet ink (CLI, Desktop, Routine), the item's name in bold and its status ("working 3m"). The name may run to 32 characters on the card; on the island, titles and details keep the 18-character limit. Line two, also quiet, may say what the item is doing now, up to 56 characters: the source's own step ("6/7 · Rebuild and test") before its current action ("Editing card.rs"). Done, failed and waiting rows have no line two; a waiting row shows its prompt instead. The integration supplies the name and the activity; the dock clips them.
 - **Click:** runs the row's action and closes the card. The integration names the action (open this session, focus this terminal, open this project); the dock performs it, so integrations still never touch a window.
-- **Prompts:** an Attention row may carry its prompt: the question or the request as wrapped text under the row, then one capsule button per answer. The integration names the answers; the dock draws them. The first is the primary (white, dark bold ink), the rest are glass. Labels stop at 24 characters. A permission offers Allow, Always allow (only when the source offers a rule to save) and Deny. A question offers its options only when it is a single, single-choice question; otherwise the row only opens the source. A click answers and closes the card. The source's own dialog stays usable: whichever answers first wins.
+- **Prompts:** an Attention row may carry its prompt: the question or the request as wrapped text under the row, then one capsule button per answer. The integration names the answers; the dock draws them. The first is the primary (white, dark bold ink), the rest are glass. Labels stop at 24 characters. A permission offers Allow, Always allow (only when the source offers a rule to save) and Deny. A question offers its options only when it is a single, single-choice question; otherwise the row only opens the source. The source's own dialog stays usable: whichever answers first wins.
+- **Decision queue:** when several rows need a decision, they wait in the order they arrived, across every island merged into the card. Only the first shows its prompt and buttons, with "1 of 3" on its right; the rest wait as plain Attention rows below it. A click answers the first and the card stays open on the next one. The card closes after the last answer.
+- **Answers the source cannot take:** some sources offer choices but no way to answer from outside (Claude Desktop's closing question). The card still shows them as buttons, with a quiet line under them saying what happens: a click copies the answer to the clipboard and opens the source, so the user pastes it. Such a prompt is not held: the card lets it go after 12 s. A click clears the amber, since the answer is on its way.
 - A finished item stays as a calm "done" row until it is opened or 30 minutes pass.
-- A merged island's card lists each widget's first two rows under one header that names them all ("World clock · Calendar").
+- A merged island's card stacks each member's sections under one header that names them all ("World clock · Markets"). Tiles stay tiles and meters stay meters; each member keeps at most three rows, so one busy member cannot push the others off the card. A decision from any member shows its buttons in place.
 
-## Settings and the right-click menu
+## Settings: the gear and the right-click menu
 
-Right-click an island, or the tray icon, for its menu. The menu is built by the dock, so every island's menu reads the same:
+Every card has a small gear at its top right corner. A click opens the island's settings in a small glass panel that rises beside the gear; the card stays open under it. A pick applies at once and closes the panel. The panel is built by the dock from what the integration declares, so every island's settings read the same:
 
-1. The island's own settings, then its own commands. A merged island gives each widget a submenu of its own.
+1. The island's own fields, then its own commands. A merged island gives each member a submenu of its own.
+2. "Keep on the dock when closed", for an island that belongs to an app (see "Islands follow their app").
+
+The gear shows only when the island has something to set. The right-click menu keeps what belongs to the dock, not to one island:
+
+1. "Settings", which opens the same gear panel.
 2. "Merge with" any other island, and "Split apart" when it is merged.
-3. "Show" to add islands to the dock or take them off (the last one stays), "Pause alerts", "Open log" and "Quit".
+3. "Show" to add islands to the dock or take them off (the last one stays), "Pause alerts", "Glass refraction", "Open log" and "Quit". An island whose app is closed reads "Claude Code (shows when open)" under Show; ticking it keeps it on the dock.
 
-The dock draws the menu in the island's glass, with check marks, submenus beside their item, and the arrow keys, Enter and Esc.
+The dock draws the panel and the menu in the island's glass, with check marks, submenus beside their item, and the arrow keys, Enter and Esc.
 
 An integration never draws a menu or a settings window. It declares **fields**, and the dock draws them, keeps their values and hands them back on the next start:
 
-| Field | In the menu | Example |
+| Field | In the gear panel | Example |
 |---|---|---|
 | Toggle | One item with a check mark. | "24-hour time" |
 | Pick | A submenu of choices, one or many, grouped into sub-submenus when the choices have groups. | Cities by region, the coins and currencies to watch |
 | Link | "Paste <label>" reads the clipboard; "Remove <label>" clears it. Only `https://`, `http://` and `webcal://` links. | The calendar's secret iCal link |
 
-A setting the dock refuses (a city it does not know, a link that is not a web link) is refused in plain words, in a small note beside the item in the menu, and nothing else changes. An integration may also name **commands**: one-shot menu items such as "How to get your calendar link".
+A setting the dock refuses (a city it does not know, a link that is not a web link) is refused in plain words, in a small note beside the item in the panel, and nothing else changes. An integration may also name **commands**: one-shot panel items such as "How to get your calendar link".
 
-From the command line, `dock settings <island>` prints an island's fields, choices and values; `dock settings clocks '{"cities":["lisbon","tokyo"]}'` changes them. `dock menu` prints the menu of the island on screen as JSON, and `dock pick <id>` runs one of its entries by id (`set:clocks:cities:tokyo`, `merge:clocks:markets`, `split:clocks`, `show:calendar`). `dock menu open` opens the menu over the island, `dock menu key down` presses a key in it, and `dock menu close` closes it; `dock state` shows the open panels under `menu`.
+From the command line, `dock settings <island>` prints an island's fields, choices and values; `dock settings clocks '{"cities":["lisbon","tokyo"]}'` changes them. `dock gear <island>` prints an island's gear panel as JSON and `dock gear open <island>` opens it over its card. `dock menu` prints the right-click menu of the island on screen, and `dock pick <id>` runs an entry of either by id (`set:clocks:cities:tokyo`, `pin:claude`, `merge:clocks:markets`, `split:clocks`, `show:calendar`). `dock menu open` opens the menu over the island, `dock menu key down` presses a key in it, and `dock menu close` closes the menu or the panel; `dock state` shows the open panels under `menu`.
+
+## Islands follow their app
+
+An island that belongs to an app shows only while that app runs. Claude Code belongs to Claude (`claude.exe`); a pushed island names its program with `app`. Widgets belong to no app and always show.
+
+- It also stays while it has something live: a session still working, a prompt waiting. It never leaves while it needs the user.
+- "Keep on the dock when closed" in its gear panel, or ticking it under Show, keeps it on the dock with its app closed. Unticking it lets it follow its app again.
+- It keeps its place in the row while hidden, so it comes back where the user put it.
+- The dock learns that an app started from Windows' foreground event and that it ended from a wait on the process. It never polls the process list.
 
 ## Tones
 
@@ -164,6 +192,7 @@ dock state
 |---|---|
 | `kind` | `activity` (a task with a start and an end), `own` (can need the user) or `widget` (a calm value). |
 | `title` | The island's name, shown in the card header and the tray menu. |
+| `app` | Optional. The program the island belongs to, as its file name: `"blender.exe"`. The island then shows only while that program runs, unless it has a live item or the user keeps it (see "Islands follow their app"). Up to 64 characters of letters, digits, `.`, `_` and `-`, ending in `.exe`. |
 | `accent` | Optional glyph colour on calm glass, `"#rrggbb"`. |
 | `tone`, `parts` | The island's status. `tone` is `calm` (the default), `attention`, `success` or `alert`. |
 | `items` | Several things at once. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
@@ -223,5 +252,5 @@ The dock refuses a post that breaks one of these and says which:
 - Merges posts that come faster than once a second; the island shows the latest.
 - Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes; an activity with nothing left leaves the dock.
 - Layout: every island the user shows sits beside the others in the taskbar gap, in the order they were added. A pushed activity or own island joins the row by itself when it arrives and leaves with it; a pushed widget waits until the user picks it under "Show". When the row is wider than the gap, every island drops to its first part.
-- Merges: every island, pushed ones too, appears under "Merge with", so the user can merge yours with the world clock or with Claude Code. Pushed islands have no settings in the dock's menu yet; your client keeps its own.
+- Merges: every island, pushed ones too, appears under "Merge with", so the user can merge yours with the world clock or with Claude Code. Pushed islands have no fields in the gear panel yet; your client keeps its own settings. An island with `app` gets "Keep on the dock when closed" there.
 - Prompts with answer buttons are not open to pushed islands yet; an attention row opens its link instead.

@@ -1,0 +1,143 @@
+use std::ffi::c_void;
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::Threading::{
+    OpenProcess, RegisterWaitForSingleObject, UnregisterWait, INFINITE, PROCESS_SYNCHRONIZE, WT_EXECUTEONLYONCE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+
+use crate::process;
+
+pub const PRESENCE_MSG: u32 = WM_APP + 5;
+
+struct Watch {
+    pid: u32,
+    name: String,
+    process: HANDLE,
+    wait: HANDLE,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = UnregisterWait(self.wait);
+            let _ = CloseHandle(self.process);
+        }
+    }
+}
+
+pub struct Presence {
+    hwnd: HWND,
+    names: Vec<String>,
+    watches: Vec<Watch>,
+}
+
+impl Presence {
+    pub fn new(hwnd: HWND, names: Vec<String>) -> Self {
+        let mut presence = Self { hwnd, names, watches: Vec::new() };
+        presence.scan();
+        presence
+    }
+
+    pub fn running(&self, name: &str) -> bool {
+        self.watches.iter().any(|watch| watch.name == name)
+    }
+
+    pub fn names(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for watch in &self.watches {
+            if !out.contains(&watch.name.as_str()) {
+                out.push(&watch.name);
+            }
+        }
+        out
+    }
+
+    pub fn follow(&mut self, names: Vec<String>) {
+        if names == self.names {
+            return;
+        }
+        self.names = names;
+        self.scan();
+    }
+
+    pub fn scan(&mut self) {
+        if self.names.is_empty() {
+            self.watches.clear();
+            return;
+        }
+        let found = process::named(&self.names);
+        self.watches.retain(|watch| found.iter().any(|(pid, _)| *pid == watch.pid));
+        for (pid, name) in found {
+            if self.watches.iter().any(|watch| watch.pid == pid) {
+                continue;
+            }
+            self.watch(pid, name);
+        }
+    }
+
+    pub fn seen(&mut self, pid: u32) -> bool {
+        if self.watches.iter().any(|watch| watch.pid == pid) {
+            return false;
+        }
+        let Some(name) = process::image(pid) else {
+            return false;
+        };
+        if !self.names.contains(&name) {
+            return false;
+        }
+        let fresh = !self.running(&name);
+        self.watch(pid, name);
+        fresh
+    }
+
+    fn watch(&mut self, pid: u32, name: String) {
+        let Ok(process) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
+            return;
+        };
+        let mut wait = HANDLE::default();
+        let context = self.hwnd.0 as *const c_void;
+        let registered =
+            unsafe { RegisterWaitForSingleObject(&mut wait, process, Some(exited), Some(context), INFINITE, WT_EXECUTEONLYONCE) };
+        if registered.is_err() {
+            unsafe {
+                let _ = CloseHandle(process);
+            }
+            return;
+        }
+        self.watches.push(Watch { pid, name, process, wait });
+    }
+}
+
+unsafe extern "system" fn exited(context: *mut c_void, _: bool) {
+    let _ = PostMessageW(Some(HWND(context)), PRESENCE_MSG, WPARAM(0), LPARAM(0));
+}
+
+pub fn visible(apps: &[&str], running: impl Fn(&str) -> bool, pinned: bool, busy: bool) -> bool {
+    if apps.is_empty() {
+        return true;
+    }
+    if pinned {
+        return true;
+    }
+    if busy {
+        return true;
+    }
+    apps.iter().any(|app| running(app))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_island_shows_while_its_app_runs_or_it_is_pinned_or_busy() {
+        let off = |_: &str| false;
+        let on = |name: &str| name == "claude.exe";
+        assert!(visible(&[], off, false, false), "a widget has no app and always shows");
+        assert!(!visible(&["claude.exe"], off, false, false));
+        assert!(visible(&["claude.exe"], on, false, false));
+        assert!(visible(&["claude.exe"], off, true, false));
+        assert!(visible(&["claude.exe"], off, false, true), "a running session keeps it");
+    }
+}

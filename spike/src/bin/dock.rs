@@ -32,12 +32,16 @@ usage:
                               route: island/<id> for your own island (GUIDELINES.md,
                               \"Build an island\"), island/<id>/clear, sim/state, ...
   dock card open|close        open or close the card
+  dock card open <island>     open the card of the island named, handing over from the
+                              card that is open
   dock press <key> [answer]   open a row, or answer its prompt (answers count from 0)
   dock menu [island]          print the right-click menu of an island, as JSON: the one
                               named, else the one last pointed at
   dock menu open|close        open the right-click menu over the island, or close it
   dock menu key <key>         press a key in the open menu: up, down, left, right, enter,
                               esc, home or end
+  dock gear [island]          print the settings panel behind an island's gear, as JSON
+  dock gear open [island]     open the card and its settings panel
   dock pick <id>              run a menu entry by its id, such as set:clocks:cities:tokyo
   dock settings <island> [body]
                               print an island's settings and their choices; with a body,
@@ -57,6 +61,7 @@ fn main() -> ExitCode {
     let result = match words.as_slice() {
         ["state"] => post("dock/state", b""),
         ["card", "open"] => post("dock/card/open", b""),
+        ["card", "open", island] => post(&format!("dock/card/open?island={island}"), b""),
         ["card", "close"] => post("dock/card/close", b""),
         ["press", key] => post(&format!("dock/press?key={key}"), b""),
         ["press", key, answer] => post(&format!("dock/press?key={key}&answer={answer}"), b""),
@@ -66,6 +71,10 @@ fn main() -> ExitCode {
         ["menu", "key", name] => post(&format!("dock/menu/key?name={name}"), b""),
         ["menu", island] => post(&format!("dock/menu?island={island}"), b""),
         ["pick", id] => post(&format!("dock/pick?id={id}"), b""),
+        ["gear"] => post("dock/gear", b""),
+        ["gear", "open"] => post("dock/gear/open", b""),
+        ["gear", "open", island] => post(&format!("dock/gear/open?island={island}"), b""),
+        ["gear", island] => post(&format!("dock/gear?island={island}"), b""),
         ["settings", island] => post(&format!("settings/{island}"), b""),
         ["settings", island, body] => load(body).and_then(|body| post(&format!("settings/{island}"), &body)),
         ["refraction", "on"] => post("dock/refraction?on=1", b""),

@@ -6,7 +6,7 @@ use crate::clock::epoch;
 use crate::draw::Rgba;
 use crate::inbox::Reply;
 use crate::settings::{self, Choice, Field, Kind};
-use crate::status::{Action, Glyph, Integration, Item, Part, Status, Tone};
+use crate::status::{Action, Glyph, Integration, Item, Part, Section, Status, Tile, Tone};
 use crate::zone::{self, Wall};
 
 const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
@@ -156,6 +156,33 @@ impl Integration for Clocks {
                 })
             })
             .collect()
+    }
+
+    fn sections(&self, now: Instant) -> Vec<Section> {
+        let at = epoch() as i64;
+        let Some(here) = zone::wall(None, at) else {
+            return vec![Section::Rows(self.items(now))];
+        };
+        let tiles: Vec<Tile> = self
+            .picked()
+            .filter_map(|city| {
+                let there = zone::wall(Some(city.zone), at)?;
+                Some(Tile { key: city.id.into(), label: city.name.into(), value: self.time(&there), note: relative(&there, &here) })
+            })
+            .collect();
+        if tiles.is_empty() {
+            let add = Item {
+                key: "add".into(),
+                status: Status::new(Tone::Calm, vec![Part::Title("Add a city".into())]),
+                busy: false,
+                source: "",
+                name: "Add a city".into(),
+                activity: Some("Pick cities under the gear at the top right".into()),
+                ask: None,
+            };
+            return vec![Section::Rows(vec![add])];
+        }
+        vec![Section::Tiles(tiles)]
     }
 
     fn idle(&self, _: Instant) -> Status {

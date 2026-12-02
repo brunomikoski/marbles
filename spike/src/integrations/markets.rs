@@ -7,7 +7,7 @@ use crate::draw::Rgba;
 use crate::fetch::Fetch;
 use crate::inbox::Reply;
 use crate::settings::{self, Choice, Field, Kind};
-use crate::status::{Action, Glyph, Integration, Item, Part, Status, Tone};
+use crate::status::{Action, Glyph, Integration, Item, Part, Section, Status, Tile, Tone};
 
 const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 const ON_ISLAND: usize = 2;
@@ -242,6 +242,24 @@ impl Integration for Markets {
                 }
             })
             .collect()
+    }
+
+    fn sections(&self, now: Instant) -> Vec<Section> {
+        let tiles: Vec<Tile> = self
+            .watched()
+            .map(|asset| {
+                let (value, note) = match self.quotes.get(asset.id) {
+                    Some(quote) => (money(quote.value, quote.currency), movement(quote.change)),
+                    None if self.failed => ("\u{2026}".to_string(), "offline".to_string()),
+                    None => ("\u{2026}".to_string(), "loading".to_string()),
+                };
+                Tile { key: asset.id.into(), label: asset.name.into(), value, note }
+            })
+            .collect();
+        if tiles.is_empty() {
+            return vec![Section::Rows(self.items(now))];
+        }
+        vec![Section::Tiles(tiles)]
     }
 
     fn idle(&self, _: Instant) -> Status {

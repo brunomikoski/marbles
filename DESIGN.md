@@ -337,8 +337,22 @@ Shapes of the same island are joined by a polynomial smooth minimum with k = 16 
 - **Background:** Liquid Glass, per Elevation & Depth.
 - **Internal Padding:** 16 px / 18 px.
 - **Kinds:** permission (alert, holds an action), meeting (alert, information only), Claude detail and day detail (hover detail).
+- **Header:** glyph and title on the left, one quiet text on the right ("2 sessions"), then the gear in the top right corner when the island has settings.
+- **Body:** sections stacked under the header, 8 px apart, each split from the next by a hairline. Rows first, tiles next, meters at the foot. See Card sections.
+- **Decision queue:** with several prompts waiting, only the first opens its prompt and buttons, with "1 of 3" in 12 px secondary ink at the right of its row. The others stay plain rows with the amber dot. After an answer the card springs to the next prompt's size in place; it does not sink and rise again.
+
+### Card sections
+- **Tiles:** up to three per line, splitting the card width with 4 px between them and 8 px inner padding. Each tile is a 12 px label in secondary ink, a value in Segoe UI Variable Display 22 px at 600 on a 30 px line, and a 12 px note in secondary ink (offset, day change). Tabular figures, so a ticking clock never shifts. No platter: tiles sit straight on the card glass, and a tile with an action gets the row's hover pad.
+- **Meters:** one 26 px line per limit: 12 px label in secondary ink, a 5 px track (16% white, fully rounded) at least 96 px long, the value in 13 px at 600, then the note in 12 px secondary ink ("resets 14:15"). The fill is white below 80% and limit red at 80% or more, like the usage ring. 10 px between the parts.
+- **Hairline:** a 1 px rule of 11% white between two sections.
+- **Merged card:** one header naming every member ("World clock · Markets"), then each member's sections in member order, rows capped at three per member.
+
+### Gear and the settings panel
+- **Gear:** a 16 px outline gear (body ring 4.6, hub 1.9, eight teeth, 1.4 px stroke, round caps) in secondary ink, centred in a 28 px square at the header's right end. Hover fades in a 28 px disc of 10% white behind it in 120 ms, the same pad as a menu row.
+- **Panel:** the right-click menu's panel recipe, anchored at the gear on the card's top edge instead of the pointer, so it rises from the gear and stays clear of the card. Submenus, keys, refusals and the close are the menu's. The card stays risen under it and does not start its close timer while the panel is open; when the panel closes, the card's normal linger starts again.
 
 ### Right-click menu
+- **Holds:** what belongs to the dock: "Settings" (opens the gear panel), Merge with, Split apart, Show, Pause alerts, Glass refraction, Open log, Quit. An island's own settings live behind its gear.
 - **Panels:** Liquid Glass, per Elevation & Depth, one panel per menu level: 16 px corner radius, 6 px padding, at least 180 px wide.
 - **Rows:** 32 px tall, 13 px text in ink, a 16 px slot for the check mark, labels clipped at 40 characters. A row with a submenu ends in a chevron in secondary ink. Separators are 9 px tall with a 10% white hairline inset 12 px.
 - **Hover:** a 10% white pad with a 10 px radius fades in under the pointer in 120 ms, glides from row to row (0.32, 0.86) and fades out in 140 ms. Hovering a row with a submenu opens it after 220 ms.
@@ -371,6 +385,7 @@ On answer, the permission card's content fades out (150 ms, blur 6 px, scale 0.9
 - **Swap while risen:** content fades out (0.12, 1); at 110 ms the card swaps and springs to its new size (0.5, 0.76 / 0.5, 0.78); 140 ms later content fades in (0.3, 1).
 - **Sink:** content fades out (0.15, 1); at 70 ms width and height spring back to 28 x 20 (0.4, 0.88); at 200 ms the head drops into the stem (0.32, 0.92); at 380 ms the stem bounces 3 px.
 - **Stem swell:** the stem grows by the swell amount x 1.5 on each side horizontally and x 0.75 on each side vertically, springing out (0.16, 0.8) and, 110 ms later, back with an underdamped return (0.5, 0.42) so it overshoots slightly and catches.
+- **Hand over:** when the pointer moves to another island while a card is open, the open card leaves fast: content fades out (0.1, 1) while width and height spring to the 28 x 20 droplet and the head drops into its stem, all critically damped (0.18, 1.0). 170 ms later, wall clock, the new island's card does a full rise from rest out of the new island. If the pointer has already left the new island by then, nothing rises. The card never slides sideways between islands.
 
 All values above are authored; the build plays them at TEMPO 0.72.
 
@@ -384,7 +399,8 @@ All values above are authored; the build plays them at TEMPO 0.72.
 - **Quiet mode:** in Windows Do Not Disturb, Focus, presentation mode or quiet hours, alert cards do not rise by themselves and the dot does not pulse. The state glass still changes colour, and hover or click still opens detail.
 - **Fullscreen:** islands hide while a fullscreen app or game runs.
 - **Hover detail:** opens after 300 ms of hover; the wait restarts while the pointer moves faster than 6 px per event. Leaving the island and card closes a detail card after 260 ms. Click toggles. Escape folds every risen card.
-- **One head at a time:** opening a head sinks any other island's head. A hover detail never displaces a risen alert on another island.
+- **One head at a time:** opening a head sinks any other island's head, with the hand over. A hover detail never displaces a risen alert on another island.
+- **Auto-rise:** an island that turns Attention rises its card by itself, outside quiet: it holds 12 s when the card carries a prompt and 6 s otherwise, and a prompt the source is holding keeps it risen until answered.
 
 The alert hold, pulse, hover, finished glow and blocked times are wall-clock values and are not scaled by TEMPO.
 
@@ -420,5 +436,5 @@ Springs become critically damped and fast (0.16 s, 1.0, then x TEMPO), scheduled
 - **Narrow gaps.** How islands share or fold when apps fill the taskbar is not designed.
 - **Native backdrop.** The mock samples a static wallpaper and taskbar capture. The Rust spike draws tier 1 (the system host backdrop, toned, with a lens band and a lit rim but no bend; see Native recipe) over the real taskbar. Tier 2 (desktop capture with the mock's lens) is built and on by default, with a switch back to tier 1 (see Native recipe, tier 2); whether its cost is worth the bend is open (`spike/NOTES.md`, Refraction cost). Both tiers are described in `DESIGN-BRIEF.md`.
 - **Taskbar forms.** Left and right bars get a 32 px circle with the icon only; what it shows per state is not designed. Cards that open downward from a top bar or sideways from a side bar are not designed.
-- **Several Claude sessions.** The strip shows one state. How it shows two sessions waiting, or one waiting and one finished, is not designed.
+- **Several Claude sessions.** The card queues several waiting prompts (see Head card, Decision queue). The strip still shows one state with a "+1" count; whether it should show how many are waiting is not designed.
 - **Performance.** Target: memory under 20 MB, near-zero idle CPU. The spike measured 0 idle CPU and 9.3 MB private memory (35 MB working set, mostly shared system DLLs) with one island and no cards.

@@ -5,11 +5,12 @@ use windows::core::Result;
 
 use crate::card::Content;
 use crate::island::Island;
+use crate::presence;
 use crate::settings::{self, DOCK};
-use crate::status::Part;
+use crate::status::{Item, Part, Section, Tone};
 use crate::App;
 
-const ROWS_EACH: usize = 2;
+const ROWS_EACH: usize = 3;
 const FIRST: &str = "claude";
 
 pub struct Lane {
@@ -43,6 +44,10 @@ fn read(value: &Value, least: usize) -> Vec<Vec<String>> {
         .map(|lane| lane.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>())
         .filter(|lane| lane.len() >= least)
         .collect()
+}
+
+pub fn pinned(saved: &Value) -> Vec<String> {
+    saved[DOCK]["pinned"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
 
 pub fn of(lanes: &[Vec<String>], id: &str) -> Option<usize> {
@@ -85,13 +90,65 @@ pub fn toggle(lanes: &mut Vec<Vec<String>>, id: &str) {
     lanes.push(vec![id.to_string()]);
 }
 
+pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Section {
+    let own = |key: &str| format!("{id}|{key}");
+    match section {
+        Section::Rows(mut items) => {
+            for item in &mut items {
+                item.key = own(&item.key);
+            }
+            let place = |item: &Item| queue.iter().position(|key| *key == item.key).unwrap_or(usize::MAX);
+            items.sort_by_key(|item| (item.rank(), place(item)));
+            if merged {
+                items.truncate(ROWS_EACH);
+            }
+            Section::Rows(items)
+        }
+        Section::Tiles(mut tiles) => {
+            for tile in &mut tiles {
+                tile.key = own(&tile.key);
+            }
+            Section::Tiles(tiles)
+        }
+        meters => meters,
+    }
+}
+
+pub fn queue(before: &[String], now: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = before.iter().filter(|key| now.contains(key)).cloned().collect();
+    for key in now {
+        if !out.contains(&key) {
+            out.push(key);
+        }
+    }
+    out
+}
+
 impl App {
     pub(crate) fn index(&self, id: &str) -> Option<usize> {
         self.sources.iter().position(|source| source.id() == id)
     }
 
     pub(crate) fn plan(&self) -> Vec<Vec<String>> {
-        self.lanes.iter().map(|lane| lane.ids.clone()).collect()
+        self.layout.clone()
+    }
+
+    pub(crate) fn lane_of(&self, id: &str) -> Option<usize> {
+        self.lanes.iter().position(|lane| lane.ids.iter().any(|member| member == id))
+    }
+
+    pub(crate) fn present(&self, id: &str, now: Instant) -> bool {
+        let Some(index) = self.index(id) else {
+            return false;
+        };
+        let source = &self.sources[index];
+        let apps = source.apps();
+        if apps.is_empty() {
+            return true;
+        }
+        let pinned = self.pinned.iter().any(|pin| pin == id);
+        let busy = source.items(now).iter().any(|item| item.busy || item.status.tone == Tone::Attention);
+        presence::visible(&apps, |app| self.presence.running(app), pinned, busy)
     }
 
     pub(crate) fn arrange(&mut self, plan: Vec<Vec<String>>) -> Result<()> {
@@ -103,9 +160,26 @@ impl App {
         if plan.is_empty() {
             plan.push(vec![FIRST.to_string()]);
         }
+        self.layout = plan;
+        self.project()
+    }
+
+    pub(crate) fn project(&mut self) -> Result<()> {
+        let now = Instant::now();
+        let visible: Vec<Vec<String>> = self
+            .layout
+            .iter()
+            .map(|lane| lane.iter().filter(|id| self.present(id, now)).cloned().collect::<Vec<_>>())
+            .filter(|lane| !lane.is_empty())
+            .collect();
+        let current: Vec<Vec<String>> = self.lanes.iter().map(|lane| lane.ids.clone()).collect();
+        if visible == current {
+            return Ok(());
+        }
+        note!("islands on the dock: {visible:?}");
         let mut old: Vec<Option<Lane>> = std::mem::take(&mut self.lanes).into_iter().map(Some).collect();
         let mut lanes = Vec::new();
-        for ids in plan {
+        for ids in visible {
             let at = old.iter().position(|lane| lane.as_ref().is_some_and(|lane| lane.key() == ids[0]));
             let lane = match at.and_then(|at| old[at].take()) {
                 Some(mut lane) => {
@@ -122,7 +196,7 @@ impl App {
             lanes.push(lane);
         }
         self.lanes = lanes;
-        self.focus = self.focus.min(self.lanes.len() - 1);
+        self.focus = self.focus.min(self.lanes.len().saturating_sub(1));
         self.arranged = true;
         self.seat()
     }
@@ -160,7 +234,15 @@ impl App {
             return Ok(Err(format!("there is no island \"{id}\"")));
         }
         let mut plan = self.plan();
+        if of(&plan, id).is_some() && self.lane_of(id).is_none() {
+            self.pinned.push(id.to_string());
+            note!("keep {id} on the dock while its app is closed");
+            self.project()?;
+            self.keep();
+            return Ok(Ok(()));
+        }
         toggle(&mut plan, id);
+        self.pinned.retain(|pin| pin != id || of(&plan, id).is_some());
         if plan.is_empty() {
             return Ok(Err("Keep one island on the dock: show another one first.".into()));
         }
@@ -168,6 +250,21 @@ impl App {
         self.arrange(plan)?;
         self.keep();
         Ok(Ok(()))
+    }
+
+    pub(crate) fn pin(&mut self, id: &str) -> std::result::Result<(), String> {
+        if self.index(id).is_none() {
+            return Err(format!("there is no island \"{id}\""));
+        }
+        match self.pinned.iter().position(|pin| pin == id) {
+            Some(at) => {
+                self.pinned.remove(at);
+            }
+            None => self.pinned.push(id.to_string()),
+        }
+        note!("{id} kept on the dock: {}", self.pinned.iter().any(|pin| pin == id));
+        self.keep();
+        Ok(())
     }
 
     pub(crate) fn adopt(&mut self, before: &[String]) -> Result<()> {
@@ -214,17 +311,35 @@ impl App {
         }
     }
 
-    pub(crate) fn group_content(&self, members: &[usize], now: Instant) -> Content {
-        let titles: Vec<&str> = members.iter().map(|&index| self.sources[index].title()).collect();
-        let mut items = Vec::new();
-        for &index in members {
+    pub(crate) fn lane_content(&self, lane: usize, now: Instant) -> Content {
+        let members = self.members(lane);
+        let Some(&first) = members.first() else {
+            return Content::empty();
+        };
+        let merged = members.len() > 1;
+        let mut sections = Vec::new();
+        for &index in &members {
             let source = &self.sources[index];
-            for mut item in source.items(now).into_iter().take(ROWS_EACH) {
-                item.key = format!("{}|{}", source.id(), item.key);
-                items.push(item);
+            for section in source.sections(now) {
+                let section = tidy(section, source.id(), &self.asking, merged);
+                if merged && section.is_empty() {
+                    continue;
+                }
+                sections.push(section);
             }
         }
-        Content { head: vec![Part::Title(titles.join(" \u{00b7} "))], tail: Vec::new(), items }
+        if merged {
+            let titles: Vec<&str> = members.iter().map(|&index| self.sources[index].title()).collect();
+            let head = vec![Part::Title(titles.join(" \u{00b7} "))];
+            let gear = !self.gear_for(lane).is_empty();
+            return Content { head, tail: Vec::new(), sections, gear };
+        }
+        let source = &self.sources[first];
+        let mut head: Vec<Part> =
+            source.idle(now).parts.into_iter().take(1).filter(|part| matches!(part, Part::Glyph(..))).collect();
+        head.push(Part::Title(source.title().to_string()));
+        let gear = !self.gear_for(lane).is_empty();
+        Content { head, tail: source.header(now), sections, gear }
     }
 
     pub(crate) fn keep(&self) {
@@ -235,7 +350,8 @@ impl App {
                 all.insert(source.id().to_string(), values);
             }
         }
-        all.insert(DOCK.to_string(), json!({ "lanes": self.plan(), "refraction": self.stage.refracting() }));
+        let dock = json!({ "lanes": self.plan(), "pinned": self.pinned, "refraction": self.stage.refracting() });
+        all.insert(DOCK.to_string(), dock);
         settings::store(&all);
     }
 }
@@ -283,6 +399,47 @@ mod tests {
         split(&mut row, "b");
         assert_eq!(ids(&row), [vec!["a"], vec!["b"], vec!["c"], vec!["d"]]);
         assert_eq!(of(&row, "c"), Some(2));
+    }
+
+    fn row(key: &str, tone: crate::status::Tone) -> Item {
+        Item {
+            key: key.into(),
+            status: crate::status::Status::new(tone, Vec::new()),
+            busy: false,
+            source: "",
+            name: String::new(),
+            activity: None,
+            ask: None,
+        }
+    }
+
+    fn keys(section: &Section) -> Vec<String> {
+        let Section::Rows(items) = section else {
+            return Vec::new();
+        };
+        items.iter().map(|item| item.key.clone()).collect()
+    }
+
+    #[test]
+    fn decisions_wait_their_turn_in_the_order_they_arrived() {
+        let queue = queue(&["a|old".into(), "a|gone".into()], vec!["a|new".into(), "a|old".into()]);
+        assert_eq!(queue, ["a|old", "a|new"]);
+        use crate::status::Tone::{Attention, Calm};
+        let rows = Section::Rows(vec![row("calm", Calm), row("new", Attention), row("old", Attention)]);
+        assert_eq!(keys(&tidy(rows, "a", &queue, false)), ["a|old", "a|new", "a|calm"]);
+    }
+
+    #[test]
+    fn a_merged_island_keeps_a_few_rows_of_each_member() {
+        use crate::status::Tone::Calm;
+        let rows = Section::Rows((0..5).map(|n| row(&n.to_string(), Calm)).collect());
+        assert_eq!(keys(&tidy(rows.clone(), "x", &[], true)).len(), ROWS_EACH);
+        assert_eq!(keys(&tidy(rows, "x", &[], false)).len(), 5);
+        let tile = crate::status::Tile { key: "btc".into(), label: String::new(), value: String::new(), note: String::new() };
+        let Section::Tiles(tiles) = tidy(Section::Tiles(vec![tile]), "markets", &[], true) else {
+            panic!("tiles stay tiles");
+        };
+        assert_eq!(tiles[0].key, "markets|btc");
     }
 
     #[test]

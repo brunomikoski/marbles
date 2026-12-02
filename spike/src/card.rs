@@ -15,7 +15,7 @@ use windows_numerics::{Vector2, Vector3};
 use crate::draw::{self, Painter, Rgba};
 use crate::glass::{argb, color, ms, Motion};
 use crate::island::{draw_part, DARK, INK, INK2, LIMIT_RED, TRACK};
-use crate::status::{Ask, Glyph, Item, Part, Tone};
+use crate::status::{Ask, Glyph, Item, Meter, Part, Section, Tile, Tone};
 
 const MIN_WIDTH: f32 = 280.0;
 const ASK_WIDTH: f32 = 360.0;
@@ -37,15 +37,29 @@ const ACTIONS_GAP: f32 = 14.0;
 const BUTTON_H: f32 = 30.0;
 const BUTTON_PAD: f32 = 15.0;
 const BUTTON_GAP: f32 = 8.0;
+const HINT_GAP: f32 = 8.0;
 const PRESS: f32 = 0.93;
 const CODE_PAD: Vector2 = Vector2 { X: 10.0, Y: 6.0 };
 const CODE_RADIUS: f32 = 9.0;
 const LABEL_LIMIT: usize = 24;
 const NAME_LIMIT: usize = 32;
 const ACTIVITY_LIMIT: usize = 56;
+const TILE_TEXT_LIMIT: usize = 22;
 const SUB: f32 = 18.0;
 const SUB_GAP: f32 = 1.0;
 const ROWS: usize = 6;
+const SECTION_GAP: f32 = 8.0;
+const TILE_COLUMNS: usize = 3;
+const TILE_GAP: f32 = 4.0;
+const TILE_PAD: f32 = 8.0;
+const TILE_SMALL: f32 = 16.0;
+const TILE_BIG: f32 = 30.0;
+const METER_ROW: f32 = 26.0;
+const METER_BAR: f32 = 5.0;
+const METER_GAP: f32 = 10.0;
+const METER_MIN_BAR: f32 = 96.0;
+const METER_WARN: f32 = 0.8;
+const GEAR: f32 = 28.0;
 
 const INK3: Rgba = Rgba(0.922, 0.922, 0.961, 0.46);
 const AMBER: Rgba = Rgba(1.0, 0.831, 0.361, 1.0);
@@ -54,21 +68,44 @@ const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
 const GREY: Rgba = Rgba(1.0, 1.0, 1.0, 0.34);
 const PLATE: Color = Color { A: 23, R: 255, G: 255, B: 255 };
 const HAIR: Color = Color { A: 26, R: 255, G: 255, B: 255 };
+const BAR_TRACK: Color = Color { A: 41, R: 255, G: 255, B: 255 };
+const BAR_FILL: Color = Color { A: 235, R: 255, G: 255, B: 255 };
+const GLOW: Color = Color { A: 26, R: 255, G: 255, B: 255 };
 
 #[derive(Clone, PartialEq)]
 pub struct Content {
     pub head: Vec<Part>,
     pub tail: Vec<Part>,
-    pub items: Vec<Item>,
+    pub sections: Vec<Section>,
+    pub gear: bool,
+}
+
+impl Content {
+    pub fn empty() -> Self {
+        Self { head: Vec::new(), tail: Vec::new(), sections: Vec::new(), gear: false }
+    }
+
+    pub fn items(&self) -> Vec<Item> {
+        let mut out = Vec::new();
+        for section in &self.sections {
+            if let Section::Rows(items) = section {
+                out.extend(items.iter().cloned());
+            }
+        }
+        out
+    }
 }
 
 pub enum Hit {
     Open(String),
     Answer(String, usize),
+    Gear,
 }
 
-struct Row {
+struct Spot {
+    left: f32,
     top: f32,
+    width: f32,
     height: f32,
     key: Option<String>,
 }
@@ -81,16 +118,45 @@ struct Button {
     key: String,
     index: usize,
     primary: bool,
+    held: bool,
     brush: CompositionColorBrush,
     visual: ShapeVisual,
 }
 
+struct GearSpot {
+    left: f32,
+    top: f32,
+    size: f32,
+    plate: ShapeVisual,
+}
+
 struct Planned {
     left: draw::Line,
+    right: Option<draw::Line>,
     sub: Option<draw::Line>,
     dot: Option<(Rgba, bool)>,
     key: Option<String>,
     ask: Option<Ask>,
+}
+
+struct PlannedTile {
+    key: String,
+    label: draw::Line,
+    value: draw::Line,
+    note: draw::Line,
+}
+
+struct PlannedMeter {
+    label: draw::Line,
+    value: draw::Line,
+    note: draw::Line,
+    used: f32,
+}
+
+enum Block {
+    Rows(Vec<Planned>),
+    Tiles(Vec<PlannedTile>),
+    Meters(Vec<PlannedMeter>),
 }
 
 pub struct Card {
@@ -104,10 +170,12 @@ pub struct Card {
     glow_shape: CompositionRoundedRectangleGeometry,
     sheet: Option<ContainerVisual>,
     content: Option<Content>,
-    rows: Vec<Row>,
+    spots: Vec<Spot>,
     buttons: Vec<Button>,
+    gear: Option<GearSpot>,
     hot: Option<usize>,
     hot_button: Option<usize>,
+    hot_gear: bool,
     pressed: Option<usize>,
     size: Vector2,
     pub open: bool,
@@ -127,10 +195,12 @@ impl Card {
             glow_shape,
             sheet: None,
             content: None,
-            rows: Vec::new(),
+            spots: Vec::new(),
             buttons: Vec::new(),
+            gear: None,
             hot: None,
             hot_button: None,
+            hot_gear: false,
             pressed: None,
             size: Vector2::new(0.0, 0.0),
             open: false,
@@ -160,12 +230,19 @@ impl Card {
         self.glow_shape = glow_shape;
         self.sheet = None;
         self.content = None;
-        self.rows.clear();
+        self.spots.clear();
         self.buttons.clear();
+        self.gear = None;
         self.hot = None;
         self.hot_button = None;
+        self.hot_gear = false;
         self.pressed = None;
         Ok(())
+    }
+
+    pub fn gear_point(&self) -> Option<Vector2> {
+        let gear = self.gear.as_ref()?;
+        Some(Vector2::new(gear.left + gear.size / 2.0, gear.top + gear.size / 2.0))
     }
 
     pub fn show(&mut self, content: Content) -> Result<()> {
@@ -176,58 +253,60 @@ impl Card {
         let line_h = self.painter.line_height();
         let head = self.header(&content.head)?;
         let tail = self.header(&content.tail)?;
-        let planned = self.plan(&content.items, line_h)?;
+        let gear_line = match content.gear {
+            true => Some(self.painter.line(&[draw::Item::Gear(INK2)], line_h)?),
+            false => None,
+        };
+        let blocks = self.plan(&content.sections, line_h)?;
 
         let pad = (PAD * s).round();
         let gutter = (GUTTER * s).round();
         let hair = s.max(1.0).round();
-        let text_left = pad + ((DOT_SLOT + TEXT_GAP) * s).round();
+        let gear_room = gear_line.as_ref().map_or(0.0, |_| (GEAR * s).round());
         let width_of = |line: &Option<draw::Line>| line.as_ref().map_or(0.0, |l| l.width);
-        let mut width = (MIN_WIDTH * s).round().max(pad * 2.0 + width_of(&head) + gutter + width_of(&tail));
-        for row in &planned {
-            width = width.max(pad * 2.0 + row.left.width).max(text_left + width_of(&row.sub) + pad);
-        }
-        if planned.iter().any(|row| row.ask.is_some()) {
-            width = width.max((ASK_WIDTH * s).round());
+        let mut width =
+            (MIN_WIDTH * s).round().max(pad * 2.0 + width_of(&head) + gutter + width_of(&tail) + gear_room);
+        for block in &blocks {
+            width = width.max(self.natural(block));
         }
         let width = width.ceil();
         let head_h = (HEAD * s).round();
-        let row_h = (ROW * s).round();
         let centre = |top: f32, span: f32| (top + (span - line_h) / 2.0).round();
 
         let sheet = self.comp.CreateContainerVisual()?;
         if let Some(line) = &head {
             self.put(&sheet, line, pad, centre(0.0, head_h))?;
         }
-        if let Some(line) = &tail {
+        let mut right = width - pad;
+        let mut gear = None;
+        if let Some(line) = &gear_line {
+            let size = (GEAR * s).round();
+            let left = (width - pad + (line.width - size) / 2.0 - line.width).round();
+            let top = ((head_h - size) / 2.0).round();
+            let plate = self.disc(&sheet, Vector2::new(left, top), size)?;
             self.put(&sheet, line, width - pad - line.width, centre(0.0, head_h))?;
+            gear = Some(GearSpot { left, top, size, plate });
+            right = left - (TEXT_GAP * s).round();
         }
-        let rule = self.comp.CreateSpriteVisual()?;
-        rule.SetBrush(&self.comp.CreateColorBrushWithColor(argb(28, 255, 255, 255))?)?;
-        rule.SetSize(Vector2::new(width - pad * 2.0, hair))?;
-        rule.SetOffset(Vector3::new(pad, head_h - hair, 0.0))?;
-        sheet.Children()?.InsertAtTop(&rule)?;
+        if let Some(line) = &tail {
+            self.put(&sheet, line, right - line.width, centre(0.0, head_h))?;
+        }
+        self.rule(&sheet, pad, head_h - hair, width - pad * 2.0)?;
 
-        let mut rows = Vec::with_capacity(planned.len());
+        let mut spots = Vec::new();
         let mut buttons = Vec::new();
         let mut y = head_h + (SPACE * s).round();
-        for row in planned {
-            let top = y;
-            let line_y = centre(top, row_h);
-            self.put(&sheet, &row.left, pad, line_y)?;
-            if let Some((tone, breathe)) = row.dot {
-                self.dot(&sheet, pad + row.left.slot_x, line_y + line_h / 2.0, tone, breathe)?;
+        for (at, block) in blocks.into_iter().enumerate() {
+            if at > 0 {
+                let gap = (SECTION_GAP * s).round();
+                self.rule(&sheet, pad, y + gap, width - pad * 2.0)?;
+                y += gap * 2.0 + hair;
             }
-            let mut height = row_h;
-            if let Some(sub) = &row.sub {
-                self.put(&sheet, sub, text_left, line_y + line_h + (SUB_GAP * s).round())?;
-                height += (SUB * s).round();
-            }
-            y += height;
-            if let (Some(ask), Some(key)) = (&row.ask, &row.key) {
-                y = self.ask(&sheet, ask, key, y, width, &mut buttons)?;
-            }
-            rows.push(Row { top, height, key: row.key });
+            y = match block {
+                Block::Rows(rows) => self.rows(&sheet, rows, y, width, &mut spots, &mut buttons)?,
+                Block::Tiles(tiles) => self.tiles(&sheet, tiles, y, width, &mut spots)?,
+                Block::Meters(meters) => self.meters(&sheet, meters, y, width)?,
+            };
         }
         let height = (y + (FOOT * s).round()).ceil();
 
@@ -237,21 +316,152 @@ impl Card {
         }
         children.InsertAtTop(&sheet)?;
         self.sheet = Some(sheet);
-        self.rows = rows;
+        self.spots = spots;
         self.buttons = buttons;
+        self.gear = gear;
         self.hot = None;
         self.hot_button = None;
+        self.hot_gear = false;
         self.pressed = None;
         self.glow.StopAnimation(h!("Opacity"))?;
         self.glow.SetOpacity(0.0)?;
-        let inset = (INSET * s).round();
-        let glow = Vector2::new(width - inset * 2.0, row_h - hair * 2.0);
-        self.glow.SetSize(glow)?;
-        self.glow_shape.SetSize(glow)?;
         self.size = Vector2::new(width, height);
         self.holder.SetSize(self.size)?;
         self.content = Some(content);
         Ok(())
+    }
+
+    fn natural(&self, block: &Block) -> f32 {
+        let s = self.scale;
+        let pad = (PAD * s).round();
+        let text_left = pad + ((DOT_SLOT + TEXT_GAP) * s).round();
+        match block {
+            Block::Rows(rows) => {
+                let mut width: f32 = 0.0;
+                for row in rows {
+                    let right = row.right.as_ref().map_or(0.0, |r| r.width + (GUTTER * s).round());
+                    width = width.max(pad * 2.0 + row.left.width + right);
+                    width = width.max(text_left + row.sub.as_ref().map_or(0.0, |l| l.width) + pad);
+                    if row.ask.is_some() {
+                        width = width.max((ASK_WIDTH * s).round());
+                    }
+                }
+                width
+            }
+            Block::Tiles(tiles) => {
+                let columns = tiles.len().clamp(1, TILE_COLUMNS) as f32;
+                let column = tiles.iter().map(|t| t.label.width.max(t.value.width).max(t.note.width)).fold(0.0, f32::max);
+                let inner = column + (TILE_PAD * s).round() * 2.0;
+                (INSET * s).round() * 2.0 + inner * columns + (TILE_GAP * s).round() * (columns - 1.0)
+            }
+            Block::Meters(meters) => {
+                let widest = |pick: fn(&PlannedMeter) -> f32| meters.iter().map(pick).fold(0.0, f32::max);
+                let gaps = (METER_GAP * s).round() * 3.0;
+                pad * 2.0 + widest(|m| m.label.width) + widest(|m| m.value.width) + widest(|m| m.note.width) + gaps
+                    + (METER_MIN_BAR * s).round()
+            }
+        }
+    }
+
+    fn rows(
+        &self,
+        sheet: &ContainerVisual,
+        rows: Vec<Planned>,
+        top: f32,
+        width: f32,
+        spots: &mut Vec<Spot>,
+        buttons: &mut Vec<Button>,
+    ) -> Result<f32> {
+        let s = self.scale;
+        let pad = (PAD * s).round();
+        let inset = (INSET * s).round();
+        let line_h = self.painter.line_height();
+        let row_h = (ROW * s).round();
+        let text_left = pad + ((DOT_SLOT + TEXT_GAP) * s).round();
+        let mut y = top;
+        for row in rows {
+            let start = y;
+            let line_y = (start + (row_h - line_h) / 2.0).round();
+            self.put(sheet, &row.left, pad, line_y)?;
+            if let Some(right) = &row.right {
+                self.put(sheet, right, width - pad - right.width, line_y)?;
+            }
+            if let Some((tone, breathe)) = row.dot {
+                self.dot(sheet, pad + row.left.slot_x, line_y + line_h / 2.0, tone, breathe)?;
+            }
+            let mut height = row_h;
+            if let Some(sub) = &row.sub {
+                self.put(sheet, sub, text_left, line_y + line_h + (SUB_GAP * s).round())?;
+                height += (SUB * s).round();
+            }
+            y += height;
+            if let (Some(ask), Some(key)) = (&row.ask, &row.key) {
+                y = self.ask(sheet, ask, key, y, width, buttons)?;
+            }
+            spots.push(Spot { left: inset, top: start, width: width - inset * 2.0, height, key: row.key });
+        }
+        Ok(y)
+    }
+
+    fn tiles(&self, sheet: &ContainerVisual, tiles: Vec<PlannedTile>, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
+        let s = self.scale;
+        let inset = (INSET * s).round();
+        let gap = (TILE_GAP * s).round();
+        let tile_pad = (TILE_PAD * s).round();
+        let columns = tiles.len().clamp(1, TILE_COLUMNS);
+        let column = ((width - inset * 2.0 - gap * (columns as f32 - 1.0)) / columns as f32).floor();
+        let small = (TILE_SMALL * s).ceil();
+        let big = (TILE_BIG * s).ceil();
+        let height = small * 2.0 + big + tile_pad * 2.0;
+        let mut y = top;
+        for (at, tile) in tiles.into_iter().enumerate() {
+            let col = at % columns;
+            if at > 0 && col == 0 {
+                y += height + gap;
+            }
+            let left = inset + (column + gap) * col as f32;
+            let x = left + tile_pad;
+            self.put(sheet, &tile.label, x, y + tile_pad)?;
+            self.put(sheet, &tile.value, x, y + tile_pad + small)?;
+            self.put(sheet, &tile.note, x, y + tile_pad + small + big)?;
+            spots.push(Spot { left, top: y, width: column, height, key: Some(tile.key) });
+        }
+        Ok(y + height)
+    }
+
+    fn meters(&self, sheet: &ContainerVisual, meters: Vec<PlannedMeter>, top: f32, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let pad = (PAD * s).round();
+        let gap = (METER_GAP * s).round();
+        let row_h = (METER_ROW * s).round();
+        let bar_h = (METER_BAR * s).round();
+        let widest = |pick: fn(&PlannedMeter) -> f32| meters.iter().map(pick).fold(0.0, f32::max);
+        let label_w = widest(|m| m.label.width);
+        let value_w = widest(|m| m.value.width);
+        let note_w = widest(|m| m.note.width);
+        let bar_left = pad + label_w + gap;
+        let bar_w = (width - pad * 2.0 - label_w - value_w - note_w - gap * 3.0).max(bar_h * 2.0);
+        let mut y = top + (SPACE * s).round();
+        for meter in meters {
+            let middle = |line: &draw::Line| (y + (row_h - line.height) / 2.0).round();
+            self.put(sheet, &meter.label, pad, middle(&meter.label))?;
+            let bar_top = (y + (row_h - bar_h) / 2.0).round();
+            self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(bar_w, bar_h), bar_h / 2.0, BAR_TRACK, None)?;
+            let used = meter.used.clamp(0.0, 1.0);
+            if used > 0.0 {
+                let fill = match used >= METER_WARN {
+                    true => color(LIMIT_RED),
+                    false => BAR_FILL,
+                };
+                let span = (bar_w * used).max(bar_h);
+                self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(span, bar_h), bar_h / 2.0, fill, None)?;
+            }
+            let value_right = bar_left + bar_w + gap + value_w;
+            self.put(sheet, &meter.value, value_right - meter.value.width, middle(&meter.value))?;
+            self.put(sheet, &meter.note, width - pad - meter.note.width, middle(&meter.note))?;
+            y += row_h;
+        }
+        Ok(y)
     }
 
     fn ask(&self, sheet: &ContainerVisual, ask: &Ask, key: &str, top: f32, width: f32, buttons: &mut Vec<Button>) -> Result<f32> {
@@ -289,7 +499,10 @@ impl Card {
         let mut x = right;
         for (index, label) in ask.options.iter().enumerate() {
             let primary = index == 0;
-            let (ink, edge) = if primary { (DARK, None) } else { (INK, Some(HAIR)) };
+            let (ink, edge) = match primary {
+                true => (DARK, None),
+                false => (INK, Some(HAIR)),
+            };
             let text = draw::Item::Text { text: clip(label, LABEL_LIMIT), bold: true, color: ink };
             let line = self.painter.line(&[text], line_h)?;
             let w = (line.width + (BUTTON_PAD * s).round() * 2.0).min(room).ceil();
@@ -301,10 +514,28 @@ impl Card {
             let size = Vector2::new(w, height);
             let (visual, brush) = self.plate(sheet, Vector2::new(x, y), size, height / 2.0, fill(primary, false), edge)?;
             self.put(&visual.cast()?, &line, ((w - line.width) / 2.0).round(), ((height - line.height) / 2.0).round())?;
-            buttons.push(Button { left: x, top: y, width: w, height, key: key.to_string(), index, primary, brush, visual });
+            buttons.push(Button {
+                left: x,
+                top: y,
+                width: w,
+                height,
+                key: key.to_string(),
+                index,
+                primary,
+                held: ask.held,
+                brush,
+                visual,
+            });
             x -= spacing;
         }
-        Ok(y + height + (ASK_FOOT * s).round())
+        y += height;
+        if let Some(hint) = &ask.hint {
+            y += (HINT_GAP * s).round();
+            let block = self.painter.note(hint, INK3, room)?;
+            self.put(sheet, &block, right - block.width, y)?;
+            y += block.height;
+        }
+        Ok(y + (ASK_FOOT * s).round())
     }
 
     pub fn press(&mut self, point: Option<(f32, f32)>) -> Result<()> {
@@ -366,11 +597,23 @@ impl Card {
             }
             self.hot_button = button;
         }
-        let row = match button {
-            Some(_) => None,
-            None => point.and_then(|(_, y)| self.index(y)),
+        let on_gear = button.is_none() && point.is_some_and(|(x, y)| self.on_gear(x, y));
+        if on_gear != self.hot_gear {
+            self.hot_gear = on_gear;
+            if let Some(gear) = &self.gear {
+                let target: CompositionObject = gear.plate.cast()?;
+                let to = match on_gear {
+                    true => 1.0,
+                    false => 0.0,
+                };
+                self.motion.fade(&target, to, 120, 0)?;
+            }
+        }
+        let spot = match button.is_some() || on_gear {
+            true => None,
+            false => point.and_then(|(x, y)| self.spot_at(x, y)),
         };
-        let hot = row.filter(|&i| self.rows[i].key.is_some());
+        let hot = spot.filter(|&i| self.spots[i].key.is_some());
         if hot == self.hot {
             return Ok(());
         }
@@ -381,15 +624,18 @@ impl Card {
             return self.motion.fade(&glow, 0.0, 140, 0);
         };
         let hair = self.scale.max(1.0).round();
-        let top = self.rows[index].top + hair;
-        let size = Vector2::new(self.glow.Size()?.X, self.rows[index].height - hair * 2.0);
+        let spot = &self.spots[index];
+        let size = Vector2::new(spot.width, spot.height - hair * 2.0);
+        let (left, top) = (spot.left, spot.top + hair);
         self.glow.SetSize(size)?;
         self.glow_shape.SetSize(size)?;
         if was.is_some() {
+            self.motion.spring(&glow, h!("Offset.X"), left, 0.32, 0.86)?;
             return self.motion.spring(&glow, h!("Offset.Y"), top, 0.32, 0.86);
         }
+        self.glow.StopAnimation(h!("Offset.X"))?;
         self.glow.StopAnimation(h!("Offset.Y"))?;
-        self.glow.SetOffset(Vector3::new((INSET * self.scale).round(), top, 0.0))?;
+        self.glow.SetOffset(Vector3::new(left, top, 0.0))?;
         self.motion.fade(&glow, 1.0, 120, 0)
     }
 
@@ -397,10 +643,17 @@ impl Card {
         if let Some(button) = self.button_at(x, y).and_then(|i| self.buttons.get(i)) {
             return Some(Hit::Answer(button.key.clone(), button.index));
         }
-        self.index(y).and_then(|i| self.rows[i].key.clone()).map(Hit::Open)
+        if self.on_gear(x, y) {
+            return Some(Hit::Gear);
+        }
+        self.spot_at(x, y).and_then(|i| self.spots[i].key.clone()).map(Hit::Open)
     }
 
     pub fn holds(&self) -> bool {
+        self.buttons.iter().any(|button| button.held)
+    }
+
+    pub fn asks(&self) -> bool {
         !self.buttons.is_empty()
     }
 
@@ -410,8 +663,17 @@ impl Card {
             .position(|b| x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height)
     }
 
-    fn index(&self, y: f32) -> Option<usize> {
-        self.rows.iter().position(|row| y >= row.top && y < row.top + row.height)
+    fn on_gear(&self, x: f32, y: f32) -> bool {
+        let Some(gear) = &self.gear else {
+            return false;
+        };
+        x >= gear.left && x < gear.left + gear.size && y >= gear.top && y < gear.top + gear.size
+    }
+
+    fn spot_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.spots
+            .iter()
+            .position(|spot| x >= spot.left && x < spot.left + spot.width && y >= spot.top && y < spot.top + spot.height)
     }
 
     fn header(&self, parts: &[Part]) -> Result<Option<draw::Line>> {
@@ -422,11 +684,35 @@ impl Card {
         Ok(Some(self.painter.line(&list, self.painter.line_height())?))
     }
 
-    fn plan(&self, items: &[Item], line_h: f32) -> Result<Vec<Planned>> {
+    fn plan(&self, sections: &[Section], line_h: f32) -> Result<Vec<Block>> {
+        let mut blocks = Vec::new();
+        let mut expanded = false;
+        let asks = sections
+            .iter()
+            .map(|section| match section {
+                Section::Rows(items) => items.iter().take(ROWS).filter(|item| item.ask.is_some()).count(),
+                _ => 0,
+            })
+            .sum::<usize>();
+        for section in sections {
+            let block = match section {
+                Section::Rows(items) => Block::Rows(self.plan_rows(items, line_h, asks, &mut expanded)?),
+                Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
+                Section::Meters(meters) => Block::Meters(self.plan_meters(meters, line_h)?),
+            };
+            blocks.push(block);
+        }
+        if blocks.is_empty() {
+            blocks.push(Block::Rows(self.plan_rows(&[], line_h, 0, &mut expanded)?));
+        }
+        Ok(blocks)
+    }
+
+    fn plan_rows(&self, items: &[Item], line_h: f32, asks: usize, expanded: &mut bool) -> Result<Vec<Planned>> {
         let quiet = |text: String| draw::Item::Text { text, bold: false, color: INK3 };
         if items.is_empty() {
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet("Nothing running".into())], line_h)?;
-            return Ok(vec![Planned { left, sub: None, dot: None, key: None, ask: None }]);
+            return Ok(vec![Planned { left, right: None, sub: None, dot: None, key: None, ask: None }]);
         }
         let mut planned = Vec::new();
         for item in items.iter().take(ROWS) {
@@ -448,22 +734,62 @@ impl Card {
                     _ => {}
                 }
             }
-            let sub = match &item.activity {
-                Some(text) => Some(self.painter.line(&[quiet(clip(text, ACTIVITY_LIMIT))], line_h)?),
-                None => None,
+            let mut ask = None;
+            let mut right = None;
+            if item.ask.is_some() && !*expanded {
+                *expanded = true;
+                ask = item.ask.clone();
+                if asks > 1 {
+                    let line = self.painter.line(&[draw::Item::Small(format!("1 of {asks}"), INK2)], line_h)?;
+                    right = Some(line);
+                }
+            }
+            let sub = match (&item.activity, &ask) {
+                (Some(text), None) => Some(self.painter.line(&[quiet(clip(text, ACTIVITY_LIMIT))], line_h)?),
+                _ => None,
             };
             planned.push(Planned {
                 left: self.painter.line(&list, line_h)?,
+                right,
                 sub,
                 dot: Some(state(item)),
                 key: Some(item.key.clone()),
-                ask: item.ask.clone(),
+                ask,
             });
         }
         if items.len() > ROWS {
             let more = format!("+{} more", items.len() - ROWS);
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet(more)], line_h)?;
-            planned.push(Planned { left, sub: None, dot: None, key: None, ask: None });
+            planned.push(Planned { left, right: None, sub: None, dot: None, key: None, ask: None });
+        }
+        Ok(planned)
+    }
+
+    fn plan_tiles(&self, tiles: &[Tile]) -> Result<Vec<PlannedTile>> {
+        let s = self.scale;
+        let small = (TILE_SMALL * s).ceil();
+        let big = (TILE_BIG * s).ceil();
+        let mut planned = Vec::new();
+        for tile in tiles {
+            planned.push(PlannedTile {
+                key: tile.key.clone(),
+                label: self.painter.line(&[draw::Item::Small(clip(&tile.label, TILE_TEXT_LIMIT), INK2)], small)?,
+                value: self.painter.line(&[draw::Item::Big(clip(&tile.value, TILE_TEXT_LIMIT), INK)], big)?,
+                note: self.painter.line(&[draw::Item::Small(clip(&tile.note, TILE_TEXT_LIMIT), INK2)], small)?,
+            });
+        }
+        Ok(planned)
+    }
+
+    fn plan_meters(&self, meters: &[Meter], line_h: f32) -> Result<Vec<PlannedMeter>> {
+        let mut planned = Vec::new();
+        for meter in meters {
+            planned.push(PlannedMeter {
+                label: self.painter.line(&[draw::Item::Small(clip(&meter.label, TILE_TEXT_LIMIT), INK2)], line_h)?,
+                value: self.painter.line(&[draw::Item::Text { text: clip(&meter.value, TILE_TEXT_LIMIT), bold: true, color: INK }], line_h)?,
+                note: self.painter.line(&[draw::Item::Small(clip(&meter.note, TILE_TEXT_LIMIT), INK2)], line_h)?,
+                used: meter.used,
+            });
         }
         Ok(planned)
     }
@@ -474,6 +800,21 @@ impl Card {
         sprite.SetSize(Vector2::new(line.width, line.height))?;
         sprite.SetOffset(Vector3::new(x.round(), y.round(), 0.0))?;
         sheet.Children()?.InsertAtTop(&sprite)
+    }
+
+    fn rule(&self, sheet: &ContainerVisual, left: f32, top: f32, width: f32) -> Result<()> {
+        let hair = self.scale.max(1.0).round();
+        let rule = self.comp.CreateSpriteVisual()?;
+        rule.SetBrush(&self.comp.CreateColorBrushWithColor(argb(28, 255, 255, 255))?)?;
+        rule.SetSize(Vector2::new(width, hair))?;
+        rule.SetOffset(Vector3::new(left, top, 0.0))?;
+        sheet.Children()?.InsertAtTop(&rule)
+    }
+
+    fn disc(&self, sheet: &ContainerVisual, at: Vector2, size: f32) -> Result<ShapeVisual> {
+        let (visual, _) = self.plate(sheet, at, Vector2::new(size, size), size / 2.0, GLOW, None)?;
+        visual.SetOpacity(0.0)?;
+        Ok(visual)
     }
 
     fn plate(
@@ -604,5 +945,27 @@ mod tests {
         let cut = clip("Run the stand-in inbox to preview the panel", 12);
         assert_eq!(cut.chars().count(), 12);
         assert!(cut.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn content_items_come_from_every_row_section() {
+        let item = |key: &str| Item {
+            key: key.into(),
+            status: crate::status::Status::new(Tone::Calm, Vec::new()),
+            busy: false,
+            source: "",
+            name: String::new(),
+            activity: None,
+            ask: None,
+        };
+        let tile = Tile { key: "t".into(), label: "a".into(), value: "b".into(), note: "c".into() };
+        let content = Content {
+            head: Vec::new(),
+            tail: Vec::new(),
+            sections: vec![Section::Rows(vec![item("a")]), Section::Tiles(vec![tile]), Section::Rows(vec![item("b")])],
+            gear: false,
+        };
+        let keys: Vec<String> = content.items().into_iter().map(|i| i.key).collect();
+        assert_eq!(keys, ["a", "b"]);
     }
 }

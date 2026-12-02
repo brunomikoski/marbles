@@ -2,6 +2,16 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## A card looked blurred for a second in every shot
+
+With the founder away from the PC, `dock shot` showed the card still blurred and fading 1 s after it opened; it should be sharp at 0.4 s. The dock was not slow: its frame took 2 to 7 ms, but `DwmFlush` took about 255 ms, from any process. With the PC idle, Windows composed the desktop about 4 times a second, and the dock caps each frame's step at 34 ms, so its springs ran about 7 times slower in wall-clock time.
+**Rule:** before judging motion or frame cost from shots or timings, time `DwmFlush` from a separate process. Over 20 ms means the desktop is throttled: wait for someone at the PC, or judge the motion by its spring tests instead.
+
+## A presence test would have closed every Notepad
+
+A test of "the island shows while its app runs" started Notepad and then ended it with `taskkill /IM notepad.exe`, which ends every Notepad on the PC, the founder's included. The command was stopped before it ran.
+**Rule:** a test ends only the processes it started, by their process id (`Start-Process -PassThru`, then `Stop-Process -Id`). Pick an app the founder is unlikely to have open, such as Character Map.
+
 ## Each capture session kept 32 MB of GPU memory
 
 Tier 2's cost was measured once per scene, so nobody saw that every Windows Graphics Capture session leaves a monitor-sized buffer behind when it closes. Switching refraction off and on six times took the dock from 113 MB to 304 MB of GPU memory. Releasing the Composition objects, flushing the Direct3D context, draining the frame pool and reusing the device all left it in place (`spike/NOTES.md`, known gaps).

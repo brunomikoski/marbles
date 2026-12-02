@@ -19,6 +19,7 @@ mod island;
 mod menu;
 mod morph;
 mod popup;
+mod presence;
 mod process;
 mod quiet;
 mod refract;
@@ -54,7 +55,7 @@ use windows::Win32::UI::Shell::{
     ABN_STATECHANGE, APPBARDATA, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetWindow, IsChild, KillTimer, LoadCursorW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetWindow, GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW,
     LoadIconW, PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetLayeredWindowAttributes,
     SetTimer, SetWindowPos, ShowWindow, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MSG,
@@ -85,6 +86,7 @@ use group::Lane;
 use island::{Form, Island};
 use menu::Answer;
 use popup::{Key, Popup};
+use presence::{Presence, PRESENCE_MSG};
 use quiet::Quiet;
 use stage::{Place, Stage, CAPTURE_MSG};
 use status::{Action, Integration, Item, Part, Status, Tone};
@@ -107,10 +109,13 @@ const CLOSE_TIMER: usize = 9;
 const HIDE_TIMER: usize = 10;
 const FETCH_TIMER: usize = 11;
 const MERGE_TIMER: usize = 20;
+const HANDOFF_TIMER: usize = 21;
+const HANDOFF_MS: u32 = 170;
 const ROTATE_MS: u32 = 5000;
 const OPEN_MS: u32 = 300;
 const CLOSE_MS: u32 = 400;
 const LINGER_MS: u32 = 6000;
+const ASK_LINGER_MS: u32 = 12000;
 const HIDE_MS: u32 = 160;
 const LAYOUT_DEBOUNCE_MS: u32 = 300;
 const WATCH_QUIET_MS: u32 = 200;
@@ -204,6 +209,9 @@ struct App {
     slot: Option<Slot>,
     pending: Option<Slot>,
     lanes: Vec<Lane>,
+    layout: Vec<Vec<String>>,
+    pinned: Vec<String>,
+    presence: Presence,
     focus: usize,
     arranged: bool,
     painter: Rc<Painter>,
@@ -219,6 +227,7 @@ struct App {
     rotating: bool,
     over_island: bool,
     over_card: bool,
+    handing: Option<Handoff>,
     inbox: Option<Receiver<Letter>>,
     hook: HWINEVENTHOOK,
     fullscreen: bool,
@@ -325,6 +334,12 @@ impl App {
     }
 
     fn place(&mut self, statuses: Vec<Status>) -> Result<()> {
+        if self.lanes.is_empty() {
+            self.slot = None;
+            self.pending = None;
+            self.stage.fit(&[]);
+            return self.follow();
+        }
         let mut wide = 0.0;
         for (lane, status) in self.lanes.iter().zip(&statuses) {
             wide += lane.island.wide_width(status)?;
@@ -423,23 +438,6 @@ impl App {
         self.lane_content(self.focus, now)
     }
 
-    fn lane_content(&self, lane: usize, now: Instant) -> Content {
-        let members = self.members(lane);
-        if members.len() > 1 {
-            return self.group_content(&members, now);
-        }
-        let Some(&index) = members.first() else {
-            return Content { head: Vec::new(), tail: Vec::new(), items: Vec::new() };
-        };
-        let source = &self.sources[index];
-        let mut items = source.items(now);
-        items.sort_by_key(Item::rank);
-        let mut head: Vec<Part> =
-            source.idle(now).parts.into_iter().take(1).filter(|part| matches!(part, Part::Glyph(..))).collect();
-        head.push(Part::Title(source.title().to_string()));
-        Content { head, tail: source.header(now), items }
-    }
-
     fn choice(&self, members: &[usize], now: Instant) -> Choice {
         let mut statuses = Vec::new();
         let mut key = None;
@@ -468,6 +466,7 @@ impl App {
     fn refresh(&mut self) -> Result<()> {
         let now = Instant::now();
         self.leave(now)?;
+        self.project()?;
         let choices: Vec<Choice> = (0..self.lanes.len()).map(|lane| self.choice(&self.members(lane), now)).collect();
         let shown: Vec<usize> = (0..self.lanes.len()).flat_map(|lane| self.members(lane)).collect();
         let wake = self
@@ -480,17 +479,21 @@ impl App {
         let mut asking = Vec::new();
         let mut calling = None;
         for lane in 0..self.lanes.len() {
-            for item in self.lane_content(lane, now).items {
-                if item.status.tone != Tone::Attention {
-                    continue;
+            for index in self.members(lane) {
+                let source = &self.sources[index];
+                for item in source.items(now) {
+                    if item.status.tone != Tone::Attention {
+                        continue;
+                    }
+                    let key = format!("{}|{}", source.id(), item.key);
+                    if calling.is_none() && !self.asking.contains(&key) {
+                        calling = Some(lane);
+                    }
+                    asking.push(key);
                 }
-                if calling.is_none() && !self.asking.contains(&item.key) {
-                    calling = Some(lane);
-                }
-                asking.push(item.key);
             }
         }
-        self.asking = asking;
+        self.asking = group::queue(&self.asking, asking);
         self.cycling = choices.iter().any(|choice| choice.rotating);
         for (lane, choice) in self.lanes.iter_mut().zip(&choices) {
             lane.current = choice.key.clone();
@@ -546,9 +549,52 @@ impl App {
         if self.paused || Quiet::read().quiet() {
             return Ok(());
         }
-        self.focus = lane;
+        self.summon(lane)
+    }
+
+    fn summon(&mut self, lane: usize) -> Result<()> {
+        if self.card.open && lane != self.focus {
+            return self.hand_over(Handoff { lane, hovered: false });
+        }
+        self.point(lane);
         self.open_card()?;
-        self.linger(LINGER_MS);
+        self.linger_open();
+        Ok(())
+    }
+
+    fn linger_open(&self) {
+        match self.card.asks() {
+            true => self.linger(ASK_LINGER_MS),
+            false => self.linger(LINGER_MS),
+        }
+    }
+
+    fn hand_over(&mut self, handoff: Handoff) -> Result<()> {
+        self.handing = Some(handoff);
+        self.card.hover(None)?;
+        self.card.close();
+        self.card.hide();
+        self.stage.hand_over();
+        self.stop(CLOSE_TIMER);
+        unsafe { SetTimer(Some(self.hwnd), HANDOFF_TIMER, HANDOFF_MS, None) };
+        note!("card hands over to lane {}", handoff.lane);
+        Ok(())
+    }
+
+    fn handed(&mut self) -> Result<()> {
+        let Some(handoff) = self.handing.take() else {
+            return Ok(());
+        };
+        if handoff.hovered && !self.over_island {
+            self.stage.close();
+            self.sync_rotation();
+            return Ok(());
+        }
+        self.point(handoff.lane);
+        self.open_card()?;
+        if !handoff.hovered {
+            self.linger_open();
+        }
         Ok(())
     }
 
@@ -588,6 +634,7 @@ impl App {
             }
         }
         if pushed {
+            self.presence.follow(watched(&self.sources));
             self.adopt(&before)?;
         }
         if self.merging(pushed, other, now) {
@@ -658,8 +705,13 @@ impl App {
         if !self.shown {
             return Ok(());
         }
+        if self.lanes.is_empty() {
+            return Ok(());
+        }
+        self.handing = None;
+        self.stop(HANDOFF_TIMER);
         let content = self.content(Instant::now());
-        let rows = content.items.len();
+        let rows = content.items().len();
         self.card.show(content)?;
         let was = self.card.open;
         self.point(self.focus);
@@ -674,6 +726,10 @@ impl App {
 
     fn close_card(&mut self) -> Result<()> {
         self.over_card = false;
+        if self.handing.take().is_some() {
+            self.stop(HANDOFF_TIMER);
+            self.stage.close();
+        }
         if !self.card.open {
             return Ok(());
         }
@@ -705,11 +761,16 @@ impl App {
             self.sync_rotation();
         }
         let under = self.lane_at(x, y).unwrap_or(self.focus);
+        if let Some(handoff) = self.handing.as_mut() {
+            handoff.lane = under;
+            handoff.hovered = true;
+            return Ok(());
+        }
         if under != self.focus {
-            self.point(under);
             if self.card.open {
-                return self.open_card();
+                return self.hand_over(Handoff { lane: under, hovered: true });
             }
+            self.point(under);
         }
         if self.card.open {
             return Ok(());
@@ -802,18 +863,24 @@ impl App {
             }
             Hit::Answer(key, index) => {
                 note!("card answer {key} #{index}");
-                let (source, key) = self.route(&key);
-                self.sources[source].answer(key, index, Instant::now());
-                self.close_card()?;
-                self.refresh()
+                let (source, inner) = self.route(&key);
+                let action = self.sources[source].answer(inner, index, Instant::now());
+                perform(self.hwnd, &action);
+                self.refresh()?;
+                if self.card.asks() {
+                    note!("card stays on the next decision");
+                    return Ok(());
+                }
+                self.close_card()
             }
+            Hit::Gear => self.open_gear(),
         }
     }
 
     fn open(&mut self, key: &str) -> Result<()> {
         let (source, key) = self.route(key);
         let action = self.sources[source].open(key, Instant::now());
-        perform(&action);
+        perform(self.hwnd, &action);
         self.refresh()
     }
 
@@ -880,6 +947,10 @@ impl App {
                 self.stop(id);
                 self.settle()
             }
+            HANDOFF_TIMER => {
+                self.stop(id);
+                self.handed()
+            }
             OPEN_TIMER => {
                 self.stop(id);
                 if !self.over_island {
@@ -893,6 +964,9 @@ impl App {
                     return Ok(());
                 }
                 if self.card.holds() {
+                    return Ok(());
+                }
+                if self.popup.is_open() {
                     return Ok(());
                 }
                 self.close_card()
@@ -945,6 +1019,12 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Handoff {
+    lane: usize,
+    hovered: bool,
+}
+
 struct Choice {
     status: Status,
     key: Option<String>,
@@ -964,6 +1044,19 @@ fn choose(items: &[Item], idle: Status, turn: usize) -> Choice {
     Choice { status, key: Some(pick.key.clone()), rotating: top.len() > 1 }
 }
 
+fn watched(sources: &[Box<dyn Integration>]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for source in sources {
+        for app in source.apps() {
+            let name = app.to_lowercase();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 fn pick_start() -> Option<String> {
     std::env::args().skip(1).find_map(|arg| match arg.as_str() {
         "demo" => Some("demo".to_string()),
@@ -971,7 +1064,7 @@ fn pick_start() -> Option<String> {
     })
 }
 
-fn perform(action: &Action) {
+fn perform(hwnd: HWND, action: &Action) {
     match action {
         Action::None => {}
         Action::Open(url) => {
@@ -983,6 +1076,11 @@ fn perform(action: &Action) {
         Action::Focus(pid) => {
             let raised = process::focus(*pid);
             note!("focus pid {pid}: raised={raised}");
+        }
+        Action::Copy(text, then) => {
+            let copied = menu::copy(hwnd, text);
+            note!("copied the answer: {copied}");
+            perform(hwnd, then);
         }
     }
 }
@@ -1109,9 +1207,16 @@ fn hook_bar(bar: &Taskbar) -> HWINEVENTHOOK {
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
     if event == EVENT_SYSTEM_FOREGROUND {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         with_app(|app| {
             app.check_top(TOP_SOON_MS);
-            app.raise()
+            app.raise()?;
+            if !app.presence.seen(pid) {
+                return Ok(());
+            }
+            note!("an app with an island came to the front: pid {pid}");
+            app.refresh()
         });
         return;
     }
@@ -1162,6 +1267,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         FETCH_MSG => {
             with_app(App::landed);
+            return LRESULT(0);
+        }
+        PRESENCE_MSG => {
+            with_app(|app| {
+                app.presence.scan();
+                note!("an app with an island closed; running now: {:?}", app.presence.names());
+                app.refresh()
+            });
             return LRESULT(0);
         }
         WM_TIMER => {
@@ -1269,7 +1382,7 @@ unsafe extern "system" fn menu_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
         }
         WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
             with_app(|app| {
-                app.popup.close(false);
+                app.menu_closed();
                 Ok(())
             });
         }
@@ -1369,6 +1482,7 @@ fn run() -> Result<()> {
     restore(&mut sources);
     let saved = settings::load();
     settings::apply(&mut sources, &saved);
+    let watched = watched(&sources);
     let mut plan = group::load(&saved);
     if let Some(id) = pick_start() {
         if group::of(&plan, &id).is_none() {
@@ -1409,6 +1523,7 @@ fn run() -> Result<()> {
         );
     }
     let hook = hook_bar(&bar);
+    let presence = Presence::new(hwnd, watched);
     let thickness = bar.thickness(&rect);
 
     APP.with(|cell| {
@@ -1423,6 +1538,9 @@ fn run() -> Result<()> {
             slot: None,
             pending: None,
             lanes: Vec::new(),
+            layout: Vec::new(),
+            pinned: group::pinned(&saved),
+            presence,
             focus: 0,
             arranged: false,
             painter,
@@ -1438,6 +1556,7 @@ fn run() -> Result<()> {
             rotating: false,
             over_island: false,
             over_card: false,
+            handing: None,
             inbox,
             hook,
             fullscreen: false,
