@@ -3,11 +3,14 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::draw::Rgba;
+use crate::fetch::Fetch;
 use crate::inbox::Reply;
+use crate::settings::Field;
 
 pub const TEXT_LIMIT: usize = 18;
 const MAX_PARTS: usize = 4;
 const MAX_TEXTS: usize = 2;
+pub const MAX_SEGMENTS: usize = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
@@ -33,6 +36,9 @@ impl Tone {
 pub enum Glyph {
     Spark,
     Check,
+    Clock,
+    Calendar,
+    Chart,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -45,6 +51,7 @@ pub enum Part {
     Detail(String),
     Beacon,
     Count(usize),
+    Divider,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -52,6 +59,11 @@ pub enum Action {
     None,
     Open(String),
     Focus(u32),
+}
+
+pub struct Command {
+    pub key: &'static str,
+    pub label: String,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -109,29 +121,30 @@ impl Status {
     }
 
     pub fn conform(mut self) -> Self {
-        let tone = self.tone;
-        let mut index = 0;
-        let mut texts = 0;
-        self.parts.retain(|part| {
-            let keep = match part {
-                Part::Glyph(..) => index == 0,
-                Part::Beacon => tone == Tone::Attention,
-                Part::Title(_) | Part::Detail(_) => {
-                    texts += 1;
-                    texts <= MAX_TEXTS
-                }
-                Part::Usage(_) | Part::Progress(_) | Part::Count(_) => true,
-            };
-            index += 1;
-            keep
-        });
-        self.parts.truncate(MAX_PARTS);
-        for part in &mut self.parts {
-            if let Part::Title(text) | Part::Detail(text) = part {
-                *text = clip(text);
+        let mut parts = Vec::new();
+        for segment in self.parts.split(|part| *part == Part::Divider).take(MAX_SEGMENTS) {
+            let kept = fit(segment, self.tone);
+            if kept.is_empty() {
+                continue;
             }
+            if !parts.is_empty() {
+                parts.push(Part::Divider);
+            }
+            parts.extend(kept);
         }
+        self.parts = parts;
         self
+    }
+
+    pub fn join(statuses: impl IntoIterator<Item = Status>) -> Self {
+        let mut parts = Vec::new();
+        for status in statuses {
+            if !parts.is_empty() {
+                parts.push(Part::Divider);
+            }
+            parts.extend(status.parts);
+        }
+        Self::new(Tone::Calm, parts).conform()
     }
 
     pub fn summary(&self) -> String {
@@ -166,6 +179,54 @@ pub trait Integration {
         Value::Null
     }
     fn restore(&mut self, _: &Value, _: Instant) {}
+    fn widget(&self) -> bool {
+        false
+    }
+    fn fields(&self) -> Vec<Field> {
+        Vec::new()
+    }
+    fn settings(&self) -> Value {
+        Value::Null
+    }
+    fn set(&mut self, key: &str, _: &Value) -> Result<(), String> {
+        Err(format!("this island has no setting \"{key}\""))
+    }
+    fn commands(&self) -> Vec<Command> {
+        Vec::new()
+    }
+    fn command(&mut self, _: &str, _: Instant) -> Action {
+        Action::None
+    }
+    fn fetches(&self) -> Vec<Fetch> {
+        Vec::new()
+    }
+    fn fetched(&mut self, _: &str, _: Option<&str>, _: Instant) {}
+}
+
+fn fit(segment: &[Part], tone: Tone) -> Vec<Part> {
+    let mut texts = 0;
+    let mut kept: Vec<Part> = segment
+        .iter()
+        .enumerate()
+        .filter(|(index, part)| match part {
+            Part::Glyph(..) => *index == 0,
+            Part::Beacon => tone == Tone::Attention,
+            Part::Title(_) | Part::Detail(_) => {
+                texts += 1;
+                texts <= MAX_TEXTS
+            }
+            Part::Usage(_) | Part::Progress(_) | Part::Count(_) => true,
+            Part::Divider => false,
+        })
+        .map(|(_, part)| part.clone())
+        .collect();
+    kept.truncate(MAX_PARTS);
+    for part in &mut kept {
+        if let Part::Title(text) | Part::Detail(text) = part {
+            *text = clip(text);
+        }
+    }
+    kept
 }
 
 fn clip(text: &str) -> String {
@@ -207,6 +268,35 @@ mod tests {
         ];
         let status = Status::new(Tone::Calm, parts).conform();
         assert_eq!(status.parts, [Part::Usage(0.5), Part::Title("a".into()), Part::Detail("b".into()), Part::Count(2)]);
+    }
+
+    #[test]
+    fn conform_applies_the_limits_to_each_segment() {
+        let parts = vec![
+            Part::Glyph(Glyph::Clock, Rgba(1.0, 1.0, 1.0, 1.0)),
+            Part::Detail("London".into()),
+            Part::Title("14:02".into()),
+            Part::Divider,
+            Part::Divider,
+            Part::Glyph(Glyph::Chart, Rgba(1.0, 1.0, 1.0, 1.0)),
+            Part::Detail("BTC".into()),
+            Part::Title("$96,120".into()),
+            Part::Detail("dropped".into()),
+        ];
+        let status = Status::new(Tone::Calm, parts).conform();
+        let dividers = status.parts.iter().filter(|part| **part == Part::Divider).count();
+        assert_eq!(dividers, 1);
+        assert_eq!(status.parts.len(), 7);
+        assert!(matches!(status.parts[4], Part::Glyph(Glyph::Chart, _)));
+    }
+
+    #[test]
+    fn join_puts_a_divider_between_statuses() {
+        let a = Status::new(Tone::Calm, vec![Part::Title("a".into())]);
+        let b = Status::new(Tone::Calm, vec![Part::Title("b".into())]);
+        let empty = Status::new(Tone::Calm, Vec::new());
+        let joined = Status::join([a, empty, b]);
+        assert_eq!(joined.parts, [Part::Title("a".into()), Part::Divider, Part::Title("b".into())]);
     }
 
     #[test]

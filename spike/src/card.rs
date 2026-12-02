@@ -553,7 +553,7 @@ fn fill(primary: bool, hot: bool) -> Color {
     }
 }
 
-fn clip(text: &str, limit: usize) -> String {
+pub fn clip(text: &str, limit: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= limit {
         return flat;

@@ -6,7 +6,12 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
-- Turn glass refraction off from the tray menu ("Glass refraction") or with `dock refraction off`, for the lighter glass from before: the dock stops reading the screen, its CPU use drops to zero and it shows in screenshots again. It is on by default, and the dock remembers the choice.
+- Turn glass refraction off from the right-click menu ("Glass refraction") or with `dock refraction off`, for the lighter glass from before: the dock stops reading the screen, its CPU use drops to zero and it shows in screenshots again. It is on by default, and the dock remembers the choice.
+- World clock widget: pick cities by region from the right-click menu; the island shows two of them, the card lists every city with how far ahead or behind it is. Starts with the Windows 12- or 24-hour setting; "24-hour time" in the menu switches it.
+- Calendar widget: paste your calendar's secret iCal link (Google, Outlook, iCloud) from the right-click menu. The island shows the next event and "in 12m", the card the coming week. Repeating events, cancelled dates and moved events are handled, and a link that is not a calendar says so.
+- Markets widget: watch Bitcoin, Ether, Solana and currency pairs such as euro in reais, with ▲ or ▼ for the day. Crypto can show in dollars, euros or reais. Prices refresh once a minute while the island shows, and never while it is hidden.
+- Merge widgets: "Merge with" in the right-click menu puts widgets side by side in one island, split by a thin line; "Split apart" undoes it. Your own pushed widgets can merge too, and can show two values with `["divider"]`.
+- The right-click menu shows the island's own settings (check marks, choices grouped in submenus, paste a link) and remembers them across restarts. `dock settings`, `dock menu` and `dock pick` do the same from the command line.
 - A Claude Code session that ends its turn with a question shows "waiting for you" in amber and stays on the dock until you reply. The card shows the question. Both Claude Desktop's closing question and a last line ending in "?" count.
 - Put your own island on the dock: post an activity, an own island or a widget to `island/<id>` (`dock send island/<id> @file.json`). The dock checks every rule in `GUIDELINES.md` and refuses with a plain reason, merges updates faster than once a second, and shows the island while it is the most urgent one. See "Build an island" in `GUIDELINES.md`.
 - `dock` command-line tool for agents, scripts and tests: `state`, `send`, `card open|close`, `press`, `shot` and `quit`. `SMART_DOCK_PORT` runs a test dock beside the real one.
@@ -19,6 +24,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- The right-click menu is drawn in the island's glass instead of the plain Windows menu. It rises from the pointer, submenus bud out beside their item, the highlight glides under the pointer, and arrows, Enter and Esc work. A setting the dock refuses ("Copy the link first, then pick Paste again.") shows in a small glass note beside the item instead of a Windows message box. `dock menu open|close` and `dock menu key <key>` drive it from the command line.
 - A Claude permission on the card looks like the motion mock: "Claude wants to run" with the command in a code box, then Deny, Always allow and Allow once on the right. The buttons press in under the pointer.
 - The glass bends what sits behind it near the edge, with a faint colour fringe, and shapes behind it stay readable through a lighter frost, as in the motion mock. To do this the dock reads the screen behind it, so the dock no longer appears in screenshots, recordings or screen shares (`dock shot` still shows it).
 - The island and its card read as glass: they keep the colour of what sits behind them, a brighter band of glass runs along the edge, and a thin rim catches light from the top left. Card text is also easier to read over bright windows.

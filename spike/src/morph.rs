@@ -20,7 +20,7 @@ use crate::refract::Glass;
 use crate::glass::{alpha_mask, argb, color, color_matrix, gamma, input, over, saturate, Blur, Node};
 use crate::taskbar::Edge;
 
-const TEMPO: f32 = 0.72;
+pub const TEMPO: f32 = 0.72;
 const HEAD_R: f32 = 24.0;
 pub const K: f32 = 16.0;
 const SEED_W: f32 = 28.0;
@@ -830,9 +830,12 @@ impl Shell {
     }
 
     pub fn draw(&self, morph: &Morph, frame: Frame, scale: f32) -> Result<Option<Glass>> {
-        let shapes = morph.shapes();
+        self.paint(&morph.shapes(), morph.cx(), morph.bar_top(), morph.tinted(), frame, scale)
+    }
+
+    pub fn paint(&self, shapes: &[Shape], cx: f32, bar: f32, tint: (Rgba, f32), frame: Frame, scale: f32) -> Result<Option<Glass>> {
         let loops: Vec<Vec<Vector2>> =
-            trace(&shapes, scale).into_iter().map(|points| points.into_iter().map(|p| frame.point(p)).collect()).collect();
+            trace(shapes, scale).into_iter().map(|points| points.into_iter().map(|p| frame.point(p)).collect()).collect();
         let Some(first) = loops.first().and_then(|points| points.first()) else {
             return Ok(None);
         };
@@ -858,7 +861,7 @@ impl Shell {
         let drop = Vector2::new(fall.X - base.X, fall.Y - base.Y);
         self.on_bar.place(origin, reach, drop)?;
         self.above_bar.place(origin, reach, drop)?;
-        let line = frame.point(Vector2::new(0.0, (morph.bar_top() - SHADOW_LINE) * scale));
+        let line = frame.point(Vector2::new(0.0, (bar - SHADOW_LINE) * scale));
         self.above_bar.above(frame.edge, line, origin, reach)?;
         self.halo.place(low, size)?;
         self.edge.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
@@ -878,8 +881,6 @@ impl Shell {
             Vector2::new(p.X - at.X, p.Y - at.Y)
         };
         let local = |u: f32, v: f32| from(low, u, v);
-        let cx = morph.cx();
-        let bar = morph.bar_top();
         let top = shapes.iter().map(|s| s.cy - s.hh).fold(f32::MAX, f32::min);
         let bottom = shapes.iter().map(|s| s.cy + s.hh).fold(f32::MIN, f32::max);
         let span = 0.55 * (bottom - top).min(72.0);
@@ -891,7 +892,7 @@ impl Shell {
         let radius = frame.size(GLOW);
         self.glow.SetEllipseRadius(Vector2::new(radius.X * scale, radius.Y * scale))?;
 
-        let (ink, amount) = morph.tinted();
+        let (ink, amount) = tint;
         for (stop, weight) in &self.stops {
             stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount * weight)))?;
         }

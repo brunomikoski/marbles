@@ -51,8 +51,10 @@ impl App {
             "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
             "paused": self.paused,
             "refraction": self.stage.refracting(),
+            "groups": self.groups,
             "island": { "shown": self.shown, "rect": island, "status": status(self.island.status()) },
             "card": { "open": self.card.open, "rect": card },
+            "menu": self.popup.describe(),
             "current": self.current,
             "items": items,
         })

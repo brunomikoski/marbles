@@ -13,7 +13,8 @@ cargo run --release
 - It starts on the Claude Code source. `cargo run --release -- demo` starts on the demo states instead.
 - Rest the pointer on the island for 300 ms to open the card: one row per item, and a click on a row opens it. The card closes 400 ms after the pointer leaves it and the island. It rises out of the island as one glass shape and sinks back into it. A click-through stage window (`stage.rs`) draws both from `morph.rs`: the mock's springs drive a smooth-union outline that is traced every frame while it moves. The island and card windows above it are invisible and only take the pointer. The shadow is a blurred copy of that outline, 6 px toward the bar, stronger above the bar than on it. Card and island text blur in and out as they fade, as in the mock.
 - Left-click the island opens the item it shows; with nothing showing, it opens the card. Demo cycles Idle → Needs you (yellow) → Done (green for 8 s, then neutral) → Limit reached (red) → Idle.
-- Right-click the island, or click its tray icon, for the menu: the sources (Claude Code, Demo states, Simulator), Pause alerts, Glass refraction, Open log, Quit.
+- Right-click the island, or click its tray icon, for the glass menu (`menu.rs` builds it, `popup.rs` draws it): the island's own settings, "Merge with" and "Split apart" for widgets, "Show" for the sources (Claude Code, World clock, Calendar, Markets, Demo states, Simulator), Pause alerts, Glass refraction, Open log, Quit. `cargo run --release -- show=clocks` starts on the world clock.
+- Widgets: World clock (`clocks.rs`, 40 cities, zones and summer time from Windows' own ICU), Calendar (`calendar.rs`, any secret iCal link, parsed with repeats, exceptions and moved events) and Markets (`markets.rs`, CoinGecko for crypto and AwesomeAPI for currency pairs, both without a key). `fetch.rs` makes the web requests on a worker thread with WinHTTP: one per address, every 60 s for prices and every 10 min for the calendar, none while the island is hidden, doubling the wait after each failure up to 30 min. Settings are kept in `island-spike.settings.json` (`settings.rs`); merges in the same file under `dock.groups` (`group.rs`), and the glass refraction switch under `dock.refraction`.
 - Control panel: open `http://127.0.0.1:47821/panel` while the island runs (served from `panel.html`, re-read on every load). It sends fake hook events to the Claude source, and whole bubble states (Slack, Grok, Unity, render, widgets, guideline edge cases, custom) to the Simulator source, which shows whatever was last posted to `/sim/state`.
 - `cargo run --release -- owned` makes the taskbar the window's owner (second z-order strategy).
 - `cargo run --release -- gpu` draws text on the GPU device instead of WARP.
@@ -91,7 +92,11 @@ Integrations never touch windows. Each one turns what it hears into a `Status` (
 7. Click a Desktop row: does `claude://code/continue` open that session? Click a CLI row: does its terminal come forward?
 8. The next scheduled task run: does it show with the Routine tag (`attended=0`)?
 9. A real permission prompt: in a Desktop session in Ask permissions mode, have Claude run a new Bash command, then click Allow, Always allow and Deny on the card (one run each). Does Desktop's own prompt clear when the card answers?
-10. Tray menu, Glass refraction: untick it over a striped or busy window. The edge bend should go at once, and the dock should show in a Snipping Tool capture. Tick it again: the bend comes back and the dock leaves captures.
+10. Right-click the island, Show, World clock. Then Cities: tick a city in each region and check the island and the card. Does the menu read well in light and dark mode?
+11. Copy your Google Calendar's secret iCal address, then right-click, Calendar, Paste calendar link. Does the next event show within a few seconds, and do the card rows match Google Calendar for the next week?
+12. Merge with, Markets: the island should show clock and prices split by a thin line. Then Split apart.
+13. Right-click the island: the glass menu should rise from the pointer, and hovering Show should bud its submenu out beside it after about a quarter second. Try the arrows, Enter and Esc, then a click off the menu. Does it read well over a bright and a dark window?
+14. Right-click menu, Glass refraction: untick it over a striped or busy window. The edge bend should go at once, and the dock should show in a Snipping Tool capture. Tick it again: the bend comes back and the dock leaves captures.
 
 ## Sandbox tests
 
@@ -130,7 +135,7 @@ Cheaper next steps, not tried: cap capture at 30 fps (`FRAME_INTERVAL` in `captu
 
 ### Switching it off
 
-"Glass refraction" in the tray menu and `dock refraction on|off` switch tiers while the dock runs, and the choice is saved in `settings.json` under `dock`. Off drops the capture, the Direct3D device and the drawing surface, puts the tier 1 glass brush back and lets the stage show in captures again. Measured 2026-12-01 on the same PC, test dock on port 47841, 4 s per reading:
+"Glass refraction" in the right-click menu and `dock refraction on|off` switch tiers while the dock runs, and the choice is saved in `settings.json` under `dock`. Off drops the capture, the Direct3D device and the drawing surface, puts the tier 1 glass brush back and lets the stage show in captures again. Measured 2026-12-01 on the same PC, test dock on port 47841, 4 s per reading:
 
 | State | Dock CPU | Private memory | GPU memory (dedicated) |
 |---|---|---|---|
@@ -151,3 +156,7 @@ Cheaper next steps, not tried: cap capture at 30 fps (`FRAME_INTERVAL` in `captu
 - Questions with several parts or several choices show without buttons.
 - A prompt left for 590 s lets the hook time out; the card keeps showing it until Claude moves on.
 - The tray icon is the generic Windows application icon.
+- One island at a time: a working Claude session takes the place of a widget picked under Show, and two widgets can only sit side by side by merging. Separate islands side by side need a multi-island stage.
+- A merged island's card lists two rows per widget under one header; the card has no sections yet.
+- The calendar is parsed on the UI thread, once per fetch (every 10 min). The log shows how long it took; a very large calendar could stall a frame.
+- A settings change through the inbox that names several keys keeps the keys applied before the one refused.

@@ -33,9 +33,17 @@ usage:
                               \"Build an island\"), island/<id>/clear, sim/state, ...
   dock card open|close        open or close the card
   dock press <key> [answer]   open a row, or answer its prompt (answers count from 0)
+  dock menu                   print the right-click menu of the island on screen, as JSON
+  dock menu open|close        open the right-click menu over the island, or close it
+  dock menu key <key>         press a key in the open menu: up, down, left, right, enter,
+                              esc, home or end
+  dock pick <id>              run a menu entry by its id, such as set:clocks:cities:tokyo
+  dock settings <island> [body]
+                              print an island's settings and their choices; with a body,
+                              change them first: '{\"cities\":[\"lisbon\",\"tokyo\"]}'
   dock refraction on|off      bend what sits behind the glass, or use the lighter
                               flat glass that also shows in screenshots
-  dock shot <file.png>        save the island and the open card as a PNG
+  dock shot <file.png>        save the island, the open card and the open menu as a PNG
   dock quit                   close the dock
 
 SMART_DOCK_PORT picks another port (default 47821), for a test dock beside the real one.
@@ -51,6 +59,13 @@ fn main() -> ExitCode {
         ["card", "close"] => post("dock/card/close", b""),
         ["press", key] => post(&format!("dock/press?key={key}"), b""),
         ["press", key, answer] => post(&format!("dock/press?key={key}&answer={answer}"), b""),
+        ["menu"] => post("dock/menu", b""),
+        ["menu", "open"] => post("dock/menu/open", b""),
+        ["menu", "close"] => post("dock/menu/close", b""),
+        ["menu", "key", name] => post(&format!("dock/menu/key?name={name}"), b""),
+        ["pick", id] => post(&format!("dock/pick?id={id}"), b""),
+        ["settings", island] => post(&format!("settings/{island}"), b""),
+        ["settings", island, body] => load(body).and_then(|body| post(&format!("settings/{island}"), &body)),
         ["refraction", "on"] => post("dock/refraction?on=1", b""),
         ["refraction", "off"] => post("dock/refraction?on=0", b""),
         ["send", route] => stdin().and_then(|body| post(route, &body)),
@@ -117,7 +132,9 @@ fn load(body: &str) -> Result<Vec<u8>, String> {
 
 fn shot(file: &str) -> Result<String, String> {
     let state: Value = serde_json::from_str(&post("dock/state", b"")?).map_err(|e| e.to_string())?;
-    let rects: Vec<[i32; 4]> = [&state["island"]["rect"], &state["card"]["rect"]].into_iter().filter_map(rect).collect();
+    let mut rects: Vec<[i32; 4]> = [&state["island"]["rect"], &state["card"]["rect"]].into_iter().filter_map(rect).collect();
+    let panels = state["menu"]["panels"].as_array().cloned().unwrap_or_default();
+    rects.extend(panels.iter().filter_map(|panel| rect(&panel["rect"])));
     let Some(area) = rects.into_iter().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {
         return Err("the island is hidden".into());
     };

@@ -3,11 +3,13 @@ use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionGraphicsDevice, Compositor};
 use windows::Win32::Foundation::{HMODULE, POINT};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_SIZE_F};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D_RECT_F, D2D_SIZE_F,
+};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
     D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND, D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
@@ -24,6 +26,9 @@ use windows_numerics::{Matrix3x2, Vector2};
 const GAP: f32 = 7.0;
 const ICON: f32 = 16.0;
 const LINE: f32 = 20.0;
+const RULE_SPAN: f32 = 7.0;
+const RULE_HALF: f32 = 7.0;
+const STROKE: f32 = 1.4;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Rgba(pub f32, pub f32, pub f32, pub f32);
@@ -37,6 +42,11 @@ impl Rgba {
 pub enum Item {
     Mark(Rgba),
     Check(Rgba),
+    Chevron(Rgba),
+    Clock(Rgba),
+    Calendar(Rgba),
+    Chart(Rgba),
+    Rule(Rgba),
     Ring { value: f32, track: Rgba, fill: Rgba },
     Text { text: String, bold: bool, color: Rgba },
     Slot(f32),
@@ -127,6 +137,7 @@ impl Painter {
                     (width, Some((layout, h)))
                 }
                 Item::Slot(w) => (w * s, None),
+                Item::Rule(_) => (RULE_SPAN * s, None),
                 _ => (ICON * s, None),
             };
             parts.push(part);
@@ -148,6 +159,11 @@ impl Painter {
                 match item {
                     Item::Mark(c) => self.mark(dc, x, mid, *c)?,
                     Item::Check(c) => self.check(dc, x, mid, *c)?,
+                    Item::Chevron(c) => self.chevron(dc, x, mid, *c)?,
+                    Item::Clock(c) => self.clock(dc, x, mid, *c)?,
+                    Item::Calendar(c) => self.calendar(dc, x, mid, *c)?,
+                    Item::Chart(c) => self.chart(dc, x, mid, *c)?,
+                    Item::Rule(c) => self.rule(dc, x, mid, *c)?,
                     Item::Ring { value, track, fill } => self.ring(dc, x, mid, *value, *track, *fill)?,
                     Item::Text { color, .. } => {
                         let (layout, h) = layout.as_ref().unwrap();
@@ -250,6 +266,68 @@ impl Painter {
         let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
         dc.DrawLine(p(3.4, 8.6), p(6.4, 11.6), &brush, 2.2 * k, &self.round);
         dc.DrawLine(p(6.4, 11.6), p(12.6, 4.4), &brush, 2.2 * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn chevron(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        dc.DrawLine(p(6.5, 4.5), p(10.0, 8.0), &brush, STROKE * k, &self.round);
+        dc.DrawLine(p(10.0, 8.0), p(6.5, 11.5), &brush, STROKE * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn clock(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        let face = D2D1_ELLIPSE { point: p(8.0, 8.0), radiusX: 5.9 * k, radiusY: 5.9 * k };
+        dc.DrawEllipse(&face, &brush, STROKE * k, None);
+        dc.DrawLine(p(8.0, 4.9), p(8.0, 8.0), &brush, STROKE * k, &self.round);
+        dc.DrawLine(p(8.0, 8.0), p(10.3, 9.5), &brush, STROKE * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn calendar(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        let page = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F { left: x + 2.5 * k, top: top + 3.5 * k, right: x + 13.5 * k, bottom: top + 13.5 * k },
+            radiusX: 2.6 * k,
+            radiusY: 2.6 * k,
+        };
+        dc.DrawRoundedRectangle(&page, &brush, STROKE * k, None);
+        dc.DrawLine(p(2.5, 6.9), p(13.5, 6.9), &brush, STROKE * k, None);
+        dc.DrawLine(p(5.6, 2.0), p(5.6, 5.0), &brush, STROKE * k, &self.round);
+        dc.DrawLine(p(10.4, 2.0), p(10.4, 5.0), &brush, STROKE * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn chart(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        let path = [(2.5, 11.5), (6.0, 8.0), (8.6, 10.6), (13.5, 5.7)];
+        for pair in path.windows(2) {
+            dc.DrawLine(p(pair[0].0, pair[0].1), p(pair[1].0, pair[1].1), &brush, STROKE * k, &self.round);
+        }
+        dc.DrawLine(p(10.4, 5.5), p(13.5, 5.5), &brush, STROKE * k, &self.round);
+        dc.DrawLine(p(13.5, 5.5), p(13.5, 8.6), &brush, STROKE * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn rule(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let s = self.scale;
+        let width = s.max(1.0).round();
+        let at = (x + (RULE_SPAN * s - width) / 2.0).round() + width / 2.0;
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        dc.DrawLine(Vector2::new(at, mid - RULE_HALF * s), Vector2::new(at, mid + RULE_HALF * s), &brush, width, None);
         Ok(())
     }
 

@@ -1,0 +1,219 @@
+use serde_json::{json, Map, Value};
+
+use crate::status::Integration;
+use crate::App;
+
+const FILE: &str = "settings.json";
+pub const DOCK: &str = "dock";
+const LINK_LIMIT: usize = 2048;
+
+pub struct Field {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: Kind,
+}
+
+pub enum Kind {
+    Toggle,
+    Pick { choices: Vec<Choice>, many: bool },
+    Link { help: &'static str },
+}
+
+#[derive(Clone, Copy)]
+pub struct Choice {
+    pub value: &'static str,
+    pub label: &'static str,
+    pub group: &'static str,
+}
+
+impl Field {
+    pub fn describe(&self) -> Value {
+        let mut out = json!({ "key": self.key, "label": self.label });
+        match &self.kind {
+            Kind::Toggle => out["kind"] = json!("toggle"),
+            Kind::Pick { choices, many } => {
+                out["kind"] = json!("pick");
+                out["many"] = json!(many);
+                let list: Vec<Value> =
+                    choices.iter().map(|c| json!({ "value": c.value, "label": c.label, "group": c.group })).collect();
+                out["choices"] = Value::Array(list);
+            }
+            Kind::Link { help } => {
+                out["kind"] = json!("link");
+                out["help"] = json!(help);
+            }
+        }
+        out
+    }
+
+    pub fn flip(&self, current: &Value, value: Option<&str>) -> Option<Value> {
+        match (&self.kind, value) {
+            (Kind::Toggle, None) => Some(json!(!current.as_bool().unwrap_or(false))),
+            (Kind::Pick { many: false, .. }, Some(value)) => Some(json!(value)),
+            (Kind::Pick { many: true, .. }, Some(value)) => {
+                let mut list: Vec<Value> = current.as_array().cloned().unwrap_or_default();
+                match list.iter().position(|v| v.as_str() == Some(value)) {
+                    Some(index) => {
+                        list.remove(index);
+                    }
+                    None => list.push(json!(value)),
+                }
+                Some(Value::Array(list))
+            }
+            _ => None,
+        }
+    }
+}
+
+pub fn toggle(value: &Value) -> Result<bool, String> {
+    value.as_bool().ok_or_else(|| "expected true or false".to_string())
+}
+
+pub fn one(choices: &[Choice], value: &Value) -> Result<&'static str, String> {
+    let Some(text) = value.as_str() else {
+        return Err("expected one choice as text".into());
+    };
+    find(choices, text)
+}
+
+pub fn many(choices: &[Choice], value: &Value) -> Result<Vec<&'static str>, String> {
+    let Some(list) = value.as_array() else {
+        return Err("expected a list of choices".into());
+    };
+    let mut out = Vec::new();
+    for entry in list {
+        let Some(text) = entry.as_str() else {
+            return Err("expected a list of choices as text".into());
+        };
+        let found = find(choices, text)?;
+        if !out.contains(&found) {
+            out.push(found);
+        }
+    }
+    Ok(out)
+}
+
+pub fn link(value: &Value) -> Result<Option<String>, String> {
+    let text = match value {
+        Value::Null => return Ok(None),
+        Value::String(text) => text.trim(),
+        _ => return Err("expected a link as text".into()),
+    };
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.len() > LINK_LIMIT || text.chars().any(char::is_whitespace) {
+        return Err("that is not a link".into());
+    }
+    if let Some(rest) = text.strip_prefix("webcal://") {
+        return Ok(Some(format!("https://{rest}")));
+    }
+    if text.starts_with("https://") || text.starts_with("http://") {
+        return Ok(Some(text.to_string()));
+    }
+    Err("the link must start with https://, http:// or webcal://".into())
+}
+
+fn find(choices: &[Choice], text: &str) -> Result<&'static str, String> {
+    choices
+        .iter()
+        .find(|choice| choice.value == text)
+        .map(|choice| choice.value)
+        .ok_or_else(|| format!("\"{text}\" is not one of the choices"))
+}
+
+pub fn apply(sources: &mut [Box<dyn Integration>], saved: &Value) {
+    for source in sources.iter_mut() {
+        let Some(values) = saved[source.id()].as_object() else {
+            continue;
+        };
+        for (key, value) in values {
+            if let Err(e) = source.set(key, value) {
+                note!("{}: saved setting {key} ignored: {e}", source.id());
+            }
+        }
+    }
+}
+
+impl App {
+    pub(crate) fn settings_reply(&mut self, island: &str, body: &[u8]) -> String {
+        let Some(index) = self.index(island) else {
+            return json!({ "error": format!("there is no island \"{island}\"") }).to_string();
+        };
+        if !body.is_empty() {
+            let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(body) else {
+                return json!({ "error": "send a JSON object such as {\"hour24\": false}" }).to_string();
+            };
+            for (key, value) in &values {
+                if let Err(e) = self.sources[index].set(key, value) {
+                    return json!({ "error": format!("{key}: {e}") }).to_string();
+                }
+            }
+            note!("{island}: settings changed from the inbox");
+            self.keep();
+        }
+        let source = &self.sources[index];
+        let fields: Vec<Value> = source.fields().iter().map(Field::describe).collect();
+        json!({ "island": island, "fields": fields, "values": source.settings() }).to_string()
+    }
+}
+
+pub fn load() -> Value {
+    let Some(path) = crate::data_path(FILE) else {
+        return Value::Null;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Value::Null;
+    };
+    match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(_) => {
+            note!("settings file unreadable, using defaults");
+            Value::Null
+        }
+    }
+}
+
+pub fn store(value: &Map<String, Value>) {
+    let Some(path) = crate::data_path(FILE) else {
+        return;
+    };
+    let text = serde_json::to_string_pretty(value).unwrap_or_default();
+    if let Err(e) = std::fs::write(path, text) {
+        note!("settings not saved: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CHOICES: [Choice; 2] =
+        [Choice { value: "a", label: "A", group: "" }, Choice { value: "b", label: "B", group: "" }];
+
+    #[test]
+    fn many_keeps_known_choices_once() {
+        assert_eq!(many(&CHOICES, &json!(["b", "a", "b"])), Ok(vec!["b", "a"]));
+        assert!(many(&CHOICES, &json!(["c"])).is_err());
+        assert!(many(&CHOICES, &json!("a")).is_err());
+    }
+
+    #[test]
+    fn links_must_be_web_links() {
+        assert_eq!(link(&json!("webcal://x.example/cal.ics")), Ok(Some("https://x.example/cal.ics".into())));
+        assert_eq!(link(&json!(" https://x.example/a.ics ")), Ok(Some("https://x.example/a.ics".into())));
+        assert_eq!(link(&json!("")), Ok(None));
+        assert_eq!(link(&Value::Null), Ok(None));
+        assert!(link(&json!("file:///c:/secret")).is_err());
+        assert!(link(&json!("https://x.example/a b")).is_err());
+    }
+
+    #[test]
+    fn flip_toggles_a_choice_in_a_list() {
+        let field = Field { key: "k", label: "K", kind: Kind::Pick { choices: CHOICES.to_vec(), many: true } };
+        assert_eq!(field.flip(&json!(["a"]), Some("b")), Some(json!(["a", "b"])));
+        assert_eq!(field.flip(&json!(["a", "b"]), Some("a")), Some(json!(["b"])));
+        let toggle = Field { key: "t", label: "T", kind: Kind::Toggle };
+        assert_eq!(toggle.flip(&json!(true), None), Some(json!(false)));
+    }
+}
