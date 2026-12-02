@@ -285,7 +285,7 @@ The dock captures its monitor with Windows Graphics Capture and draws the glass 
 3. **Tone and lens band:** tier 1 steps 1 and 2, computed in the shader.
 4. Inner shading, specular rim, state tint, glow and sheen stay the tier 1 composition layers above the shader output.
 
-The dock's stage window is excluded from screen capture so the glass never refracts itself. `dock shot` reveals it for the shot. Start the dock with `flat` to draw tier 1 instead; tier 1 is also the fallback when the GPU device or the capture cannot start.
+The dock's stage window is excluded from screen capture so the glass never refracts itself. `dock shot` reveals it for the shot. Refraction is on by default; turning off "Glass refraction" in the tray menu (or `dock refraction off`) stops the capture, drops the GPU device and draws tier 1, and the choice is saved in `settings.json` under `dock`. Tier 1 is also the fallback when the GPU device or the capture cannot start.
 
 ### Measured contrast
 Neutral glass: the worst case is a backdrop brighter than the ceiling, so the glass sits exactly at it. Computed at the ceilings (WCAG ratio):

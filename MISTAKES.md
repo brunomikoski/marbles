@@ -2,6 +2,11 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## Each capture session kept 32 MB of GPU memory
+
+Tier 2's cost was measured once per scene, so nobody saw that every Windows Graphics Capture session leaves a monitor-sized buffer behind when it closes. Switching refraction off and on six times took the dock from 113 MB to 304 MB of GPU memory. Releasing the Composition objects, flushing the Direct3D context, draining the frame pool and reusing the device all left it in place (`spike/NOTES.md`, known gaps).
+**Rule:** after any change that starts or stops a capture, a device or a surface, repeat it five times and read the dock's `GPU Process Memory` dedicated usage before and after. CPU and private memory alone do not show a GPU leak.
+
 ## The refracting glass redrew itself forever
 
 Windows Graphics Capture reports dirty rects for windows excluded from capture too. Every repaint of the glass, and every island pulse that DWM animates, came back as a dirty rect over the glass, which triggered the next repaint: about 50 a second with nothing moving behind the dock.

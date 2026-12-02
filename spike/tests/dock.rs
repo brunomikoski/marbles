@@ -225,6 +225,26 @@ fn the_card_opens_closes_and_shoots() {
     assert_eq!(closed["card"]["open"], false);
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn refraction_turns_off_and_stays_off_after_a_restart() {
+    {
+        let dock = Dock::start();
+        let on: Value = serde_json::from_str(&dock.run(&["refraction", "on"]).out).unwrap();
+        assert_eq!(on["refraction"], true);
+        let off: Value = serde_json::from_str(&dock.run(&["refraction", "off"]).out).unwrap();
+        assert_eq!(off["refraction"], false);
+    }
+    let dock = Dock::start();
+    assert_eq!(dock.state()["refraction"], false, "the choice is kept after a restart");
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-flat-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", &file.to_string_lossy()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    let _ = std::fs::remove_file(&file);
+    let on: Value = serde_json::from_str(&dock.run(&["refraction", "on"]).out).unwrap();
+    assert_eq!(on["refraction"], true);
+}
+
 fn render(tone: &str, fraction: f64, detail: &str) -> Value {
     json!({
         "kind": "activity",

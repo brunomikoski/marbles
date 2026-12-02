@@ -13,7 +13,7 @@ cargo run --release
 - It starts on the Claude Code source. `cargo run --release -- demo` starts on the demo states instead.
 - Rest the pointer on the island for 300 ms to open the card: one row per item, and a click on a row opens it. The card closes 400 ms after the pointer leaves it and the island. It rises out of the island as one glass shape and sinks back into it. A click-through stage window (`stage.rs`) draws both from `morph.rs`: the mock's springs drive a smooth-union outline that is traced every frame while it moves. The island and card windows above it are invisible and only take the pointer. The shadow is a blurred copy of that outline, 6 px toward the bar, stronger above the bar than on it. Card and island text blur in and out as they fade, as in the mock.
 - Left-click the island opens the item it shows; with nothing showing, it opens the card. Demo cycles Idle → Needs you (yellow) → Done (green for 8 s, then neutral) → Limit reached (red) → Idle.
-- Right-click the island, or click its tray icon, for the menu: the sources (Claude Code, Demo states, Simulator), Pause alerts, Open log, Quit.
+- Right-click the island, or click its tray icon, for the menu: the sources (Claude Code, Demo states, Simulator), Pause alerts, Glass refraction, Open log, Quit.
 - Control panel: open `http://127.0.0.1:47821/panel` while the island runs (served from `panel.html`, re-read on every load). It sends fake hook events to the Claude source, and whole bubble states (Slack, Grok, Unity, render, widgets, guideline edge cases, custom) to the Simulator source, which shows whatever was last posted to `/sim/state`.
 - `cargo run --release -- owned` makes the taskbar the window's owner (second z-order strategy).
 - `cargo run --release -- gpu` draws text on the GPU device instead of WARP.
@@ -91,6 +91,7 @@ Integrations never touch windows. Each one turns what it hears into a `Status` (
 7. Click a Desktop row: does `claude://code/continue` open that session? Click a CLI row: does its terminal come forward?
 8. The next scheduled task run: does it show with the Routine tag (`attended=0`)?
 9. A real permission prompt: in a Desktop session in Ask permissions mode, have Claude run a new Bash command, then click Allow, Always allow and Deny on the card (one run each). Does Desktop's own prompt clear when the card answers?
+10. Tray menu, Glass refraction: untick it over a striped or busy window. The edge bend should go at once, and the dock should show in a Snipping Tool capture. Tick it again: the bend comes back and the dock leaves captures.
 
 ## Sandbox tests
 
@@ -106,7 +107,7 @@ Windows Sandbox runs the same Windows build, clean, so taskbar settings can chan
 
 Tier 2 captures the dock's monitor with Windows Graphics Capture on a hardware Direct3D 11 device and draws the glass body with the mock's lens in a pixel shader (`capture.rs`, `refract.rs`, `DESIGN.md` Native recipe tier 2). The stage window is excluded from capture. A captured frame only leads to work when one of its dirty rects touches the glass and does not stay inside the dock's own glass and shadow; the glass then repaints only if a 1/8-scale readback of the region behind it changed. Capture stops while the dock is hidden.
 
-Measured 2026-12-01 on the founder's PC (3840 x 2160 at 125%), test dock on port 47841, real dock paused, 20 s per scene, same binary started with `flat` (tier 1) and without (tier 2). "Stripes" is a 60 fps animated window behind the card's area. Other apps on the monitor kept repainting during every scene.
+Measured 2026-12-01 on the founder's PC (3840 x 2160 at 125%), test dock on port 47841, real dock paused, 20 s per scene, same binary started with refraction off (tier 1) and on (tier 2). "Stripes" is a 60 fps animated window behind the card's area. Other apps on the monitor kept repainting during every scene.
 
 | Scene | Dock CPU, tier 1 | Dock CPU, tier 2 | Dock GPU 3D | DWM GPU 3D, tier 1 → 2 |
 |---|---|---|---|---|
@@ -127,12 +128,23 @@ Product costs beyond the numbers: the dock disappears from screenshots, recordin
 
 Cheaper next steps, not tried: cap capture at 30 fps (`FRAME_INTERVAL` in `capture.rs`), refract only while the card is open and keep tier 1 for the island on the taskbar, copy the region on arrival and keep one capture buffer instead of two.
 
+### Switching it off
+
+"Glass refraction" in the tray menu and `dock refraction on|off` switch tiers while the dock runs, and the choice is saved in `settings.json` under `dock`. Off drops the capture, the Direct3D device and the drawing surface, puts the tier 1 glass brush back and lets the stage show in captures again. Measured 2026-12-01 on the same PC, test dock on port 47841, 4 s per reading:
+
+| State | Dock CPU | Private memory | GPU memory (dedicated) |
+|---|---|---|---|
+| Refraction on | 190 to 470 ms | 60 to 66 MB | 113 MB |
+| Switched off while running | 0 ms | 15 to 18 MB | 32 MB for every capture session since the dock started |
+| Started with refraction off | 0 ms | 8 to 9 MB | 0 MB |
+
 ## Known gaps in the spike
 
 - The window is as wide as the widest state, so its invisible part eats clicks on the empty taskbar to the island's left.
 - Primary monitor only.
-- Tier 1 (`flat`) cannot bend the backdrop at the edge or fringe its colours: Composition will not transform a backdrop brush. A `CompositionVisualSurface` of a host-backdrop visual can be moved and scaled (tested), but that backdrop is blurred so wide that a 48 px checker behind it reads as one flat colour, so a bend shows nothing. Tier 2 bends it; see Refraction cost.
+- Tier 1 (refraction off) cannot bend the backdrop at the edge or fringe its colours: Composition will not transform a backdrop brush. A `CompositionVisualSurface` of a host-backdrop visual can be moved and scaled (tested), but that backdrop is blurred so wide that a 48 px checker behind it reads as one flat colour, so a bend shows nothing. Tier 2 bends it; see Refraction cost.
 - Tier 2 does not see a change that stays entirely under the glass and its shadow (a blinking caret behind the card, say) until something larger changes, because the dock cannot tell such a rect from its own redraw. Protected video behind the glass reads as black. Right after `dock shot`, one captured frame may still contain the dock.
+- Every capture session leaves one monitor-sized buffer of GPU memory behind when it closes: 31.9 MB at 3840 x 2160, measured as +32 MB per switch off and on, steady after 10 s. A session restarts each time refraction is switched on and, through the same code, each time the dock comes back after a fullscreen app (that path not measured), so GPU memory grows until the dock restarts. It still happens when the dock takes no frames at all, and changing the pool's buffer count, dirty-region mode, update interval, free-threaded pool, border, cursor or display affinity, reusing the capture item or reusing the Direct3D device does not stop it. A closed session's frame pool cannot start another one ("Catastrophic failure"). Seen on Windows 11 build 26300 (Insider) only, so it may be a Windows bug. Not fixed.
 - Events sent while the island is closed are lost; a session reappears on its next event.
 - Cloud routines are invisible: they fire no hooks on this PC.
 - CLI prompts show on the card without buttons; only Desktop prompts are held.

@@ -18,6 +18,7 @@ impl App {
             "card/close" => self.close_card()?,
             "quit" => unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))? },
             "reveal" => self.stage.reveal(param(query, "on").as_deref() == Some("1"))?,
+            "refraction" => self.refract(param(query, "on").as_deref() == Some("1"))?,
             "press" => {
                 let key = param(query, "key").unwrap_or_default();
                 let hit = match param(query, "answer").and_then(|a| a.parse().ok()) {
@@ -49,6 +50,7 @@ impl App {
             "picked": self.sources[self.active].id(),
             "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
             "paused": self.paused,
+            "refraction": self.stage.refracting(),
             "island": { "shown": self.shown, "rect": island, "status": status(self.island.status()) },
             "card": { "open": self.card.open, "rect": card },
             "current": self.current,

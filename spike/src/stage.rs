@@ -56,14 +56,18 @@ pub struct Stage {
 }
 
 impl Stage {
-    pub fn new(comp: &Compositor, hwnd: HWND, target: DesktopWindowTarget, root: ContainerVisual, scale: f32, stem: f32) -> Result<Self> {
+    pub fn new(
+        comp: &Compositor,
+        hwnd: HWND,
+        target: DesktopWindowTarget,
+        root: ContainerVisual,
+        scale: f32,
+        stem: f32,
+        refract: bool,
+    ) -> Result<Self> {
         let shell = Shell::new(comp, scale)?;
         root.Children()?.InsertAtTop(&shell.root)?;
-        let refract = refraction(comp, hwnd);
-        if let Some(r) = &refract {
-            shell.refract(&r.brush().cast()?)?;
-        }
-        Ok(Self {
+        let mut stage = Self {
             hwnd,
             comp: comp.clone(),
             root,
@@ -79,9 +83,11 @@ impl Stage {
             dirty: true,
             fresh: false,
             last: Instant::now(),
-            refract,
+            refract: None,
             _target: target,
-        })
+        };
+        stage.refraction(refract)?;
+        Ok(stage)
     }
 
     pub fn rebuild(&mut self, scale: f32, stem: f32) -> Result<()> {
@@ -89,7 +95,7 @@ impl Stage {
         self.shell = Shell::new(&self.comp, scale)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;
         if let Some(r) = &self.refract {
-            self.shell.refract(&r.brush().cast()?)?;
+            self.shell.refract(Some(&r.brush().cast()?))?;
         }
         self.morph = Morph::new(stem / scale);
         self.scale = scale;
@@ -184,6 +190,32 @@ impl Stage {
         r.hold(on);
         let affinity = if on { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE };
         unsafe { SetWindowDisplayAffinity(self.hwnd, affinity) }
+    }
+
+    pub fn refracting(&self) -> bool {
+        self.refract.is_some()
+    }
+
+    pub fn refraction(&mut self, on: bool) -> Result<()> {
+        if on == self.refracting() {
+            return Ok(());
+        }
+        self.wake();
+        if !on {
+            self.shell.refract(None)?;
+            self.refract = None;
+            return unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_NONE) };
+        }
+        let Some(r) = refraction(&self.comp, self.hwnd) else {
+            return Ok(());
+        };
+        self.shell.refract(Some(&r.brush().cast()?))?;
+        self.refract = Some(r);
+        if self.shown {
+            let stage = self.rect;
+            self.watch(&stage);
+        }
+        Ok(())
     }
 
     fn watch(&mut self, stage: &RECT) {
@@ -318,9 +350,6 @@ impl Stage {
 }
 
 fn refraction(comp: &Compositor, hwnd: HWND) -> Option<Refract> {
-    if std::env::args().any(|a| a == "flat") {
-        return None;
-    }
     let refract = match Refract::new(comp) {
         Ok(r) => r,
         Err(e) => {

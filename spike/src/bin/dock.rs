@@ -33,6 +33,8 @@ usage:
                               \"Build an island\"), island/<id>/clear, sim/state, ...
   dock card open|close        open or close the card
   dock press <key> [answer]   open a row, or answer its prompt (answers count from 0)
+  dock refraction on|off      bend what sits behind the glass, or use the lighter
+                              flat glass that also shows in screenshots
   dock shot <file.png>        save the island and the open card as a PNG
   dock quit                   close the dock
 
@@ -49,6 +51,8 @@ fn main() -> ExitCode {
         ["card", "close"] => post("dock/card/close", b""),
         ["press", key] => post(&format!("dock/press?key={key}"), b""),
         ["press", key, answer] => post(&format!("dock/press?key={key}&answer={answer}"), b""),
+        ["refraction", "on"] => post("dock/refraction?on=1", b""),
+        ["refraction", "off"] => post("dock/refraction?on=0", b""),
         ["send", route] => stdin().and_then(|body| post(route, &body)),
         ["send", route, body] => load(body).and_then(|body| post(route, &body)),
         ["shot", file] => shot(file),

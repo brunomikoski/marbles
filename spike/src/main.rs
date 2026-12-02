@@ -64,7 +64,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, ContainerVisual};
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use card::{Card, Content, Hit};
 use draw::Painter;
@@ -114,9 +114,13 @@ const FRAME: Duration = Duration::from_millis(16);
 const MENU_PAUSE: usize = 2;
 const MENU_LOG: usize = 3;
 const MENU_QUIT: usize = 4;
+const MENU_REFRACTION: usize = 5;
 const MENU_SOURCE: usize = 100;
 const LOG_FILE: &str = "log";
 const STATE_FILE: &str = "state.json";
+const SETTINGS_FILE: &str = "settings.json";
+const DOCK_SETTINGS: &str = "dock";
+const REFRACTION: &str = "refraction";
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -159,6 +163,40 @@ fn save(sources: &[Box<dyn Integration>]) {
     if let Err(e) = std::fs::write(path, Value::Object(state).to_string()) {
         note!("state not saved: {e}");
     }
+}
+
+fn load_settings() -> Value {
+    let Some(path) = data_path(SETTINGS_FILE) else {
+        return Value::Null;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Value::Null;
+    };
+    serde_json::from_str(&text).unwrap_or(Value::Null)
+}
+
+fn store_settings(settings: &Value) {
+    let Some(path) = data_path(SETTINGS_FILE) else {
+        return;
+    };
+    if let Err(e) = std::fs::write(path, serde_json::to_string_pretty(settings).unwrap_or_default()) {
+        note!("settings not saved: {e}");
+    }
+}
+
+fn refraction_wanted(settings: &Value) -> bool {
+    settings[DOCK_SETTINGS][REFRACTION].as_bool().unwrap_or(true)
+}
+
+fn with_refraction(mut settings: Value, on: bool) -> Value {
+    if !settings.is_object() {
+        settings = json!({});
+    }
+    if !settings[DOCK_SETTINGS].is_object() {
+        settings[DOCK_SETTINGS] = json!({});
+    }
+    settings[DOCK_SETTINGS][REFRACTION] = json!(on);
+    settings
 }
 
 fn write_note(text: String) {
@@ -693,6 +731,13 @@ impl App {
         self.refresh()
     }
 
+    pub(crate) fn refract(&mut self, on: bool) -> Result<()> {
+        self.stage.refraction(on)?;
+        note!("glass refraction: wanted {on}, running {}", self.stage.refracting());
+        store_settings(&with_refraction(load_settings(), on));
+        Ok(())
+    }
+
     fn check_top(&mut self, after: u32) {
         if !self.shown {
             return;
@@ -962,6 +1007,7 @@ fn tray(hwnd: HWND, add: bool) {
 
 struct MenuState {
     paused: bool,
+    refraction: bool,
     titles: Vec<String>,
     active: usize,
 }
@@ -971,6 +1017,7 @@ fn open_menu(hwnd: HWND) {
         cell.try_borrow().ok().and_then(|app| {
             app.as_ref().map(|a| MenuState {
                 paused: a.paused,
+                refraction: a.stage.refracting(),
                 titles: a.sources.iter().map(|s| s.title().to_string()).collect(),
                 active: a.active,
             })
@@ -986,6 +1033,7 @@ fn open_menu(hwnd: HWND) {
             note!("pause alerts: {}", app.paused);
             Ok(())
         }),
+        MENU_REFRACTION => with_app(|app| app.refract(!app.stage.refracting())),
         MENU_LOG => open_log(),
         MENU_QUIT => unsafe {
             let _ = DestroyWindow(hwnd);
@@ -1004,6 +1052,8 @@ unsafe fn track_menu(hwnd: HWND, state: &MenuState) -> Result<usize> {
     AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
     let pause = if state.paused { MF_STRING | MF_CHECKED } else { MF_STRING };
     AppendMenuW(menu, pause, MENU_PAUSE, w!("Pause alerts"))?;
+    let refraction = if state.refraction { MF_STRING | MF_CHECKED } else { MF_STRING };
+    AppendMenuW(menu, refraction, MENU_REFRACTION, w!("Glass refraction"))?;
     AppendMenuW(menu, MF_STRING, MENU_LOG, w!("Open log"))?;
     AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
     AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit"))?;
@@ -1259,7 +1309,7 @@ fn run() -> Result<()> {
     let status = choose(&[], sources[active].idle(started), 0).status;
     let (island, painter) = build(&comp, &bar, &rect, status)?;
     let card = Card::new(&comp, card_hwnd, painter, bar.scale)?;
-    let stage = Stage::new(&comp, stage_hwnd, target, root, bar.scale, island.height())?;
+    let stage = Stage::new(&comp, stage_hwnd, target, root, bar.scale, island.height(), refraction_wanted(&load_settings()))?;
     stage.hold(&island, &card)?;
     let gap = scan(&bar, &scanner, island.height())?;
     note!(
@@ -1368,5 +1418,24 @@ fn dispatch(msg: &MSG) {
 fn main() {
     if let Err(e) = run() {
         note!("fatal: {e:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refraction_is_on_unless_turned_off() {
+        assert!(refraction_wanted(&Value::Null));
+        assert!(refraction_wanted(&json!({ "dock": { "groups": [] } })));
+        assert!(!refraction_wanted(&json!({ "dock": { "refraction": false } })));
+    }
+
+    #[test]
+    fn saving_refraction_keeps_the_other_settings() {
+        let saved = with_refraction(json!({ "clocks": { "hour24": true }, "dock": { "groups": [["a", "b"]] } }), false);
+        assert_eq!(saved, json!({ "clocks": { "hour24": true }, "dock": { "groups": [["a", "b"]], "refraction": false } }));
+        assert_eq!(with_refraction(json!("broken"), true), json!({ "dock": { "refraction": true } }));
     }
 }

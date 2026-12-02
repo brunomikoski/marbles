@@ -721,6 +721,7 @@ pub struct Shell {
     above_bar: Shadow,
     path: CompositionPathGeometry,
     layers: Vec<SpriteVisual>,
+    glass: CompositionBrush,
     lens: Band,
     lens_light: SpriteVisual,
     mirror: CompositionVisualSurface,
@@ -820,12 +821,12 @@ impl Shell {
         let mut stops: Vec<_> = gradient_stops(&tint.cast()?)?.into_iter().zip([0.0, 1.0]).collect();
         stops.extend(gradient_stops(&glow.cast()?)?.into_iter().zip(GLOW_STOPS.map(|(_, weight)| weight)));
         let factory = unsafe { D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
-        Ok(Self { root, content, on_bar, above_bar, path, layers, lens, lens_light, mirror, halo, edge, rim, desk, lens_desk, tint, glow, sheen, stops, factory })
+        Ok(Self { root, content, on_bar, above_bar, path, layers, glass: glass.cast()?, lens, lens_light, mirror, halo, edge, rim, desk, lens_desk, tint, glow, sheen, stops, factory })
     }
 
-    pub fn refract(&self, brush: &CompositionBrush) -> Result<()> {
-        self.layers[0].SetBrush(brush)?;
-        self.lens_light.SetIsVisible(false)
+    pub fn refract(&self, brush: Option<&CompositionBrush>) -> Result<()> {
+        self.layers[0].SetBrush(brush.unwrap_or(&self.glass))?;
+        self.lens_light.SetIsVisible(brush.is_none())
     }
 
     pub fn draw(&self, morph: &Morph, frame: Frame, scale: f32) -> Result<Option<Glass>> {
