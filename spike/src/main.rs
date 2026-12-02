@@ -44,6 +44,7 @@ use std::time::{Duration, Instant};
 use windows::core::{w, Interface, Result, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -253,6 +254,7 @@ struct App {
     drops: u32,
     nudged: Option<Instant>,
     top_after: u32,
+    hit_rects: Vec<RECT>,
 }
 
 impl App {
@@ -296,6 +298,19 @@ impl App {
                 r.bottom - r.top,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             )?;
+        }
+        let widths: Vec<f32> = self.lanes.iter().map(|lane| lane.island.width()).collect();
+        let rects = pill_rects(
+            slot.length,
+            self.bar.thickness(&rect),
+            self.bar.horizontal(),
+            slot.form == Form::Compact,
+            &widths,
+            morph::SPACE * self.bar.scale,
+        );
+        if rects != self.hit_rects {
+            apply_hit_region(self.hwnd, &rects);
+            self.hit_rects = rects;
         }
         let centred = slot.form == Form::Compact;
         self.stage.place(&self.bar, &rect, Place { along: slot.along, length: slot.length, centred })?;
@@ -1247,6 +1262,45 @@ fn slot_for(bar: &Taskbar, gap: Option<Gap>, wide: f32, compact: f32) -> Option<
     Some(Slot { form, along: gap.end - margin - length, length })
 }
 
+fn pill_rects(length: i32, thickness: i32, horizontal: bool, compact: bool, widths: &[f32], space: f32) -> Vec<RECT> {
+    if widths.is_empty() || length <= 0 || thickness <= 0 {
+        return Vec::new();
+    }
+    let total = widths.iter().sum::<f32>() + space * (widths.len() as f32 - 1.0).max(0.0);
+    let mut cursor = if compact { (length as f32 - total) / 2.0 } else { length as f32 - total };
+    let mut rects = Vec::with_capacity(widths.len());
+    for &width in widths {
+        let start = cursor.floor().max(0.0) as i32;
+        let end = (cursor + width).ceil().min(length as f32) as i32;
+        if end > start {
+            let rect = if horizontal {
+                RECT { left: start, top: 0, right: end, bottom: thickness }
+            } else {
+                RECT { left: 0, top: start, right: thickness, bottom: end }
+            };
+            rects.push(rect);
+        }
+        cursor += width + space;
+    }
+    rects
+}
+
+// HTTRANSPARENT in WM_NCHITTEST only passes through to windows on the same thread; SetWindowRgn
+// lets clicks on empty taskbar space between or beside capsules reach explorer.exe underneath.
+fn apply_hit_region(hwnd: HWND, rects: &[RECT]) {
+    unsafe {
+        let combined = CreateRectRgn(0, 0, 0, 0);
+        for rect in rects {
+            let part = CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom);
+            CombineRgn(Some(combined), Some(combined), Some(part), RGN_OR);
+            let _ = DeleteObject(part.into());
+        }
+        if SetWindowRgn(hwnd, Some(combined), false) == 0 {
+            let _ = DeleteObject(combined.into());
+        }
+    }
+}
+
 fn busy() -> bool {
     APP.with(|cell| cell.try_borrow().ok().and_then(|app| app.as_ref().map(|app| app.stage.busy() || app.popup.busy())).unwrap_or(false))
 }
@@ -1716,6 +1770,7 @@ fn run() -> Result<()> {
             drops: 0,
             nudged: None,
             top_after: TOP_FALLBACK_MS,
+            hit_rects: Vec::new(),
         })
     });
     with_app(|app| {
@@ -1792,5 +1847,25 @@ mod tests {
         assert!(!capture_overlay("vlc.exe"));
         assert!(!capture_overlay("dota2.exe"));
         assert!(!capture_overlay(""));
+    }
+
+    #[test]
+    fn hit_rects_exclude_empty_margin_and_gaps_between_islands() {
+        let rects = pill_rects(300, 48, true, false, &[100.0, 80.0], 12.0);
+        assert_eq!(
+            rects,
+            [
+                RECT { left: 108, top: 0, right: 208, bottom: 48 },
+                RECT { left: 220, top: 0, right: 300, bottom: 48 },
+            ]
+        );
+        let vertical = pill_rects(120, 48, false, true, &[32.0, 32.0], 12.0);
+        assert_eq!(
+            vertical,
+            [
+                RECT { left: 0, top: 22, right: 48, bottom: 54 },
+                RECT { left: 0, top: 66, right: 48, bottom: 98 },
+            ]
+        );
     }
 }

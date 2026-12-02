@@ -48,6 +48,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Neighbouring islands stay optically separate in both glass tiers (per-island smooth union instead of blending across islands) and Tier 2 refraction now supports up to 16 shapes instead of dropping shapes past 4.
+- Empty taskbar space beside or between capsules passes clicks straight through to the Windows taskbar instead of being eaten by the invisible hit-test window.
 - Taking a screenshot with Win+Shift+S or the Snipping Tool no longer hides the dock and closes its open card. Windows reports the screenshot overlay as a fullscreen app, so the dock vanished for as long as the overlay was up. Real fullscreen apps, such as games, video and a browser in F11, still hide it.
 - A Claude Desktop session's closing question now shows the same buttons as the app, such as "Commit changes" and "Not yet", about a second after the app draws them. A click opens the session, puts what the app would send in its message box and sends it, so you can answer Claude from the island alone. A draft you left in that box is never touched: the answer then waits on the clipboard.
 - Hovering a card row that holds a question now lights the whole row, question and buttons included, not just its title line. The row stays lit while you point at one of its buttons, and clicking the question text opens the session like the rest of the row.

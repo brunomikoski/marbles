@@ -35,12 +35,12 @@ const REACH: f32 = BEND * 1.12 + BAR_BLUR * 1.5;
 const MIPS: u32 = 6;
 const SAMPLE_MIP: u32 = 3;
 const BUCKET: i32 = 64;
-const SHAPES: usize = 4;
+const SHAPES: usize = 16;
 
 const SHADER: &str = r#"
 cbuffer Glass : register(b0) {
-    float4 boxes[4];
-    float4 radii;
+    float4 boxes[16];
+    float4 meta[16];
     float4 place;
     float4 extent;
     float4 desk;
@@ -69,12 +69,29 @@ float smin(float a, float b, float k) {
 }
 
 float field(float2 p) {
-    float d = 1e4;
-    for (int i = 0; i < 4; i++) {
-        if (i >= (int)shape.z) break;
-        d = smin(d, rbox(p - boxes[i].xy, boxes[i].zw, radii[i]), shape.x);
+    int count = (int)shape.z;
+    float best = 1e4;
+    for (int i = 0; i < 16; i++) {
+        if (i >= count) break;
+        float g = meta[i].y;
+        bool seen = false;
+        for (int k = 0; k < i; k++) {
+            if (meta[k].y == g) {
+                seen = true;
+                break;
+            }
+        }
+        if (seen) continue;
+        float d = rbox(p - boxes[i].xy, boxes[i].zw, meta[i].x);
+        for (int j = i + 1; j < 16; j++) {
+            if (j >= count) break;
+            if (meta[j].y == g) {
+                d = smin(d, rbox(p - boxes[j].xy, boxes[j].zw, meta[j].x), shape.x);
+            }
+        }
+        best = min(best, d);
     }
-    return d;
+    return best;
 }
 
 float3 tap(float2 p, float lod) {
@@ -124,10 +141,10 @@ pub struct Glass {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Constants {
     boxes: [[f32; 4]; SHAPES],
-    radii: [f32; 4],
+    meta: [[f32; 4]; SHAPES],
     place: [f32; 4],
     extent: [f32; 4],
     desk: [f32; 4],
@@ -135,6 +152,22 @@ struct Constants {
     desk_tone: [f32; 4],
     bar_tone: [f32; 4],
     lens: [f32; 4],
+}
+
+impl Default for Constants {
+    fn default() -> Self {
+        Self {
+            boxes: [[0.0; 4]; SHAPES],
+            meta: [[0.0; 4]; SHAPES],
+            place: [0.0; 4],
+            extent: [0.0; 4],
+            desk: [0.0; 4],
+            shape: [0.0; 4],
+            desk_tone: [0.0; 4],
+            bar_tone: [0.0; 4],
+            lens: [0.0; 4],
+        }
+    }
 }
 
 struct Plan {
@@ -479,7 +512,7 @@ fn constants(glass: &Glass, shift: (i32, i32), span: (i32, i32)) -> Constants {
     let mut c = Constants::default();
     for (i, shape) in glass.shapes.iter().take(SHAPES).enumerate() {
         c.boxes[i] = [shape.cx, shape.cy, shape.hw, shape.hh];
-        c.radii[i] = shape.r;
+        c.meta[i] = [shape.r, shape.group as f32, 0.0, 0.0];
     }
     c.place = [0.0, 0.0, shift.0 as f32, shift.1 as f32];
     c.extent = [span.0 as f32, span.1 as f32, 0.0, 0.0];
@@ -538,7 +571,7 @@ mod tests {
 
     #[test]
     fn the_constants_match_the_shader_layout() {
-        assert_eq!(size_of::<Constants>(), 192);
+        assert_eq!(size_of::<Constants>(), 624);
     }
 
     #[test]
@@ -552,7 +585,7 @@ mod tests {
         let glass = Glass {
             low: Vector2::new(0.0, 0.0),
             size: Vector2::new(100.0, 40.0),
-            shapes: vec![Shape { cx: 50.0, cy: 20.0, hw: 50.0, hh: 20.0, r: 20.0 }],
+            shapes: vec![Shape { cx: 50.0, cy: 20.0, hw: 50.0, hh: 20.0, r: 20.0, group: 0 }],
             desk: (Vector2::new(0.0, 0.0), Vector2::new(0.0, 10.0)),
             scale: 1.5,
         };
@@ -560,5 +593,23 @@ mod tests {
         assert_eq!(c.place[2..], [30.0, 30.0]);
         assert_eq!(c.extent[..2], [160.0, 100.0]);
         assert_eq!(c.shape[2], 1.0);
+        assert_eq!(c.meta[0][..2], [20.0, 0.0]);
+    }
+
+    #[test]
+    fn more_than_four_shapes_keep_their_groups_in_constants() {
+        let shapes: Vec<Shape> = (0..6)
+            .map(|i| Shape { cx: i as f32 * 80.0, cy: 20.0, hw: 30.0, hh: 16.0, r: 16.0, group: (i / 2) as u32 })
+            .collect();
+        let glass = Glass {
+            low: Vector2::new(0.0, 0.0),
+            size: Vector2::new(500.0, 40.0),
+            shapes,
+            desk: (Vector2::new(0.0, 0.0), Vector2::new(0.0, 10.0)),
+            scale: 1.0,
+        };
+        let c = constants(&glass, (0, 0), (500, 40));
+        assert_eq!(c.shape[2], 6.0);
+        assert_eq!(c.meta[5][1], 2.0);
     }
 }

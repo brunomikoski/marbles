@@ -160,7 +160,7 @@ impl Panel {
         let h = self.h.x.max(0.0);
         let left = self.anchor.X + (self.rect.x - self.anchor.X) * w / self.rect.w;
         let top = self.anchor.Y + (self.rect.y - self.anchor.Y) * h / self.rect.h;
-        Shape { cx: left + w / 2.0, cy: top + h / 2.0, hw: w / 2.0, hh: h / 2.0, r: RADIUS.min(w / 2.0).min(h / 2.0) }
+        Shape { cx: left + w / 2.0, cy: top + h / 2.0, hw: w / 2.0, hh: h / 2.0, r: RADIUS.min(w / 2.0).min(h / 2.0), group: 0 }
     }
 
     fn settle(&mut self, rect: Rect, anchor: Vector2, scale: f32) -> Result<()> {

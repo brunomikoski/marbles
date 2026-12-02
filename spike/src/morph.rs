@@ -117,6 +117,7 @@ pub struct Shape {
     pub hw: f32,
     pub hh: f32,
     pub r: f32,
+    pub group: u32,
 }
 
 pub struct Head {
@@ -538,14 +539,15 @@ impl Morph {
             if width < 0.5 {
                 continue;
             }
+            let group = out.len() as u32;
             let mut swell = 0.0;
             if segment.key == self.focus {
                 swell = g;
             }
             let half = (self.stem / 2.0).min(width / 2.0) + swell * 0.75;
-            out.push(Shape { cx, cy: self.bar_mid, hw: width / 2.0 + swell * 1.5, hh: half, r: half });
+            out.push(Shape { cx, cy: self.bar_mid, hw: width / 2.0 + swell * 1.5, hh: half, r: half, group });
             if segment.key == self.focus {
-                focus = Some((cx, width, half));
+                focus = Some((cx, width, half, group));
             }
         }
         if !self.head.on {
@@ -554,8 +556,9 @@ impl Morph {
         let (hw, hh) = (self.head.w.x, self.head.h.x);
         let centre = self.head_centre();
         let r = HEAD_R.min(hh / 2.0).min(hw / 2.0);
-        out.push(Shape { cx: centre.X, cy: centre.Y, hw: hw / 2.0, hh: hh / 2.0, r });
-        let Some((cx, width, half)) = focus else {
+        let head_group = focus.map_or(u32::MAX, |f| f.3);
+        out.push(Shape { cx: centre.X, cy: centre.Y, hw: hw / 2.0, hh: hh / 2.0, r, group: head_group });
+        let Some((cx, width, half, group)) = focus else {
             return out;
         };
         let top = self.bar_mid - half;
@@ -565,7 +568,14 @@ impl Morph {
         let slack = ((width - nw) / 2.0).max(0.0);
         let nx = self.head.x.x.clamp(cx - slack, cx + slack);
         if gap > 1.0 && nw > 4.0 {
-            out.push(Shape { cx: nx, cy: (top + self.head.b.x) / 2.0, hw: nw / 2.0, hh: gap / 2.0 + 4.0, r: (nw / 2.0).min(8.0) });
+            out.push(Shape {
+                cx: nx,
+                cy: (top + self.head.b.x) / 2.0,
+                hw: nw / 2.0,
+                hh: gap / 2.0 + 4.0,
+                r: (nw / 2.0).min(8.0),
+                group,
+            });
         }
         out
     }
@@ -635,7 +645,20 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 }
 
 fn field(shapes: &[Shape], x: f32, y: f32) -> f32 {
-    shapes.iter().fold(1e4, |d, s| smin(d, rbox(x, y, s), K))
+    let mut best = 1e4f32;
+    for (i, shape) in shapes.iter().enumerate() {
+        if shapes[..i].iter().any(|prev| prev.group == shape.group) {
+            continue;
+        }
+        let mut d = rbox(x, y, shape);
+        for other in &shapes[i + 1..] {
+            if other.group == shape.group {
+                d = smin(d, rbox(x, y, other), K);
+            }
+        }
+        best = best.min(d);
+    }
+    best
 }
 
 // Marching squares over the same smooth-union field the mock's shader draws, so the outline
@@ -1129,7 +1152,7 @@ impl Shell {
             .map(|shape| {
                 let centre = local(shape.cx, shape.cy);
                 let half = frame.size(Vector2::new(shape.hw * scale, shape.hh * scale));
-                Shape { cx: centre.X, cy: centre.Y, hw: half.X, hh: half.Y, r: shape.r * scale }
+                Shape { cx: centre.X, cy: centre.Y, hw: half.X, hh: half.Y, r: shape.r * scale, group: shape.group }
             })
             .collect();
         Ok(Some(Glass { low, size, shapes: lens, desk: (local(cx, bar - 2.0), local(cx, bar + 8.0)), scale }))
@@ -1401,7 +1424,7 @@ mod tests {
 
     #[test]
     fn the_outline_follows_the_capsule_edge() {
-        let capsule = Shape { cx: 100.0, cy: 40.0, hw: 60.0, hh: 16.0, r: 16.0 };
+        let capsule = Shape { cx: 100.0, cy: 40.0, hw: 60.0, hh: 16.0, r: 16.0, group: 0 };
         let scale = 1.25;
         let loops = trace(&[capsule], scale);
         assert_eq!(loops.len(), 1);
@@ -1409,6 +1432,16 @@ mod tests {
             let d = edge_distance(&capsule, point.X / scale, point.Y / scale);
             assert!(d.abs() < 0.1, "point {point:?} is {d} px off the edge");
         }
+    }
+
+    #[test]
+    fn neighbouring_islands_do_not_pull_each_other_in_the_field() {
+        let a = Shape { cx: 60.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 0 };
+        let b = Shape { cx: 172.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 1 };
+        let mid_x = 116.0;
+        let d = field(&[a, b], mid_x, 40.0);
+        assert!((d - 6.0).abs() < 1e-4, "expected exact midpoint distance 6.0, got {d}");
+        assert_eq!(trace(&[a, b], 1.25).len(), 2);
     }
 
     #[test]
