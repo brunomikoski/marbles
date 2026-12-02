@@ -1,8 +1,10 @@
+use std::ffi::c_void;
 use std::mem::size_of;
 
 use windows::core::{w, Result, PCWSTR};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA,
@@ -23,6 +25,7 @@ pub struct Taskbar {
     pub hwnd: HWND,
     pub edge: Edge,
     pub autohide: bool,
+    pub light: bool,
     pub scale: f32,
     pub monitor: RECT,
 }
@@ -46,6 +49,7 @@ impl Taskbar {
                 hwnd,
                 edge,
                 autohide: state & ABS_AUTOHIDE != 0,
+                light: system_light_theme(),
                 scale: GetDpiForWindow(hwnd) as f32 / 96.0,
                 monitor: info.rcMonitor,
             })
@@ -100,4 +104,21 @@ impl Taskbar {
             RECT { left: rect.left, top: rect.top + along, right: rect.right, bottom: rect.top + along + length }
         }
     }
+}
+
+fn system_light_theme() -> bool {
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut value as *mut u32).cast::<c_void>()),
+            Some(&mut size),
+        )
+    };
+    status == ERROR_SUCCESS && value != 0
 }

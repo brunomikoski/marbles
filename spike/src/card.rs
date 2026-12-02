@@ -15,7 +15,7 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::{self, Painter, Rgba};
 use crate::glass::{argb, color, ms, Motion};
-use crate::island::{draw_part, DARK, INK, INK2, LIMIT_RED, TRACK};
+use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{Ask, Glyph, Item, Meter, Outcome, Part, Section, Tile, Tone};
 
 const MIN_WIDTH: f32 = 280.0;
@@ -26,7 +26,7 @@ const SPACE: f32 = 4.0;
 const ROW: f32 = 34.0;
 const FOOT: f32 = 8.0;
 const GUTTER: f32 = 20.0;
-const RADIUS: f32 = 24.0;
+const RADIUS: f32 = 22.0;
 const INSET: f32 = 6.0;
 const DOT: f32 = 7.0;
 const DOT_SLOT: f32 = 16.0;
@@ -41,7 +41,8 @@ const BUTTON_GAP: f32 = 8.0;
 const HINT_GAP: f32 = 8.0;
 const PRESS: f32 = 0.93;
 const CODE_PAD: Vector2 = Vector2 { X: 10.0, Y: 6.0 };
-const CODE_RADIUS: f32 = 9.0;
+const CODE_RADIUS: f32 = 10.0;
+const TILE_RADIUS: f32 = 12.0;
 const LABEL_LIMIT: usize = 24;
 const NAME_LIMIT: usize = 32;
 const ACTIVITY_LIMIT: usize = 56;
@@ -51,8 +52,8 @@ const SUB_GAP: f32 = 1.0;
 const ROWS: usize = 6;
 const SECTION_GAP: f32 = 8.0;
 const TILE_COLUMNS: usize = 3;
-const TILE_GAP: f32 = 4.0;
-const TILE_PAD: f32 = 8.0;
+const TILE_GAP: f32 = 6.0;
+const TILE_PAD: f32 = 9.0;
 const TILE_SMALL: f32 = 16.0;
 const TILE_BIG: f32 = 30.0;
 const METER_ROW: f32 = 26.0;
@@ -76,18 +77,89 @@ const CROSS: [[(f32, f32); 2]; 2] = [[(10.5, 10.5), (19.5, 19.5)], [(19.5, 10.5)
 const DRAW_MS: [(u32, u32); 2] = [(90, 160), (170, 250)];
 
 const INK3: Rgba = Rgba(0.922, 0.922, 0.961, 0.46);
+const LIGHT_INK3: Rgba = Rgba(0.059, 0.078, 0.110, 0.40);
 const AMBER: Rgba = Rgba(1.0, 0.831, 0.361, 1.0);
+const LIGHT_AMBER: Rgba = Rgba(0.604, 0.357, 0.0, 1.0);
 const GREEN: Rgba = Rgba(0.188, 0.820, 0.345, 1.0);
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
 const GREY: Rgba = Rgba(1.0, 1.0, 1.0, 0.34);
-const PLATE: Color = Color { A: 23, R: 255, G: 255, B: 255 };
-const HAIR: Color = Color { A: 26, R: 255, G: 255, B: 255 };
-const BAR_TRACK: Color = Color { A: 41, R: 255, G: 255, B: 255 };
-const BAR_FILL: Color = Color { A: 235, R: 255, G: 255, B: 255 };
-const GLOW: Color = Color { A: 26, R: 255, G: 255, B: 255 };
-const CHIP: Color = Color { A: 71, R: 0, G: 0, B: 0 };
+const LIGHT_GREY: Rgba = Rgba(0.059, 0.078, 0.110, 0.30);
 const DONE_DISC: Color = Color { A: 41, R: 50, G: 215, B: 75 };
-const DENIED_DISC: Color = Color { A: 38, R: 255, G: 255, B: 255 };
+
+#[derive(Clone, Copy)]
+struct Palette {
+    ink: Rgba,
+    ink2: Rgba,
+    ink3: Rgba,
+    track: Rgba,
+    amber: Rgba,
+    busy_dot: Rgba,
+    idle_dot: Rgba,
+    primary_ink: Rgba,
+    well: Color,
+    well_edge: Color,
+    code_bg: Color,
+    code_edge: Color,
+    hair: Color,
+    rule: Color,
+    bar_track: Color,
+    bar_fill: Color,
+    glow: Color,
+    chip: Color,
+    denied_disc: Color,
+    light: bool,
+}
+
+impl Palette {
+    fn new(light: bool) -> Self {
+        if light {
+            return Self {
+                ink: LIGHT_INK,
+                ink2: LIGHT_INK2,
+                ink3: LIGHT_INK3,
+                track: LIGHT_TRACK,
+                amber: LIGHT_AMBER,
+                busy_dot: LIGHT_INK,
+                idle_dot: LIGHT_GREY,
+                primary_ink: INK,
+                well: argb(11, 15, 23, 42),
+                well_edge: argb(18, 15, 23, 42),
+                code_bg: argb(18, 15, 23, 42),
+                code_edge: argb(24, 15, 23, 42),
+                hair: argb(24, 15, 23, 42),
+                rule: argb(22, 15, 23, 42),
+                bar_track: argb(34, 15, 23, 42),
+                bar_fill: argb(232, 17, 24, 39),
+                glow: argb(18, 15, 23, 42),
+                chip: argb(22, 15, 23, 42),
+                denied_disc: argb(24, 15, 23, 42),
+                light: true,
+            };
+        }
+        Self {
+            ink: INK,
+            ink2: INK2,
+            ink3: INK3,
+            track: TRACK,
+            amber: AMBER,
+            busy_dot: WHITE,
+            idle_dot: GREY,
+            primary_ink: DARK,
+            well: argb(14, 255, 255, 255),
+            well_edge: argb(20, 255, 255, 255),
+            code_bg: argb(88, 0, 0, 0),
+            code_edge: argb(24, 255, 255, 255),
+            hair: argb(26, 255, 255, 255),
+            rule: argb(28, 255, 255, 255),
+            bar_track: argb(41, 255, 255, 255),
+            bar_fill: argb(235, 255, 255, 255),
+            glow: argb(26, 255, 255, 255),
+            chip: argb(82, 0, 0, 0),
+            denied_disc: argb(38, 255, 255, 255),
+            light: false,
+        }
+    }
+}
 
 #[derive(Clone, PartialEq)]
 pub struct Content {
@@ -200,6 +272,7 @@ pub struct Card {
     motion: Motion,
     painter: Rc<Painter>,
     scale: f32,
+    palette: Palette,
     holder: ContainerVisual,
     glow: ShapeVisual,
     glow_shape: CompositionRoundedRectangleGeometry,
@@ -218,14 +291,16 @@ pub struct Card {
 }
 
 impl Card {
-    pub fn new(comp: &Compositor, hwnd: HWND, painter: Rc<Painter>, scale: f32) -> Result<Self> {
-        let (holder, glow, glow_shape) = dress(comp, scale)?;
+    pub fn new(comp: &Compositor, hwnd: HWND, painter: Rc<Painter>, scale: f32, light: bool) -> Result<Self> {
+        let palette = Palette::new(light);
+        let (holder, glow, glow_shape) = dress(comp, scale, palette.glow)?;
         Ok(Self {
             hwnd,
             comp: comp.clone(),
             motion: Motion::new(comp)?,
             painter,
             scale,
+            palette,
             holder,
             glow,
             glow_shape,
@@ -256,12 +331,14 @@ impl Card {
         self.size
     }
 
-    pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32) -> Result<()> {
+    pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32, light: bool) -> Result<()> {
         self.open = false;
         self.hide();
-        let (holder, glow, glow_shape) = dress(&self.comp, scale)?;
+        let palette = Palette::new(light);
+        let (holder, glow, glow_shape) = dress(&self.comp, scale, palette.glow)?;
         self.painter = painter;
         self.scale = scale;
+        self.palette = palette;
         self.holder = holder;
         self.glow = glow;
         self.glow_shape = glow_shape;
@@ -312,8 +389,8 @@ impl Card {
         let gap = (RESULT_GAP * s).round();
         let height = (RESULT_H * s).round();
         let room = (QUESTION_WIDTH * s).round() - pad * 2.0 - icon - gap;
-        let title = self.painter.heading(&clip(&outcome.title, NAME_LIMIT), INK, room)?;
-        let note = self.painter.note(&clip(&outcome.note, RESULT_LIMIT), INK2, room)?;
+        let title = self.painter.heading(&clip(&outcome.title, NAME_LIMIT), self.palette.ink, room)?;
+        let note = self.painter.note(&clip(&outcome.note, RESULT_LIMIT), self.palette.ink2, room)?;
         let width = (pad * 2.0 + icon + gap + title.width.max(note.width)).ceil();
         let sheet = self.comp.CreateContainerVisual()?;
         self.mark(&sheet, outcome.good, Vector2::new(pad, ((height - icon) / 2.0).round()), icon)?;
@@ -359,7 +436,7 @@ impl Card {
         let k = size / RESULT_ICON;
         let (disc, ink, strokes) = match good {
             true => (DONE_DISC, color(GREEN), CHECK),
-            false => (DENIED_DISC, color(INK), CROSS),
+            false => (self.palette.denied_disc, color(self.palette.ink), CROSS),
         };
         let visual = self.comp.CreateShapeVisual()?;
         visual.SetSize(Vector2::new(size, size))?;
@@ -402,7 +479,7 @@ impl Card {
         let head = self.header(&content.head)?;
         let tail = self.header(&content.tail)?;
         let gear_line = match content.gear {
-            true => Some(self.painter.line(&[draw::Item::Gear(INK2)], line_h)?),
+            true => Some(self.painter.line(&[draw::Item::Gear(self.palette.ink2)], line_h)?),
             false => None,
         };
         let blocks = self.plan(&content.sections, line_h)?;
@@ -479,10 +556,11 @@ impl Card {
         if asked.of > 1 {
             parts.push(Part::Detail(format!("1 of {}", asked.of)));
         }
-        let list: Vec<draw::Item> = parts.iter().map(|part| draw_part(part, true, INK, INK2, TRACK)).collect();
+        let list: Vec<draw::Item> =
+            parts.iter().map(|part| draw_part(part, true, self.palette.ink, self.palette.ink2, self.palette.track)).collect();
         let head = self.painter.line(&list, line_h)?;
         let text = waiting(Instant::now().saturating_duration_since(asked.since));
-        let chip_w = self.painter.measure(&[chip_text(&text)])?.ceil() + (CHIP_PAD * s).round() * 2.0;
+        let chip_w = self.painter.measure(&[chip_text(&text, self.palette.amber)])?.ceil() + (CHIP_PAD * s).round() * 2.0;
         let gutter = (GUTTER * s).round();
         let width = (QUESTION_WIDTH * s).round().max(pad * 2.0 + head.width + gutter + chip_w).ceil();
         self.put(sheet, &head, pad, (top + (chip_h - line_h) / 2.0).round())?;
@@ -508,10 +586,10 @@ impl Card {
         let height = (CHIP_H * s).round();
         let pad = (CHIP_PAD * s).round();
         holder.Children()?.RemoveAll()?;
-        let line = self.painter.line(&[chip_text(text)], height)?;
+        let line = self.painter.line(&[chip_text(text, self.palette.amber)], height)?;
         let width = line.width + pad * 2.0;
         let left = right - width;
-        self.plate(holder, Vector2::new(left, top), Vector2::new(width, height), height / 2.0, CHIP, None)?;
+        self.plate(holder, Vector2::new(left, top), Vector2::new(width, height), height / 2.0, self.palette.chip, None)?;
         self.put(holder, &line, left + pad, top)
     }
 
@@ -623,6 +701,14 @@ impl Card {
                 y += height + gap;
             }
             let left = inset + (column + gap) * col as f32;
+            self.plate(
+                sheet,
+                Vector2::new(left, y),
+                Vector2::new(column, height),
+                (TILE_RADIUS * s).round(),
+                self.palette.well,
+                Some(self.palette.well_edge),
+            )?;
             let x = left + tile_pad;
             self.put(sheet, &tile.label, x, y + tile_pad)?;
             self.put(sheet, &tile.value, x, y + tile_pad + small)?;
@@ -649,12 +735,12 @@ impl Card {
             let middle = |line: &draw::Line| (y + (row_h - line.height) / 2.0).round();
             self.put(sheet, &meter.label, pad, middle(&meter.label))?;
             let bar_top = (y + (row_h - bar_h) / 2.0).round();
-            self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(bar_w, bar_h), bar_h / 2.0, BAR_TRACK, None)?;
+            self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(bar_w, bar_h), bar_h / 2.0, self.palette.bar_track, None)?;
             let used = meter.used.clamp(0.0, 1.0);
             if used > 0.0 {
                 let fill = match used >= METER_WARN {
                     true => color(LIMIT_RED),
-                    false => BAR_FILL,
+                    false => self.palette.bar_fill,
                 };
                 let span = (bar_w * used).max(bar_h);
                 self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(span, bar_h), bar_h / 2.0, fill, None)?;
@@ -682,8 +768,8 @@ impl Card {
         let mut y = top;
         if !ask.text.is_empty() {
             let ink = match ask.code {
-                Some(_) => INK2,
-                None => INK,
+                Some(_) => self.palette.ink2,
+                None => self.palette.ink,
             };
             let block = self.painter.block(&ask.text, false, ink, room)?;
             self.put(sheet, &block, left, y)?;
@@ -691,9 +777,16 @@ impl Card {
         }
         if let Some(code) = &ask.code {
             let inset = Vector2::new((CODE_PAD.X * s).round(), (CODE_PAD.Y * s).round());
-            let block = self.painter.code(code, INK, room - inset.X * 2.0)?;
+            let block = self.painter.code(code, self.palette.ink, room - inset.X * 2.0)?;
             let size = Vector2::new(block.width + inset.X * 2.0, block.height + inset.Y * 2.0);
-            self.plate(sheet, Vector2::new(left, y), size, (CODE_RADIUS * s).round(), PLATE, None)?;
+            self.plate(
+                sheet,
+                Vector2::new(left, y),
+                size,
+                (CODE_RADIUS * s).round(),
+                self.palette.code_bg,
+                Some(self.palette.code_edge),
+            )?;
             self.put(sheet, &block, left + inset.X, y + inset.Y)?;
             y += size.Y + gap;
         }
@@ -708,8 +801,8 @@ impl Card {
         for (index, label) in ask.options.iter().enumerate() {
             let primary = index == 0;
             let (ink, edge) = match primary {
-                true => (DARK, None),
-                false => (INK, Some(HAIR)),
+                true => (self.palette.primary_ink, None),
+                false => (self.palette.ink, Some(self.palette.hair)),
             };
             let text = draw::Item::Text { text: clip(label, LABEL_LIMIT), bold: true, color: ink };
             let line = self.painter.line(&[text], line_h)?;
@@ -720,7 +813,8 @@ impl Card {
             }
             x -= w;
             let size = Vector2::new(w, height);
-            let (visual, brush) = self.plate(sheet, Vector2::new(x, y), size, height / 2.0, fill(primary, false), edge)?;
+            let (visual, brush) =
+                self.plate(sheet, Vector2::new(x, y), size, height / 2.0, fill(self.palette.light, primary, false), edge)?;
             self.put(&visual.cast()?, &line, ((w - line.width) / 2.0).round(), ((height - line.height) / 2.0).round())?;
             buttons.push(Button {
                 left: x,
@@ -739,7 +833,7 @@ impl Card {
         y += height;
         if let Some(hint) = &ask.hint {
             y += (HINT_GAP * s).round();
-            let block = self.painter.note(hint, INK3, room)?;
+            let block = self.painter.note(hint, self.palette.ink3, room)?;
             self.put(sheet, &block, right - block.width, y)?;
             y += block.height;
         }
@@ -798,10 +892,10 @@ impl Card {
         let button = point.and_then(|(x, y)| self.button_at(x, y));
         if button != self.hot_button {
             if let Some(old) = self.hot_button.and_then(|i| self.buttons.get(i)) {
-                self.tint(&old.brush, fill(old.primary, false))?;
+                self.tint(&old.brush, fill(self.palette.light, old.primary, false))?;
             }
             if let Some(new) = button.and_then(|i| self.buttons.get(i)) {
-                self.tint(&new.brush, fill(new.primary, true))?;
+                self.tint(&new.brush, fill(self.palette.light, new.primary, true))?;
             }
             self.hot_button = button;
         }
@@ -884,7 +978,8 @@ impl Card {
         if parts.is_empty() {
             return Ok(None);
         }
-        let list: Vec<draw::Item> = parts.iter().map(|part| draw_part(part, true, INK, INK2, TRACK)).collect();
+        let list: Vec<draw::Item> =
+            parts.iter().map(|part| draw_part(part, true, self.palette.ink, self.palette.ink2, self.palette.track)).collect();
         Ok(Some(self.painter.line(&list, self.painter.line_height())?))
     }
 
@@ -913,7 +1008,8 @@ impl Card {
     }
 
     fn plan_rows(&self, items: &[Item], line_h: f32, asks: usize, expanded: &mut bool) -> Result<Vec<Planned>> {
-        let quiet = |text: String| draw::Item::Text { text, bold: false, color: INK3 };
+        let p = self.palette;
+        let quiet = |text: String| draw::Item::Text { text, bold: false, color: p.ink3 };
         if items.is_empty() {
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet("Nothing running".into())], line_h)?;
             return Ok(vec![Planned { left, right: None, sub: None, dot: None, key: None, ask: None }]);
@@ -932,9 +1028,9 @@ impl Card {
                             "" => text.clone(),
                             name => clip(name, NAME_LIMIT),
                         };
-                        list.push(draw::Item::Text { text: name, bold: true, color: INK });
+                        list.push(draw::Item::Text { text: name, bold: true, color: p.ink });
                     }
-                    Part::Detail(text) => list.push(draw::Item::Text { text: text.clone(), bold: false, color: INK2 }),
+                    Part::Detail(text) => list.push(draw::Item::Text { text: text.clone(), bold: false, color: p.ink2 }),
                     _ => {}
                 }
             }
@@ -944,7 +1040,7 @@ impl Card {
                 *expanded = true;
                 ask = item.ask.clone();
                 if asks > 1 {
-                    let line = self.painter.line(&[draw::Item::Small(format!("1 of {asks}"), INK2)], line_h)?;
+                    let line = self.painter.line(&[draw::Item::Small(format!("1 of {asks}"), p.ink2)], line_h)?;
                     right = Some(line);
                 }
             }
@@ -956,7 +1052,7 @@ impl Card {
                 left: self.painter.line(&list, line_h)?,
                 right,
                 sub,
-                dot: Some(state(item)),
+                dot: Some(state(item, &p)),
                 key: Some(item.key.clone()),
                 ask,
             });
@@ -971,27 +1067,29 @@ impl Card {
 
     fn plan_tiles(&self, tiles: &[Tile]) -> Result<Vec<PlannedTile>> {
         let s = self.scale;
+        let p = self.palette;
         let small = (TILE_SMALL * s).ceil();
         let big = (TILE_BIG * s).ceil();
         let mut planned = Vec::new();
         for tile in tiles {
             planned.push(PlannedTile {
                 key: tile.key.clone(),
-                label: self.painter.line(&[draw::Item::Small(clip(&tile.label, TILE_TEXT_LIMIT), INK2)], small)?,
-                value: self.painter.line(&[draw::Item::Big(clip(&tile.value, TILE_TEXT_LIMIT), INK)], big)?,
-                note: self.painter.line(&[draw::Item::Small(clip(&tile.note, TILE_TEXT_LIMIT), INK2)], small)?,
+                label: self.painter.line(&[draw::Item::Small(clip(&tile.label, TILE_TEXT_LIMIT), p.ink2)], small)?,
+                value: self.painter.line(&[draw::Item::Big(clip(&tile.value, TILE_TEXT_LIMIT), p.ink)], big)?,
+                note: self.painter.line(&[draw::Item::Small(clip(&tile.note, TILE_TEXT_LIMIT), p.ink2)], small)?,
             });
         }
         Ok(planned)
     }
 
     fn plan_meters(&self, meters: &[Meter], line_h: f32) -> Result<Vec<PlannedMeter>> {
+        let p = self.palette;
         let mut planned = Vec::new();
         for meter in meters {
             planned.push(PlannedMeter {
-                label: self.painter.line(&[draw::Item::Small(clip(&meter.label, TILE_TEXT_LIMIT), INK2)], line_h)?,
-                value: self.painter.line(&[draw::Item::Text { text: clip(&meter.value, TILE_TEXT_LIMIT), bold: true, color: INK }], line_h)?,
-                note: self.painter.line(&[draw::Item::Small(clip(&meter.note, TILE_TEXT_LIMIT), INK2)], line_h)?,
+                label: self.painter.line(&[draw::Item::Small(clip(&meter.label, TILE_TEXT_LIMIT), p.ink2)], line_h)?,
+                value: self.painter.line(&[draw::Item::Text { text: clip(&meter.value, TILE_TEXT_LIMIT), bold: true, color: p.ink }], line_h)?,
+                note: self.painter.line(&[draw::Item::Small(clip(&meter.note, TILE_TEXT_LIMIT), p.ink2)], line_h)?,
                 used: meter.used,
             });
         }
@@ -1009,14 +1107,14 @@ impl Card {
     fn rule(&self, sheet: &ContainerVisual, left: f32, top: f32, width: f32) -> Result<()> {
         let hair = self.scale.max(1.0).round();
         let rule = self.comp.CreateSpriteVisual()?;
-        rule.SetBrush(&self.comp.CreateColorBrushWithColor(argb(28, 255, 255, 255))?)?;
+        rule.SetBrush(&self.comp.CreateColorBrushWithColor(self.palette.rule)?)?;
         rule.SetSize(Vector2::new(width, hair))?;
         rule.SetOffset(Vector3::new(left, top, 0.0))?;
         sheet.Children()?.InsertAtTop(&rule)
     }
 
     fn disc(&self, sheet: &ContainerVisual, at: Vector2, size: f32) -> Result<ShapeVisual> {
-        let (visual, _) = self.plate(sheet, at, Vector2::new(size, size), size / 2.0, GLOW, None)?;
+        let (visual, _) = self.plate(sheet, at, Vector2::new(size, size), size / 2.0, self.palette.glow, None)?;
         visual.SetOpacity(0.0)?;
         Ok(visual)
     }
@@ -1089,12 +1187,16 @@ impl Card {
     }
 }
 
-fn fill(primary: bool, hot: bool) -> Color {
-    match (primary, hot) {
-        (true, false) => argb(255, 255, 255, 255),
-        (true, true) => argb(255, 230, 230, 235),
-        (false, false) => argb(61, 0, 0, 0),
-        (false, true) => argb(87, 0, 0, 0),
+fn fill(light: bool, primary: bool, hot: bool) -> Color {
+    match (light, primary, hot) {
+        (false, true, false) => argb(255, 255, 255, 255),
+        (false, true, true) => argb(255, 230, 230, 235),
+        (false, false, false) => argb(26, 255, 255, 255),
+        (false, false, true) => argb(44, 255, 255, 255),
+        (true, true, false) => argb(255, 17, 24, 39),
+        (true, true, true) => argb(255, 34, 44, 62),
+        (true, false, false) => argb(18, 15, 23, 42),
+        (true, false, true) => argb(34, 15, 23, 42),
     }
 }
 
@@ -1103,8 +1205,8 @@ fn waiting(waited: Duration) -> String {
     format!("Waiting {}:{:02}", seconds / 60, seconds % 60)
 }
 
-fn chip_text(text: &str) -> draw::Item {
-    draw::Item::Text { text: text.to_string(), bold: true, color: AMBER }
+fn chip_text(text: &str, color: Rgba) -> draw::Item {
+    draw::Item::Text { text: text.to_string(), bold: true, color }
 }
 
 pub fn clip(text: &str, limit: usize) -> String {
@@ -1117,30 +1219,30 @@ pub fn clip(text: &str, limit: usize) -> String {
     cut
 }
 
-fn state(item: &Item) -> (Rgba, bool) {
+fn state(item: &Item, p: &Palette) -> (Rgba, bool) {
     match item.status.tone {
-        Tone::Attention => (AMBER, true),
+        Tone::Attention => (p.amber, true),
         Tone::Alert => (LIMIT_RED, false),
         Tone::Success => (GREEN, false),
-        Tone::Calm if item.busy => (WHITE, true),
+        Tone::Calm if item.busy => (p.busy_dot, true),
         Tone::Calm => {
             let done = item.status.parts.iter().any(|part| matches!(part, Part::Glyph(Glyph::Check, _)));
             if done {
                 (GREEN, false)
             } else {
-                (GREY, false)
+                (p.idle_dot, false)
             }
         }
     }
 }
 
-fn dress(comp: &Compositor, scale: f32) -> Result<(ContainerVisual, ShapeVisual, CompositionRoundedRectangleGeometry)> {
+fn dress(comp: &Compositor, scale: f32, tint: Color) -> Result<(ContainerVisual, ShapeVisual, CompositionRoundedRectangleGeometry)> {
     let holder = comp.CreateContainerVisual()?;
     let shape = comp.CreateRoundedRectangleGeometry()?;
     let r = ((RADIUS - INSET) * scale).round();
     shape.SetCornerRadius(Vector2::new(r, r))?;
     let fill = comp.CreateSpriteShapeWithGeometry(&shape)?;
-    fill.SetFillBrush(&comp.CreateColorBrushWithColor(argb(26, 255, 255, 255))?)?;
+    fill.SetFillBrush(&comp.CreateColorBrushWithColor(tint)?)?;
     let glow = comp.CreateShapeVisual()?;
     glow.Shapes()?.Append(&fill)?;
     glow.SetOpacity(0.0)?;
@@ -1188,5 +1290,15 @@ mod tests {
         assert_eq!(waiting(Duration::from_millis(900)), "Waiting 0:00");
         assert_eq!(waiting(Duration::from_secs(65)), "Waiting 1:05");
         assert_eq!(waiting(Duration::from_secs(3600)), "Waiting 60:00");
+    }
+
+    #[test]
+    fn light_and_dark_palettes_flip_ink_polarity() {
+        let dark = Palette::new(false);
+        let light = Palette::new(true);
+        assert!(dark.ink.0 > 0.9);
+        assert!(light.ink.0 < 0.2);
+        assert_eq!(fill(false, true, false), argb(255, 255, 255, 255));
+        assert_eq!(fill(true, true, false), argb(255, 17, 24, 39));
     }
 }

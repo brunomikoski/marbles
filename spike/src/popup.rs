@@ -17,9 +17,9 @@ use windows::UI::Composition::{CompositionEffectBrush, CompositionObject, Compos
 use windows_numerics::{Vector2, Vector3};
 
 use crate::card::clip;
-use crate::draw::{self, Painter};
+use crate::draw::{self, Painter, Rgba};
 use crate::glass::{Blur, Motion, BLUR_AMOUNT};
-use crate::island::{INK, INK2};
+use crate::island::{INK, INK2, LIGHT_INK, LIGHT_INK2};
 use crate::menu::Entry;
 use crate::morph::{Frame, Shape, Shell, Spring, TEMPO};
 use crate::taskbar::Edge;
@@ -48,7 +48,9 @@ const SHARP: f32 = 0.985;
 const LONGEST_FRAME: f32 = 0.034;
 const FLAT: Frame = Frame { edge: Edge::Bottom, depth: 0.0 };
 const GLOW: Color = Color { A: 26, R: 255, G: 255, B: 255 };
+const LIGHT_GLOW: Color = Color { A: 18, R: 15, G: 23, B: 42 };
 const HAIR: Color = Color { A: 26, R: 255, G: 255, B: 255 };
+const LIGHT_HAIR: Color = Color { A: 24, R: 15, G: 23, B: 42 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Key {
@@ -229,6 +231,7 @@ pub struct Popup {
     shell: Shell,
     root: ContainerVisual,
     scale: f32,
+    light: bool,
     entries: Vec<Entry>,
     live: Vec<Panel>,
     leaving: Vec<Panel>,
@@ -245,8 +248,16 @@ pub struct Popup {
 }
 
 impl Popup {
-    pub fn new(comp: &Compositor, hwnd: HWND, target: DesktopWindowTarget, root: ContainerVisual, painter: Rc<Painter>, scale: f32) -> Result<Self> {
-        let shell = Shell::new(comp, scale)?;
+    pub fn new(
+        comp: &Compositor,
+        hwnd: HWND,
+        target: DesktopWindowTarget,
+        root: ContainerVisual,
+        painter: Rc<Painter>,
+        scale: f32,
+        light: bool,
+    ) -> Result<Self> {
+        let shell = Shell::new(comp, scale, light)?;
         root.Children()?.InsertAtTop(&shell.root)?;
         Ok(Self {
             hwnd,
@@ -257,6 +268,7 @@ impl Popup {
             shell,
             root,
             scale,
+            light,
             entries: Vec::new(),
             live: Vec::new(),
             leaving: Vec::new(),
@@ -273,14 +285,22 @@ impl Popup {
         })
     }
 
-    pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32) -> Result<()> {
+    pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32, light: bool) -> Result<()> {
         self.reset()?;
         self.root.Children()?.RemoveAll()?;
-        self.shell = Shell::new(&self.comp, scale)?;
+        self.shell = Shell::new(&self.comp, scale, light)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;
         self.painter = painter;
         self.scale = scale;
+        self.light = light;
         Ok(())
+    }
+
+    fn ink(&self) -> (Rgba, Rgba) {
+        if self.light {
+            return (LIGHT_INK, LIGHT_INK2);
+        }
+        (INK, INK2)
     }
 
     pub fn is_open(&self) -> bool {
@@ -689,9 +709,10 @@ impl Popup {
 
     fn rows_panel(&self, path: Vec<usize>) -> Result<Panel> {
         let s = self.scale;
+        let (ink, ink2) = self.ink();
         let line_h = self.painter.line_height();
         let list = list(&self.entries, &path);
-        let chevron = self.painter.line(&[draw::Item::Chevron(INK2)], line_h)?;
+        let chevron = self.painter.line(&[draw::Item::Chevron(ink2)], line_h)?;
         let mut rows = Vec::with_capacity(list.len());
         let mut lines = Vec::with_capacity(list.len());
         let mut widest: f32 = 0.0;
@@ -710,10 +731,10 @@ impl Popup {
                 Kind::Separator => None,
                 _ => {
                     let glyph = match checked {
-                        true => draw::Item::Check(INK),
+                        true => draw::Item::Check(ink),
                         false => draw::Item::Slot(ICON),
                     };
-                    let text = draw::Item::Text { text: clip(label, LABEL_LIMIT), bold: false, color: INK };
+                    let text = draw::Item::Text { text: clip(label, LABEL_LIMIT), bold: false, color: ink };
                     let line = self.painter.line(&[glyph, text], line_h)?;
                     widest = widest.max(line.width / s);
                     Some(line)
@@ -749,8 +770,9 @@ impl Popup {
 
     fn note_panel(&self, text: &str) -> Result<Panel> {
         let s = self.scale;
+        let (ink, _) = self.ink();
         let room = ((NOTE_WIDTH - NOTE_PAD.X * 2.0) * s).round();
-        let block = self.painter.block(text, false, INK, room)?;
+        let block = self.painter.block(text, false, ink, room)?;
         let size = Vector2::new((block.width / s + NOTE_PAD.X * 2.0).ceil(), (block.height / s + NOTE_PAD.Y * 2.0).ceil());
         let (mut panel, sheet) = self.panel(size, Vec::new())?;
         put(&self.comp, &sheet, &block, (NOTE_PAD.X * s).round(), (NOTE_PAD.Y * s).round())?;
@@ -768,7 +790,8 @@ impl Popup {
         shape.SetCornerRadius(Vector2::new(r, r))?;
         shape.SetSize(span)?;
         let fill = self.comp.CreateSpriteShapeWithGeometry(&shape)?;
-        fill.SetFillBrush(&self.comp.CreateColorBrushWithColor(GLOW)?)?;
+        let glow_tone = if self.light { LIGHT_GLOW } else { GLOW };
+        fill.SetFillBrush(&self.comp.CreateColorBrushWithColor(glow_tone)?)?;
         let glow = self.comp.CreateShapeVisual()?;
         glow.SetSize(span)?;
         glow.Shapes()?.Append(&fill)?;
@@ -802,7 +825,8 @@ impl Popup {
         let s = self.scale;
         let hair = s.max(1.0).round();
         let rule = self.comp.CreateSpriteVisual()?;
-        rule.SetBrush(&self.comp.CreateColorBrushWithColor(HAIR)?)?;
+        let hair_tone = if self.light { LIGHT_HAIR } else { HAIR };
+        rule.SetBrush(&self.comp.CreateColorBrushWithColor(hair_tone)?)?;
         rule.SetSize(Vector2::new(((width - RULE_INSET * 2.0) * s).round(), hair))?;
         rule.SetOffset(Vector3::new((RULE_INSET * s).round(), (mid - hair / 2.0).round(), 0.0))?;
         sheet.Children()?.InsertAtTop(&rule)

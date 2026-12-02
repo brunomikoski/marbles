@@ -344,8 +344,10 @@ impl Painter {
         let k = ICON * self.scale / 16.0;
         let top = mid - 8.0 * k;
         let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let fill = dc.CreateSolidColorBrush(&Rgba(color.0, color.1, color.2, color.3 * 0.14).d2d(), None)?;
         let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
         let face = D2D1_ELLIPSE { point: p(8.0, 8.0), radiusX: 5.9 * k, radiusY: 5.9 * k };
+        dc.FillEllipse(&face, &fill);
         dc.DrawEllipse(&face, &brush, STROKE * k, None);
         dc.DrawLine(p(8.0, 4.9), p(8.0, 8.0), &brush, STROKE * k, &self.round);
         dc.DrawLine(p(8.0, 8.0), p(10.3, 9.5), &brush, STROKE * k, &self.round);
@@ -356,12 +358,14 @@ impl Painter {
         let k = ICON * self.scale / 16.0;
         let top = mid - 8.0 * k;
         let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let fill = dc.CreateSolidColorBrush(&Rgba(color.0, color.1, color.2, color.3 * 0.14).d2d(), None)?;
         let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
         let page = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F { left: x + 2.5 * k, top: top + 3.5 * k, right: x + 13.5 * k, bottom: top + 13.5 * k },
             radiusX: 2.6 * k,
             radiusY: 2.6 * k,
         };
+        dc.FillRoundedRectangle(&page, &fill);
         dc.DrawRoundedRectangle(&page, &brush, STROKE * k, None);
         dc.DrawLine(p(2.5, 6.9), p(13.5, 6.9), &brush, STROKE * k, None);
         dc.DrawLine(p(5.6, 2.0), p(5.6, 5.0), &brush, STROKE * k, &self.round);

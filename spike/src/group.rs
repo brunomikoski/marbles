@@ -217,7 +217,7 @@ impl App {
                 None => {
                     let members: Vec<usize> = ids.iter().filter_map(|id| self.index(id)).collect();
                     let status = self.choice(&members, Instant::now()).status;
-                    let island = Island::new(&self.comp, self.painter.clone(), self.bar.scale, self.capsule, status)?;
+                    let island = Island::new(&self.comp, self.painter.clone(), self.bar.scale, self.capsule, status, self.bar.light)?;
                     Lane { ids, island, current: None }
                 }
             };

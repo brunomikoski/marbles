@@ -25,7 +25,8 @@ use windows_numerics::Vector2;
 use crate::capture::Capture;
 use crate::morph::{
     Shape, BAR_GAIN, BAR_SATURATION, DESK_AMPLITUDE, DESK_EXPONENT, DESK_SATURATION, K, LENS_AMPLITUDE, LENS_GAIN,
-    LENS_SOFTNESS, LENS_WIDTH, SHADOW_ROOM,
+    LENS_SOFTNESS, LENS_WIDTH, LIGHT_BAR_GAIN, LIGHT_BAR_SATURATION, LIGHT_DESK_AMPLITUDE, LIGHT_DESK_EXPONENT,
+    LIGHT_DESK_SATURATION, LIGHT_LENS_AMPLITUDE, LIGHT_LENS_GAIN, SHADOW_ROOM,
 };
 
 const BEND: f32 = 14.0;
@@ -138,6 +139,7 @@ pub struct Glass {
     pub shapes: Vec<Shape>,
     pub desk: (Vector2, Vector2),
     pub scale: f32,
+    pub light: bool,
 }
 
 #[repr(C)]
@@ -518,8 +520,18 @@ fn constants(glass: &Glass, shift: (i32, i32), span: (i32, i32)) -> Constants {
     c.extent = [span.0 as f32, span.1 as f32, 0.0, 0.0];
     c.desk = [glass.desk.0.X, glass.desk.0.Y, glass.desk.1.X, glass.desk.1.Y];
     c.shape = [K * s, s, glass.shapes.len().min(SHAPES) as f32, BEND];
-    c.desk_tone = [DESK_AMPLITUDE, DESK_EXPONENT, DESK_SATURATION, LENS_AMPLITUDE];
-    c.bar_tone = [BAR_GAIN, BAR_SATURATION, LENS_GAIN, 0.0];
+    let (desk_tone, bar_tone) = match glass.light {
+        true => (
+            [LIGHT_DESK_AMPLITUDE, LIGHT_DESK_EXPONENT, LIGHT_DESK_SATURATION, LIGHT_LENS_AMPLITUDE],
+            [LIGHT_BAR_GAIN, LIGHT_BAR_SATURATION, LIGHT_LENS_GAIN, 0.0],
+        ),
+        false => (
+            [DESK_AMPLITUDE, DESK_EXPONENT, DESK_SATURATION, LENS_AMPLITUDE],
+            [BAR_GAIN, BAR_SATURATION, LENS_GAIN, 0.0],
+        ),
+    };
+    c.desk_tone = desk_tone;
+    c.bar_tone = bar_tone;
     c.lens = [LENS_WIDTH, LENS_SOFTNESS, DESK_BLUR, BAR_BLUR];
     c
 }
@@ -588,6 +600,7 @@ mod tests {
             shapes: vec![Shape { cx: 50.0, cy: 20.0, hw: 50.0, hh: 20.0, r: 20.0, group: 0 }],
             desk: (Vector2::new(0.0, 0.0), Vector2::new(0.0, 10.0)),
             scale: 1.5,
+            light: false,
         };
         let c = constants(&glass, (30, 30), (160, 100));
         assert_eq!(c.place[2..], [30.0, 30.0]);
@@ -607,9 +620,28 @@ mod tests {
             shapes,
             desk: (Vector2::new(0.0, 0.0), Vector2::new(0.0, 10.0)),
             scale: 1.0,
+            light: false,
         };
         let c = constants(&glass, (0, 0), (500, 40));
         assert_eq!(c.shape[2], 6.0);
         assert_eq!(c.meta[5][1], 2.0);
+    }
+
+    #[test]
+    fn light_and_dark_themes_use_distinct_glass_tones() {
+        let mut glass = Glass {
+            low: Vector2::new(0.0, 0.0),
+            size: Vector2::new(100.0, 40.0),
+            shapes: vec![Shape { cx: 50.0, cy: 20.0, hw: 50.0, hh: 20.0, r: 20.0, group: 0 }],
+            desk: (Vector2::new(0.0, 0.0), Vector2::new(0.0, 10.0)),
+            scale: 1.0,
+            light: false,
+        };
+        let dark = constants(&glass, (0, 0), (100, 40));
+        glass.light = true;
+        let light = constants(&glass, (0, 0), (100, 40));
+        assert_eq!(dark.desk_tone[0], DESK_AMPLITUDE);
+        assert_eq!(light.desk_tone[0], LIGHT_DESK_AMPLITUDE);
+        assert!(light.desk_tone[0] > dark.desk_tone[0]);
     }
 }

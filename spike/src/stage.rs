@@ -33,6 +33,13 @@ pub struct Place {
     pub centred: bool,
 }
 
+pub struct Look {
+    pub scale: f32,
+    pub stem: f32,
+    pub refract: bool,
+    pub light: bool,
+}
+
 // A click-through window over the taskbar and the space above it. It draws the island and its
 // card as one glass shape; the island and card windows above it only take the pointer.
 pub struct Stage {
@@ -56,29 +63,21 @@ pub struct Stage {
 }
 
 impl Stage {
-    pub fn new(
-        comp: &Compositor,
-        hwnd: HWND,
-        target: DesktopWindowTarget,
-        root: ContainerVisual,
-        scale: f32,
-        stem: f32,
-        refract: bool,
-    ) -> Result<Self> {
-        let shell = Shell::new(comp, scale)?;
+    pub fn new(comp: &Compositor, hwnd: HWND, target: DesktopWindowTarget, root: ContainerVisual, look: Look) -> Result<Self> {
+        let shell = Shell::new(comp, look.scale, look.light)?;
         root.Children()?.InsertAtTop(&shell.root)?;
         let mut stage = Self {
             hwnd,
             comp: comp.clone(),
             root,
             shell,
-            morph: Morph::new(stem / scale),
+            morph: Morph::new(look.stem / look.scale),
             frame: Frame { edge: Edge::Bottom, depth: 0.0 },
             card: comp.CreateLayerVisual()?,
             blur: Blur::new(comp)?.brush(0.0)?,
             clip: comp.CreateInsetClip()?,
             rect: RECT::default(),
-            scale,
+            scale: look.scale,
             shown: false,
             dirty: true,
             fresh: false,
@@ -86,13 +85,13 @@ impl Stage {
             refract: None,
             _target: target,
         };
-        stage.refraction(refract)?;
+        stage.refraction(look.refract)?;
         Ok(stage)
     }
 
-    pub fn rebuild(&mut self, scale: f32, stem: f32) -> Result<()> {
+    pub fn rebuild(&mut self, scale: f32, stem: f32, light: bool) -> Result<()> {
         self.root.Children()?.RemoveAll()?;
-        self.shell = Shell::new(&self.comp, scale)?;
+        self.shell = Shell::new(&self.comp, scale, light)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;
         if let Some(r) = &self.refract {
             self.shell.refract(Some(&r.brush().cast()?))?;
@@ -102,6 +101,11 @@ impl Stage {
         self.rect = RECT::default();
         self.dirty = true;
         Ok(())
+    }
+
+    pub fn hover(&self, screen: Option<(i32, i32)>) -> Result<()> {
+        let point = screen.map(|(x, y)| Vector2::new((x - self.rect.left) as f32, (y - self.rect.top) as f32));
+        self.shell.hover(point)
     }
 
     pub fn hold(&mut self, islands: &[&Island], card: &Card) -> Result<()> {

@@ -18,43 +18,53 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::Rgba;
 use crate::refract::Glass;
-use crate::glass::{alpha_mask, argb, color, color_matrix, gamma, input, over, saturate, Blur, Node};
+use crate::glass::{alpha_mask, argb, color, color_matrix, gamma, input, over, saturate, Blur, Motion, Node};
 use crate::taskbar::Edge;
 
 pub const TEMPO: f32 = 0.72;
-const HEAD_R: f32 = 24.0;
-pub const K: f32 = 16.0;
+const HEAD_R: f32 = 22.0;
+pub const K: f32 = 13.0;
 const SEED_W: f32 = 28.0;
 const SEED_H: f32 = 20.0;
-const RISE_GAP: f32 = 4.0;
+const RISE_GAP: f32 = 3.0;
 const SINK_DEPTH: f32 = 10.0;
-const NECK: f32 = 46.0;
+const NECK: f32 = 38.0;
 pub const SPACE: f32 = 12.0;
 
 pub type Tinted = (f32, f32, (Rgba, f32));
-const GLOW: Vector2 = Vector2 { X: 70.0, Y: 18.0 };
-const GLOW_STOPS: [(f32, f32); 4] = [(0.0, 1.0), (0.3, 0.75), (0.7, 0.25), (1.0, 0.0)];
+const GLOW: Vector2 = Vector2 { X: 64.0, Y: 18.0 };
+const GLOW_STOPS: [(f32, f32); 4] = [(0.0, 0.48), (0.35, 0.28), (0.72, 0.10), (1.0, 0.0)];
 const CLEAR: Rgba = Rgba(0.0, 0.0, 0.0, 0.0);
 const SHADOW_DROP: f32 = 6.0;
 const SHADOW_SOFTNESS: f32 = 12.0;
 pub const SHADOW_ROOM: f32 = 48.0;
-const SHADOW_ON_BAR: f32 = 0.13;
-const SHADOW_ABOVE_BAR: f32 = 0.29;
+const SHADOW_ON_BAR: f32 = 0.11;
+const SHADOW_ABOVE_BAR: f32 = 0.30;
+const SHADOW_ON_BAR_LIGHT: f32 = 0.07;
+const SHADOW_ABOVE_BAR_LIGHT: f32 = 0.16;
 const SHADOW_LINE: f32 = 3.0;
-pub const DESK_AMPLITUDE: f32 = 0.30;
-pub const DESK_EXPONENT: f32 = 0.4;
-pub const DESK_SATURATION: f32 = 1.9;
-pub const BAR_GAIN: f32 = 0.78;
-pub const BAR_SATURATION: f32 = 1.35;
-const KEY: Vector2 = Vector2 { X: 0.35, Y: 1.2 };
-const BACK: Vector2 = Vector2 { X: -0.2, Y: -1.0 };
+pub const DESK_AMPLITUDE: f32 = 0.24;
+pub const DESK_EXPONENT: f32 = 0.62;
+pub const DESK_SATURATION: f32 = 1.65;
+pub const BAR_GAIN: f32 = 0.64;
+pub const BAR_SATURATION: f32 = 1.45;
+pub const LIGHT_DESK_AMPLITUDE: f32 = 0.86;
+pub const LIGHT_DESK_EXPONENT: f32 = 0.72;
+pub const LIGHT_DESK_SATURATION: f32 = 1.35;
+pub const LIGHT_BAR_GAIN: f32 = 1.04;
+pub const LIGHT_BAR_SATURATION: f32 = 1.25;
+const KEY: Vector2 = Vector2 { X: 0.35, Y: 1.1 };
+const BACK: Vector2 = Vector2 { X: -0.25, Y: -0.95 };
 const DOWN: Vector2 = Vector2 { X: 0.0, Y: 1.0 };
 const BAND: f32 = 4.0;
 const BAND_SOFTNESS: f32 = 2.5;
 pub const LENS_WIDTH: f32 = 4.0;
 pub const LENS_SOFTNESS: f32 = 3.0;
-pub const LENS_AMPLITUDE: f32 = 0.55;
-pub const LENS_GAIN: f32 = 1.0;
+pub const LENS_AMPLITUDE: f32 = 0.48;
+pub const LENS_GAIN: f32 = 0.96;
+pub const LIGHT_LENS_AMPLITUDE: f32 = 0.95;
+pub const LIGHT_LENS_GAIN: f32 = 1.08;
+const HOVER_RADIUS: f32 = 68.0;
 
 #[derive(Clone, Copy)]
 pub struct Spring {
@@ -900,9 +910,9 @@ fn along(direction: Vector2, length: f32) -> Vector2 {
     Vector2::new(direction.X * length, direction.Y * length)
 }
 
-fn tone(amplitude: f32, gain: f32) -> Result<Node> {
-    let desk = color_matrix(gamma(input("desk")?, amplitude, DESK_EXPONENT), saturate(DESK_SATURATION, 1.0));
-    let bar = color_matrix(input("bar")?, saturate(BAR_SATURATION, gain));
+fn tone(amplitude: f32, exponent: f32, desk_sat: f32, gain: f32, bar_sat: f32) -> Result<Node> {
+    let desk = color_matrix(gamma(input("desk")?, amplitude, exponent), saturate(desk_sat, 1.0));
+    let bar = color_matrix(input("bar")?, saturate(bar_sat, gain));
     Ok(over(bar, alpha_mask(desk, input("mask")?)))
 }
 
@@ -917,6 +927,8 @@ pub struct Shell {
     pub content: ContainerVisual,
     on_bar: Shadow,
     above_bar: Shadow,
+    outside: ShapeVisual,
+    outside_rim: Light,
     path: CompositionPathGeometry,
     layers: Vec<SpriteVisual>,
     glass: CompositionBrush,
@@ -924,13 +936,20 @@ pub struct Shell {
     lens_light: SpriteVisual,
     mirror: CompositionVisualSurface,
     halo: Band,
+    hover: SpriteVisual,
+    hover_brush: CompositionRadialGradientBrush,
+    hover_on: std::cell::Cell<bool>,
+    origin: std::cell::Cell<Vector2>,
     edge: ShapeVisual,
     rim: Vec<Light>,
     desk: CompositionLinearGradientBrush,
     lens_desk: CompositionLinearGradientBrush,
+    veil: CompositionLinearGradientBrush,
     sheen: CompositionLinearGradientBrush,
     wash: ContainerVisual,
     washes: RefCell<Vec<Wash>>,
+    motion: Motion,
+    light: bool,
     comp: Compositor,
     factory: ID2D1Factory,
 }
@@ -970,7 +989,7 @@ impl Wash {
 }
 
 impl Shell {
-    pub fn new(comp: &Compositor, scale: f32) -> Result<Self> {
+    pub fn new(comp: &Compositor, scale: f32, light: bool) -> Result<Self> {
         let root = comp.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
         let body = comp.CreateContainerVisual()?;
@@ -978,10 +997,22 @@ impl Shell {
         let path = comp.CreatePathGeometry()?;
         body.SetClip(&comp.CreateGeometricClipWithGeometry(&path)?)?;
         let soften = Blur::new(comp)?;
-        let on_bar = Shadow::new(comp, &soften, &path, SHADOW_ON_BAR, scale)?;
-        let above_bar = Shadow::new(comp, &soften, &path, SHADOW_ABOVE_BAR, scale)?;
+        let (bar_shadow, desk_shadow) = match light {
+            true => (SHADOW_ON_BAR_LIGHT, SHADOW_ABOVE_BAR_LIGHT),
+            false => (SHADOW_ON_BAR, SHADOW_ABOVE_BAR),
+        };
+        let on_bar = Shadow::new(comp, &soften, &path, bar_shadow, scale)?;
+        let above_bar = Shadow::new(comp, &soften, &path, desk_shadow, scale)?;
+        let outer_tone = match light {
+            true => argb(34, 15, 23, 42),
+            false => argb(88, 0, 0, 0),
+        };
+        let outside_rim = Light::new(comp, &path, (outer_tone, 0.75, Vector2::new(0.0, 0.0)), scale)?;
+        let outside = comp.CreateShapeVisual()?;
+        outside.Shapes()?.Append(&outside_rim.shape)?;
         root.Children()?.InsertAtTop(&on_bar.host)?;
         root.Children()?.InsertAtTop(&above_bar.host)?;
+        root.Children()?.InsertAtTop(&outside)?;
         root.Children()?.InsertAtTop(&body)?;
 
         let clear = argb(0, 0, 0, 0);
@@ -989,10 +1020,32 @@ impl Shell {
         let black = |alpha: u8| argb(alpha, 0, 0, 0);
         let desk = linear(comp, &[(0.0, white(255)), (1.0, clear)])?;
         let lens_desk = linear(comp, &[(0.0, white(255)), (1.0, clear)])?;
-        let sheen = linear(comp, &[(0.0, white(38)), (0.18, white(20)), (0.58, white(5)), (1.0, clear)])?;
+        let veil = match light {
+            true => linear(comp, &[(0.0, argb(198, 255, 255, 255)), (0.45, argb(156, 255, 255, 255)), (1.0, argb(176, 232, 240, 252))])?,
+            false => linear(comp, &[(0.0, argb(62, 12, 20, 34)), (1.0, argb(82, 8, 14, 26))])?,
+        };
+        let sheen = match light {
+            true => linear(comp, &[(0.0, white(76)), (0.28, white(22)), (0.56, clear), (1.0, argb(18, 15, 23, 42))])?,
+            false => linear(comp, &[(0.0, white(36)), (0.22, white(12)), (0.48, clear), (1.0, black(42))])?,
+        };
+
+        let (desk_amp, desk_exp, desk_sat, bar_gain, bar_sat, lens_amp, lens_gain) = match light {
+            true => (
+                LIGHT_DESK_AMPLITUDE,
+                LIGHT_DESK_EXPONENT,
+                LIGHT_DESK_SATURATION,
+                LIGHT_BAR_GAIN,
+                LIGHT_BAR_SATURATION,
+                LIGHT_LENS_AMPLITUDE,
+                LIGHT_LENS_GAIN,
+            ),
+            false => (DESK_AMPLITUDE, DESK_EXPONENT, DESK_SATURATION, BAR_GAIN, BAR_SATURATION, LENS_AMPLITUDE, LENS_GAIN),
+        };
 
         let host: CompositionBrush = comp.CreateHostBackdropBrush()?.cast()?;
-        let glass = comp.CreateEffectFactory(&tone(DESK_AMPLITUDE, BAR_GAIN)?.cast::<IGraphicsEffect>()?)?.CreateBrush()?;
+        let glass = comp
+            .CreateEffectFactory(&tone(desk_amp, desk_exp, desk_sat, bar_gain, bar_sat)?.cast::<IGraphicsEffect>()?)?
+            .CreateBrush()?;
         backdrop(&glass, &host, &desk)?;
         let lens = Band::new(
             comp,
@@ -1004,7 +1057,8 @@ impl Shell {
         )?;
         let mirror = comp.CreateVisualSurface()?;
         mirror.SetSourceVisual(&lens.layer)?;
-        let bright: IGraphicsEffect = alpha_mask(tone(LENS_AMPLITUDE, LENS_GAIN)?, input("band")?).cast()?;
+        let bright: IGraphicsEffect =
+            alpha_mask(tone(lens_amp, desk_exp, desk_sat, lens_gain, bar_sat)?, input("band")?).cast()?;
         let lens_brush = comp.CreateEffectFactory(&bright)?.CreateBrush()?;
         backdrop(&lens_brush, &host, &lens_desk)?;
         lens_brush.SetSourceParameter(h!("band"), &comp.CreateSurfaceBrushWithSurface(&mirror)?)?;
@@ -1014,43 +1068,116 @@ impl Shell {
         let wash = comp.CreateContainerVisual()?;
         wash.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
         let mut layers = Vec::new();
-        for brush in [glass.cast::<CompositionBrush>()?, sheen.cast()?] {
+        for (index, brush) in [glass.cast::<CompositionBrush>()?, veil.cast()?, sheen.cast()?].into_iter().enumerate() {
             let layer = comp.CreateSpriteVisual()?;
             layer.SetBrush(&brush)?;
             body.Children()?.InsertAtTop(&layer)?;
             layers.push(layer);
-            if layers.len() == 1 {
+            if index == 0 {
                 body.Children()?.InsertAtTop(&lens_light)?;
+            }
+            if index == 1 {
                 body.Children()?.InsertAtTop(&wash)?;
             }
         }
 
+        let halo_looks = match light {
+            true => [(white(68), BAND, along(DOWN, BAND * 0.75)), (argb(14, 15, 23, 42), BAND, along(DOWN, -BAND * 0.75))],
+            false => [(white(26), BAND, along(DOWN, BAND * 0.75)), (black(26), BAND, along(DOWN, -BAND * 0.75))],
+        };
         let halo = Band::new(
             comp,
             &path,
-            &[(white(28), BAND, along(DOWN, BAND * 0.75)), (black(24), BAND, along(DOWN, -BAND * 0.75))],
+            &halo_looks,
             &soften.brush(BAND_SOFTNESS * scale)?,
             BAND * 1.75 + BAND_SOFTNESS * 3.0,
             scale,
         )?;
         body.Children()?.InsertAtTop(&halo.layer)?;
 
+        let hover_brush = comp.CreateRadialGradientBrush()?;
+        hover_brush.SetMappingMode(CompositionMappingMode::Absolute)?;
+        hover_brush.SetEllipseRadius(Vector2::new(HOVER_RADIUS * scale, HOVER_RADIUS * scale))?;
+        let hover_peak = match light {
+            true => white(120),
+            false => white(52),
+        };
+        hover_brush.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(0.0, hover_peak)?)?;
+        hover_brush.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(1.0, clear)?)?;
+        let hover = comp.CreateSpriteVisual()?;
+        hover.SetBrush(&hover_brush)?;
+        hover.SetOpacity(0.0)?;
+        body.Children()?.InsertAtTop(&hover)?;
+
         let content = comp.CreateContainerVisual()?;
         content.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
         body.Children()?.InsertAtTop(&content)?;
 
-        let (edge, rim) = lights(
-            comp,
-            &path,
-            &[(white(24), 0.5, Vector2::new(0.0, 0.0)), (white(120), 0.4, KEY), (white(52), 0.3, BACK)],
-            scale,
-        )?;
+        let rim_looks = match light {
+            true => [
+                (white(90), 0.45, Vector2::new(0.0, 0.0)),
+                (white(235), 0.75, KEY),
+                (argb(22, 15, 23, 42), 0.40, BACK),
+            ],
+            false => [
+                (white(20), 0.45, Vector2::new(0.0, 0.0)),
+                (white(135), 0.65, KEY),
+                (white(48), 0.40, BACK),
+            ],
+        };
+        let (edge, rim) = lights(comp, &path, &rim_looks, scale)?;
         body.Children()?.InsertAtTop(&edge)?;
 
         let factory = unsafe { D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
         let washes = RefCell::new(Vec::new());
+        let motion = Motion::new(comp)?;
         let comp = comp.clone();
-        Ok(Self { root, content, on_bar, above_bar, path, layers, glass: glass.cast()?, lens, lens_light, mirror, halo, edge, rim, desk, lens_desk, sheen, wash, washes, comp, factory })
+        Ok(Self {
+            root,
+            content,
+            on_bar,
+            above_bar,
+            outside,
+            outside_rim,
+            path,
+            layers,
+            glass: glass.cast()?,
+            lens,
+            lens_light,
+            mirror,
+            halo,
+            hover,
+            hover_brush,
+            hover_on: std::cell::Cell::new(false),
+            origin: std::cell::Cell::new(Vector2::new(0.0, 0.0)),
+            edge,
+            rim,
+            desk,
+            lens_desk,
+            veil,
+            sheen,
+            wash,
+            washes,
+            motion,
+            light,
+            comp,
+            factory,
+        })
+    }
+
+    pub fn hover(&self, point: Option<Vector2>) -> Result<()> {
+        let Some(point) = point else {
+            if self.hover_on.replace(false) {
+                self.motion.fade(&self.hover.cast()?, 0.0, 160, 0)?;
+            }
+            return Ok(());
+        };
+        let low = self.origin.get();
+        self.hover_brush.SetEllipseCenter(Vector2::new(point.X - low.X, point.Y - low.Y))?;
+        if !self.hover_on.replace(true) {
+            self.motion.fade(&self.hover.cast()?, 1.0, 120, 0)?;
+        }
+        Ok(())
     }
 
     pub fn refract(&self, brush: Option<&CompositionBrush>) -> Result<()> {
@@ -1078,10 +1205,13 @@ impl Shell {
         let geometry = build(&self.factory, &loops)?;
         let source: IGeometrySource2D = Outline { loops, geometry }.into();
         self.path.SetPath(&CompositionPath::Create(&source)?)?;
+        self.origin.set(low);
         for layer in &self.layers {
             layer.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
             layer.SetSize(size)?;
         }
+        self.hover.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
+        self.hover.SetSize(size)?;
         let room = (SHADOW_ROOM * scale).ceil();
         let origin = Vector2::new(low.X - room, low.Y - room);
         let reach = Vector2::new(size.X + room * 2.0, size.Y + room * 2.0);
@@ -1092,6 +1222,11 @@ impl Shell {
         self.above_bar.place(origin, reach, drop)?;
         let line = frame.point(Vector2::new(0.0, (bar - SHADOW_LINE) * scale));
         self.above_bar.above(frame.edge, line, origin, reach)?;
+        let out_pad = (2.0 * scale).ceil();
+        let out_origin = Vector2::new(low.X - out_pad, low.Y - out_pad);
+        self.outside.SetOffset(Vector3::new(out_origin.X, out_origin.Y, 0.0))?;
+        self.outside.SetSize(Vector2::new(size.X + out_pad * 2.0, size.Y + out_pad * 2.0))?;
+        self.outside_rim.place(out_origin)?;
         self.halo.place(low, size)?;
         self.edge.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
         self.edge.SetSize(size)?;
@@ -1112,10 +1247,10 @@ impl Shell {
         let local = |u: f32, v: f32| from(low, u, v);
         let top = shapes.iter().map(|s| s.cy - s.hh).fold(f32::MAX, f32::min);
         let bottom = shapes.iter().map(|s| s.cy + s.hh).fold(f32::MIN, f32::max);
-        let span = 0.55 * (bottom - top).min(72.0);
         aim(&self.desk, local(cx, bar - 2.0), local(cx, bar + 8.0))?;
         aim(&self.lens_desk, from(bend, cx, bar - 2.0), from(bend, cx, bar + 8.0))?;
-        aim(&self.sheen, local(cx, top), local(cx, top + span))?;
+        aim(&self.veil, local(cx, top), local(cx, bottom))?;
+        aim(&self.sheen, local(cx, top), local(cx, bottom))?;
         let radius = frame.size(GLOW);
         let mut washes = self.washes.borrow_mut();
         while washes.len() < tints.len() {
@@ -1155,7 +1290,14 @@ impl Shell {
                 Shape { cx: centre.X, cy: centre.Y, hw: half.X, hh: half.Y, r: shape.r * scale, group: shape.group }
             })
             .collect();
-        Ok(Some(Glass { low, size, shapes: lens, desk: (local(cx, bar - 2.0), local(cx, bar + 8.0)), scale }))
+        Ok(Some(Glass {
+            low,
+            size,
+            shapes: lens,
+            desk: (local(cx, bar - 2.0), local(cx, bar + 8.0)),
+            scale,
+            light: self.light,
+        }))
     }
 }
 

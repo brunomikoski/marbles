@@ -34,6 +34,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- Upgraded the Optical Marble glass material across Tier 1 and Tier 2: added an outer definition hairline paired with a directional top-left Fresnel bevel, full-height internal dome shading, luminous enamel state glass underneath the dome highlights, tighter liquid-meniscus neck proportions, cursor-tracking hover light-catch, recessed glass wells for tiles and command boxes, dual-tone icon fills, and automatic Windows Light Mode ("Alabaster Frost") detection via `SystemUsesLightTheme`.
 - A Claude question now rises out of the island as its own card, as in the motion mock: the session name, an amber "Waiting 0:12" chip that counts up, the question or command, and its buttons. The session list no longer comes with it. While Claude holds a permission or question, hovering the island shows that card again; an older closing question goes back into the session list once its card has closed.
 - Answering the last question on the card now shows what happened before the card sinks, as in the motion mock: a drawn green check with "Allowed" and what Claude is doing now, a cross with "Denied" and "Claude will try another way", or your pick and where it went. The card shrinks to fit, holds for 1.5 s, then sinks into the island.
 - Moving the pointer from one island to the next no longer drags the open card along: it sinks into the island you left and a fresh card rises from the one you are on.

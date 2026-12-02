@@ -16,9 +16,14 @@ const USAGE_WARN: f32 = 0.8;
 
 pub const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 pub const INK2: Rgba = Rgba(0.922, 0.922, 0.961, 0.74);
+pub const LIGHT_INK: Rgba = Rgba(0.059, 0.078, 0.110, 0.92);
+pub const LIGHT_INK2: Rgba = Rgba(0.059, 0.078, 0.110, 0.62);
+pub const LIGHT_TRACK: Rgba = Rgba(0.059, 0.078, 0.110, 0.15);
 const RED_INK2: Rgba = Rgba(1.0, 1.0, 1.0, 0.88);
-pub const DARK: Rgba = Rgba(0.0, 0.0, 0.0, 0.86);
-const DARK2: Rgba = Rgba(0.0, 0.0, 0.0, 0.74);
+pub const DARK: Rgba = Rgba(0.094, 0.063, 0.016, 0.92);
+const DARK2: Rgba = Rgba(0.094, 0.063, 0.016, 0.74);
+const FOREST: Rgba = Rgba(0.016, 0.102, 0.047, 0.92);
+const FOREST2: Rgba = Rgba(0.016, 0.102, 0.047, 0.74);
 pub const TRACK: Rgba = Rgba(1.0, 1.0, 1.0, 0.2);
 const DARK_TRACK: Rgba = Rgba(0.0, 0.0, 0.0, 0.18);
 const RED_TRACK: Rgba = Rgba(1.0, 1.0, 1.0, 0.3);
@@ -52,11 +57,12 @@ pub struct Island {
     pad: f32,
     line_h: f32,
     scale: f32,
+    light: bool,
     pub quiet: bool,
 }
 
 impl Island {
-    pub fn new(comp: &Compositor, painter: Rc<Painter>, scale: f32, height: f32, status: Status) -> Result<Self> {
+    pub fn new(comp: &Compositor, painter: Rc<Painter>, scale: f32, height: f32, status: Status, light: bool) -> Result<Self> {
         let pad = (height * 14.0 / 32.0).round();
         let mut line_h = painter.line_height();
         if (height - line_h) as i32 % 2 != 0 {
@@ -79,6 +85,7 @@ impl Island {
             pad,
             line_h,
             scale,
+            light,
             quiet: false,
         })
     }
@@ -100,7 +107,7 @@ impl Island {
     }
 
     pub fn wide_width(&self, status: &Status) -> Result<f32> {
-        Ok(self.painter.measure(&items(status, Form::Wide))? + self.pad * 2.0)
+        Ok(self.painter.measure(&items(status, Form::Wide, self.light))? + self.pad * 2.0)
     }
 
     pub fn show(&mut self, status: Status, form: Form) -> Result<()> {
@@ -143,7 +150,7 @@ impl Island {
     }
 
     fn render(&self) -> Result<View> {
-        let list = items(&self.status, self.form);
+        let list = items(&self.status, self.form, self.light);
         let line = self.painter.line(&list, self.line_h)?;
         let room = (BLUR_ROOM * self.scale).ceil();
         let size = Vector2::new(line.width + room * 2.0, line.height + room * 2.0);
@@ -231,10 +238,12 @@ impl Island {
     }
 }
 
-fn items(status: &Status, form: Form) -> Vec<Item> {
+fn items(status: &Status, form: Form, light: bool) -> Vec<Item> {
     let (ink, ink2, track) = match status.tone {
+        Tone::Calm if light => (LIGHT_INK, LIGHT_INK2, LIGHT_TRACK),
         Tone::Calm => (INK, INK2, TRACK),
-        Tone::Attention | Tone::Success => (DARK, DARK2, DARK_TRACK),
+        Tone::Attention => (DARK, DARK2, DARK_TRACK),
+        Tone::Success => (FOREST, FOREST2, DARK_TRACK),
         Tone::Alert => (INK, RED_INK2, RED_TRACK),
     };
     let calm = status.tone == Tone::Calm;
@@ -270,9 +279,34 @@ pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) ->
 
 pub fn tint(tone: Tone) -> Option<(Rgba, f32)> {
     match tone {
-        Tone::Attention => Some((Rgba(1.0, 212.0 / 255.0, 92.0 / 255.0, 1.0), 0.96)),
-        Tone::Success => Some((Rgba(48.0 / 255.0, 209.0 / 255.0, 88.0 / 255.0, 1.0), 0.88)),
-        Tone::Alert => Some((Rgba(200.0 / 255.0, 32.0 / 255.0, 42.0 / 255.0, 1.0), 0.88)),
+        Tone::Attention => Some((Rgba(0.992, 0.824, 0.341, 1.0), 0.86)),
+        Tone::Success => Some((Rgba(0.220, 0.835, 0.380, 1.0), 0.84)),
+        Tone::Alert => Some((Rgba(0.820, 0.165, 0.212, 1.0), 0.86)),
         Tone::Calm => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calm_items_switch_ink_between_dark_and_light_taskbars() {
+        let status = Status::new(Tone::Calm, vec![Part::Title("Ready".into())]);
+        let dark = items(&status, Form::Wide, false);
+        let light = items(&status, Form::Wide, true);
+        let Item::Text { color: dark_ink, .. } = &dark[0] else { panic!("expected title text") };
+        let Item::Text { color: light_ink, .. } = &light[0] else { panic!("expected title text") };
+        assert_eq!(*dark_ink, INK);
+        assert_eq!(*light_ink, LIGHT_INK);
+    }
+
+    #[test]
+    fn semantic_tints_stay_translucent_enamel() {
+        assert!(tint(Tone::Calm).is_none());
+        for tone in [Tone::Attention, Tone::Success, Tone::Alert] {
+            let (_, alpha) = tint(tone).expect("semantic tone needs enamel tint");
+            assert!(alpha > 0.80 && alpha < 0.90);
+        }
     }
 }

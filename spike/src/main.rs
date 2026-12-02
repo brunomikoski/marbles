@@ -278,6 +278,7 @@ impl App {
                     }
                     self.shown = false;
                     self.over_island = false;
+                    let _ = self.stage.hover(None);
                     self.close_card()?;
                     self.stage.hide();
                     self.stop(WAKE_TIMER);
@@ -336,7 +337,7 @@ impl App {
             self.hook = hook_bar(&bar);
         }
         let rect = bar.rect()?;
-        let rebuild = bar.scale != self.bar.scale || capsule(&bar, &rect) != self.capsule;
+        let rebuild = bar.scale != self.bar.scale || bar.light != self.bar.light || capsule(&bar, &rect) != self.capsule;
         self.bar = bar;
         self.thickness = self.bar.thickness(&rect);
         if rebuild {
@@ -345,16 +346,16 @@ impl App {
             for lane in &mut self.lanes {
                 let quiet = lane.island.quiet;
                 let status = lane.island.status().clone();
-                lane.island = Island::new(&self.comp, self.painter.clone(), self.bar.scale, self.capsule, status)?;
+                lane.island = Island::new(&self.comp, self.painter.clone(), self.bar.scale, self.capsule, status, self.bar.light)?;
                 lane.island.quiet = quiet;
             }
-            self.popup.rescale(self.painter.clone(), self.bar.scale)?;
-            self.card.rescale(self.painter.clone(), self.bar.scale)?;
-            self.stage.rebuild(self.bar.scale, self.capsule)?;
+            self.popup.rescale(self.painter.clone(), self.bar.scale, self.bar.light)?;
+            self.card.rescale(self.painter.clone(), self.bar.scale, self.bar.light)?;
+            self.stage.rebuild(self.bar.scale, self.capsule, self.bar.light)?;
             self.seat()?;
             self.slot = None;
             self.pending = None;
-            note!("rebuilt island: scale={} capsule={} px", self.bar.scale, self.capsule);
+            note!("rebuilt island: scale={} light={} capsule={} px", self.bar.scale, self.bar.light, self.capsule);
         }
         self.gap = scan(&self.bar, &self.scanner, self.capsule)?;
         note!("layout edge={:?} autohide={} bar={rect:?} gap={:?}", self.bar.edge, self.bar.autohide, self.gap);
@@ -878,6 +879,8 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), CLOSE_TIMER);
         }
+        let cursor = menu::cursor();
+        self.stage.hover(Some((cursor.x, cursor.y)))?;
         if !self.over_island {
             self.over_island = true;
             track(self.hwnd);
@@ -907,6 +910,9 @@ impl App {
 
     fn leave_island(&mut self) -> Result<()> {
         self.over_island = false;
+        if !self.over_card {
+            self.stage.hover(None)?;
+        }
         unsafe {
             let _ = KillTimer(Some(self.hwnd), OPEN_TIMER);
         }
@@ -922,6 +928,8 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), CLOSE_TIMER);
         }
+        let cursor = menu::cursor();
+        self.stage.hover(Some((cursor.x, cursor.y)))?;
         if !self.over_card {
             self.over_card = true;
             track(self.card.hwnd());
@@ -938,6 +946,9 @@ impl App {
 
     fn leave_card(&mut self) -> Result<()> {
         self.over_card = false;
+        if !self.over_island {
+            self.stage.hover(None)?;
+        }
         self.card.press(None)?;
         self.card.hover(None)?;
         self.linger(CLOSE_MS);
@@ -1704,9 +1715,15 @@ fn run() -> Result<()> {
     let started = Instant::now();
     let height = capsule(&bar, &rect);
     let painter = Rc::new(Painter::new(&comp, bar.scale)?);
-    let popup = Popup::new(&comp, menu_hwnd, menu_target, menu_root, painter.clone(), bar.scale)?;
-    let card = Card::new(&comp, card_hwnd, painter.clone(), bar.scale)?;
-    let stage = Stage::new(&comp, stage_hwnd, target, root, bar.scale, height, refraction_wanted(&saved))?;
+    let popup = Popup::new(&comp, menu_hwnd, menu_target, menu_root, painter.clone(), bar.scale, bar.light)?;
+    let card = Card::new(&comp, card_hwnd, painter.clone(), bar.scale, bar.light)?;
+    let stage = Stage::new(
+        &comp,
+        stage_hwnd,
+        target,
+        root,
+        stage::Look { scale: bar.scale, stem: height, refract: refraction_wanted(&saved), light: bar.light },
+    )?;
     let gap = scan(&bar, &scanner, height)?;
     note!("window owned={owned} capsule={height} px gap={gap:?} build {} ms", started.elapsed().as_millis());
 
