@@ -10,6 +10,8 @@ mod catalog;
 mod clock;
 mod control;
 mod desktop;
+#[allow(dead_code)]
+mod codex_approval;
 mod codex_watch;
 mod draw;
 mod fetch;
