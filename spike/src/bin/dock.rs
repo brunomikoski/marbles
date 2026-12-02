@@ -20,7 +20,6 @@ const PORT: u16 = 47821;
 const CONNECT: Duration = Duration::from_secs(2);
 const HOLD: Duration = Duration::from_secs(620);
 const MARGIN: i32 = 24;
-const REVEAL: Duration = Duration::from_millis(150);
 
 const USAGE: &str = "\
 dock: drive a running Smart Dock from the command line
@@ -62,8 +61,6 @@ usage:
   dock pointer down|move <x> <y>
   dock pointer up|hold        press, drag and release the pointer at a screen point, or
                               hold it still: drags, merges and splits as a mouse would
-  dock refraction on|off      bend what sits behind the glass, or use the lighter
-                              flat glass that also shows in screenshots
   dock shot <file.png>        save the island, the open card and the open menu as a PNG
   dock quit                   close the dock
 
@@ -105,8 +102,6 @@ fn main() -> ExitCode {
         ["move", island, x, bar] => post(&format!("dock/move?island={island}&x={x}&bar={bar}"), b""),
         ["pointer", action @ ("down" | "move"), x, y] => post(&format!("dock/pointer?do={action}&x={x}&y={y}"), b""),
         ["pointer", action @ ("up" | "hold")] => post(&format!("dock/pointer?do={action}"), b""),
-        ["refraction", "on"] => post("dock/refraction?on=1", b""),
-        ["refraction", "off"] => post("dock/refraction?on=0", b""),
         ["send", route] => stdin().and_then(|body| post(route, &body)),
         ["send", route, body] => load(body).and_then(|body| post(route, &body)),
         ["shot", file] => shot(file),
@@ -181,11 +176,7 @@ fn shot(file: &str) -> Result<String, String> {
         return Err("the island is hidden".into());
     };
     let [left, top, right, bottom] = [area[0] - MARGIN, area[1] - MARGIN, area[2] + MARGIN, area[3] + MARGIN];
-    post("dock/reveal?on=1", b"")?;
-    std::thread::sleep(REVEAL);
-    let shot = capture(left, top, right - left, bottom - top, file).map_err(|e| e.message());
-    post("dock/reveal?on=0", b"")?;
-    shot?;
+    capture(left, top, right - left, bottom - top, file).map_err(|e| e.message())?;
     Ok(format!("{file} {}x{}", right - left, bottom - top))
 }
 

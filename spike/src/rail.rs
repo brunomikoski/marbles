@@ -38,7 +38,7 @@ pub(crate) struct Rail {
 }
 
 impl Rail {
-    pub fn new(comp: &Compositor, bar: Taskbar, hwnd: HWND, refract: bool) -> Result<Rail> {
+    pub fn new(comp: &Compositor, bar: Taskbar, hwnd: HWND) -> Result<Rail> {
         let style = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
         let stage_hwnd = crate::create_window(w!("IslandSpikeStage"), Some(crate::stage_proc), None, style)?;
         unsafe { SetLayeredWindowAttributes(stage_hwnd, COLORREF(0), 255, LWA_ALPHA)? };
@@ -46,7 +46,7 @@ impl Rail {
         let rect = bar.rect()?;
         let capsule = crate::capsule(&bar, &rect);
         let painter = Rc::new(Painter::new(comp, bar.scale)?);
-        let look = Look { scale: bar.scale, stem: capsule, refract, light: bar.light };
+        let look = Look { scale: bar.scale, stem: capsule, light: bar.light };
         let stage = Stage::new(comp, stage_hwnd, target, root, look)?;
         crate::appbar(hwnd, ABM_NEW);
         Ok(Rail {
@@ -63,9 +63,9 @@ impl Rail {
         })
     }
 
-    pub fn open(comp: &Compositor, bar: Taskbar, refract: bool) -> Result<Rail> {
+    pub fn open(comp: &Compositor, bar: Taskbar) -> Result<Rail> {
         let hwnd = crate::create_window(w!("IslandSpikeRail"), Some(crate::rail_proc), None, WS_EX_NOACTIVATE)?;
-        Rail::new(comp, bar, hwnd, refract)
+        Rail::new(comp, bar, hwnd)
     }
 
     fn close(self) {
@@ -147,17 +147,10 @@ impl App {
         self.rails.iter().any(|rail| rail.shown)
     }
 
-    pub(crate) fn refracting(&self) -> bool {
-        self.rails[0].stage.refracting()
-    }
-
     pub(crate) fn rail_of(&self, hwnd: HWND) -> Option<usize> {
         self.rails.iter().position(|rail| rail.hwnd == hwnd)
     }
 
-    pub(crate) fn stage_of(&self, hwnd: HWND) -> Option<usize> {
-        self.rails.iter().position(|rail| rail.stage.hwnd() == hwnd)
-    }
 
     pub(crate) fn rail_under(&self, point: POINT) -> Option<usize> {
         self.rails.iter().position(|rail| unsafe { PtInRect(&rail.bar.monitor, point) }.as_bool())
@@ -286,7 +279,6 @@ impl App {
             self.hook = crate::hook_bar(&first);
         }
         let homes: Vec<String> = self.lanes.iter().map(|lane| self.rails[lane.rail].bar.id.clone()).collect();
-        let refract = self.refracting();
         let mut rebuilt = vec![self.rails[0].adopt(&self.comp, first)?];
         let mut old: Vec<Option<Rail>> = self.rails.drain(1..).map(Some).collect();
         for bar in bars {
@@ -297,7 +289,7 @@ impl App {
                 continue;
             }
             let id = bar.id.clone();
-            match Rail::open(&self.comp, bar, refract) {
+            match Rail::open(&self.comp, bar) {
                 Ok(rail) => {
                     note!("a taskbar on {id} joined");
                     rebuilt.push(true);

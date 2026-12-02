@@ -184,7 +184,6 @@ impl App {
             .collect();
         entries.push(Entry::Sub("Show".into(), show));
         entries.push(Entry::command("pause".into(), "Pause alerts", self.paused));
-        entries.push(Entry::command("refraction".into(), "Glass refraction", self.refracting()));
         entries.push(Entry::command("log".into(), "Open log", false));
         entries.push(Entry::Separator);
         entries.push(Entry::command("quit".into(), "Quit", false));
@@ -219,10 +218,6 @@ impl App {
             ["pause"] => {
                 self.paused = !self.paused;
                 note!("pause alerts: {}", self.paused);
-                Ok(())
-            }
-            ["refraction"] => {
-                self.refract(!self.refracting())?;
                 Ok(())
             }
             ["log"] => {
@@ -455,7 +450,6 @@ impl App {
             island,
             catalog,
             paused: self.paused,
-            refraction: self.refracting(),
             auto_detect: self.auto_detect,
             detected_count: self.detected.len(),
             packages_dir,

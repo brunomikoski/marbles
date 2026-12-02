@@ -182,7 +182,6 @@ pub struct SheetData {
     pub island: Option<IslandSheet>,
     pub catalog: Vec<CatalogView>,
     pub paused: bool,
-    pub refraction: bool,
     pub auto_detect: bool,
     pub detected_count: usize,
     pub packages_dir: String,
@@ -1681,17 +1680,6 @@ impl SettingsSheet {
             "Keep islands calm: no auto-rising cards or pulsing dots",
             data.paused,
             HitKind::Pick("pause".into()),
-            y,
-            width,
-        )?;
-        y += 6.0;
-        self.rule(&self.body, PAD, y, width - PAD * 2.0)?;
-        y += 8.0;
-        y = self.draw_toggle_row(
-            "Glass refraction",
-            "Bend what sits behind open cards; off uses lighter flat glass",
-            data.refraction,
-            HitKind::Pick("refraction".into()),
             y,
             width,
         )?;

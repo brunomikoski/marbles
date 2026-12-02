@@ -27,12 +27,6 @@ impl App {
                 self.turn_card(step)?;
             }
             "quit" => unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))? },
-            "reveal" => {
-                for rail in &mut self.rails {
-                    rail.stage.reveal(param(query, "on").as_deref() == Some("1"))?;
-                }
-            }
-            "refraction" => self.refract(param(query, "on").as_deref() == Some("1"))?,
             "press" => {
                 let key = param(query, "key").unwrap_or_default();
                 let answer = param(query, "answer").and_then(|a| a.parse().ok());
@@ -210,7 +204,6 @@ impl App {
             "source": focus.map(|lane| lane.key()),
             "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
             "paused": self.paused,
-            "refraction": self.refracting(),
             "bars": bars,
             "held": self.grab.as_ref().filter(|grab| grab.moved).map(|grab| grab.key.clone()),
             "floating": self.grab.as_ref().is_some_and(|grab| grab.moved && grab.slot.is_none() && grab.onto.is_none()),

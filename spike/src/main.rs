@@ -4,7 +4,6 @@ macro_rules! note {
     ($($arg:tt)*) => { $crate::write_note(format!($($arg)*)) };
 }
 
-mod capture;
 mod card;
 mod catalog;
 mod clock;
@@ -32,7 +31,6 @@ mod presence;
 mod process;
 mod quiet;
 mod rail;
-mod refract;
 mod settings;
 mod sheet;
 mod spot;
@@ -111,7 +109,6 @@ use quiet::Quiet;
 use rail::Rail;
 use sheet::{SettingsSheet, Tab};
 use spot::Spot;
-use stage::CAPTURE_MSG;
 use status::{Action, Integration, Item, Outcome, Part, Status, Tone};
 use taskbar::Taskbar;
 use tray::TRAY_MSG;
@@ -204,10 +201,6 @@ fn save(sources: &[Box<dyn Integration>]) {
     if let Err(e) = std::fs::write(path, Value::Object(state).to_string()) {
         note!("state not saved: {e}");
     }
-}
-
-fn refraction_wanted(saved: &Value) -> bool {
-    saved[settings::DOCK]["refraction"].as_bool().unwrap_or(true)
 }
 
 fn write_note(text: String) {
@@ -1000,15 +993,6 @@ impl App {
         self.refresh()
     }
 
-    pub(crate) fn refract(&mut self, on: bool) -> Result<()> {
-        for rail in &mut self.rails {
-            rail.stage.refraction(on)?;
-        }
-        note!("glass refraction: wanted {on}, running {}", self.refracting());
-        self.keep();
-        Ok(())
-    }
-
     fn timer(&mut self, id: usize) -> Result<()> {
         match id {
             LAYOUT_TIMER => {
@@ -1483,16 +1467,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 }
 
 unsafe extern "system" fn stage_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if msg == CAPTURE_MSG {
-        with_app(|app| {
-            let Some(rail) = app.stage_of(hwnd) else {
-                return Ok(());
-            };
-            app.rails[rail].stage.captured();
-            Ok(())
-        });
-        return LRESULT(0);
-    }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
@@ -1736,15 +1710,14 @@ fn run() -> Result<()> {
     };
 
     let started = Instant::now();
-    let refract = refraction_wanted(&saved);
     let mut rails: Vec<Rail> = Vec::new();
     for bar in bars {
         let id = bar.id.clone();
         if rails.is_empty() {
-            rails.push(Rail::new(&comp, bar, hwnd, refract)?);
+            rails.push(Rail::new(&comp, bar, hwnd)?);
             continue;
         }
-        match Rail::open(&comp, bar, refract) {
+        match Rail::open(&comp, bar) {
             Ok(rail) => rails.push(rail),
             Err(e) => note!("the taskbar on {id} gets no dock: {e:?}"),
         }
@@ -1886,16 +1859,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
-
-    #[test]
-    fn refraction_is_on_unless_turned_off() {
-        assert!(refraction_wanted(&Value::Null));
-        assert!(refraction_wanted(&json!({ "dock": { "groups": [] } })));
-        assert!(!refraction_wanted(&json!({ "dock": { "refraction": false } })));
-    }
 
     #[test]
     fn screenshot_overlays_are_not_fullscreen_apps() {

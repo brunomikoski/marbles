@@ -477,7 +477,6 @@ impl App {
             "lanes": self.plan(),
             "spots": spot::store(&self.spots),
             "pinned": self.pinned,
-            "refraction": self.refracting(),
             "auto_detect": self.auto_detect,
         });
         all.insert(DOCK.to_string(), dock);

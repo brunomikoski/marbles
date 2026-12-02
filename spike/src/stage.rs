@@ -1,11 +1,9 @@
 use std::time::Instant;
 
-use windows::core::{Interface, Result};
+use windows::core::Result;
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, SW_HIDE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP,
+    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{CompositionEffectBrush, Compositor, ContainerVisual, InsetClip, LayerVisual};
@@ -16,10 +14,7 @@ use crate::draw::Rgba;
 use crate::glass::{Blur, BLUR_AMOUNT};
 use crate::island::Island;
 use crate::morph::{Frame, Morph, Shell};
-use crate::refract::Refract;
 use crate::taskbar::{Edge, Taskbar};
-
-pub const CAPTURE_MSG: u32 = WM_APP + 4;
 
 const REACH: f32 = 0.7;
 const LANE_MARGIN: f32 = 12.0;
@@ -30,7 +25,6 @@ const SHARP: f32 = 0.985;
 pub struct Look {
     pub scale: f32,
     pub stem: f32,
-    pub refract: bool,
     pub light: bool,
 }
 
@@ -50,13 +44,7 @@ pub struct Stage {
     scale: f32,
     shown: bool,
     dirty: bool,
-    fresh: bool,
     last: Instant,
-    refract_on: bool,
-    capture_on: bool,
-    painted_refract: bool,
-    target_rect: Option<RECT>,
-    refract: Option<Refract>,
     _target: DesktopWindowTarget,
 }
 
@@ -78,13 +66,7 @@ impl Stage {
             scale: look.scale,
             shown: false,
             dirty: true,
-            fresh: false,
             last: Instant::now(),
-            refract_on: look.refract,
-            capture_on: false,
-            painted_refract: false,
-            target_rect: None,
-            refract: None,
             _target: target,
         })
     }
@@ -93,11 +75,6 @@ impl Stage {
         self.root.Children()?.RemoveAll()?;
         self.shell = Shell::new(&self.comp, scale, light)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;
-        if self.painted_refract {
-            if let Some(r) = &self.refract {
-                self.shell.refract(Some(&r.brush().cast()?))?;
-            }
-        }
         self.morph = Morph::new(stem / scale);
         self.scale = scale;
         self.rect = RECT::default();
@@ -170,95 +147,9 @@ impl Stage {
             return;
         }
         self.shown = false;
-        let _ = self.deactivate_refract();
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
-    }
-
-    pub fn captured(&mut self) {
-        if !self.capture_on {
-            return;
-        }
-        let Some(r) = &mut self.refract else {
-            return;
-        };
-        if !r.take() {
-            return;
-        }
-        if !self.busy() {
-            self.last = Instant::now();
-        }
-        self.fresh = true;
-    }
-
-    pub fn reveal(&mut self, on: bool) -> Result<()> {
-        if !self.capture_on {
-            return Ok(());
-        }
-        if let Some(r) = &mut self.refract {
-            r.hold(on);
-        }
-        let affinity = if on { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE };
-        unsafe { SetWindowDisplayAffinity(self.hwnd, affinity) }
-    }
-
-    pub fn refracting(&self) -> bool {
-        self.refract_on
-    }
-
-    pub fn refraction(&mut self, on: bool) -> Result<()> {
-        if on == self.refract_on {
-            return Ok(());
-        }
-        self.refract_on = on;
-        self.wake();
-        if !on {
-            self.deactivate_refract()?;
-            self.refract = None;
-        }
-        Ok(())
-    }
-
-    fn deactivate_refract(&mut self) -> Result<()> {
-        if self.painted_refract {
-            self.shell.refract(None)?;
-            self.painted_refract = false;
-        }
-        if let Some(r) = &mut self.refract {
-            r.idle();
-        }
-        if self.capture_on {
-            self.capture_on = false;
-            unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_NONE)? };
-        }
-        Ok(())
-    }
-
-    fn ensure_refract(&mut self) -> bool {
-        if !self.refract_on {
-            return false;
-        }
-        if self.refract.is_none() {
-            match Refract::new(&self.comp) {
-                Ok(r) => self.refract = Some(r),
-                Err(e) => {
-                    note!("refraction off: {e:?}");
-                    self.refract_on = false;
-                    return false;
-                }
-            }
-        }
-        if !self.capture_on {
-            if let Err(e) = unsafe { SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE) } {
-                note!("refraction off, the stage cannot leave captures: {e:?}");
-                self.refract_on = false;
-                self.refract = None;
-                return false;
-            }
-            self.capture_on = true;
-        }
-        true
     }
 
     pub fn raise(&self) -> Result<()> {
@@ -324,9 +215,7 @@ impl Stage {
         let s = self.scale;
         let along = self.frame.size(size);
         self.morph.rise(Vector2::new(along.X / s, along.Y / s));
-        let landing = self.landing(size);
-        self.target_rect = Some(landing);
-        landing
+        self.landing(size)
     }
 
     pub fn landing(&self, size: Vector2) -> RECT {
@@ -354,40 +243,25 @@ impl Stage {
     }
 
     pub fn busy(&self) -> bool {
-        self.dirty || self.fresh || self.morph.moving()
+        self.dirty || self.morph.moving()
     }
 
     pub fn tick(&mut self, islands: &[(&str, &Island)], card: &Card) -> Result<()> {
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f32().min(LONGEST_FRAME);
         self.last = now;
-        self.captured();
         let full = self.dirty || self.morph.moving();
         if self.morph.moving() {
             self.morph.step(dt);
         }
         self.dirty = false;
-        let fresh = std::mem::take(&mut self.fresh);
         if !self.shown {
             return Ok(());
         }
-        if full {
-            return self.draw(islands, card);
-        }
-        if !fresh || !self.capture_on {
+        if !full {
             return Ok(());
         }
-        let painted = match &mut self.refract {
-            Some(r) => r.redraw()?,
-            None => false,
-        };
-        if painted && !self.painted_refract {
-            if let Some(r) = &self.refract {
-                self.shell.refract(Some(&r.brush().cast()?))?;
-                self.painted_refract = true;
-            }
-        }
-        Ok(())
+        self.draw(islands, card)
     }
 
     fn wake(&mut self) {
@@ -399,35 +273,7 @@ impl Stage {
 
     fn draw(&mut self, islands: &[(&str, &Island)], card: &Card) -> Result<()> {
         let s = self.scale;
-        let glass = self.shell.draw(&self.morph, self.frame, s)?;
-        let need_refract = self.refract_on && self.morph.head.on;
-        if need_refract {
-            if let Some(glass) = glass {
-                if self.ensure_refract() {
-                    let monitor = unsafe { MonitorFromRect(&self.rect, MONITOR_DEFAULTTONEAREST) };
-                    let drawn = match &mut self.refract {
-                        Some(r) => r.draw(glass, (self.rect.left, self.rect.top), monitor, self.hwnd, CAPTURE_MSG, self.target_rect),
-                        None => Ok(false),
-                    };
-                    match drawn {
-                        Ok(true) if !self.painted_refract => {
-                            if let Some(r) = &self.refract {
-                                self.shell.refract(Some(&r.brush().cast()?))?;
-                                self.painted_refract = true;
-                            }
-                        }
-                        Ok(_) => {}
-                        Err(e) => {
-                            note!("capture off: {e:?}");
-                            let _ = self.deactivate_refract();
-                        }
-                    }
-                }
-            }
-        } else {
-            self.target_rect = None;
-            self.deactivate_refract()?;
-        }
+        self.shell.draw(&self.morph, self.frame, s)?;
 
         for (key, island) in islands {
             let content = island.content();

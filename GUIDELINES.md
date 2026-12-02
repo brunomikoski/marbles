@@ -95,7 +95,7 @@ The gear shows only when the island has something to set. Left-clicking the tray
 
 1. "Settings" (opens the island's settings popup) and "Marbles Settings" (opens app settings).
 2. "Merge with" any other island, and "Split apart" when it is merged.
-3. "Show" to add islands to the dock or take them off (the last one stays), "Pause alerts", "Glass refraction", "Open log" and "Quit". An island whose app is closed reads "Claude Code (shows when open)" under Show; ticking it keeps it on the dock.
+3. "Show" to add islands to the dock or take them off (the last one stays), "Pause alerts", "Open log" and "Quit". An island whose app is closed reads "Claude Code (shows when open)" under Show; ticking it keeps it on the dock.
 
 The user arranges the islands by hand, the dock sizes them, and an integration never picks its own place or width:
 

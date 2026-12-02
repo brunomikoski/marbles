@@ -247,7 +247,7 @@ Card sizes in the build: permission 376 x 156, Claude detail 356 x 196, day deta
 
 ## Elevation & Depth
 
-The islands are one material, Liquid Glass, drawn in the same shader pass as the shape. It samples two backdrop textures: the wallpaper (mapped as CSS `cover`) above the bar, and the taskbar capture inside it. The native build samples the real desktop instead.
+The islands are one material, Liquid Glass, drawn in the same shader pass as the shape. It samples two backdrop textures: the wallpaper (mapped as CSS `cover`) above the bar, and the taskbar capture inside it. The native build uses Windows' own blurred backdrop instead (Native recipe).
 
 ### Material recipe (per pixel inside the shape, depth = distance in from the edge)
 "Desk" values apply above the taskbar and "bar" values inside it; they blend over the first 8 px below the bar top.
@@ -266,8 +266,8 @@ The shape's field offset 6 px down, alpha exp(−distance / 10 px), at 0.24 over
 ### Fallback
 Without WebGL2 the islands are DOM boxes in `glass-fallback` (16, 22, 34 at 62%) with `backdrop-filter: blur(14px) saturate(1.4)` and a 1 px inset top highlight at 22% white. No lens, no fillet.
 
-### Native recipe (tier 1)
-The Windows build draws the glass with Windows.UI.Composition over the system host backdrop (`spike/src/morph.rs`, effects in `spike/src/glass.rs`). Composition cannot move or scale a backdrop brush, and Windows blurs the host backdrop by its own fixed radius, so the native glass has no bending and no chromatic fringe. A visual surface can copy the backdrop and move that copy, but the blur is already so wide that a 48 px checker behind the glass comes out as one flat colour, so bending it would show nothing. Real bending needs the pixels behind the glass, which is tier 2. It gets the rest of the look this way:
+### Native recipe
+The Windows build draws the glass with Windows.UI.Composition over the system host backdrop (`spike/src/morph.rs`, effects in `spike/src/glass.rs`). Composition cannot move or scale a backdrop brush, and Windows blurs the host backdrop by its own fixed radius, so the native glass has no bending and no chromatic fringe. A visual surface can copy the backdrop and move that copy, but the blur is already so wide that a 48 px checker behind the glass comes out as one flat colour, so bending it would show nothing. Real bending needs the pixels behind the glass: a second tier that captured the screen and ran the mock's lens in a pixel shader was built and removed on 2026-12-02, because open cards lagged and it cost CPU and GPU memory every frame (`spike/NOTES.md`, Refraction cost). It gets the rest of the look this way:
 
 1. **Tone instead of a ceiling:** on the desk the backdrop goes through a gamma curve (amplitude 0.30, exponent 0.4) and saturation x 1.9. The glass keeps the wallpaper's hue and its light and dark structure; a white backdrop gives (76, 76, 76). On the bar the backdrop is scaled x 0.78 with saturation x 1.35. The two blend from 2 px above the bar top to 8 px below it.
 2. **Lens band:** in place of the bend, a band 4 px wide inside the edge, softened 3 px, shows the same backdrop toned brighter (amplitude 0.55), so the rim reads as thicker glass catching more light.
@@ -276,16 +276,6 @@ The Windows build draws the glass with Windows.UI.Composition over the system ho
 5. **State tint and glow** as in the mock recipe, plus a white sheen, 10% at the top, fading out over about half the shape's height (at most 40 px), all over the toned glass.
 
 Contrast on bare desk glass, worst case over any backdrop colour (pure green): ink 7.2:1, secondary ink 5.0:1. Over white: 7.9:1 and 5.6:1. No text sits in the 4 px lens band. Idle cost is unchanged: the effects render only when Windows recomposes what sits behind the glass.
-
-### Native recipe (tier 2)
-The dock captures its monitor with Windows Graphics Capture and draws the glass body with a pixel shader (`spike/src/capture.rs`, `spike/src/refract.rs`). The shader is the mock's lens with tier 1's tone, so text contrast stays exactly as measured for tier 1:
-
-1. **Frost:** the captured backdrop blurred 8 px on the desk and 12 px on the bar, mip level plus five taps as in the mock. Shapes behind the glass stay readable as shapes, where the host backdrop smears them into one colour.
-2. **Lens:** the mock's bend, 14 · (1 − depth / 9)² px along the surface normal, red at 1.12 x and blue at 0.88 x.
-3. **Tone and lens band:** tier 1 steps 1 and 2, computed in the shader.
-4. Inner shading, specular rim, state tint, glow and sheen stay the tier 1 composition layers above the shader output.
-
-The dock's stage window is excluded from screen capture so the glass never refracts itself. `dock shot` reveals it for the shot. Refraction is on by default; turning off "Glass refraction" in the right-click menu (or `dock refraction off`) stops the capture, drops the GPU device and draws tier 1, and the choice is saved in `settings.json` under `dock`. Tier 1 is also the fallback when the GPU device or the capture cannot start.
 
 ### Measured contrast
 Neutral glass: the worst case is a backdrop brighter than the ceiling, so the glass sits exactly at it. Computed at the ceilings (WCAG ratio):
@@ -353,7 +343,7 @@ Shapes of the same island are joined by a polynomial smooth minimum with k = 16 
 - **Panel:** the right-click menu's panel recipe, anchored at the gear on the card's top edge instead of the pointer, so it rises from the gear and stays clear of the card. Submenus, keys, refusals and the close are the menu's. The card stays risen under it and does not start its close timer while the panel is open; when the panel closes, the card's normal linger starts again.
 
 ### Right-click menu
-- **Holds:** what belongs to the dock: "Settings" (opens the gear panel), Merge with, Split apart, Show, Pause alerts, Glass refraction, Open log, Quit. An island's own settings live behind its gear.
+- **Holds:** what belongs to the dock: "Settings" (opens the gear panel), Merge with, Split apart, Show, Pause alerts, Open log, Quit. An island's own settings live behind its gear.
 - **Panels:** Liquid Glass, per Elevation & Depth, one panel per menu level: 16 px corner radius, 6 px padding, at least 180 px wide.
 - **Rows:** 32 px tall, 13 px text in ink, a 16 px slot for the check mark, labels clipped at 40 characters. A row with a submenu ends in a chevron in secondary ink. Separators are 9 px tall with a 10% white hairline inset 12 px.
 - **Hover:** a 10% white pad with a 10 px radius fades in under the pointer in 120 ms, glides from row to row (0.32, 0.86) and fades out in 140 ms. Hovering a row with a submenu opens it after 220 ms.
@@ -435,7 +425,7 @@ Springs become critically damped and fast (0.16 s, 1.0, then x TEMPO), scheduled
 - **Product name.** Unresolved; "Taskbar Islands" is the mock's working title.
 - **Light taskbar rendition.** Not designed. Islands are only specified on the dark/accent taskbar; the glass dim targets assume white text.
 - **Narrow gaps.** How islands share or fold when apps fill the taskbar is not designed.
-- **Native backdrop.** The mock samples a static wallpaper and taskbar capture. The Rust spike draws tier 1 (the system host backdrop, toned, with a lens band and a lit rim but no bend; see Native recipe) over the real taskbar. Tier 2 (desktop capture with the mock's lens) is built and on by default, with a switch back to tier 1 (see Native recipe, tier 2); whether its cost is worth the bend is open (`spike/NOTES.md`, Refraction cost). Both tiers are described in `DESIGN-BRIEF.md`.
+- **Native backdrop.** The mock samples a static wallpaper and taskbar capture. The Rust spike draws tier 1 (the system host backdrop, toned, with a lens band and a lit rim but no bend; see Native recipe) over the real taskbar. Tier 2 (desktop capture with the mock's lens) was built and removed on 2026-12-02: open cards lagged and it broke the Blazing fast pillar (`spike/NOTES.md`, Refraction cost). Both tiers are described in `DESIGN-BRIEF.md`.
 - **Taskbar forms.** Left and right bars get a 32 px circle with the icon only; what it shows per state is not designed. Cards that open downward from a top bar or sideways from a side bar are not designed.
 - **Several Claude sessions.** The card queues several waiting prompts (see Head card, Decision queue). The strip still shows one state with a "+1" count; whether it should show how many are waiting is not designed.
 - **Performance.** Target: memory under 20 MB, near-zero idle CPU. The spike measured 0 idle CPU and 9.3 MB private memory (35 MB working set, mostly shared system DLLs) with one island and no cards.
