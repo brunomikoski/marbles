@@ -35,6 +35,14 @@ Pillar check:
 - Expandable: no change. The inbox port and the `dock` CLI stay the same across updates.
 - Blazing fast: the island carries only the startup hook (+0.4 MB). The HTTPS client (+2.4 MB) runs in `dock.exe update` for a few seconds every 6 hours, and never while hidden. Private memory still to measure in the real dock.
 
+Built in the dock 2026-12-02 (`spike/src/update.rs`, `spike/src/login.rs`, `dock update`), with these details:
+
+- Installed, the dock keeps its settings, state, log and packages in `%LocalAppData%\Marbles\data\`, because Velopack replaces `current\` on every update. Run from `target/release`, it keeps them beside the exe as before.
+- `dock update` prints one line: `not installed: …` from a build folder, `up to date: X`, or `downloaded X (running Y): …`. The island logs that line and, when a download waits, tries to apply it.
+- Leaving for an update, every marble shrinks to nothing over 0.7 s. Then Velopack swaps `current\` and starts the new version, whose marbles grow from nothing. If Velopack refuses, the marbles come back and the dock carries on.
+- What's new: `data\island-spike.version` holds the last version that ran. A higher version shows the marble once, with that version's changelog section: its headings, up to 6 changes clipped at 160 characters, then "N more changes. Click to read them all.", which opens the release page. The marble leaves when its card closes.
+- Start with Windows: the install hook writes `Marbles` = `"%LocalAppData%\Marbles\Marbles.exe"` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, the uninstall hook removes it, and Settings > General toggles it. From a build folder the toggle reads "Works once Marbles is installed" and writes nothing.
+
 Spike results, 2026-12-01 (`vpk` and `velopack` 1.2.161, a test app installed, updated twice and uninstalled on the founder's PC):
 
 | Question | Result |
@@ -42,7 +50,7 @@ Spike results, 2026-12-01 (`vpk` and `velopack` 1.2.161, a test app installed, u
 | Update and restart | 1.0.0 to 1.0.1 in 2.9 s from launch to the new version running, with a 45 KB delta instead of the 2.9 MB full package. |
 | Apply at next start | Built in and on by default: `VelopackApp::build().run()` applies a downloaded update at the next launch. Tested 1.0.1 to 1.0.2. |
 | Release notes in the app | `UpdateInfo.TargetFullRelease.NotesMarkdown` carries the `--releaseNotes` text. |
-| .NET on the user's PC | Not needed. Setup, the updater and the stub are native 64-bit with no .NET runtime reference. Checked from the files; not yet run on a clean PC (Windows Sandbox). |
+| .NET on the user's PC | Not needed. Setup, the updater and the stub are native 64-bit with no .NET runtime reference. Checked from the files, then run on a clean Windows Sandbox on 2026-12-02: install, start and uninstall all worked. |
 | Install layout | `%LocalAppData%\Marbles\current\` holds the app. `%LocalAppData%\Marbles\Marbles.exe` is a stub, named after `--packTitle`, that starts the current version: run-at-login points at it. The Claude hooks only use the inbox port, so they need no path. |
 | Running from `target/release` | Works: the hook does nothing and the update check reports "not installed". |
 | Uninstall | Silent, runs the uninstall hook, removes the folder and the Apps entry. |
@@ -52,7 +60,7 @@ Spike results, 2026-12-01 (`vpk` and `velopack` 1.2.161, a test app installed, u
 
 ## Releases
 
-`.github/workflows/release.yml` (written 2026-12-01, not yet run) publishes to the public [brunomikoski/marbles-releases](https://github.com/brunomikoski/marbles-releases). It runs on a pushed `release/X.Y.Z` branch (a dry run) and on a pushed `vX.Y.Z` tag (the real release).
+`.github/workflows/release.yml` (written 2026-12-01, first dry run 2026-12-02) publishes to the public [brunomikoski/marbles-releases](https://github.com/brunomikoski/marbles-releases). It runs on a pushed `release/X.Y.Z` branch (a dry run) and on a pushed `vX.Y.Z` tag (the real release).
 
 1. `.github/scripts/release-notes.ps1` fails unless the version, `version` in `spike/Cargo.toml` and a non-empty `## [X.Y.Z]` section in `CHANGELOG.md` all agree. It writes that section to `notes.md`.
 2. On a tag: fail unless the tagged commit is on `main`.
@@ -68,10 +76,22 @@ Guards, because whoever can publish a release can run code on every user's PC:
 - Third-party actions are pinned to a commit SHA, not a tag.
 - Two-factor sign-in on the GitHub account.
 
-Before the first real release:
+Before the first real release, both done:
 
-- The dock must call `VelopackApp::build().run()` first thing in `main`, before it creates a window or binds the inbox (order of work, step 4). Velopack starts the exe with `--veloapp-install`, `--veloapp-updated`, `--veloapp-obsolete` and `--veloapp-uninstall` and expects it to exit at once. `vpk pack` does not check for it, so a missing hook only shows when installing.
-- `RELEASES_TOKEN` must exist (see `CONTRIBUTING.md`, "Releasing").
+- The dock calls `VelopackApp::build().run()` first thing in `main`, before it creates a window or binds the inbox (2026-12-02). Velopack starts the exe with `--veloapp-install`, `--veloapp-updated`, `--veloapp-obsolete` and `--veloapp-uninstall` and expects it to exit at once. `vpk pack` does not check for it, so a missing hook only shows when installing.
+- `RELEASES_TOKEN` exists (set 2026-12-01; see `CONTRIBUTING.md`, "Releasing").
+
+First dry run, 2026-12-02: `release/0.1.1`, 11 minutes on `windows-latest`. The version and changelog check, build, clippy, tests and pack passed, and Publish was skipped, as it should be on a branch. The `Marbles-0.1.1` artifact is 17.6 MB: `Marbles-win-Setup.exe` 12.5 MB, the full package 5.0 MB and a portable zip 5.0 MB. Installed in Windows Sandbox:
+
+| Check | Result |
+|---|---|
+| Install | Setup finishes in about 1 s. `current\` holds `island-spike.exe` (2.35 MB) and `dock.exe` (2.59 MB), beside the `Marbles.exe` stub (467 KB) and `Update.exe` (5.2 MB). |
+| First start | A normal install runs the install hook (122 ms), then starts the dock. `--silent` installs without starting it. The first update check ran 0.66 s after the start. On a clean PC with no Claude, Codex or other known app, the dock shows nothing: the first-run card (order of work, step 9) has to fill that. |
+| Start with Windows | The install hook wrote the `Run` entry for the stub, and Settings > General shows the toggle on. |
+| `dock update` | "up to date: 0.1.1" in under a second, because the releases repo has no release yet. |
+| What's new | With `data\island-spike.version` set to 0.0.1, the marble showed "Updated to 0.1.1 · What's new", its card listed the changelog, and the marble left when the card closed. |
+| Uninstall | `Update.exe --uninstall --silent` removed the folder and the `Run` entry. |
+| Not checked | A real update, which needs two published releases; the fade-out and relaunch; the 2-minute idle rule on a live PC; a Windows sign-in running the `Run` entry. |
 
 ## Versions
 
@@ -202,9 +222,9 @@ Every step can be skipped, and "Set up Marbles" in the tray menu opens the card 
 ## Order of work
 
 1. Inbox `Host` and `Origin` check, with a unit test and an end-to-end test. Done 2026-12-01.
-2. `release.yml`, the changelog check and the public releases repo. Written 2026-12-01, not yet run. A `release/` branch dry run needs only a push; a tagged release also needs `RELEASES_TOKEN` and step 4.
+2. `release.yml`, the changelog check and the public releases repo. Written 2026-12-01; first dry run passed 2026-12-02, results under "Releases". A tagged release needs nothing more.
 3. Velopack spike. Done 2026-12-01; results under "Updates".
-4. Velopack in the dock with the quiet-moment apply, "What's new" and start with Windows. 1 to 2 days. Can start now.
+4. Velopack in the dock with the quiet-moment apply, "What's new" and start with Windows. Done 2026-12-02; details under "Updates".
 5. Founder setup. Done 2026-12-02: Google Cloud project `marbles-app-516520` with the Calendar API on, a Desktop OAuth client, and the consent screen "In production" and unverified (100-user cap), with the homepage and privacy policy served by the Worker; Cloudflare account with `wrangler` logged in. Left: `RELEASES_TOKEN`, and the domain before Google verification.
 6. Worker, D1 tables and `invite.ps1` in `server/`. Done and deployed 2026-12-02 at `https://marbles-api.badawe.workers.dev`, with tests, the Google client ID set, `/` and `/privacy` pages.
 7. Sign-in in the dock: browser sign-in, POST and headers in `fetch.rs`, DPAPI storage, the 6-hour pass, the gate, Sign out in the tray. 2 to 3 days.
