@@ -1,8 +1,10 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::draw::Rgba;
+use crate::icon::Icon;
 use crate::fetch::Fetch;
 use crate::inbox::Reply;
 use crate::settings::Field;
@@ -32,8 +34,9 @@ impl Tone {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Glyph {
+    Icon(Arc<Icon>),
     Spark,
     Star,
     Check,

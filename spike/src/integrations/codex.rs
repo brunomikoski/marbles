@@ -1,12 +1,15 @@
 use crate::clock;
 use crate::draw::Rgba;
+use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::process;
 use crate::status::{Action, Glyph, Integration, Item, Meter, Part, Section, Status, Tone};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+static LOGO: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(include_str!("../../assets/icons/codex.path"), Rule::EvenOdd));
 const LIT: Duration = Duration::from_secs(8);
 const KEPT: Duration = Duration::from_secs(1800);
 const COLOR: Rgba = Rgba(0.75, 0.75, 0.75, 1.0);
@@ -114,7 +117,7 @@ impl Integration for Codex {
             .iter()
             .filter_map(|(id, session)| {
                 let (tone, detail, glyph) = if session.active {
-                    (Tone::Calm, "working", Glyph::Spark)
+                    (Tone::Calm, "working", Glyph::Icon(LOGO.clone()))
                 } else {
                     let at = session
                         .finished
@@ -158,14 +161,14 @@ impl Integration for Codex {
             return Status::new(
                 Tone::Calm,
                 vec![
-                    Part::Glyph(Glyph::Spark, COLOR),
+                    Part::Glyph(Glyph::Icon(LOGO.clone()), COLOR),
                     Part::Detail(window_label(w.minutes)),
                     Part::Title(format!("{:.0}%", w.used)),
                     Part::Usage(w.used / 100.0),
                 ],
             );
         }
-        Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Spark, COLOR)])
+        Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Icon(LOGO.clone()), COLOR)])
     }
     fn sections(&self, now: Instant) -> Vec<Section> {
         let mut sections = vec![Section::Rows(self.items(now))];

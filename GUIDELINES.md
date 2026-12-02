@@ -30,7 +30,7 @@ A status is one ordered list of at most four parts. A divider splits it into seg
 
 | Part | What it is | Limit |
 |---|---|---|
-| Glyph | One icon from the dock's icon set: spark, star, check, clock, calendar, chart. Drawn in the integration's accent colour on calm glass, in the tone's ink otherwise. | At most one, and only first. |
+| Glyph | One icon from the dock's icon set (spark, star, check, clock, calendar, chart), or the island's own icon: a flat, single-colour shape such as an app's logo. Drawn in the integration's accent colour on calm glass, in the tone's ink otherwise. The dock fits an island's own icon to the same box as its own set. | At most one, and only first. |
 | Usage | A ring for how much of a limit is spent, 0 to 100%. Turns red from 80% on calm glass. | One meter at most (Usage or Progress). |
 | Progress | A ring for how far a task has got, 0 to 100%. Never red: progress is not a warning. | One meter at most. |
 | Title | The main text, semibold. | 18 characters. |
@@ -208,11 +208,12 @@ dock state
 | `title` | The island's name, shown in the card header and the tray menu. |
 | `app` | Optional. The program the island belongs to, as its file name: `"blender.exe"`. The island then shows only while that program runs, unless it has a live item or the user keeps it (see "Islands follow their app"). Up to 64 characters of letters, digits, `.`, `_` and `-`, ending in `.exe`. |
 | `accent` | Optional glyph colour on calm glass, `"#rrggbb"`. |
+| `icon` | Optional. The island's own flat icon, such as your app's logo: the `d` text of an SVG path, up to 8,192 characters. Show it with `["glyph", "icon"]`. See "Your own icon" below. |
 | `tone`, `parts` | The island's status. `tone` is `calm` (the default), `attention`, `success` or `alert`. |
 | `items` | Several things at once. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
 | `fields` | Optional. Settings the user changes under the island's gear. See "Settings for your island" below. |
 
-A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
+A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`, or `"icon"` for the island's own icon), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
 
 ### One example per kind
 
@@ -250,6 +251,22 @@ A widget: calm values, no items. A divider puts two values side by side.
 { "kind": "widget", "title": "Shop sales", "parts": [["glyph", "chart"], ["detail", "Today"], ["title", "R$ 4.210"],
   ["divider"], ["detail", "Orders"], ["title", "38 ▲"]] }
 ```
+
+### Your own icon
+
+Give the island `icon` and use `["glyph", "icon"]` as the first part. The island's card header and its row in Marbles Settings show the icon too.
+
+```json
+{ "kind": "activity", "title": "Blender", "accent": "#e87d0d",
+  "icon": "M12 2 22 7.5v9L12 22 2 16.5v-9zM12 4.3 5.1 8.1 12 11.9l6.9-3.8z",
+  "parts": [["glyph", "icon"], ["progress", 0.4], ["title", "Shot 12"], ["detail", "40%"]] }
+```
+
+- `icon` is the `d` text of an SVG `<path>`. For an SVG with several paths, join their `d` texts with a space.
+- When the SVG says `fill-rule="evenodd"`, send `{"path": "M...", "rule": "evenodd"}` instead of the plain text, or the holes fill in.
+- The dock draws the icon flat, in one colour: `accent` on calm glass, the tone's ink otherwise. Colours, gradients and strokes in the SVG are not used, so an icon drawn with lines (a stroke icon) must be turned into outlines first.
+- The dock fits the shape to the glyph box and centres it, so the SVG's size, `viewBox` and padding do not matter.
+- An island with `icon` and no status of its own (an activity with only items) rests on its icon instead of the spark.
 
 ### Settings for your island
 
@@ -297,10 +314,12 @@ The dock refuses a post that breaks one of these and says which:
 4. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both.
 5. Unknown fields are refused, so a typo shows up at once. At most 32 items per island and 16 pushed islands.
 6. At most 8 settings fields, each a `toggle`, `pick` or `link` with a unique key and a label of up to 40 characters. A pick has 1 to 40 choices with unique values. A `default` must be a value the field accepts.
+7. An `icon` is SVG path text of at most 8,192 characters that starts with `M` and uses only the path commands `M L H V C S Q T A Z`. `["glyph", "icon"]` needs the island to have an `icon`.
 
 ### What the dock does for you
 
 - Clips text: 18 characters on the island, 32 for a card row's name, 56 for its second line. Send the full text.
+- Fits your icon to the glyph box and colours it with your accent or the tone's ink.
 - Merges posts that come faster than once a second; the island shows the latest.
 - Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes; an activity with nothing left leaves the dock.
 - Layout: every island the user shows sits beside the others in the taskbar gap, in the order they were added. A pushed activity or own island joins the row by itself when it arrives and leaves with it; a pushed widget waits until the user picks it under "Show". When the row is wider than the gap, every island drops to its first part.

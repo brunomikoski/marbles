@@ -1,16 +1,19 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
 use crate::clock;
 use crate::draw::Rgba;
+use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::process;
 use crate::settings::{self, Field, Kind as FieldKind};
 use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Part, Section, Status, Tone};
 
+static LOGO: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(include_str!("../../assets/icons/antigravity.path"), Rule::NonZero));
 const BLUE: Rgba = Rgba(0.420, 0.643, 1.0, 1.0);
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
 const LIT: Duration = Duration::from_secs(8);
@@ -208,20 +211,20 @@ impl Session {
         if self.asking.is_some() {
             return Some(Status::new(
                 Tone::Attention,
-                vec![Part::Glyph(Glyph::Star, BLUE), title, Part::Detail("needs you".into()), Part::Beacon],
+                vec![logo(), title, Part::Detail("needs you".into()), Part::Beacon],
             ));
         }
         if let Some(reason) = &self.failed {
             return Some(Status::new(
                 Tone::Alert,
-                vec![Part::Glyph(Glyph::Star, BLUE), title, Part::Detail(reason.clone())],
+                vec![logo(), title, Part::Detail(reason.clone())],
             ));
         }
         if let Some(at) = self.prompted {
             let detail = if show_step { self.activity() } else { None }.unwrap_or_else(|| working(now - at));
             return Some(Status::new(
                 Tone::Calm,
-                vec![Part::Glyph(Glyph::Star, BLUE), title, Part::Detail(detail)],
+                vec![logo(), title, Part::Detail(detail)],
             ));
         }
         let finished = self.finished.filter(|f| now < f.at + KEPT)?;
@@ -483,20 +486,20 @@ impl Integration for Antigravity {
 
     fn idle(&self, _: Instant) -> Status {
         if !self.idle_limits {
-            return Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Star, BLUE)]);
+            return Status::new(Tone::Calm, vec![logo()]);
         }
         let epoch = clock::epoch();
         match self.five_hour.filter(|w| w.resets > epoch) {
             Some(w) => Status::new(
                 Tone::Calm,
                 vec![
-                    Part::Glyph(Glyph::Star, BLUE),
+                    logo(),
                     Part::Detail("5h".into()),
                     Part::Title(format!("{:.0}%", w.used)),
                     Part::Usage(w.used / 100.0),
                 ],
             ),
-            None => Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Star, BLUE)]),
+            None => Status::new(Tone::Calm, vec![logo()]),
         }
     }
 
@@ -790,6 +793,10 @@ fn unescape_pbtxt(text: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn logo() -> Part {
+    Part::Glyph(Glyph::Icon(LOGO.clone()), BLUE)
 }
 
 fn mark(status: &str) -> Mark {

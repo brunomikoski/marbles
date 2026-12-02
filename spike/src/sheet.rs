@@ -22,7 +22,7 @@ use crate::catalog::{CatalogEntry, Origin};
 use crate::draw::{self, Painter, Rgba};
 use crate::fetch;
 use crate::glass::{argb, Blur, Motion, BLUR_AMOUNT};
-use crate::island::{DARK, INK, INK2, LIGHT_INK, LIGHT_INK2};
+use crate::island::{draw_glyph, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2};
 use crate::morph::{Frame, Shape, Shell, Spring, TEMPO};
 use crate::settings::{Choice, Field, Kind};
 use crate::status::Glyph;
@@ -951,8 +951,8 @@ impl SettingsSheet {
                 let mut items = Vec::new();
                 let limit = if from_app.is_some() { 22 } else { 18 };
                 if let Some(island) = &data.island {
-                    if let Some((glyph, color)) = island.glyph {
-                        items.push(glyph_item(glyph, color));
+                    if let Some((glyph, color)) = &island.glyph {
+                        items.push(draw_glyph(glyph, *color));
                     }
                     items.push(draw::Item::Text { text: clip(&island.title, limit), bold: true, color: self.palette.ink });
                 } else {
@@ -1548,8 +1548,8 @@ impl SettingsSheet {
         self.plate(&self.body, card, 12.0, self.palette.well, Some(self.palette.well_edge))?;
 
         let mut head_items = Vec::new();
-        if let Some((glyph, color)) = item.glyph {
-            head_items.push(glyph_item(glyph, color));
+        if let Some((glyph, color)) = &item.glyph {
+            head_items.push(draw_glyph(glyph, *color));
         }
         head_items.push(draw::Item::Text { text: clip(&entry.title, 20), bold: true, color: self.palette.ink });
         let tag = status_tag(entry);
@@ -1739,17 +1739,6 @@ fn make_hover(
     visual.Shapes()?.Append(&shape)?;
     visual.SetOpacity(0.0)?;
     Ok((visual, geo, brush))
-}
-
-fn glyph_item(glyph: Glyph, color: Rgba) -> draw::Item {
-    match glyph {
-        Glyph::Spark => draw::Item::Mark(color),
-        Glyph::Star => draw::Item::Star(color),
-        Glyph::Check => draw::Item::Check(color),
-        Glyph::Clock => draw::Item::Clock(color),
-        Glyph::Calendar => draw::Item::Calendar(color),
-        Glyph::Chart => draw::Item::Chart(color),
-    }
 }
 
 fn status_tag(entry: &CatalogEntry) -> &'static str {

@@ -1,17 +1,20 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
 use crate::clock;
 use crate::draw::Rgba;
+use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::process;
 use crate::settings::{self, Field, Kind as FieldKind};
 use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone};
 
+static LOGO: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(include_str!("../../assets/icons/claude.path"), Rule::NonZero));
 const ORANGE: Rgba = Rgba(0.851, 0.467, 0.341, 1.0);
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
 const LIT: Duration = Duration::from_secs(8);
@@ -357,22 +360,22 @@ impl Session {
         if !self.asking.is_empty() {
             return Some(Status::new(
                 Tone::Attention,
-                vec![Part::Glyph(Glyph::Spark, ORANGE), title, Part::Detail("needs you".into()), Part::Beacon],
+                vec![logo(), title, Part::Detail("needs you".into()), Part::Beacon],
             ));
         }
         if self.failed {
-            return Some(Status::new(Tone::Alert, vec![Part::Glyph(Glyph::Spark, ORANGE), title, Part::Detail("failed".into())]));
+            return Some(Status::new(Tone::Alert, vec![logo(), title, Part::Detail("failed".into())]));
         }
         if let Some(at) = self.prompted {
             return Some(Status::new(
                 Tone::Calm,
-                vec![Part::Glyph(Glyph::Spark, ORANGE), title, Part::Detail(working(now - at))],
+                vec![logo(), title, Part::Detail(working(now - at))],
             ));
         }
         if self.question.is_some() {
             return Some(Status::new(
                 Tone::Attention,
-                vec![Part::Glyph(Glyph::Spark, ORANGE), title, Part::Detail(WAITING.into()), Part::Beacon],
+                vec![logo(), title, Part::Detail(WAITING.into()), Part::Beacon],
             ));
         }
         let finished = self.finished.filter(|f| now < f.at + KEPT)?;
@@ -800,20 +803,20 @@ impl Integration for Claude {
 
     fn idle(&self, _: Instant) -> Status {
         if !self.idle_limits {
-            return Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Spark, ORANGE)]);
+            return Status::new(Tone::Calm, vec![logo()]);
         }
         let epoch = clock::epoch();
         match self.five_hour.filter(|w| w.resets > epoch) {
             Some(w) => Status::new(
                 Tone::Calm,
                 vec![
-                    Part::Glyph(Glyph::Spark, ORANGE),
+                    logo(),
                     Part::Detail("5h".into()),
                     Part::Title(format!("{:.0}%", w.used)),
                     Part::Usage(w.used / 100.0),
                 ],
             ),
-            None => Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Spark, ORANGE)]),
+            None => Status::new(Tone::Calm, vec![logo()]),
         }
     }
 
@@ -1028,6 +1031,10 @@ fn current(tool: &str, input: &Value) -> Option<String> {
         _ => return None,
     };
     Some(doing)
+}
+
+fn logo() -> Part {
+    Part::Glyph(Glyph::Icon(LOGO.clone()), ORANGE)
 }
 
 fn mark(status: &str) -> Mark {

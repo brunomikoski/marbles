@@ -267,19 +267,21 @@ fn items(status: &Status, count: usize, light: bool) -> Vec<Item> {
     status.parts.iter().take(count).map(|part| draw_part(part, calm, ink, ink2, track)).collect()
 }
 
+pub fn draw_glyph(glyph: &Glyph, color: Rgba) -> Item {
+    match glyph {
+        Glyph::Icon(icon) => Item::Icon(icon.clone(), color),
+        Glyph::Spark => Item::Mark(color),
+        Glyph::Star => Item::Star(color),
+        Glyph::Check => Item::Check(color),
+        Glyph::Clock => Item::Clock(color),
+        Glyph::Calendar => Item::Calendar(color),
+        Glyph::Chart => Item::Chart(color),
+    }
+}
+
 pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) -> Item {
     match part {
-        Part::Glyph(glyph, accent) => {
-            let color = if calm { *accent } else { ink };
-            match glyph {
-                Glyph::Spark => Item::Mark(color),
-                Glyph::Star => Item::Star(color),
-                Glyph::Check => Item::Check(color),
-                Glyph::Clock => Item::Clock(color),
-                Glyph::Calendar => Item::Calendar(color),
-                Glyph::Chart => Item::Chart(color),
-            }
-        }
+        Part::Glyph(glyph, accent) => draw_glyph(glyph, if calm { *accent } else { ink }),
         Part::Usage(value) => {
             let fill = if calm && *value >= USAGE_WARN { LIMIT_RED } else { ink };
             Item::Ring { value: *value, track, fill }

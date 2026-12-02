@@ -1,8 +1,10 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
 use crate::draw::Rgba;
+use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::settings::{Choice, Field, Kind as FieldKind};
 use crate::status::{Action, Glyph, Integration, Item, Part, Status, Tone, MAX_SEGMENTS};
@@ -17,7 +19,8 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 9] = ["kind", "title", "summary", "accent", "app", "tone", "parts", "items", "fields"];
+const ISLAND_FIELDS: [&str; 10] = ["kind", "title", "summary", "accent", "icon", "app", "tone", "parts", "items", "fields"];
+const ICON_FIELDS: [&str; 2] = ["path", "rule"];
 const APP_LIMIT: usize = 64;
 const ITEM_FIELDS: [&str; 7] = ["key", "name", "tone", "parts", "activity", "open", "focus"];
 const FIELD_LIMIT: usize = 8;
@@ -42,12 +45,26 @@ pub struct Custom {
     kind: Kind,
     title: String,
     summary: String,
-    accent: Rgba,
+    look: Look,
     app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
     fields: Vec<Field>,
     values: Map<String, Value>,
+}
+
+struct Look {
+    accent: Rgba,
+    icon: Option<Arc<Icon>>,
+}
+
+impl Look {
+    fn glyph(&self) -> Glyph {
+        match &self.icon {
+            Some(icon) => Glyph::Icon(icon.clone()),
+            None => Glyph::Spark,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -64,7 +81,7 @@ struct Spec {
     kind: Kind,
     title: String,
     summary: String,
-    accent: Rgba,
+    look: Look,
     app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
@@ -139,7 +156,7 @@ impl Custom {
             kind: Kind::Activity,
             title: name.to_string(),
             summary: String::new(),
-            accent: WHITE,
+            look: Look { accent: WHITE, icon: None },
             app: None,
             resting: None,
             entries: Vec::new(),
@@ -177,7 +194,7 @@ impl Custom {
         self.kind = spec.kind;
         self.title = spec.title;
         self.summary = spec.summary;
-        self.accent = spec.accent;
+        self.look = spec.look;
         self.app = spec.app;
         self.resting = spec.resting;
         self.entries = entries;
@@ -251,7 +268,7 @@ impl Integration for Custom {
     fn idle(&self, _: Instant) -> Status {
         match &self.resting {
             Some(status) => status.clone(),
-            None => Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Spark, self.accent), Part::Title(self.title.clone())]),
+            None => Status::new(Tone::Calm, vec![Part::Glyph(self.look.glyph(), self.look.accent), Part::Title(self.title.clone())]),
         }
     }
 
@@ -335,19 +352,19 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     let kind = kind(map.get("kind"))?;
     let title = title(map.get("title"))?;
     let summary = optional_text(map.get("summary"), "the island", "summary", DESC_LIMIT)?;
-    let accent = accent(map.get("accent"))?;
+    let look = Look { accent: accent(map.get("accent"))?, icon: icon(map.get("icon"))? };
     let app = app(map.get("app"))?;
     if map.contains_key("tone") && !map.contains_key("parts") {
         return Err("tone needs parts: send both, or neither".into());
     }
     let status = match map.get("parts") {
-        Some(_) => Some(status(map, kind, accent, "the status")?),
+        Some(_) => Some(status(map, kind, &look, "the status")?),
         None => None,
     };
-    let items = entries(map.get("items"), kind, accent)?;
+    let items = entries(map.get("items"), kind, &look)?;
     let (resting, entries) = shape(name, kind, &title, status, items)?;
     let fields = declared(map.get("fields"))?;
-    Ok(Spec { kind, title, summary, accent, app, resting, entries, fields })
+    Ok(Spec { kind, title, summary, look, app, resting, entries, fields })
 }
 
 fn shape(
@@ -448,7 +465,36 @@ fn accent(value: Option<&Value>) -> Result<Rgba, String> {
     Ok(Rgba(channel(16), channel(8), channel(0), 1.0))
 }
 
-fn entries(value: Option<&Value>, kind: Kind, accent: Rgba) -> Result<Option<Vec<Entry>>, String> {
+fn icon(value: Option<&Value>) -> Result<Option<Arc<Icon>>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let problem = || "icon must be an SVG path, such as \"M12 2L22 22H2Z\", or {\"path\": \"M12 2...\", \"rule\": \"evenodd\"}".to_string();
+    let (path, rule) = match value {
+        Value::String(path) => (path.as_str(), Rule::NonZero),
+        Value::Object(map) => {
+            known(map, &ICON_FIELDS, "the icon")?;
+            let path = map.get("path").and_then(Value::as_str).ok_or_else(problem)?;
+            (path, rule(map.get("rule"))?)
+        }
+        _ => return Err(problem()),
+    };
+    let icon = Icon::parse(path, rule).map_err(|error| format!("icon: {error}"))?;
+    Ok(Some(Arc::new(icon)))
+}
+
+fn rule(value: Option<&Value>) -> Result<Rule, String> {
+    let Some(value) = value else {
+        return Ok(Rule::NonZero);
+    };
+    match value.as_str() {
+        Some("nonzero") => Ok(Rule::NonZero),
+        Some("evenodd") => Ok(Rule::EvenOdd),
+        _ => Err("the icon: rule must be \"nonzero\" (the default) or \"evenodd\", as the SVG's fill-rule says".into()),
+    }
+}
+
+fn entries(value: Option<&Value>, kind: Kind, look: &Look) -> Result<Option<Vec<Entry>>, String> {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -460,7 +506,7 @@ fn entries(value: Option<&Value>, kind: Kind, accent: Rgba) -> Result<Option<Vec
     }
     let mut out: Vec<Entry> = Vec::new();
     for (index, value) in list.iter().enumerate() {
-        let entry = entry(index, value, kind, accent)?;
+        let entry = entry(index, value, kind, look)?;
         if out.iter().any(|other| other.key == entry.key) {
             return Err(format!("item {}: key \"{}\" is used twice; keys must be unique", index + 1, entry.key));
         }
@@ -469,7 +515,7 @@ fn entries(value: Option<&Value>, kind: Kind, accent: Rgba) -> Result<Option<Vec
     Ok(Some(out))
 }
 
-fn entry(index: usize, value: &Value, kind: Kind, accent: Rgba) -> Result<Entry, String> {
+fn entry(index: usize, value: &Value, kind: Kind, look: &Look) -> Result<Entry, String> {
     let place = format!("item {}", index + 1);
     let Some(map) = value.as_object() else {
         return Err(format!("{place} must be an object with key, name, tone and parts"));
@@ -484,7 +530,7 @@ fn entry(index: usize, value: &Value, kind: Kind, accent: Rgba) -> Result<Entry,
         Some(value) => Some(value.as_str().ok_or_else(|| format!("{place}: activity must be text"))?.to_string()),
         None => None,
     };
-    let status = status(map, kind, accent, &place)?;
+    let status = status(map, kind, look, &place)?;
     let action = action(map, &place)?;
     Ok(Entry { key, name: name.to_string(), status, activity, action, ended: None })
 }
@@ -655,10 +701,10 @@ fn link(value: &Value) -> Result<String, String> {
     Ok(text.to_string())
 }
 
-fn status(map: &Map<String, Value>, kind: Kind, accent: Rgba, place: &str) -> Result<Status, String> {
+fn status(map: &Map<String, Value>, kind: Kind, look: &Look, place: &str) -> Result<Status, String> {
     let tone = tone(map.get("tone"), place)?;
     allowed(kind, tone).map_err(|error| format!("{place}: {error}"))?;
-    let parts = parts(map.get("parts"), accent, place)?;
+    let parts = parts(map.get("parts"), look, place)?;
     rules(&parts, tone).map_err(|error| format!("{place}: {error}"))?;
     Ok(Status::new(tone, parts))
 }
@@ -687,17 +733,17 @@ fn allowed(kind: Kind, tone: Tone) -> Result<(), String> {
     }
 }
 
-fn parts(value: Option<&Value>, accent: Rgba, place: &str) -> Result<Vec<Part>, String> {
+fn parts(value: Option<&Value>, look: &Look, place: &str) -> Result<Vec<Part>, String> {
     let Some(list) = value.and_then(Value::as_array) else {
         return Err(format!("{place}: parts must be a list, such as [[\"progress\", 0.4], [\"title\", \"Shot 12\"]]"));
     };
     list.iter()
         .enumerate()
-        .map(|(index, value)| part(value, accent).map_err(|error| format!("{place}, part {}: {error}", index + 1)))
+        .map(|(index, value)| part(value, look).map_err(|error| format!("{place}, part {}: {error}", index + 1)))
         .collect()
 }
 
-fn part(value: &Value, accent: Rgba) -> Result<Part, String> {
+fn part(value: &Value, look: &Look) -> Result<Part, String> {
     let Some(name) = value.get(0).and_then(Value::as_str) else {
         return Err("a part looks like [\"title\", \"Shot 12\"]".into());
     };
@@ -706,7 +752,7 @@ fn part(value: &Value, accent: Rgba) -> Result<Part, String> {
     }
     let argument = value.get(1);
     match name {
-        "glyph" => glyph(argument).map(|glyph| Part::Glyph(glyph, accent)),
+        "glyph" => glyph(argument, look).map(|glyph| Part::Glyph(glyph, look.accent)),
         "usage" => meter(argument, name).map(Part::Usage),
         "progress" => meter(argument, name).map(Part::Progress),
         "title" => text(argument, name).map(Part::Title),
@@ -717,15 +763,17 @@ fn part(value: &Value, accent: Rgba) -> Result<Part, String> {
     }
 }
 
-fn glyph(value: Option<&Value>) -> Result<Glyph, String> {
+fn glyph(value: Option<&Value>, look: &Look) -> Result<Glyph, String> {
     match value.and_then(Value::as_str) {
+        Some("icon") if look.icon.is_some() => Ok(look.glyph()),
+        Some("icon") => Err("glyph \"icon\" draws the island's own icon, and this island has none; add \"icon\" with an SVG path beside \"title\"".into()),
         Some("spark") => Ok(Glyph::Spark),
         Some("star") => Ok(Glyph::Star),
         Some("check") => Ok(Glyph::Check),
         Some("clock") => Ok(Glyph::Clock),
         Some("calendar") => Ok(Glyph::Calendar),
         Some("chart") => Ok(Glyph::Chart),
-        _ => Err("glyph must be \"spark\", \"star\", \"check\", \"clock\", \"calendar\" or \"chart\", the dock's icon set so far".into()),
+        _ => Err("glyph must be \"spark\", \"star\", \"check\", \"clock\", \"calendar\" or \"chart\" from the dock's icon set, or \"icon\" for the island's own icon".into()),
     }
 }
 
@@ -906,6 +954,24 @@ mod tests {
     }
 
     #[test]
+    fn an_island_s_own_icon_is_its_glyph_and_what_it_rests_on() {
+        let now = Instant::now();
+        let value = json!({
+            "kind": "activity",
+            "title": "Renders",
+            "icon": { "path": "M0 0h4v4h-4zM1 1h2v2h-2z", "rule": "evenodd" },
+            "items": [{ "key": "shot-12", "name": "Shot 12", "parts": [["glyph", "icon"], ["title", "Shot 12"]] }],
+        });
+        let island = island(value, now);
+        let Part::Glyph(Glyph::Icon(shown), _) = &island.items(now)[0].status.parts[0] else {
+            panic!("the item shows no icon");
+        };
+        assert_eq!(shown.rule, Rule::EvenOdd);
+        assert_eq!(shown.figures.len(), 2);
+        assert_eq!(island.idle(now).parts[0], Part::Glyph(Glyph::Icon(shown.clone()), WHITE));
+    }
+
+    #[test]
     fn the_rules_refuse_with_plain_words() {
         let cases = [
             (json!({ "kind": "activity", "title": "a", "parts": [["progress", 0.4], ["title", "a"], ["detail", "b"], ["beacon"], ["title", "c"]] }), "at most four"),
@@ -919,6 +985,11 @@ mod tests {
             (json!({ "kind": "widget", "title": "a", "tone": "success", "parts": [["glyph", "spark"]] }), "always calm"),
             (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "film"]] }), "\"spark\", \"star\", \"check\""),
             (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "spark", "#ffffff"]] }), "takes one value"),
+            (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "icon"]] }), "this island has none"),
+            (json!({ "kind": "activity", "title": "a", "icon": 4, "parts": [["glyph", "icon"]] }), "icon must be an SVG path"),
+            (json!({ "kind": "activity", "title": "a", "icon": "L2 2z", "parts": [["glyph", "icon"]] }), "icon: the path must start with M"),
+            (json!({ "kind": "activity", "title": "a", "icon": { "d": "M0 0h4v4z" }, "parts": [["glyph", "icon"]] }), "the icon: unknown field \"d\""),
+            (json!({ "kind": "activity", "title": "a", "icon": { "path": "M0 0h4v4z", "rule": "odd" }, "parts": [["glyph", "icon"]] }), "rule must be"),
             (json!({ "kind": "activity", "title": "a", "parts": [["ring", 0.4]] }), "unknown part"),
             (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["divider"], ["title", "b"]] }), "both sides"),
             (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["glyph", "chart"]] }), "glyph may only be the first"),
@@ -1104,7 +1175,7 @@ mod tests {
         let guide = include_str!("../../../GUIDELINES.md");
         let section = guide.split("## Build an island").nth(1).unwrap();
         let blocks: Vec<&str> = section.split("```json").skip(1).filter_map(|block| block.split("```").next()).collect();
-        assert_eq!(blocks.len(), 5);
+        assert_eq!(blocks.len(), 6);
         for block in blocks {
             let value: Value = serde_json::from_str(block).unwrap();
             if let Err(error) = read("example", &value) {

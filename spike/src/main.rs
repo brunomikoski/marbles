@@ -17,6 +17,7 @@ mod gap;
 mod glass;
 mod grab;
 mod group;
+mod icon;
 mod inbox;
 mod integrations;
 mod island;

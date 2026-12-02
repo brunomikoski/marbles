@@ -1,18 +1,20 @@
+use std::sync::Arc;
+
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionGraphicsDevice, Compositor};
 use windows::Win32::Foundation::{HMODULE, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
-    D2D_RECT_F, D2D_SIZE_F,
+    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
+    D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
     D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND, D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
@@ -25,8 +27,11 @@ use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::WinRT::Composition::{ICompositionDrawingSurfaceInterop, ICompositorInterop};
 use windows_numerics::{Matrix3x2, Vector2};
 
+use crate::icon::{Icon, Point, Rule, Segment};
+
 const GAP: f32 = 7.0;
 const ICON: f32 = 16.0;
+const ICON_FIT: f32 = 14.0;
 const LINE: f32 = 20.0;
 const RULE_SPAN: f32 = 7.0;
 const RULE_HALF: f32 = 7.0;
@@ -42,6 +47,7 @@ impl Rgba {
 }
 
 pub enum Item {
+    Icon(Arc<Icon>, Rgba),
     Mark(Rgba),
     Star(Rgba),
     Check(Rgba),
@@ -189,6 +195,7 @@ impl Painter {
             let mut x = ((width - content) / 2.0).round();
             for (item, (part_width, layout)) in items.iter().zip(&parts) {
                 match item {
+                    Item::Icon(icon, c) => self.icon(dc, x, mid, icon, *c)?,
                     Item::Mark(c) => self.mark(dc, x, mid, *c)?,
                     Item::Star(c) => self.star(dc, x, mid, *c)?,
                     Item::Check(c) => self.check(dc, x, mid, *c)?,
@@ -299,6 +306,57 @@ impl Painter {
             layout.GetMetrics(&mut metrics)?;
             Ok((layout, metrics.widthIncludingTrailingWhitespace, metrics.height))
         }
+    }
+
+    unsafe fn icon(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, icon: &Icon, color: Rgba) -> Result<()> {
+        let v = |point: Point| Vector2::new(point.x, point.y);
+        let geometry = self.factory.CreatePathGeometry()?;
+        let sink = geometry.Open()?;
+        sink.SetFillMode(match icon.rule {
+            Rule::NonZero => D2D1_FILL_MODE_WINDING,
+            Rule::EvenOdd => D2D1_FILL_MODE_ALTERNATE,
+        });
+        for figure in &icon.figures {
+            sink.BeginFigure(v(figure.start), D2D1_FIGURE_BEGIN_FILLED);
+            for segment in &figure.segments {
+                match *segment {
+                    Segment::Line(end) => sink.AddLine(v(end)),
+                    Segment::Quad(control, end) => {
+                        sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: v(control), point2: v(end) })
+                    }
+                    Segment::Cubic(first, second, end) => {
+                        sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v(first), point2: v(second), point3: v(end) })
+                    }
+                    Segment::Arc { radius, turn, large, sweep, end } => sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: v(end),
+                        size: D2D_SIZE_F { width: radius.x, height: radius.y },
+                        rotationAngle: turn,
+                        sweepDirection: if sweep { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
+                        arcSize: if large { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                    }),
+                }
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        }
+        sink.Close()?;
+        let bounds = geometry.GetBounds(None)?;
+        let span = (bounds.right - bounds.left).max(bounds.bottom - bounds.top);
+        if span <= 0.0 {
+            return Ok(());
+        }
+        let k = ICON_FIT * self.scale / span;
+        let fit = Matrix3x2 {
+            M11: k,
+            M12: 0.0,
+            M21: 0.0,
+            M22: k,
+            M31: x + ICON * self.scale / 2.0 - k * (bounds.left + bounds.right) / 2.0,
+            M32: mid - k * (bounds.top + bounds.bottom) / 2.0,
+        };
+        let placed = self.factory.CreateTransformedGeometry(&geometry, &fit)?;
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        dc.FillGeometry(&placed, &brush, None);
+        Ok(())
     }
 
     unsafe fn mark(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
