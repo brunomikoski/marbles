@@ -1,0 +1,315 @@
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Networking::WinHttp::{
+    WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
+    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, URL_COMPONENTS,
+    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_DECOMPRESSION,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetTimer};
+
+use crate::{App, FETCH_TIMER};
+
+const FLOOR: Duration = Duration::from_secs(60);
+const CEILING: Duration = Duration::from_secs(30 * 60);
+const BODY_LIMIT: usize = 32 << 20;
+const CHUNK: usize = 64 << 10;
+const TIMEOUT_MS: i32 = 15_000;
+const DECOMPRESS_ALL: u32 = 3;
+const TIMER_LIMIT: u128 = 0x7FFF_FFFF;
+const TIMER_SLACK: u32 = 20;
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Fetch {
+    pub url: String,
+    pub every: Duration,
+}
+
+pub struct Got {
+    pub url: String,
+    pub body: Option<String>,
+}
+
+struct Plan {
+    every: Duration,
+    next: Instant,
+    failures: u32,
+    flying: bool,
+    wanted: bool,
+}
+
+#[derive(Default)]
+pub struct Schedule {
+    plans: HashMap<String, Plan>,
+}
+
+impl Schedule {
+    pub fn due(&mut self, wanted: &[Fetch], now: Instant) -> Vec<String> {
+        for plan in self.plans.values_mut() {
+            plan.wanted = false;
+        }
+        for fetch in wanted {
+            let every = fetch.every.max(FLOOR);
+            let fresh = Plan { every, next: now, failures: 0, flying: false, wanted: true };
+            let plan = self.plans.entry(fetch.url.clone()).or_insert(fresh);
+            plan.every = every;
+            plan.wanted = true;
+        }
+        let mut due = Vec::new();
+        for (url, plan) in &mut self.plans {
+            if !plan.wanted || plan.flying || plan.next > now {
+                continue;
+            }
+            plan.flying = true;
+            due.push(url.clone());
+        }
+        due
+    }
+
+    pub fn landed(&mut self, url: &str, ok: bool, now: Instant) {
+        let Some(plan) = self.plans.get_mut(url) else {
+            return;
+        };
+        plan.flying = false;
+        if ok {
+            plan.failures = 0;
+            plan.next = now + plan.every;
+            return;
+        }
+        plan.failures += 1;
+        let backoff = plan.every.saturating_mul(1 << plan.failures.min(5)).min(CEILING);
+        plan.next = now + backoff;
+    }
+
+    pub fn wait(&self, now: Instant) -> Option<Duration> {
+        self.plans.values().filter(|plan| plan.wanted && !plan.flying).map(|plan| plan.next.saturating_duration_since(now)).min()
+    }
+}
+
+pub struct Fetcher {
+    pub schedule: Schedule,
+    sender: Sender<Got>,
+    receiver: Receiver<Got>,
+    window: isize,
+    message: u32,
+}
+
+impl Fetcher {
+    pub fn new(hwnd: HWND, message: u32) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self { schedule: Schedule::default(), sender, receiver, window: hwnd.0 as isize, message }
+    }
+
+    pub fn start(&self, url: String) {
+        let sender = self.sender.clone();
+        let window = self.window;
+        let message = self.message;
+        std::thread::spawn(move || {
+            let body = get(&url);
+            if sender.send(Got { url, body }).is_ok() {
+                unsafe {
+                    let _ = PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0));
+                }
+            }
+        });
+    }
+
+    pub fn arrived(&self) -> Vec<Got> {
+        self.receiver.try_iter().collect()
+    }
+}
+
+impl App {
+    pub(crate) fn fetch(&mut self, members: &[usize], now: Instant) {
+        let wanted: Vec<Fetch> = members.iter().flat_map(|&index| self.sources[index].fetches()).collect();
+        for url in self.fetcher.schedule.due(&wanted, now) {
+            self.fetcher.start(url);
+        }
+        let Some(after) = self.fetcher.schedule.wait(now) else {
+            self.stop(FETCH_TIMER);
+            return;
+        };
+        let delay = after.as_millis().min(TIMER_LIMIT) as u32 + TIMER_SLACK;
+        unsafe { SetTimer(Some(self.hwnd), FETCH_TIMER, delay, None) };
+    }
+
+    pub(crate) fn landed(&mut self) -> windows::core::Result<()> {
+        let now = Instant::now();
+        for got in self.fetcher.arrived() {
+            self.fetcher.schedule.landed(&got.url, got.body.is_some(), now);
+            for source in &mut self.sources {
+                if source.fetches().iter().any(|fetch| fetch.url == got.url) {
+                    source.fetched(&got.url, got.body.as_deref(), now);
+                }
+            }
+        }
+        self.refresh()
+    }
+}
+
+pub fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or("")
+}
+
+struct Handle(*mut c_void);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        if self.0.is_null() {
+            return;
+        }
+        unsafe {
+            let _ = WinHttpCloseHandle(self.0);
+        }
+    }
+}
+
+fn get(url: &str) -> Option<String> {
+    let started = Instant::now();
+    let result = request(url);
+    match &result {
+        Ok(body) => note!("fetched {} ({} KB, {} ms)", host(url), body.len() / 1024, started.elapsed().as_millis()),
+        Err(reason) => note!("fetch {} failed: {reason}", host(url)),
+    }
+    result.ok()
+}
+
+fn request(url: &str) -> Result<String, String> {
+    let wide: Vec<u16> = url.encode_utf16().collect();
+    let mut parts = URL_COMPONENTS {
+        dwStructSize: std::mem::size_of::<URL_COMPONENTS>() as u32,
+        dwHostNameLength: u32::MAX,
+        dwUrlPathLength: u32::MAX,
+        dwExtraInfoLength: u32::MAX,
+        ..Default::default()
+    };
+    unsafe { WinHttpCrackUrl(&wide, 0, &mut parts) }.map_err(|e| format!("bad link: {e}"))?;
+    let host: Vec<u16> = unsafe { std::slice::from_raw_parts(parts.lpszHostName.0, parts.dwHostNameLength as usize) }
+        .iter()
+        .copied()
+        .chain([0])
+        .collect();
+    let path_length = (parts.dwUrlPathLength + parts.dwExtraInfoLength) as usize;
+    let mut path: Vec<u16> = Vec::new();
+    if !parts.lpszUrlPath.is_null() {
+        path = unsafe { std::slice::from_raw_parts(parts.lpszUrlPath.0, path_length) }.to_vec();
+    }
+    if path.is_empty() {
+        path.push(b'/' as u16);
+    }
+    path.push(0);
+    let secure = url.starts_with("https://");
+    unsafe {
+        let session = Handle(WinHttpOpen(w!("SmartDock/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+        if session.0.is_null() {
+            return Err("no session".into());
+        }
+        let _ = WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS);
+        let _ = WinHttpSetOption(Some(session.0), WINHTTP_OPTION_DECOMPRESSION, Some(&DECOMPRESS_ALL.to_ne_bytes()));
+        let connect = Handle(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), parts.nPort, 0));
+        if connect.0.is_null() {
+            return Err("no connection".into());
+        }
+        let flags = if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
+        let request =
+            Handle(WinHttpOpenRequest(connect.0, w!("GET"), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags));
+        if request.0.is_null() {
+            return Err("no request".into());
+        }
+        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|e| format!("send: {e}"))?;
+        WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|e| format!("receive: {e}"))?;
+        let mut code = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some((&mut code as *mut u32).cast()),
+            &mut size,
+            std::ptr::null_mut(),
+        )
+        .map_err(|e| format!("status: {e}"))?;
+        if code != 200 {
+            return Err(format!("HTTP {code}"));
+        }
+        let mut body = Vec::new();
+        let mut chunk = vec![0u8; CHUNK];
+        loop {
+            let mut read = 0u32;
+            WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read).map_err(|e| format!("read: {e}"))?;
+            if read == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..read as usize]);
+            if body.len() > BODY_LIMIT {
+                return Err("too large".into());
+            }
+        }
+        String::from_utf8(body).map_err(|_| "not text".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fetch(url: &str, secs: u64) -> Fetch {
+        Fetch { url: url.into(), every: Duration::from_secs(secs) }
+    }
+
+    #[test]
+    fn a_new_fetch_is_due_at_once_and_only_once() {
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        assert_eq!(schedule.due(&[fetch("https://a", 60)], now), ["https://a"]);
+        assert!(schedule.due(&[fetch("https://a", 60)], now).is_empty());
+        schedule.landed("https://a", true, now);
+        assert!(schedule.due(&[fetch("https://a", 60)], now + Duration::from_secs(59)).is_empty());
+        assert_eq!(schedule.due(&[fetch("https://a", 60)], now + Duration::from_secs(60)), ["https://a"]);
+    }
+
+    #[test]
+    fn fetches_are_never_faster_than_a_minute() {
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        schedule.due(&[fetch("https://a", 5)], now);
+        schedule.landed("https://a", true, now);
+        assert_eq!(schedule.wait(now), Some(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn failures_back_off() {
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        schedule.due(&[fetch("https://a", 60)], now);
+        schedule.landed("https://a", false, now);
+        assert_eq!(schedule.wait(now), Some(Duration::from_secs(120)));
+        schedule.due(&[fetch("https://a", 60)], now + Duration::from_secs(120));
+        schedule.landed("https://a", false, now);
+        assert_eq!(schedule.wait(now), Some(Duration::from_secs(240)));
+    }
+
+    #[test]
+    fn a_hidden_island_s_fetch_waits_and_keeps_its_place() {
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        schedule.due(&[fetch("https://a", 60)], now);
+        schedule.landed("https://a", true, now);
+        schedule.due(&[fetch("https://b", 300)], now);
+        schedule.landed("https://b", true, now);
+        assert_eq!(schedule.wait(now), Some(Duration::from_secs(300)));
+        let later = now + Duration::from_secs(30);
+        assert!(schedule.due(&[fetch("https://a", 60)], later).is_empty());
+    }
+
+    #[test]
+    fn host_is_shown_without_the_secret_path() {
+        assert_eq!(host("https://calendar.google.com/calendar/ical/x/private-abc/basic.ics"), "calendar.google.com");
+    }
+}

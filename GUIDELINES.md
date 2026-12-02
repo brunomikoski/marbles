@@ -8,13 +8,13 @@ The rules grow as we build. A new integration either fits them, or the rule chan
 
 - **Integration:** a module that knows one source (Claude Code, Unity, a price feed). It reports statuses and never touches a window.
 - **Island:** one glass capsule in the taskbar gap.
-- **Widget:** one integration's place inside the Main island.
-- **Status:** what an integration wants shown right now: one tone and up to four parts.
+- **Widget:** a calm island that never needs the user (a world clock, a price). Widgets stand alone or merge into one island.
+- **Status:** what an integration wants shown right now: one tone and up to four parts, or four between each divider.
 - **Presentation:** how much of an island shows: Minimal, Compact or Expanded.
 
 ## Kinds of island
 
-1. **Main island.** One per taskbar. It holds widgets: values that are always true and need no action (the time in Lisbon, the next meeting, Claude 5-hour usage, the BTC price, the euro in reais). Widgets are always calm: no tint, no pulse, no rise. When more widgets are switched on than fit, the Main island rotates through them.
+1. **Main island.** One per taskbar. It holds widgets: values that are always true and need no action (the time in Lisbon, the next meeting, Claude 5-hour usage, the BTC price, the euro in reais). Widgets are always calm: no tint, no pulse, no rise. When more widgets are switched on than fit, the Main island rotates through them. A widget can also stand alone as its own island. The user merges widgets with "Merge with" in the right-click menu and parts them with "Split apart"; a merged island shows each widget's values side by side, split by a thin divider.
 2. **Own island.** For an integration whose source can need the user (Claude Code waits on a permission). It may tint, pulse and rise into a card. An integration gets an own island only if it has a "needs you" moment; otherwise it is a widget.
 3. **Activity island.** For a task with a start and an end (Unity compiling, a DaVinci Resolve render, a local video generation). It appears when the task starts, shows progress, shows the result, and leaves.
 
@@ -26,19 +26,20 @@ The rules grow as we build. A new integration either fits them, or the rule chan
 
 ## Parts of a Compact status
 
-A status is one ordered list of at most four parts:
+A status is one ordered list of at most four parts. A divider splits it into segments, up to six, and each segment may hold four parts of its own: two cities, or a price and a rate.
 
 | Part | What it is | Limit |
 |---|---|---|
-| Glyph | One icon from the dock's icon set. Drawn in the integration's accent colour on calm glass, in the tone's ink otherwise. | At most one, and only first. |
+| Glyph | One icon from the dock's icon set: spark, check, clock, calendar, chart. Drawn in the integration's accent colour on calm glass, in the tone's ink otherwise. | At most one, and only first. |
 | Usage | A ring for how much of a limit is spent, 0 to 100%. Turns red from 80% on calm glass. | One meter at most (Usage or Progress). |
 | Progress | A ring for how far a task has got, 0 to 100%. Never red: progress is not a warning. | One meter at most. |
 | Title | The main text, semibold. | 18 characters. |
 | Detail | The secondary text. | 18 characters. |
 | Beacon | The pulsing dot. | Attention tone only. |
+| Divider | A thin upright line between two segments. | At most five, with parts on both sides. |
 
 - The first part must be a glyph or a meter (Usage or Progress), because Minimal shows only that part.
-- At most two text parts (a Title and a Detail, in either order).
+- At most two text parts per segment (a Title and a Detail, in either order), and one meter per segment.
 - The dock cuts text over the limit with "…". Integrations send the full text.
 - Numbers use tabular figures, so a changing value does not shift the capsule.
 
@@ -60,6 +61,29 @@ One integration can watch many things together: Claude sessions in four projects
 - **Click:** runs the row's action and closes the card. The integration names the action (open this session, focus this terminal, open this project); the dock performs it, so integrations still never touch a window.
 - **Prompts:** an Attention row may carry its prompt: the question or the request as wrapped text under the row, then one capsule button per answer. The integration names the answers; the dock draws them. The first is the primary (white, dark bold ink), the rest are glass. Labels stop at 24 characters. A permission offers Allow, Always allow (only when the source offers a rule to save) and Deny. A question offers its options only when it is a single, single-choice question; otherwise the row only opens the source. A click answers and closes the card. The source's own dialog stays usable: whichever answers first wins.
 - A finished item stays as a calm "done" row until it is opened or 30 minutes pass.
+- A merged island's card lists each widget's first two rows under one header that names them all ("World clock · Calendar").
+
+## Settings and the right-click menu
+
+Right-click an island, or the tray icon, for its menu. The menu is built by the dock, so every island's menu reads the same:
+
+1. The island's own settings, then its own commands. A merged island gives each widget a submenu of its own.
+2. For a widget: "Merge with" the other widgets, and "Split apart" when it is merged.
+3. "Show" to pick the island on screen, "Pause alerts", "Open log" and "Quit".
+
+The dock draws the menu in the island's glass, with check marks, submenus beside their item, and the arrow keys, Enter and Esc.
+
+An integration never draws a menu or a settings window. It declares **fields**, and the dock draws them, keeps their values and hands them back on the next start:
+
+| Field | In the menu | Example |
+|---|---|---|
+| Toggle | One item with a check mark. | "24-hour time" |
+| Pick | A submenu of choices, one or many, grouped into sub-submenus when the choices have groups. | Cities by region, the coins and currencies to watch |
+| Link | "Paste <label>" reads the clipboard; "Remove <label>" clears it. Only `https://`, `http://` and `webcal://` links. | The calendar's secret iCal link |
+
+A setting the dock refuses (a city it does not know, a link that is not a web link) is refused in plain words, in a small note beside the item in the menu, and nothing else changes. An integration may also name **commands**: one-shot menu items such as "How to get your calendar link".
+
+From the command line, `dock settings <island>` prints an island's fields, choices and values; `dock settings clocks '{"cities":["lisbon","tokyo"]}'` changes them. `dock menu` prints the menu of the island on screen as JSON, and `dock pick <id>` runs one of its entries by id (`set:clocks:cities:tokyo`, `merge:clocks:markets`, `split:clocks`, `show:calendar`). `dock menu open` opens the menu over the island, `dock menu key down` presses a key in it, and `dock menu close` closes it; `dock state` shows the open panels under `menu`.
 
 ## Tones
 
@@ -90,12 +114,13 @@ A price going up is not green and a price going down is not red. Market moves, K
 
 - Do Not Disturb, Focus, presentation mode and quiet hours: colour still shows; nothing pulses; nothing rises by itself.
 - Fullscreen apps and games: islands hide.
-- The tray menu's "Pause alerts" counts as quiet.
+- The right-click menu's "Pause alerts" counts as quiet.
 
 ## Data
 
 - An integration keeps only what it shows. The dock never stores prompt text, file contents or tool output on disk.
-- Network-polled widgets (prices, rates, dashboards) refresh at most once a minute unless the user asks for more.
+- Network-polled widgets (prices, rates, dashboards) refresh at most once a minute unless the user asks for more. The dock makes the request for them: one request per address however many widgets want it, none while the island is hidden, and a source that fails waits twice as long each time, up to 30 minutes.
+- Settings stay on this PC, in `island-spike.settings.json` beside the dock. A secret link (a private calendar) is kept as typed there; the log names only its host.
 - A status that changes more than once a second is merged; the island shows the latest.
 
 ## Accounts and profiles (planned, not built)
@@ -109,8 +134,9 @@ One account keeps the user's connections and island setups. Each PC picks a prof
 | Claude Code | Own | One item per session, from the CLI, the desktop app and its scheduled tasks (cloud routines planned). Needs you: project. Working: project, "working 3m". Done: project, "done in 4m 12s". Limit reached: reset time. Nothing live: Claude mark, "5h", percent, ring. Click opens the session in Claude Desktop, or brings a CLI session's terminal forward. | All four |
 | Unity recompiling | Activity | Unity glyph, "Compiling", project | Calm while compiling, Success when done, Alert on errors |
 | DaVinci Resolve render, local video generation | Activity | Glyph, job name, ring with percent | Calm, Success, Alert |
-| Calendar | Widget | Next event, "in 12m" | Calm |
-| BTC price, euro in reais | Widget | Symbol, value, ▲ or ▼ | Calm |
+| World clock (built) | Widget | Clock glyph, then city and time for the first two cities, split by a divider. The card lists every city with its offset. | Calm |
+| Calendar (built) | Widget | Next event, "in 12m", from any calendar's secret iCal link (Google, Outlook, iCloud) | Calm |
+| Markets (built): BTC price, euro in reais | Widget | Symbol, value, ▲ or ▼, two at a time | Calm |
 | Business dashboard cycling through numbers all day | Widget with pages | Metric name, value | Calm |
 
 ## Build an island
@@ -142,7 +168,7 @@ dock state
 | `tone`, `parts` | The island's status. `tone` is `calm` (the default), `attention`, `success` or `alert`. |
 | `items` | Several things at once. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
 
-A part is a list: `["glyph", "spark"]` or `["glyph", "check"]`, `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`.
+A part is a list: `["glyph", "spark"]` (or `"check"`, `"clock"`, `"calendar"`, `"chart"`), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
 
 ### One example per kind
 
@@ -174,17 +200,18 @@ An own island: its status is what it shows at rest; an item that needs the user 
       "parts": [["glyph", "spark"], ["title", "web #42"], ["detail", "approve"], ["beacon"]] } ] }
 ```
 
-A widget: one calm value, no items.
+A widget: calm values, no items. A divider puts two values side by side.
 
 ```json
-{ "kind": "widget", "title": "Shop sales", "parts": [["glyph", "spark"], ["title", "R$ 4.210"], ["detail", "▲ 12%"]] }
+{ "kind": "widget", "title": "Shop sales", "parts": [["glyph", "chart"], ["detail", "Today"], ["title", "R$ 4.210"],
+  ["divider"], ["detail", "Orders"], ["title", "38 ▲"]] }
 ```
 
 ### Rules the dock enforces
 
 The dock refuses a post that breaks one of these and says which:
 
-1. At most four parts. The first is a glyph, usage or progress; a glyph only comes first; one meter; one title and one detail.
+1. At most four parts, or four between each divider, and at most five dividers with parts on both sides. The first part is a glyph, usage or progress; a glyph only comes first; one meter, one title and one detail per segment.
 2. Meters are fractions from 0 to 1: 0.4 for 40%.
 3. Tones by kind: a widget is always calm; an activity is calm, success or alert; an own island may use all four. A beacon only with attention.
 4. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both.
@@ -195,5 +222,6 @@ The dock refuses a post that breaks one of these and says which:
 - Clips text: 18 characters on the island, 32 for a card row's name, 56 for its second line. Send the full text.
 - Merges posts that come faster than once a second; the island shows the latest.
 - Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes; an activity with nothing left leaves the dock.
-- Ranks: the dock shows one island at a time for now. A pushed island takes the place when it is more urgent than the island picked in the tray menu (attention, then alert, then success, then an activity in progress, then calm), and waits otherwise. A widget or an own island at rest shows when the user picks it in the tray menu.
+- Ranks: the dock shows one island at a time for now. A pushed island takes the place when it is more urgent than the island picked under "Show" in the right-click menu (attention, then alert, then success, then an activity in progress, then calm), and waits otherwise. A widget or an own island at rest shows when the user picks it under "Show".
+- Merges: a pushed widget appears under "Merge with" like the built-in widgets, so the user can merge it with the world clock or the markets. Pushed islands have no settings in the dock's menu yet; your client keeps its own.
 - Prompts with answer buttons are not open to pushed islands yet; an attention row opens its link instead.

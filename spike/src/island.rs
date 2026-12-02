@@ -242,6 +242,9 @@ pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) ->
             match glyph {
                 Glyph::Spark => Item::Mark(color),
                 Glyph::Check => Item::Check(color),
+                Glyph::Clock => Item::Clock(color),
+                Glyph::Calendar => Item::Calendar(color),
+                Glyph::Chart => Item::Chart(color),
             }
         }
         Part::Usage(value) => {
@@ -253,6 +256,7 @@ pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) ->
         Part::Detail(text) => Item::Text { text: text.clone(), bold: false, color: ink2 },
         Part::Beacon => Item::Slot(7.0),
         Part::Count(more) => Item::Text { text: format!("+{more}"), bold: false, color: ink2 },
+        Part::Divider => Item::Rule(track),
     }
 }
 

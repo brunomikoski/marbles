@@ -158,6 +158,21 @@ fn a_desktop_question_is_answered_from_the_cli() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_desktop_permission_shows_its_command_and_can_be_denied() {
+    let dock = Dock::start();
+    let permission = hook("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build --release" } }));
+    let held = thread::spawn(move || dock_send_blocking(permission));
+    let state = dock.wait_for("the permission", |s| s["items"][0]["ask"]["code"] == "cargo build --release");
+    assert_eq!(state["items"][0]["ask"]["text"], "Claude wants to run");
+    assert_eq!(state["items"][0]["ask"]["options"], json!(["Allow once", "Deny"]));
+    assert_eq!(state["card"]["open"], true, "a new permission opens the card");
+    dock.run(&["press", "e2e", "1"]);
+    let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_finished_session_is_still_there_after_a_restart() {
     let live = format!("{DESKTOP}{}", std::process::id());
     let done = |s: &Value| s["items"][0]["status"]["texts"][1].as_str().is_some_and(|t| t.starts_with("done"));
@@ -270,6 +285,139 @@ fn an_unknown_dock_command_fails() {
     let run = dock.run(&["send", "dock/nope"]);
     assert_eq!(run.code, 1);
     assert!(run.err.contains("unknown command"), "{}", run.err);
+}
+
+fn entry(menu: &Value, id: &str) -> Option<Value> {
+    for each in menu.as_array()? {
+        if each["id"] == id {
+            return Some(each.clone());
+        }
+        if let Some(found) = entry(&each["entries"], id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn texts(state: &Value) -> Vec<String> {
+    let list = state["island"]["status"]["texts"].as_array().cloned().unwrap_or_default();
+    list.iter().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_world_clock_shows_the_cities_picked_from_the_cli() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    dock.run(&["pick", "split:clocks"]);
+    let run = dock.run(&["settings", "clocks", r#"{"cities":["lisbon","tokyo"],"hour24":true}"#]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let reply: Value = serde_json::from_str(&run.out).unwrap();
+    assert_eq!(reply["values"]["cities"], json!(["lisbon", "tokyo"]));
+    assert!(reply["fields"].as_array().unwrap().iter().any(|field| field["key"] == "hour24"));
+    let run = dock.run(&["pick", "show:clocks"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the world clock", |s| texts(s).first().is_some_and(|t| t == "Lisbon"));
+    assert_eq!(state["source"], "clocks");
+    assert_eq!(texts(&state)[2], "Tokyo");
+    let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
+    assert_eq!(entry(&menu, "set:clocks:cities:lisbon").unwrap()["checked"], true);
+    assert_eq!(entry(&menu, "set:clocks:cities:paris").unwrap()["checked"], false);
+    assert_eq!(entry(&menu, "show:clocks").unwrap()["checked"], true);
+    dock.run(&["pick", "set:clocks:cities:lisbon"]);
+    let state = dock.wait_for("Lisbon to leave", |s| texts(s).first().is_some_and(|t| t == "Tokyo"));
+    assert_eq!(texts(&state).len(), 2);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn widgets_merge_into_one_island_and_split_apart() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    dock.run(&["settings", "clocks", r#"{"cities":["lisbon"]}"#]);
+    dock.run(&["settings", "calendar", r#"{"link":""}"#]);
+    dock.run(&["pick", "split:clocks"]);
+    dock.run(&["pick", "show:clocks"]);
+    let run = dock.run(&["pick", "merge:clocks:calendar"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the merged island", |s| texts(s).last().is_some_and(|t| t == "Add your calendar"));
+    assert_eq!(state["groups"], json!([["clocks", "calendar"]]));
+    assert_eq!(texts(&state)[0], "Lisbon");
+    let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
+    assert!(entry(&menu, "split:clocks").is_some());
+    assert!(entry(&menu, "paste:calendar:link").is_some());
+    assert!(entry(&menu, "merge:clocks:calendar").is_none());
+    let refused = dock.run(&["pick", "merge:clocks:claude"]);
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("cannot be merged"), "{}", refused.err);
+    dock.run(&["pick", "split:clocks"]);
+    let state = dock.wait_for("the split", |s| texts(s).len() == 2);
+    assert_eq!(state["groups"], json!([]));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_setting_that_breaks_the_rules_is_refused() {
+    let dock = Dock::start();
+    let run = dock.run(&["settings", "clocks", r#"{"cities":["atlantis"]}"#]);
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("atlantis"), "{}", run.err);
+    let run = dock.run(&["settings", "calendar", r#"{"link":"file:///c:/secret.ics"}"#]);
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("https://"), "{}", run.err);
+    let run = dock.run(&["settings", "nowhere"]);
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("no island"), "{}", run.err);
+    let run = dock.run(&["pick", "set:clocks:volume"]);
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("no setting"), "{}", run.err);
+}
+
+fn menu_after(dock: &Dock, key: &str) -> Value {
+    let run = dock.run(&["menu", "key", key]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    serde_json::from_str::<Value>(&run.out).expect("state is JSON")["menu"].clone()
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_glass_menu_walks_into_a_submenu_by_keyboard_and_picks() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let run = dock.run(&["menu", "open"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let menu = dock.state()["menu"].clone();
+    assert_eq!(menu["open"], true);
+    assert_eq!(menu["panels"].as_array().unwrap().len(), 1);
+    let mut menu = menu_after(&dock, "end");
+    assert_eq!(menu["panels"][0]["hot"], "Quit");
+    for _ in 0..20 {
+        if menu["panels"][0]["hot"] == "Show" {
+            break;
+        }
+        menu = menu_after(&dock, "up");
+    }
+    assert_eq!(menu["panels"][0]["hot"], "Show");
+    let menu = menu_after(&dock, "right");
+    assert_eq!(menu["panels"].as_array().unwrap().len(), 2);
+    assert_eq!(menu["panels"][1]["hot"], "Claude Code");
+    let file = std::env::temp_dir().join("smart-dock-e2e-menu.png");
+    let shot = dock.run(&["shot", &file.to_string_lossy()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    let menu = menu_after(&dock, "esc");
+    assert_eq!(menu["panels"].as_array().unwrap().len(), 1);
+    assert_eq!(menu["panels"][0]["hot"], "Show");
+    menu_after(&dock, "right");
+    let menu = menu_after(&dock, "down");
+    let second = menu["panels"][1]["hot"].as_str().unwrap().to_string();
+    let menu = menu_after(&dock, "enter");
+    assert_eq!(menu["open"], false);
+    let state = dock.state();
+    assert_eq!(state["picked"], state["sources"][1]);
+    assert_ne!(second, "Claude Code");
+    let refused = dock.run(&["menu", "key", "sideways"]);
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("unknown key"), "{}", refused.err);
 }
 
 fn status_of(headers: &str) -> String {

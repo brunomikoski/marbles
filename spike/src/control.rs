@@ -48,8 +48,10 @@ impl App {
             "picked": self.sources[self.active].id(),
             "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
             "paused": self.paused,
+            "groups": self.groups,
             "island": { "shown": self.shown, "rect": island, "status": status(self.island.status()) },
             "card": { "open": self.card.open, "rect": card },
+            "menu": self.popup.describe(),
             "current": self.current,
             "items": items,
         })
@@ -80,7 +82,7 @@ fn item(i: &Item) -> Value {
         "source": i.source,
         "name": i.name,
         "activity": i.activity,
-        "ask": i.ask.as_ref().map(|a| json!({ "text": a.text, "options": a.options })),
+        "ask": i.ask.as_ref().map(|a| json!({ "text": a.text, "code": a.code, "options": a.options })),
     })
 }
 

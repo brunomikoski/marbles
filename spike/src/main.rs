@@ -8,17 +8,23 @@ mod card;
 mod clock;
 mod control;
 mod draw;
+mod fetch;
 mod gap;
 mod glass;
+mod group;
 mod inbox;
 mod integrations;
 mod island;
+mod menu;
 mod morph;
+mod popup;
 mod process;
 mod quiet;
+mod settings;
 mod stage;
 mod status;
 mod taskbar;
+mod zone;
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -31,7 +37,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, Interface, Result, BOOL, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -47,17 +53,15 @@ use windows::Win32::UI::Shell::{
     ABN_STATECHANGE, APPBARDATA, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW,
-    GetCursorPos, GetMessageW, GetWindow, IsChild, KillTimer, LoadCursorW, LoadIconW, PeekMessageW, PostQuitMessage,
-    RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer, SetWindowPos,
-    ShowWindow, TrackPopupMenu, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
-    GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR,
-    MF_STRING, MSG, OBJID_WINDOW, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WNDPROC,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetWindow, IsChild, KillTimer, LoadCursorW,
+    LoadIconW, PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetLayeredWindowAttributes,
+    SetTimer, SetWindowPos, ShowWindow, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE,
+    EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MSG,
+    OBJID_WINDOW, PM_REMOVE, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_RBUTTONDOWN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNORMAL,
+    WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, ContainerVisual};
@@ -68,11 +72,17 @@ use card::{Card, Content, Hit};
 use draw::Painter;
 use gap::{Gap, Scanner};
 use inbox::Letter;
+use fetch::Fetcher;
+use integrations::calendar::Calendar;
 use integrations::claude::Claude;
+use integrations::clocks::Clocks;
 use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
+use integrations::markets::Markets;
 use integrations::sim::Sim;
 use island::{Form, Island};
+use menu::Answer;
+use popup::{Key, Popup};
 use quiet::Quiet;
 use stage::{Place, Stage};
 use status::{Action, Integration, Item, Part, Status, Tone};
@@ -81,6 +91,7 @@ use taskbar::Taskbar;
 const APPBAR_MSG: u32 = WM_APP + 1;
 const TRAY_MSG: u32 = WM_APP + 2;
 const INBOX_MSG: u32 = WM_APP + 3;
+const FETCH_MSG: u32 = WM_APP + 4;
 // windows-rs only exports this from the heavy Win32_UI_Controls feature.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const LAYOUT_TIMER: usize = 2;
@@ -92,6 +103,7 @@ const ROTATE_TIMER: usize = 7;
 const OPEN_TIMER: usize = 8;
 const CLOSE_TIMER: usize = 9;
 const HIDE_TIMER: usize = 10;
+const FETCH_TIMER: usize = 11;
 const MERGE_TIMER: usize = 20;
 const ROTATE_MS: u32 = 5000;
 const OPEN_MS: u32 = 300;
@@ -109,10 +121,6 @@ const SETTLE_MS: u32 = 700;
 const WAKE_SLACK_MS: u32 = 20;
 const TIMER_MAX_MS: u128 = 0x7FFF_FFFF;
 const FRAME: Duration = Duration::from_millis(16);
-const MENU_PAUSE: usize = 2;
-const MENU_LOG: usize = 3;
-const MENU_QUIT: usize = 4;
-const MENU_SOURCE: usize = 100;
 const LOG_FILE: &str = "log";
 const STATE_FILE: &str = "state.json";
 
@@ -191,10 +199,13 @@ struct App {
     pending: Option<Slot>,
     island: Island,
     card: Card,
+    popup: Popup,
     sources: Vec<Box<dyn Integration>>,
     active: usize,
     showing: usize,
     merge: Merge,
+    groups: Vec<Vec<String>>,
+    fetcher: Fetcher,
     current: Option<String>,
     asking: Vec<String>,
     turn: usize,
@@ -214,7 +225,8 @@ struct App {
 
 impl App {
     fn tick(&mut self) -> Result<()> {
-        self.stage.tick(&self.island, &self.card)
+        self.stage.tick(&self.island, &self.card)?;
+        self.popup.tick()
     }
 
     fn follow(&mut self) -> Result<()> {
@@ -285,6 +297,7 @@ impl App {
             let (island, painter) = build(&self.comp, &self.bar, &rect, status.clone())?;
             self.island = island;
             self.island.quiet = quiet;
+            self.popup.rescale(painter.clone(), self.bar.scale)?;
             self.card.rescale(painter, self.bar.scale)?;
             self.stage.rebuild(self.bar.scale, self.island.height())?;
             self.stage.hold(&self.island, &self.card)?;
@@ -359,6 +372,10 @@ impl App {
     }
 
     fn content(&self, now: Instant) -> Content {
+        let members = self.members();
+        if members.len() > 1 {
+            return self.group_content(&members, now);
+        }
         let source = &self.sources[self.showing];
         let mut items = source.items(now);
         items.sort_by_key(Item::rank);
@@ -374,8 +391,20 @@ impl App {
         let content = self.content(now);
         let source = &self.sources[self.showing];
         let id = source.id().to_string();
-        let choice = choose(&content.items, source.idle(now), self.turn);
-        let wake = self.sources.iter().filter_map(|source| source.wake(now)).min();
+        let members = self.members();
+        let choice = if source.widget() {
+            let status = Status::join(members.iter().map(|&index| self.sources[index].idle(now)));
+            Choice { status, key: None, rotating: false }
+        } else {
+            choose(&content.items, source.idle(now), self.turn)
+        };
+        let wake = self
+            .sources
+            .iter()
+            .enumerate()
+            .filter(|(index, source)| !source.widget() || members.contains(index))
+            .filter_map(|(_, source)| source.wake(now))
+            .min();
         let asking: Vec<String> =
             content.items.iter().filter(|item| item.status.tone == Tone::Attention).map(|item| item.key.clone()).collect();
         let arrived = asking.iter().any(|key| !self.asking.contains(key));
@@ -385,8 +414,10 @@ impl App {
         self.sync_rotation();
         if !self.shown {
             self.stop(WAKE_TIMER);
+            self.stop(FETCH_TIMER);
             return Ok(());
         }
+        self.fetch(&members, now);
         match wake {
             Some(after) => {
                 let delay = after.as_millis().min(TIMER_MAX_MS) as u32 + WAKE_SLACK_MS;
@@ -441,11 +472,16 @@ impl App {
                 continue;
             }
             other = true;
+            if route == "settings" {
+                reply.send(self.settings_reply(&path, &body));
+                continue;
+            }
             if route == "dock" {
-                if self.control(&path)? {
-                    asked.push(reply);
-                } else {
-                    reply.send(serde_json::json!({ "error": format!("unknown command /dock/{path}") }).to_string());
+                match self.menu_route(&path)? {
+                    Some(Answer::Now(text)) => reply.send(text),
+                    Some(Answer::State) => asked.push(reply),
+                    None if self.control(&path)? => asked.push(reply),
+                    None => reply.send(serde_json::json!({ "error": format!("unknown command /dock/{path}") }).to_string()),
                 }
                 continue;
             }
@@ -585,9 +621,13 @@ impl App {
             track(self.hwnd);
             self.sync_rotation();
         }
-        if !self.card.open {
-            unsafe { SetTimer(Some(self.hwnd), OPEN_TIMER, OPEN_MS, None) };
+        if self.card.open {
+            return Ok(());
         }
+        if self.popup.is_open() {
+            return Ok(());
+        }
+        unsafe { SetTimer(Some(self.hwnd), OPEN_TIMER, OPEN_MS, None) };
         Ok(())
     }
 
@@ -615,8 +655,16 @@ impl App {
         self.card.hover(Some((x, y)))
     }
 
+    fn press_card(&mut self, x: f32, y: f32) -> Result<()> {
+        if !self.card.open {
+            return Ok(());
+        }
+        self.card.press(Some((x, y)))
+    }
+
     fn leave_card(&mut self) -> Result<()> {
         self.over_card = false;
+        self.card.press(None)?;
         self.card.hover(None)?;
         self.linger(CLOSE_MS);
         Ok(())
@@ -625,6 +673,10 @@ impl App {
     fn click_island(&mut self) -> Result<()> {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), OPEN_TIMER);
+        }
+        if self.popup.is_open() {
+            self.popup.close(true);
+            return Ok(());
         }
         let Some(key) = self.current.clone() else {
             if self.card.open {
@@ -641,6 +693,7 @@ impl App {
             note!("card click {x},{y} while closed");
             return Ok(());
         }
+        self.card.press(None)?;
         match self.card.hit(x, y) {
             Some(hit) => self.choose(hit),
             None => {
@@ -659,7 +712,8 @@ impl App {
             }
             Hit::Answer(key, index) => {
                 note!("card answer {key} #{index}");
-                self.sources[self.showing].answer(&key, index, Instant::now());
+                let (source, key) = self.route(&key);
+                self.sources[source].answer(key, index, Instant::now());
                 self.close_card()?;
                 self.refresh()
             }
@@ -667,7 +721,8 @@ impl App {
     }
 
     fn open(&mut self, key: &str) -> Result<()> {
-        let action = self.sources[self.showing].open(key, Instant::now());
+        let (source, key) = self.route(key);
+        let action = self.sources[source].open(key, Instant::now());
         perform(&action);
         self.refresh()
     }
@@ -730,7 +785,7 @@ impl App {
                 self.stop(id);
                 self.relayout()
             }
-            WAKE_TIMER => {
+            WAKE_TIMER | FETCH_TIMER => {
                 self.stop(id);
                 self.refresh()
             }
@@ -822,6 +877,17 @@ fn choose(items: &[Item], idle: Status, turn: usize) -> Choice {
     Choice { status, key: Some(pick.key.clone()), rotating: top.len() > 1 }
 }
 
+fn pick_start(sources: &[Box<dyn Integration>]) -> usize {
+    let wanted = std::env::args().skip(1).find_map(|arg| match arg.as_str() {
+        "demo" => Some("demo".to_string()),
+        _ => arg.strip_prefix("show=").map(str::to_string),
+    });
+    let Some(wanted) = wanted else {
+        return 0;
+    };
+    sources.iter().position(|source| source.id() == wanted).unwrap_or(0)
+}
+
 fn shift(slot: usize, removed: usize) -> usize {
     match slot.cmp(&removed) {
         Ordering::Greater => slot - 1,
@@ -881,7 +947,7 @@ fn build(comp: &Compositor, bar: &Taskbar, rect: &RECT, status: Status) -> Resul
 }
 
 fn busy() -> bool {
-    APP.with(|cell| cell.try_borrow().ok().and_then(|app| app.as_ref().map(|app| app.stage.busy())).unwrap_or(false))
+    APP.with(|cell| cell.try_borrow().ok().and_then(|app| app.as_ref().map(|app| app.stage.busy() || app.popup.busy())).unwrap_or(false))
 }
 
 fn with_app(f: impl FnOnce(&mut App) -> Result<()>) {
@@ -949,61 +1015,6 @@ fn tray(hwnd: HWND, add: bool) {
     }
 }
 
-struct MenuState {
-    paused: bool,
-    titles: Vec<String>,
-    active: usize,
-}
-
-fn open_menu(hwnd: HWND) {
-    let state = APP.with(|cell| {
-        cell.try_borrow().ok().and_then(|app| {
-            app.as_ref().map(|a| MenuState {
-                paused: a.paused,
-                titles: a.sources.iter().map(|s| s.title().to_string()).collect(),
-                active: a.active,
-            })
-        })
-    });
-    let Some(state) = state else {
-        return;
-    };
-    let command = unsafe { track_menu(hwnd, &state) }.unwrap_or(0);
-    match command {
-        MENU_PAUSE => with_app(|app| {
-            app.paused = !app.paused;
-            note!("pause alerts: {}", app.paused);
-            Ok(())
-        }),
-        MENU_LOG => open_log(),
-        MENU_QUIT => unsafe {
-            let _ = DestroyWindow(hwnd);
-        },
-        source if source >= MENU_SOURCE => with_app(|app| app.select(source - MENU_SOURCE)),
-        _ => {}
-    }
-}
-
-unsafe fn track_menu(hwnd: HWND, state: &MenuState) -> Result<usize> {
-    let menu = CreatePopupMenu()?;
-    for (index, title) in state.titles.iter().enumerate() {
-        let flags = if index == state.active { MF_STRING | MF_CHECKED } else { MF_STRING };
-        AppendMenuW(menu, flags, MENU_SOURCE + index, &HSTRING::from(title.as_str()))?;
-    }
-    AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
-    let pause = if state.paused { MF_STRING | MF_CHECKED } else { MF_STRING };
-    AppendMenuW(menu, pause, MENU_PAUSE, w!("Pause alerts"))?;
-    AppendMenuW(menu, MF_STRING, MENU_LOG, w!("Open log"))?;
-    AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
-    AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit"))?;
-    let mut point = POINT::default();
-    GetCursorPos(&mut point)?;
-    let _ = SetForegroundWindow(hwnd);
-    let command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, point.x, point.y, None, hwnd, None);
-    DestroyMenu(menu)?;
-    Ok(command.0 as usize)
-}
-
 fn open_log() {
     let Some(path) = data_path(LOG_FILE) else {
         return;
@@ -1065,18 +1076,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(0);
         }
         WM_RBUTTONUP => {
-            open_menu(hwnd);
+            with_app(|app| app.open_menu(menu::cursor()));
             return LRESULT(0);
         }
         TRAY_MSG => {
             let event = lparam.0 as u32;
             if event == WM_LBUTTONUP || event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
-                open_menu(hwnd);
+                with_app(|app| app.open_menu(menu::cursor()));
             }
             return LRESULT(0);
         }
         INBOX_MSG => {
             with_app(App::drain);
+            return LRESULT(0);
+        }
+        FETCH_MSG => {
+            with_app(App::landed);
             return LRESULT(0);
         }
         WM_TIMER => {
@@ -1130,10 +1145,56 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             with_app(App::leave_card);
             return LRESULT(0);
         }
+        WM_LBUTTONDOWN => {
+            let (x, y) = point_of(lparam);
+            with_app(|app| app.press_card(x, y));
+            return LRESULT(0);
+        }
         WM_LBUTTONUP => {
             let (x, y) = point_of(lparam);
             with_app(|app| app.click_card(x, y));
             return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+unsafe extern "system" fn menu_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEMOVE => {
+            let (x, y) = point_of(lparam);
+            with_app(|app| app.popup.hover(x, y));
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+            let (x, y) = point_of(lparam);
+            with_app(|app| {
+                app.popup.press(x, y);
+                Ok(())
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            let (x, y) = point_of(lparam);
+            with_app(|app| app.menu_click(x, y));
+            return LRESULT(0);
+        }
+        WM_KEYDOWN => {
+            if let Some(key) = Key::from_code(wparam.0) {
+                with_app(|app| app.menu_key(key));
+            }
+            return LRESULT(0);
+        }
+        WM_TIMER => {
+            with_app(|app| app.popup.timer());
+            return LRESULT(0);
+        }
+        WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
+            with_app(|app| {
+                app.popup.close(false);
+                Ok(())
+            });
         }
         _ => {}
     }
@@ -1155,7 +1216,7 @@ fn create_window(class: PCWSTR, proc: WNDPROC, owner: Option<HWND>, extra: WINDO
             return Err(windows::core::Error::from_win32());
         }
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP | extra,
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP | extra,
             class,
             w!("Island"),
             WS_POPUP,
@@ -1211,16 +1272,28 @@ fn run() -> Result<()> {
     let scanner = Scanner::new()?;
 
     let owned = std::env::args().any(|a| a == "owned");
-    let stage_hwnd = create_window(w!("IslandSpikeStage"), Some(stage_proc), None, WS_EX_LAYERED | WS_EX_TRANSPARENT)?;
+    let stage_hwnd =
+        create_window(w!("IslandSpikeStage"), Some(stage_proc), None, WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT)?;
     unsafe { SetLayeredWindowAttributes(stage_hwnd, COLORREF(0), 255, LWA_ALPHA)? };
     let (target, root) = host(&comp, stage_hwnd)?;
-    let hwnd = create_window(w!("IslandSpike"), Some(wndproc), owned.then_some(bar.hwnd), WINDOW_EX_STYLE(0))?;
-    let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None, WINDOW_EX_STYLE(0))?;
+    let hwnd = create_window(w!("IslandSpike"), Some(wndproc), owned.then_some(bar.hwnd), WS_EX_NOACTIVATE)?;
+    let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None, WS_EX_NOACTIVATE)?;
+    let menu_hwnd = create_window(w!("IslandSpikeMenu"), Some(menu_proc), None, WINDOW_EX_STYLE(0))?;
+    let (menu_target, menu_root) = host(&comp, menu_hwnd)?;
 
-    let mut sources: Vec<Box<dyn Integration>> =
-        vec![Box::new(Claude::default()), Box::new(Demo::new()), Box::new(Sim::default())];
+    let mut sources: Vec<Box<dyn Integration>> = vec![
+        Box::new(Claude::default()),
+        Box::new(Clocks::new()),
+        Box::new(Calendar::new()),
+        Box::new(Markets::new()),
+        Box::new(Demo::new()),
+        Box::new(Sim::default()),
+    ];
     restore(&mut sources);
-    let active = if std::env::args().any(|a| a == "demo") { 1 } else { 0 };
+    let saved = settings::load();
+    settings::apply(&mut sources, &saved);
+    let groups = group::load(&saved);
+    let active = pick_start(&sources);
     let inbox = match inbox::start(hwnd, INBOX_MSG) {
         Ok(receiver) => {
             note!("inbox listening on 127.0.0.1:{}", inbox::port());
@@ -1235,6 +1308,7 @@ fn run() -> Result<()> {
     let started = Instant::now();
     let status = choose(&[], sources[active].idle(started), 0).status;
     let (island, painter) = build(&comp, &bar, &rect, status)?;
+    let popup = Popup::new(&comp, menu_hwnd, menu_target, menu_root, painter.clone(), bar.scale)?;
     let card = Card::new(&comp, card_hwnd, painter, bar.scale)?;
     let stage = Stage::new(&comp, stage_hwnd, target, root, bar.scale, island.height())?;
     stage.hold(&island, &card)?;
@@ -1274,10 +1348,13 @@ fn run() -> Result<()> {
             pending: None,
             island,
             card,
+            popup,
             sources,
             active,
             showing: active,
             merge: Merge::default(),
+            groups,
+            fetcher: Fetcher::new(hwnd, FETCH_MSG),
             current: None,
             asking: Vec::new(),
             turn: 0,

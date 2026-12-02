@@ -266,6 +266,17 @@ The shape's field offset 6 px down, alpha exp(−distance / 10 px), at 0.24 over
 ### Fallback
 Without WebGL2 the islands are DOM boxes in `glass-fallback` (16, 22, 34 at 62%) with `backdrop-filter: blur(14px) saturate(1.4)` and a 1 px inset top highlight at 22% white. No lens, no fillet.
 
+### Native recipe (tier 1)
+The Windows build draws the glass with Windows.UI.Composition over the system host backdrop (`spike/src/morph.rs`, effects in `spike/src/glass.rs`). Composition cannot move or scale a backdrop brush, and Windows blurs the host backdrop by its own fixed radius, so the native glass has no bending and no chromatic fringe. A visual surface can copy the backdrop and move that copy, but the blur is already so wide that a 48 px checker behind the glass comes out as one flat colour, so bending it would show nothing. Real bending needs the pixels behind the glass, which is tier 2. It gets the rest of the look this way:
+
+1. **Tone instead of a ceiling:** on the desk the backdrop goes through a gamma curve (amplitude 0.30, exponent 0.4) and saturation x 1.9. The glass keeps the wallpaper's hue and its light and dark structure; a white backdrop gives (76, 76, 76). On the bar the backdrop is scaled x 0.78 with saturation x 1.35. The two blend from 2 px above the bar top to 8 px below it.
+2. **Lens band:** in place of the bend, a band 4 px wide inside the edge, softened 3 px, shows the same backdrop toned brighter (amplitude 0.55), so the rim reads as thicker glass catching more light.
+3. **Inner shading:** a soft band 4 px wide, softened 2.5 px, lighter by 8% white along top-facing edges and darker by 12% black along bottom-facing edges.
+4. **Specular rim:** crisp lines clipped to the shape: 0.5 px at 6% white on every edge, 0.3 px at 38% white on edges facing the top left, and 0.3 px at 17% white on edges facing the bottom right.
+5. **State tint and glow** as in the mock recipe, plus a white sheen, 10% at the top, fading out over about half the shape's height (at most 40 px), all over the toned glass.
+
+Contrast on bare desk glass, worst case over any backdrop colour (pure green): ink 7.2:1, secondary ink 5.0:1. Over white: 7.9:1 and 5.6:1. No text sits in the 4 px lens band. Idle cost is unchanged: the effects render only when Windows recomposes what sits behind the glass.
+
 ### Measured contrast
 Neutral glass: the worst case is a backdrop brighter than the ceiling, so the glass sits exactly at it. Computed at the ceilings (WCAG ratio):
 
@@ -317,11 +328,22 @@ Shapes of the same island are joined by a polynomial smooth minimum with k = 16 
 - **Internal Padding:** 16 px / 18 px.
 - **Kinds:** permission (alert, holds an action), meeting (alert, information only), Claude detail and day detail (hover detail).
 
+### Right-click menu
+- **Panels:** Liquid Glass, per Elevation & Depth, one panel per menu level: 16 px corner radius, 6 px padding, at least 180 px wide.
+- **Rows:** 32 px tall, 13 px text in ink, a 16 px slot for the check mark, labels clipped at 40 characters. A row with a submenu ends in a chevron in secondary ink. Separators are 9 px tall with a 10% white hairline inset 12 px.
+- **Hover:** a 10% white pad with a 10 px radius fades in under the pointer in 120 ms, glides from row to row (0.32, 0.86) and fades out in 140 ms. Hovering a row with a submenu opens it after 220 ms.
+- **Placement:** the menu opens from the pointer, to its right and above it, kept 4 px clear of the taskbar and the screen edges; near the right edge it opens to the left. A submenu sits 10 px beside its row, on the side its parent opened to, flips when the screen ends, and is pulled up when it is too tall.
+- **Rise:** each panel grows from a 28 x 20 droplet at the pointer or its row, width (0.5, 0.76) and height (0.52, 0.78); 60 ms later its content fades in (0.3, 1) with scale 0.94 to 1 and blur 7 px to 0. Panels join with the same smooth union as island and card, so a submenu buds out of its parent's edge and pinches off as it grows.
+- **Close:** content fades out (0.15, 1); 60 ms later the panel shrinks to nothing (0.34, 0.92).
+- **Refusal:** a refused pick keeps the menu open and shows the reason in a 248 px glass note beside the item, 14 px / 11 px padding.
+- **Keys:** Up and Down move and wrap, skipping separators; Home and End jump; Right or Enter opens a submenu; Enter or Space picks; Left or Esc goes back a level, and Esc on the top level closes. A click off the menu or switching to another window closes it.
+
 ### Buttons (permission card only)
 - **Shape:** 30 px tall pill (15 px radius), 15 px horizontal padding, 13 px at 600.
 - **Solid:** white, black text; hover `solid-white-hover`. Used for "Allow once".
-- **Ghost:** ghost platter with a 1 px inset hairline, ink text; hover `platter-ghost-hover`. Used for "Deny".
-- **Press:** scale to 0.93 in 80 ms, release on the spring curve over 240 ms. The action fires 110 ms after the press starts.
+- **Ghost:** ghost platter with a 1 px inset hairline, ink text; hover `platter-ghost-hover`. Used for "Deny" and, when Claude offers a rule, "Always allow".
+- **Order:** right-aligned, the solid button at the right end: Deny, Always allow, Allow once. A question's options follow the same rule, its first option solid at the right.
+- **Press:** scale to 0.93 in 80 ms, release on the spring curve over 240 ms. The action fires 110 ms after the press starts. Native: the button presses in on mouse down and the answer goes on mouse up.
 
 ### Chips
 - **Waiting:** amber text on the platter, 24 px tall, 12 px radius, 12 px at 600, live elapsed time.
@@ -386,7 +408,7 @@ Springs become critically damped and fast (0.16 s, 1.0, then x TEMPO), scheduled
 - **Product name.** Unresolved; "Taskbar Islands" is the mock's working title.
 - **Light taskbar rendition.** Not designed. Islands are only specified on the dark/accent taskbar; the glass dim targets assume white text.
 - **Narrow gaps.** How islands share or fold when apps fill the taskbar is not designed.
-- **Native backdrop.** The mock samples a static wallpaper and taskbar capture. The Rust spike proved tier 1 (the system host backdrop, no lens) over the real taskbar. Tier 2 (desktop capture with the full shader) is not built; both are described in `DESIGN-BRIEF.md`.
+- **Native backdrop.** The mock samples a static wallpaper and taskbar capture. The Rust spike draws tier 1 (the system host backdrop, toned, with a lens band and a lit rim but no bend; see Native recipe) over the real taskbar. Tier 2 (desktop capture with the full shader) is not built; both are described in `DESIGN-BRIEF.md`.
 - **Taskbar forms.** Left and right bars get a 32 px circle with the icon only; what it shows per state is not designed. Cards that open downward from a top bar or sideways from a side bar are not designed.
 - **Several Claude sessions.** The strip shows one state. How it shows two sessions waiting, or one waiting and one finished, is not designed.
 - **Performance.** Target: memory under 20 MB, near-zero idle CPU. The spike measured 0 idle CPU and 9.3 MB private memory (35 MB working set, mostly shared system DLLs) with one island and no cards.

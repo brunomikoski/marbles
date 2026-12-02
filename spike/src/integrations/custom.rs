@@ -4,7 +4,7 @@ use serde_json::{json, Map, Value};
 
 use crate::draw::Rgba;
 use crate::inbox::Reply;
-use crate::status::{Action, Glyph, Integration, Item, Part, Status, Tone};
+use crate::status::{Action, Glyph, Integration, Item, Part, Status, Tone, MAX_SEGMENTS};
 
 const PREFIX: &str = "island/";
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
@@ -193,6 +193,10 @@ impl Integration for Custom {
 
     fn title(&self) -> &str {
         &self.title
+    }
+
+    fn widget(&self) -> bool {
+        self.kind == Kind::Widget
     }
 
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant) {
@@ -484,9 +488,6 @@ fn parts(value: Option<&Value>, accent: Rgba, place: &str) -> Result<Vec<Part>, 
     let Some(list) = value.and_then(Value::as_array) else {
         return Err(format!("{place}: parts must be a list, such as [[\"progress\", 0.4], [\"title\", \"Shot 12\"]]"));
     };
-    if list.len() > PART_LIMIT {
-        return Err(format!("{place}: {} parts; a status has at most four", list.len()));
-    }
     list.iter()
         .enumerate()
         .map(|(index, value)| part(value, accent).map_err(|error| format!("{place}, part {}: {error}", index + 1)))
@@ -508,7 +509,8 @@ fn part(value: &Value, accent: Rgba) -> Result<Part, String> {
         "title" => text(argument, name).map(Part::Title),
         "detail" => text(argument, name).map(Part::Detail),
         "beacon" => Ok(Part::Beacon),
-        _ => Err(format!("unknown part \"{name}\"; parts are glyph, usage, progress, title, detail and beacon")),
+        "divider" => Ok(Part::Divider),
+        _ => Err(format!("unknown part \"{name}\"; parts are glyph, usage, progress, title, detail, beacon and divider")),
     }
 }
 
@@ -516,7 +518,10 @@ fn glyph(value: Option<&Value>) -> Result<Glyph, String> {
     match value.and_then(Value::as_str) {
         Some("spark") => Ok(Glyph::Spark),
         Some("check") => Ok(Glyph::Check),
-        _ => Err("glyph must be \"spark\" or \"check\", the dock's icon set so far".into()),
+        Some("clock") => Ok(Glyph::Clock),
+        Some("calendar") => Ok(Glyph::Calendar),
+        Some("chart") => Ok(Glyph::Chart),
+        _ => Err("glyph must be \"spark\", \"check\", \"clock\", \"calendar\" or \"chart\", the dock's icon set so far".into()),
     }
 }
 
@@ -541,6 +546,29 @@ fn rules(parts: &[Part], tone: Tone) -> Result<(), String> {
     if parts[1..].iter().any(|part| matches!(part, Part::Glyph(..))) {
         return Err("a glyph may only be the first part".into());
     }
+    let segments: Vec<&[Part]> = parts.split(|part| *part == Part::Divider).collect();
+    if segments.len() > MAX_SEGMENTS {
+        return Err(format!("{} dividers; a status has at most {}", segments.len() - 1, MAX_SEGMENTS - 1));
+    }
+    for segment in segments {
+        segment_rules(segment)?;
+    }
+    if tone == Tone::Attention {
+        return Ok(());
+    }
+    if parts.iter().any(|part| matches!(part, Part::Beacon)) {
+        return Err("a beacon is only for an attention status".into());
+    }
+    Ok(())
+}
+
+fn segment_rules(parts: &[Part]) -> Result<(), String> {
+    if parts.is_empty() {
+        return Err("a divider needs parts on both sides".into());
+    }
+    if parts.len() > PART_LIMIT {
+        return Err(format!("{} parts; a status has at most four, or four between dividers", parts.len()));
+    }
     if count(parts, |part| matches!(part, Part::Usage(_) | Part::Progress(_))) > 1 {
         return Err("at most one meter: usage or progress, not both".into());
     }
@@ -549,12 +577,6 @@ fn rules(parts: &[Part], tone: Tone) -> Result<(), String> {
     }
     if count(parts, |part| matches!(part, Part::Detail(_))) > 1 {
         return Err("at most one detail".into());
-    }
-    if tone == Tone::Attention {
-        return Ok(());
-    }
-    if parts.iter().any(|part| matches!(part, Part::Beacon)) {
-        return Err("a beacon is only for an attention status".into());
     }
     Ok(())
 }
@@ -691,9 +713,13 @@ mod tests {
             (json!({ "kind": "own", "title": "a", "parts": [["glyph", "spark"], ["beacon"]] }), "beacon is only"),
             (json!({ "kind": "activity", "title": "a", "tone": "attention", "parts": [["glyph", "spark"]] }), "use kind \"own\""),
             (json!({ "kind": "widget", "title": "a", "tone": "success", "parts": [["glyph", "spark"]] }), "always calm"),
-            (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "film"]] }), "\"spark\" or \"check\""),
+            (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "film"]] }), "\"spark\", \"check\""),
             (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "spark", "#ffffff"]] }), "takes one value"),
             (json!({ "kind": "activity", "title": "a", "parts": [["ring", 0.4]] }), "unknown part"),
+            (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["divider"], ["title", "b"]] }), "both sides"),
+            (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["glyph", "chart"]] }), "glyph may only be the first"),
+            (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["title", "a"], ["detail", "b"], ["title", "c"], ["divider"], ["title", "d"]] }), "one title"),
+            (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["title", "1"], ["divider"], ["title", "2"], ["divider"], ["title", "3"], ["divider"], ["title", "4"], ["divider"], ["title", "5"], ["divider"], ["title", "6"]] }), "at most 5"),
             (json!({ "kind": "activity", "title": "a", "progress": 0.4 }), "unknown field \"progress\""),
             (json!({ "kind": "bar", "title": "a" }), "kind must be"),
             (json!({ "kind": "activity", "parts": [["glyph", "spark"]] }), "title must"),
