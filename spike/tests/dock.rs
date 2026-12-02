@@ -896,6 +896,7 @@ fn web_pages_cannot_reach_the_inbox() {
 fn codex_turns_drive_its_island() {
     let dock = Dock::start();
     assert_eq!(dock.run(&["pick", "show:codex"]).code, 0);
+    assert_eq!(dock.run(&["pick", "pin:codex"]).code, 0, "a finished turn is not live, so only a pin keeps the island while Codex is closed");
     let event = |kind| json!({"id": "codex-e2e", "cwd": "D:/Projects/Example", "desktop": true, "event": kind});
     assert_eq!(dock.send("codex/event", event("task_started")).code, 0);
     assert_eq!(dock.run(&["card", "open", "codex"]).code, 0);
