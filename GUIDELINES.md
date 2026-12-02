@@ -114,7 +114,7 @@ An integration never draws a menu or a settings window. It declares **fields**, 
 | Pick (single) | A segmented pill bar (up to 4 choices) or a 2-column choice grid. | "Show crypto in": US dollars, Euros, Reais |
 | Pick (many) | Active removable pills, live type-to-filter search, region/category tabs and a 2-column selectable grid. | Cities by region, coins and currency pairs |
 | Link | Connection status by host, a "Paste link" button and "Remove" when set. Only `https://`, `http://` and `webcal://` links. | A render farm's address |
-| Links | One line per link with its name and status and an × to remove it, then a "Paste link" button that adds one more. Up to 8 links, each kept once. Built-in islands only for now. | The calendar's secret iCal links: "Work · calendar.google.com" |
+| Links | One line per link with its name and status and an × to remove it, then a "Paste link" button that adds one more. Up to 8 links, each kept once. | The calendar's secret iCal links: "Work · calendar.google.com" |
 
 A setting the dock refuses (a city it does not know, a link that is not a web link) shows in plain words in an inline banner at the bottom of the popup, and nothing else changes. An integration may also name **commands**: one-shot action rows such as "How to get your calendar link".
 
@@ -216,6 +216,8 @@ dock state
 | `icon` | Optional. The island's own flat icon, such as your app's logo: the `d` text of an SVG path, up to 8,192 characters. Show it with `["glyph", "icon"]`. See "Your own icon" below. |
 | `tone`, `parts` | The island's status. `tone` is `calm` (the default), `attention`, `success` or `alert`. |
 | `items` | Several things at once. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
+| `agenda` | Optional. Lines at a time of day, shown on the card as an agenda under any rows. Each line has `key` (unique), `when` (the time column, up to 18 characters: `"14:00"`, `"all day"`), `name`, and optionally `note` (the right column: `"Room 4"`, `"in 12m"`), `hot` (`true` turns the note bold, for something about to start) and `open` (an `https://` link). |
+| `notice` | Optional. One heads-up: the card rises by itself once to say something is about to start. It has `key`, `name`, `chip` (up to 18 characters: `"in 2 min"`), `text` (one quiet line) and optionally `open` (an `https://` link). It takes no tone. |
 | `fields` | Optional. Settings the user changes under the island's gear. See "Settings for your island" below. |
 
 A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`, or `"icon"` for the island's own icon), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
@@ -257,6 +259,22 @@ A widget: calm values, no items. A divider puts two values side by side.
   ["divider"], ["detail", "Orders"], ["title", "38 ▲"]] }
 ```
 
+A widget with a day: its card is an agenda, and a heads-up rises two minutes before the next shift. Post again as the minutes pass: turn `hot` on from 5 minutes before, add the `notice` when it should rise, and drop it once the shift has started.
+
+```json
+{ "kind": "widget", "title": "Shifts",
+  "parts": [["glyph", "calendar"], ["title", "Front desk"], ["detail", "in 2m"]],
+  "agenda": [
+    { "key": "desk-0900", "when": "09:00", "name": "Front desk", "note": "in 2m", "hot": true,
+      "open": "https://shifts.example.com/desk" },
+    { "key": "lunch-1300", "when": "13:00", "name": "Lunch cover", "note": "Bay 2" } ],
+  "notice": { "key": "desk-0900", "name": "Front desk", "chip": "in 2 min", "text": "Bay 1 · with Ana",
+              "open": "https://shifts.example.com/desk" } }
+```
+
+- The notice rises once per `key`: posting the same notice again does nothing, a new `key` rises again, and so does the same one after a post without it. It never rises in quiet.
+- A click on an agenda line or on the heads-up opens its `open` link and closes the card.
+
 ### Your own icon
 
 Give the island `icon` and use `["glyph", "icon"]` as the first part. The island's card header and its row in Marbles Settings show the icon too.
@@ -291,10 +309,10 @@ Your island can have settings that the user changes under its gear: the same tog
 |---|---|
 | `key` | Names the value: letters, digits, `-`, `_` and `.`, unique in the island. |
 | `label` | What the gear panel says, up to 40 characters. |
-| `kind` | `toggle` (on or off), `pick` (one of `choices`) or `link` (a web link the user pastes). |
+| `kind` | `toggle` (on or off), `pick` (one of `choices`), `link` (a web link the user pastes) or `links` (up to 8 web links, each listed by its host with an × to remove it). |
 | `choices` | A pick's list, 1 to 40. Each has `value` (letters, digits, `-`, `_`, `.`), `label`, and optionally `group`; with two or more groups the panel shows one submenu per group. |
 | `many` | A pick only. `true` lets the user tick several choices, and the value becomes a list. |
-| `default` | The value before the user picks one: `true` or `false` for a toggle, a choice's value for a pick, a list of them with `many`. Without it a toggle is off, a pick holds its first choice (none with `many`) and a link is empty. |
+| `default` | The value before the user picks one: `true` or `false` for a toggle, a choice's value for a pick, a list of them with `many`. Without it a toggle is off, a pick holds its first choice (none with `many`) and a link or links field is empty. A link or links field takes no `default`. |
 
 Read the values when you are about to use them, such as right before a render starts:
 
@@ -302,7 +320,7 @@ Read the values when you are about to use them, such as right before a render st
 dock settings island/render
 ```
 
-The reply is `{"island": "island/render", "fields": [...], "values": {"notify": true, "quality": "draft", "farm": null}}`. Without the `dock` command, post an empty body to `/settings/island/<id>`. A link value is an `https://` or `http://` link (a `webcal://` link is kept as `https://`), or `null`.
+The reply is `{"island": "island/render", "fields": [...], "values": {"notify": true, "quality": "draft", "farm": null}}`. Without the `dock` command, post an empty body to `/settings/island/<id>`. A link value is an `https://` or `http://` link (a `webcal://` link is kept as `https://`), or `null`; a links value is a list of them, `[]` when empty.
 
 - Read when you need a value, not on a timer. Each read wakes the dock, and the dock never calls your program back.
 - The user's value stays across your posts. `default` only fills a value the dock does not hold yet, so a later post never undoes the user's pick. A post that drops a field drops its value; a post whose choices no longer hold the value puts the default back.
@@ -316,14 +334,16 @@ The dock refuses a post that breaks one of these and says which:
 1. At most four parts, or four between each divider, and at most five dividers with parts on both sides. The first part is a glyph, usage or progress; a glyph only comes first; one meter, one title and one detail per segment.
 2. Meters are fractions from 0 to 1: 0.4 for 40%.
 3. Tones by kind: a widget is always calm; an activity is calm, success or alert; an own island may use all four. A beacon only with attention.
-4. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both.
-5. Unknown fields are refused, so a typo shows up at once. At most 32 items per island and 16 pushed islands.
-6. At most 8 settings fields, each a `toggle`, `pick` or `link` with a unique key and a label of up to 40 characters. A pick has 1 to 40 choices with unique values. A `default` must be a value the field accepts.
+4. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both. Agenda lines and the notice take `open` only.
+5. Unknown fields are refused, so a typo shows up at once. At most 32 items and 32 agenda lines per island, and 16 pushed islands.
+6. At most 8 settings fields, each a `toggle`, `pick`, `link` or `links` with a unique key and a label of up to 40 characters. A pick has 1 to 40 choices with unique values. A `default` must be a value the field accepts.
 7. An `icon` is SVG path text of at most 8,192 characters that starts with `M` and uses only the path commands `M L H V C S Q T A Z`. `["glyph", "icon"]` needs the island to have an `icon`.
+8. A heads-up is calm: `notice` is one object and takes no `tone`, so it never tints or pulses. Agenda keys are unique; `when` and a notice's `chip` are at most 18 characters; names, notes and the notice's `text` at most 120.
 
 ### What the dock does for you
 
-- Clips text: 18 characters on the island, 32 for a card row's name, 56 for its second line. Send the full text.
+- Clips text: 18 characters on the island, 32 for a card row's name or an agenda line's name, 22 for an agenda line's note, 56 for a row's second line or a heads-up's line. Send the full text.
+- Shows six agenda lines and a "+3 more" line under them, and holds a heads-up for 7 s or while the pointer is on it.
 - Fits your icon to the glyph box and colours it with your accent or the tone's ink.
 - Merges posts that come faster than once a second; the island shows the latest.
 - Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes; an activity with nothing left leaves the dock.

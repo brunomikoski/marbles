@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use crate::draw::Rgba;
+use crate::fetch;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::settings::{Choice, Field, Kind as FieldKind};
-use crate::status::{Action, Glyph, Integration, Item, Part, Status, Tone, MAX_SEGMENTS};
+use crate::status::{Action, Glyph, Integration, Item, Notice, Part, Section, Slot, Status, Tone, MAX_SEGMENTS, TEXT_LIMIT};
 
 const PREFIX: &str = "island/";
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
@@ -19,7 +20,11 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 10] = ["kind", "title", "summary", "accent", "icon", "app", "tone", "parts", "items", "fields"];
+const ISLAND_FIELDS: [&str; 12] =
+    ["kind", "title", "summary", "accent", "icon", "app", "tone", "parts", "items", "agenda", "notice", "fields"];
+const AGENDA_LIMIT: usize = 32;
+const AGENDA_FIELDS: [&str; 6] = ["key", "when", "name", "note", "hot", "open"];
+const NOTICE_FIELDS: [&str; 5] = ["key", "name", "chip", "text", "open"];
 const ICON_FIELDS: [&str; 2] = ["path", "rule"];
 const APP_LIMIT: usize = 64;
 const ITEM_FIELDS: [&str; 7] = ["key", "name", "tone", "parts", "activity", "open", "focus"];
@@ -49,6 +54,8 @@ pub struct Custom {
     app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
+    agenda: Vec<(Slot, Action)>,
+    notice: Option<(Notice, Action)>,
     fields: Vec<Field>,
     values: Map<String, Value>,
 }
@@ -85,6 +92,8 @@ struct Spec {
     app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
+    agenda: Vec<(Slot, Action)>,
+    notice: Option<(Notice, Action)>,
     fields: Vec<(Field, Value)>,
 }
 
@@ -160,6 +169,8 @@ impl Custom {
             app: None,
             resting: None,
             entries: Vec::new(),
+            agenda: Vec::new(),
+            notice: None,
             fields: Vec::new(),
             values: Map::new(),
         })
@@ -176,6 +187,8 @@ impl Custom {
             "clear" => {
                 self.resting = None;
                 self.entries.clear();
+                self.agenda.clear();
+                self.notice = None;
                 Ok("ok".into())
             }
             _ => Err(format!("unknown route /{}/{path}; post to /{0} or /{0}/clear", self.id)),
@@ -198,6 +211,8 @@ impl Custom {
         self.app = spec.app;
         self.resting = spec.resting;
         self.entries = entries;
+        self.agenda = spec.agenda;
+        self.notice = spec.notice;
         self.values = spec
             .fields
             .iter()
@@ -233,6 +248,25 @@ impl Custom {
             ask: None,
         }
     }
+
+    fn linked(&self, key: &str) -> Action {
+        let slot = self.agenda.iter().find(|(slot, _)| slot.key == key);
+        let notice = self.notice.iter().find(|(notice, _)| notice.key == key);
+        let Some(action) = slot.map(|(_, action)| action).or(notice.map(|(_, action)| action)) else {
+            return Action::None;
+        };
+        note!("{} open {key}", self.id);
+        action.clone()
+    }
+
+    fn listed(&self, field: &Field) -> Field {
+        let FieldKind::Links { help, .. } = &field.kind else {
+            return field.clone();
+        };
+        let links = self.values.get(&field.key).and_then(Value::as_array).cloned().unwrap_or_default();
+        let names = links.iter().filter_map(Value::as_str).map(|link| fetch::host(link).to_string()).collect();
+        Field { kind: FieldKind::Links { help: help.clone(), names }, ..field.clone() }
+    }
 }
 
 impl Integration for Custom {
@@ -265,6 +299,22 @@ impl Integration for Custom {
         self.entries.iter().filter(|entry| !expired(entry, now)).map(|entry| self.item(entry, now)).collect()
     }
 
+    fn sections(&self, now: Instant) -> Vec<Section> {
+        let rows = Section::Rows(self.items(now));
+        if self.agenda.is_empty() {
+            return vec![rows];
+        }
+        let agenda = Section::Agenda(self.agenda.iter().map(|(slot, _)| slot.clone()).collect());
+        if rows.is_empty() {
+            return vec![agenda];
+        }
+        vec![rows, agenda]
+    }
+
+    fn notice(&self, _: Instant) -> Option<Notice> {
+        self.notice.as_ref().map(|(notice, _)| notice.clone())
+    }
+
     fn idle(&self, _: Instant) -> Status {
         match &self.resting {
             Some(status) => status.clone(),
@@ -274,7 +324,7 @@ impl Integration for Custom {
 
     fn open(&mut self, key: &str, _: Instant) -> Action {
         let Some(index) = self.entries.iter().position(|entry| entry.key == key) else {
-            return Action::None;
+            return self.linked(key);
         };
         note!("{} open {key}", self.id);
         let action = self.entries[index].action.clone();
@@ -296,7 +346,7 @@ impl Integration for Custom {
     }
 
     fn fields(&self) -> Vec<Field> {
-        self.fields.clone()
+        self.fields.iter().map(|field| self.listed(field)).collect()
     }
 
     fn settings(&self) -> Value {
@@ -363,8 +413,80 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     };
     let items = entries(map.get("items"), kind, &look)?;
     let (resting, entries) = shape(name, kind, &title, status, items)?;
+    let agenda = agenda(map.get("agenda"))?;
+    let notice = match map.get("notice") {
+        Some(value) => Some(notice(value)?),
+        None => None,
+    };
     let fields = declared(map.get("fields"))?;
-    Ok(Spec { kind, title, summary, look, app, resting, entries, fields })
+    Ok(Spec { kind, title, summary, look, app, resting, entries, agenda, notice, fields })
+}
+
+fn agenda(value: Option<&Value>) -> Result<Vec<(Slot, Action)>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = value.as_array() else {
+        return Err("agenda must be a list, such as [{\"key\": \"standup\", \"when\": \"14:00\", \"name\": \"Standup\"}]".into());
+    };
+    if list.len() > AGENDA_LIMIT {
+        return Err(format!("{} agenda lines; an island holds at most {AGENDA_LIMIT}", list.len()));
+    }
+    let mut out: Vec<(Slot, Action)> = Vec::new();
+    for (index, value) in list.iter().enumerate() {
+        let line = slot(index, value)?;
+        if out.iter().any(|(other, _)| other.key == line.0.key) {
+            return Err(format!("agenda line {}: key \"{}\" is used twice; keys must be unique", index + 1, line.0.key));
+        }
+        out.push(line);
+    }
+    Ok(out)
+}
+
+fn slot(index: usize, value: &Value) -> Result<(Slot, Action), String> {
+    let place = format!("agenda line {}", index + 1);
+    let Some(map) = value.as_object() else {
+        return Err(format!("{place} must be an object with key, when and name"));
+    };
+    let key = token(map.get("key"), &place, "key", "standup")?;
+    let place = format!("{place} ({key})");
+    known(map, &AGENDA_FIELDS, &place)?;
+    let when = words(map.get("when"), &place, "when", "14:00", TEXT_LIMIT)?;
+    let name = words(map.get("name"), &place, "name", "Standup", DESC_LIMIT)?;
+    let note = optional_text(map.get("note"), &place, "note", DESC_LIMIT)?;
+    let hot = match map.get("hot") {
+        Some(value) => value.as_bool().ok_or_else(|| format!("{place}: hot must be true or false"))?,
+        None => false,
+    };
+    let action = action(map, &place)?;
+    Ok((Slot { key, when, name, note, hot }, action))
+}
+
+fn notice(value: &Value) -> Result<(Notice, Action), String> {
+    let place = "the notice";
+    let Some(map) = value.as_object() else {
+        return Err(format!("{place} must be one object with key, name, chip and text"));
+    };
+    if map.contains_key("tone") {
+        return Err(format!("{place}: a heads-up is always calm and takes no tone; it never tints or pulses"));
+    }
+    known(map, &NOTICE_FIELDS, place)?;
+    let key = token(map.get("key"), place, "key", "standup-1400")?;
+    let name = words(map.get("name"), place, "name", "Standup", DESC_LIMIT)?;
+    let chip = words(map.get("chip"), place, "chip", "in 2 min", TEXT_LIMIT)?;
+    let text = words(map.get("text"), place, "text", "Google Meet · 4 people", DESC_LIMIT)?;
+    let action = action(map, place)?;
+    Ok((Notice { key, name, chip, text }, action))
+}
+
+fn words(value: Option<&Value>, place: &str, name: &str, example: &str, limit: usize) -> Result<String, String> {
+    let Some(text) = value.and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty()) else {
+        return Err(format!("{place}: {name} must be text, such as \"{example}\""));
+    };
+    if text.chars().count() > limit {
+        return Err(format!("{place}: {name} is over {limit} characters"));
+    }
+    Ok(text.to_string())
 }
 
 fn shape(
@@ -583,8 +705,11 @@ fn setting(index: usize, value: &Value) -> Result<(Field, Value), String> {
     let allowed: &[&str] = match name {
         "toggle" => &TOGGLE_FIELDS,
         "pick" => &PICK_FIELDS,
-        "link" => &LINK_FIELDS,
-        _ => return Err(format!("{place}: kind must be \"toggle\" (on or off), \"pick\" (from its choices) or \"link\" (a web link)")),
+        "link" | "links" => &LINK_FIELDS,
+        _ => {
+            let kinds = "\"toggle\" (on or off), \"pick\" (from its choices), \"link\" (a web link) or \"links\" (a list of web links)";
+            return Err(format!("{place}: kind must be {kinds}"));
+        }
     };
     known(map, allowed, &place)?;
     let label = label(map.get("label"), &place, "label")?;
@@ -592,6 +717,7 @@ fn setting(index: usize, value: &Value) -> Result<(Field, Value), String> {
     let kind = match name {
         "pick" => pick(map, &place)?,
         "link" => FieldKind::Link { help: optional_text(map.get("help"), &place, "help", DESC_LIMIT)? },
+        "links" => FieldKind::Links { help: optional_text(map.get("help"), &place, "help", DESC_LIMIT)?, names: Vec::new() },
         _ => FieldKind::Toggle,
     };
     let field = Field { key, label, description, kind };
@@ -1139,6 +1265,116 @@ mod tests {
         }
     }
 
+    fn day(extra: Value) -> Value {
+        let mut body = json!({
+            "kind": "widget",
+            "title": "Shifts",
+            "parts": [["glyph", "calendar"], ["title", "Standup"], ["detail", "in 2m"]],
+            "agenda": [
+                { "key": "standup", "when": "14:00", "name": "Standup", "note": "in 2m", "hot": true,
+                  "open": "https://meet.example/abc" },
+                { "key": "review", "when": "16:30", "name": "Design review", "note": "Room 4" },
+            ],
+            "notice": { "key": "standup-1400", "name": "Standup", "chip": "in 2 min", "text": "Meet · 4 people",
+                        "open": "https://meet.example/abc" },
+        });
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        body
+    }
+
+    #[test]
+    fn a_widget_shows_its_agenda_and_raises_a_calm_heads_up() {
+        let now = Instant::now();
+        let mut island = island(day(json!({})), now);
+        let Section::Agenda(slots) = &island.sections(now)[0] else {
+            panic!("the card shows no agenda");
+        };
+        assert_eq!(island.sections(now).len(), 1);
+        assert_eq!(slots[0], Slot { key: "standup".into(), when: "14:00".into(), name: "Standup".into(), note: "in 2m".into(), hot: true });
+        assert_eq!(slots[1].note, "Room 4");
+        assert!(!slots[1].hot);
+        let notice = island.notice(now).unwrap();
+        assert_eq!((notice.chip.as_str(), notice.text.as_str()), ("in 2 min", "Meet · 4 people"));
+        assert_eq!(island.idle(now).tone, Tone::Calm);
+        assert_eq!(island.open("standup", now), Action::Open("https://meet.example/abc".into()));
+        assert_eq!(island.open("standup-1400", now), Action::Open("https://meet.example/abc".into()));
+        assert_eq!(island.open("review", now), Action::None);
+        assert!(!island.gone(now), "opening a line keeps it");
+        let mut later = day(json!({}));
+        later.as_object_mut().unwrap().remove("notice");
+        post(&mut island, later);
+        assert_eq!(island.notice(now), None);
+        island.take("clear", b"", now).unwrap();
+        assert!(island.sections(now).iter().all(Section::is_empty));
+    }
+
+    #[test]
+    fn rows_come_before_the_agenda() {
+        let now = Instant::now();
+        let value = json!({
+            "kind": "own", "title": "Shifts", "parts": [["glyph", "spark"]],
+            "items": [{ "key": "swap", "name": "Swap request", "parts": [["glyph", "spark"], ["title", "Swap"]] }],
+            "agenda": [{ "key": "late", "when": "18:00", "name": "Late shift" }],
+        });
+        let sections = island(value, now).sections(now);
+        assert!(matches!(&sections[..], [Section::Rows(rows), Section::Agenda(slots)] if rows.len() == 1 && slots.len() == 1));
+    }
+
+    #[test]
+    fn agenda_and_notice_rules_refuse_with_plain_words() {
+        let line = |extra: Value| {
+            let mut slot = json!({ "key": "a", "when": "14:00", "name": "A" });
+            slot.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            day(json!({ "agenda": [slot] }))
+        };
+        let heads = |extra: Value| {
+            let mut notice = json!({ "key": "a", "name": "A", "chip": "in 2 min", "text": "Meet" });
+            notice.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            day(json!({ "notice": notice }))
+        };
+        let crowd: Vec<Value> = (0..33).map(|n| json!({ "key": format!("k{n}"), "when": "9:00", "name": "K" })).collect();
+        let cases = [
+            (day(json!({ "agenda": "standup" })), "agenda must be a list"),
+            (day(json!({ "agenda": crowd })), "at most 32"),
+            (day(json!({ "agenda": [{ "key": "a", "when": "9:00", "name": "A" }, { "key": "a", "when": "10:00", "name": "B" }] })), "used twice"),
+            (line(json!({ "tone": "alert" })), "agenda line 1 (a): unknown field \"tone\""),
+            (line(json!({ "focus": 4 })), "unknown field \"focus\""),
+            (line(json!({ "when": "the fourteenth hour of the day" })), "when is over 18 characters"),
+            (line(json!({ "name": " " })), "name must be text"),
+            (line(json!({ "hot": "yes" })), "hot must be true or false"),
+            (line(json!({ "open": "file:///C:/x" })), "never opens a file"),
+            (line(json!({ "key": "a b" })), "may use only"),
+            (day(json!({ "notice": [] })), "must be one object"),
+            (heads(json!({ "tone": "attention" })), "always calm"),
+            (heads(json!({ "chip": "starting in about two minutes" })), "chip is over 18 characters"),
+            (heads(json!({ "text": "" })), "text must be text"),
+            (heads(json!({ "beacon": true })), "the notice: unknown field \"beacon\""),
+            (heads(json!({ "open": "ms-teams:/l/meetup" })), "open takes a web link"),
+        ];
+        for (value, words) in cases {
+            let error = refusal(value);
+            assert!(error.contains(words), "expected \"{words}\" in: {error}");
+        }
+    }
+
+    #[test]
+    fn a_links_field_lists_each_link_by_its_host() {
+        let links = json!({ "key": "feeds", "label": "Calendars", "kind": "links", "help": "https://help.example" });
+        let mut island = island(blender(json!([links])), Instant::now());
+        assert_eq!(island.settings(), json!({ "feeds": [] }));
+        island.set("feeds", &json!(["webcal://cal.example/a.ics", "https://shifts.example/b.ics"])).unwrap();
+        assert_eq!(island.settings()["feeds"], json!(["https://cal.example/a.ics", "https://shifts.example/b.ics"]));
+        let FieldKind::Links { names, help } = &island.fields()[0].kind else {
+            panic!("not a links field");
+        };
+        assert_eq!((names.as_slice(), help.as_str()), (["cal.example".to_string(), "shifts.example".to_string()].as_slice(), "https://help.example"));
+        assert!(island.set("feeds", &json!(["file:///c:/x.ics"])).is_err());
+        let text = Value::Array(crate::menu::island(&island).iter().map(crate::menu::Entry::describe).collect()).to_string();
+        assert!(text.contains("drop:island/render:feeds:1"), "{text}");
+        let refused = refusal(blender(json!([{ "key": "feeds", "label": "Feeds", "kind": "links", "default": [] }])));
+        assert!(refused.contains("unknown field \"default\""), "{refused}");
+    }
+
     #[test]
     fn deliver_adds_updates_and_clears_an_island() {
         let mut sources: Vec<Box<dyn Integration>> = Vec::new();
@@ -1176,7 +1412,7 @@ mod tests {
         let guide = include_str!("../../../GUIDELINES.md");
         let section = guide.split("## Build an island").nth(1).unwrap();
         let blocks: Vec<&str> = section.split("```json").skip(1).filter_map(|block| block.split("```").next()).collect();
-        assert_eq!(blocks.len(), 6);
+        assert_eq!(blocks.len(), 7);
         for block in blocks {
             let value: Value = serde_json::from_str(block).unwrap();
             if let Err(error) = read("example", &value) {

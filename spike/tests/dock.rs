@@ -736,6 +736,46 @@ fn the_calendar_rises_before_a_meeting_and_steps_through_the_days() {
     assert_eq!(run.code, 0, "{}", run.err);
     dock.wait_for("the calendar without a link", |s| texts_of(s, "calendar").last().is_some_and(|t| t == "Add your calendar"));
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_pushed_widget_shows_its_agenda_and_rises_once_with_a_calm_heads_up() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let shifts = json!({
+        "kind": "widget", "title": "Shifts",
+        "parts": [["glyph", "calendar"], ["title", "Standup"], ["detail", "in 2m"]],
+        "agenda": [
+            { "key": "standup", "when": "14:00", "name": "Standup", "note": "in 2m", "hot": true, "open": "https://meet.example/abc" },
+            { "key": "review", "when": "16:30", "name": "Design review", "note": "Room 4" },
+        ],
+        "notice": { "key": "standup-1400", "name": "Standup", "chip": "in 2 min", "text": "Meet \u{b7} 4 people",
+                    "open": "https://meet.example/abc" },
+    });
+    let run = dock.send("island/shifts", shifts.clone());
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.run(&["pick", "show:island/shifts"]);
+    let state = dock.wait_for("the heads-up card", |s| !s["card"]["notice"].is_null() && s["card"]["open"] == true);
+    assert_eq!(state["source"], "island/shifts");
+    assert_eq!(state["card"]["notice"]["key"], "island/shifts|standup-1400");
+    assert_eq!(state["card"]["notice"]["chip"], "in 2 min");
+    assert_eq!(state["card"]["notice"]["text"], "Meet \u{b7} 4 people");
+    assert_eq!(island(&state, "island/shifts")["status"]["tone"], "Calm", "a heads-up never tints the island");
+    let agenda = &state["sections"][0]["agenda"];
+    assert_eq!(agenda[0]["key"], "island/shifts|standup");
+    assert_eq!((agenda[0]["when"].as_str(), agenda[0]["name"].as_str(), agenda[0]["hot"].as_bool()), (Some("14:00"), Some("Standup"), Some(true)));
+    assert_eq!((agenda[1]["name"].as_str(), agenda[1]["note"].as_str()), (Some("Design review"), Some("Room 4")));
+    dock.run(&["card", "close"]);
+    let run = dock.send("island/shifts", shifts);
+    assert_eq!(run.code, 0, "{}", run.err);
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(dock.state()["card"]["open"], false, "the same heads-up rises once");
+    let run = dock.send("island/shifts", json!({ "kind": "widget", "title": "Shifts", "parts": [["glyph", "calendar"]],
+        "notice": { "key": "late", "name": "Late shift", "chip": "now", "text": "Bay 2", "tone": "attention" } }));
+    assert_eq!(run.code, 1);
+    assert!(run.err.contains("always calm"), "{}", run.err);
+}
+
 fn menu_after(dock: &Dock, key: &str) -> Value {
     let run = dock.run(&["menu", "key", key]);
     assert_eq!(run.code, 0, "{}", run.err);
