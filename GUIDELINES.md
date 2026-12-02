@@ -102,6 +102,8 @@ An integration never draws a menu or a settings window. It declares **fields**, 
 
 A setting the dock refuses (a city it does not know, a link that is not a web link) is refused in plain words, in a small note beside the item in the panel, and nothing else changes. An integration may also name **commands**: one-shot panel items such as "How to get your calendar link".
 
+A pushed island declares the same fields in its body and reads their values back from the dock when it needs them; see "Settings for your island" under "Build an island". The dock never calls the program that pushed the island and never polls it.
+
 From the command line, `dock settings <island>` prints an island's fields, choices and values; `dock settings clocks '{"cities":["lisbon","tokyo"]}'` changes them. `dock gear <island>` prints an island's gear panel as JSON and `dock gear open <island>` opens it over its card. `dock menu` prints the right-click menu of the island on screen, and `dock pick <id>` runs an entry of either by id (`set:clocks:cities:tokyo`, `pin:claude`, `merge:clocks:markets`, `split:clocks`, `show:calendar`). `dock menu open` opens the menu over the island, `dock menu key down` presses a key in it, and `dock menu close` closes the menu or the panel; `dock state` shows the open panels under `menu`.
 
 ## Islands follow their app
@@ -196,6 +198,7 @@ dock state
 | `accent` | Optional glyph colour on calm glass, `"#rrggbb"`. |
 | `tone`, `parts` | The island's status. `tone` is `calm` (the default), `attention`, `success` or `alert`. |
 | `items` | Several things at once. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
+| `fields` | Optional. Settings the user changes under the island's gear. See "Settings for your island" below. |
 
 A part is a list: `["glyph", "spark"]` (or `"check"`, `"clock"`, `"calendar"`, `"chart"`), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
 
@@ -236,6 +239,42 @@ A widget: calm values, no items. A divider puts two values side by side.
   ["divider"], ["detail", "Orders"], ["title", "38 ▲"]] }
 ```
 
+### Settings for your island
+
+Your island can have settings that the user changes under its gear: the same toggles, picks and links the built-in widgets use. Declare them in `fields`. The dock draws them in the gear panel and keeps their values in its settings file under your island's id. Your program never draws a settings window.
+
+```json
+{ "kind": "activity", "title": "Blender",
+  "parts": [["glyph", "spark"], ["progress", 0.4], ["title", "Shot 12"]],
+  "fields": [
+    { "key": "notify", "label": "Tell me when a render ends", "kind": "toggle", "default": true },
+    { "key": "quality", "label": "Preview quality", "kind": "pick", "default": "draft",
+      "choices": [{ "value": "draft", "label": "Draft" }, { "value": "final", "label": "Final" }] },
+    { "key": "farm", "label": "Render farm link", "kind": "link" } ] }
+```
+
+| Field | What it is |
+|---|---|
+| `key` | Names the value: letters, digits, `-`, `_` and `.`, unique in the island. |
+| `label` | What the gear panel says, up to 40 characters. |
+| `kind` | `toggle` (on or off), `pick` (one of `choices`) or `link` (a web link the user pastes). |
+| `choices` | A pick's list, 1 to 40. Each has `value` (letters, digits, `-`, `_`, `.`), `label`, and optionally `group`; with two or more groups the panel shows one submenu per group. |
+| `many` | A pick only. `true` lets the user tick several choices, and the value becomes a list. |
+| `default` | The value before the user picks one: `true` or `false` for a toggle, a choice's value for a pick, a list of them with `many`. Without it a toggle is off, a pick holds its first choice (none with `many`) and a link is empty. |
+
+Read the values when you are about to use them, such as right before a render starts:
+
+```powershell
+dock settings island/render
+```
+
+The reply is `{"island": "island/render", "fields": [...], "values": {"notify": true, "quality": "draft", "farm": null}}`. Without the `dock` command, post an empty body to `/settings/island/<id>`. A link value is an `https://` or `http://` link (a `webcal://` link is kept as `https://`), or `null`.
+
+- Read when you need a value, not on a timer. Each read wakes the dock, and the dock never calls your program back.
+- The user's value stays across your posts. `default` only fills a value the dock does not hold yet, so a later post never undoes the user's pick. A post that drops a field drops its value; a post whose choices no longer hold the value puts the default back.
+- Values come back after the dock restarts, once your island posts again.
+- `dock settings island/render '{"quality":"final"}'` sets a value from your program or the command line, and `dock pick set:island/render:notify` flips a toggle as a click in the panel would.
+
 ### Rules the dock enforces
 
 The dock refuses a post that breaks one of these and says which:
@@ -245,6 +284,7 @@ The dock refuses a post that breaks one of these and says which:
 3. Tones by kind: a widget is always calm; an activity is calm, success or alert; an own island may use all four. A beacon only with attention.
 4. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both.
 5. Unknown fields are refused, so a typo shows up at once. At most 32 items per island and 16 pushed islands.
+6. At most 8 settings fields, each a `toggle`, `pick` or `link` with a unique key and a label of up to 40 characters. A pick has 1 to 40 choices with unique values. A `default` must be a value the field accepts.
 
 ### What the dock does for you
 
@@ -252,5 +292,5 @@ The dock refuses a post that breaks one of these and says which:
 - Merges posts that come faster than once a second; the island shows the latest.
 - Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes; an activity with nothing left leaves the dock.
 - Layout: every island the user shows sits beside the others in the taskbar gap, in the order they were added. A pushed activity or own island joins the row by itself when it arrives and leaves with it; a pushed widget waits until the user picks it under "Show". When the row is wider than the gap, every island drops to its first part.
-- Merges: every island, pushed ones too, appears under "Merge with", so the user can merge yours with the world clock or with Claude Code. Pushed islands have no fields in the gear panel yet; your client keeps its own settings. An island with `app` gets "Keep on the dock when closed" there.
+- Merges: every island, pushed ones too, appears under "Merge with", so the user can merge yours with the world clock or with Claude Code. Your `fields` show behind the island's gear, and an island with `app` also gets "Keep on the dock when closed" there.
 - Prompts with answer buttons are not open to pushed islands yet; an attention row opens its link instead.

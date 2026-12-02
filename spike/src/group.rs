@@ -343,7 +343,10 @@ impl App {
     }
 
     pub(crate) fn keep(&self) {
-        let mut all = Map::new();
+        let mut all = match settings::load() {
+            Value::Object(saved) => saved,
+            _ => Map::new(),
+        };
         for source in &self.sources {
             let values = source.settings();
             if !values.is_null() {

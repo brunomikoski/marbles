@@ -45,11 +45,7 @@ const ASSETS: [Asset; 10] = [
     Asset { id: "usd-jpy", name: "Dollar in yen", short: "USD", source: Source::Pair("USD", "JPY") },
 ];
 
-const MONEY: [Choice; 3] = [
-    Choice { value: "usd", label: "US dollars", group: "" },
-    Choice { value: "eur", label: "Euros", group: "" },
-    Choice { value: "brl", label: "Reais", group: "" },
-];
+const MONEY: [(&str, &str); 3] = [("usd", "US dollars"), ("eur", "Euros"), ("brl", "Reais")];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Quote {
@@ -206,9 +202,13 @@ fn choices() -> Vec<Choice> {
                 Source::Coin(_) => CRYPTO,
                 Source::Pair(..) => CURRENCIES,
             };
-            Choice { value: asset.id, label: asset.name, group }
+            Choice::new(asset.id, asset.name, group)
         })
         .collect()
+}
+
+fn ids() -> Vec<&'static str> {
+    ASSETS.iter().map(|asset| asset.id).collect()
 }
 
 impl Integration for Markets {
@@ -303,9 +303,10 @@ impl Integration for Markets {
     }
 
     fn fields(&self) -> Vec<Field> {
+        let money = MONEY.iter().map(|(value, label)| Choice::new(value, label, "")).collect();
         vec![
-            Field { key: "watch", label: "Watch", kind: Kind::Pick { choices: choices(), many: true } },
-            Field { key: "money", label: "Show crypto in", kind: Kind::Pick { choices: MONEY.to_vec(), many: false } },
+            Field::new("watch", "Watch", Kind::Pick { choices: choices(), many: true }),
+            Field::new("money", "Show crypto in", Kind::Pick { choices: money, many: false }),
         ]
     }
 
@@ -315,9 +316,9 @@ impl Integration for Markets {
 
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
         match key {
-            "watch" => self.watch = settings::many(&choices(), value)?,
+            "watch" => self.watch = settings::many(&ids(), value)?,
             "money" => {
-                let money = settings::one(&MONEY, value)?;
+                let money = settings::one(&MONEY.map(|(value, _)| value), value)?;
                 if money != self.money {
                     self.quotes.retain(|id, _| ASSETS.iter().any(|a| a.id == *id && matches!(a.source, Source::Pair(..))));
                 }

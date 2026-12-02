@@ -7,26 +7,38 @@ const FILE: &str = "settings.json";
 pub const DOCK: &str = "dock";
 const LINK_LIMIT: usize = 2048;
 
+#[derive(Clone, PartialEq, Debug)]
 pub struct Field {
-    pub key: &'static str,
-    pub label: &'static str,
+    pub key: String,
+    pub label: String,
     pub kind: Kind,
 }
 
+#[derive(Clone, PartialEq, Debug)]
 pub enum Kind {
     Toggle,
     Pick { choices: Vec<Choice>, many: bool },
-    Link { help: &'static str },
+    Link { help: String },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Choice {
-    pub value: &'static str,
-    pub label: &'static str,
-    pub group: &'static str,
+    pub value: String,
+    pub label: String,
+    pub group: String,
+}
+
+impl Choice {
+    pub fn new(value: &str, label: &str, group: &str) -> Self {
+        Self { value: value.into(), label: label.into(), group: group.into() }
+    }
 }
 
 impl Field {
+    pub fn new(key: &str, label: &str, kind: Kind) -> Self {
+        Self { key: key.into(), label: label.into(), kind }
+    }
+
     pub fn describe(&self) -> Value {
         let mut out = json!({ "key": self.key, "label": self.label });
         match &self.kind {
@@ -63,20 +75,33 @@ impl Field {
             _ => None,
         }
     }
+
+    pub fn check(&self, value: &Value) -> Result<Value, String> {
+        match &self.kind {
+            Kind::Toggle => toggle(value).map(Value::Bool),
+            Kind::Pick { choices, many: false } => one(&values(choices), value).map(|choice| json!(choice)),
+            Kind::Pick { choices, many: true } => many(&values(choices), value).map(|list| json!(list)),
+            Kind::Link { .. } => link(value).map(|link| json!(link)),
+        }
+    }
+}
+
+fn values(choices: &[Choice]) -> Vec<&str> {
+    choices.iter().map(|choice| choice.value.as_str()).collect()
 }
 
 pub fn toggle(value: &Value) -> Result<bool, String> {
     value.as_bool().ok_or_else(|| "expected true or false".to_string())
 }
 
-pub fn one(choices: &[Choice], value: &Value) -> Result<&'static str, String> {
+pub fn one<'a>(allowed: &[&'a str], value: &Value) -> Result<&'a str, String> {
     let Some(text) = value.as_str() else {
         return Err("expected one choice as text".into());
     };
-    find(choices, text)
+    find(allowed, text)
 }
 
-pub fn many(choices: &[Choice], value: &Value) -> Result<Vec<&'static str>, String> {
+pub fn many<'a>(allowed: &[&'a str], value: &Value) -> Result<Vec<&'a str>, String> {
     let Some(list) = value.as_array() else {
         return Err("expected a list of choices".into());
     };
@@ -85,7 +110,7 @@ pub fn many(choices: &[Choice], value: &Value) -> Result<Vec<&'static str>, Stri
         let Some(text) = entry.as_str() else {
             return Err("expected a list of choices as text".into());
         };
-        let found = find(choices, text)?;
+        let found = find(allowed, text)?;
         if !out.contains(&found) {
             out.push(found);
         }
@@ -114,16 +139,12 @@ pub fn link(value: &Value) -> Result<Option<String>, String> {
     Err("the link must start with https://, http:// or webcal://".into())
 }
 
-fn find(choices: &[Choice], text: &str) -> Result<&'static str, String> {
-    choices
-        .iter()
-        .find(|choice| choice.value == text)
-        .map(|choice| choice.value)
-        .ok_or_else(|| format!("\"{text}\" is not one of the choices"))
+fn find<'a>(allowed: &[&'a str], text: &str) -> Result<&'a str, String> {
+    allowed.iter().find(|value| **value == text).copied().ok_or_else(|| format!("\"{text}\" is not one of the choices"))
 }
 
-pub fn apply(sources: &mut [Box<dyn Integration>], saved: &Value) {
-    for source in sources.iter_mut() {
+pub fn apply<'a>(sources: impl Iterator<Item = &'a mut Box<dyn Integration>>, saved: &Value) {
+    for source in sources {
         let Some(values) = saved[source.id()].as_object() else {
             continue;
         };
@@ -136,6 +157,15 @@ pub fn apply(sources: &mut [Box<dyn Integration>], saved: &Value) {
 }
 
 impl App {
+    pub(crate) fn recall(&mut self, before: &[String]) {
+        let fresh = |id: &str| !before.iter().any(|old| old == id);
+        if !self.sources.iter().any(|source| fresh(source.id())) {
+            return;
+        }
+        let saved = load();
+        apply(self.sources.iter_mut().filter(|source| fresh(source.id())), &saved);
+    }
+
     pub(crate) fn settings_reply(&mut self, island: &str, body: &[u8]) -> String {
         let Some(index) = self.index(island) else {
             return json!({ "error": format!("there is no island \"{island}\"") }).to_string();
@@ -188,14 +218,29 @@ pub fn store(value: &Map<String, Value>) {
 mod tests {
     use super::*;
 
-    const CHOICES: [Choice; 2] =
-        [Choice { value: "a", label: "A", group: "" }, Choice { value: "b", label: "B", group: "" }];
+    fn choices() -> Vec<Choice> {
+        vec![Choice::new("a", "A", ""), Choice::new("b", "B", "")]
+    }
 
     #[test]
     fn many_keeps_known_choices_once() {
-        assert_eq!(many(&CHOICES, &json!(["b", "a", "b"])), Ok(vec!["b", "a"]));
-        assert!(many(&CHOICES, &json!(["c"])).is_err());
-        assert!(many(&CHOICES, &json!("a")).is_err());
+        assert_eq!(many(&["a", "b"], &json!(["b", "a", "b"])), Ok(vec!["b", "a"]));
+        assert!(many(&["a", "b"], &json!(["c"])).is_err());
+        assert!(many(&["a", "b"], &json!("a")).is_err());
+    }
+
+    #[test]
+    fn check_holds_a_value_to_its_field() {
+        let one = Field::new("k", "K", Kind::Pick { choices: choices(), many: false });
+        assert_eq!(one.check(&json!("b")), Ok(json!("b")));
+        assert!(one.check(&json!(["b"])).is_err());
+        let list = Field::new("k", "K", Kind::Pick { choices: choices(), many: true });
+        assert_eq!(list.check(&json!(["b", "b"])), Ok(json!(["b"])));
+        let toggle = Field::new("t", "T", Kind::Toggle);
+        assert!(toggle.check(&json!("yes")).is_err());
+        let link = Field::new("l", "L", Kind::Link { help: String::new() });
+        assert_eq!(link.check(&json!("webcal://x.example/a.ics")), Ok(json!("https://x.example/a.ics")));
+        assert_eq!(link.check(&Value::Null), Ok(Value::Null));
     }
 
     #[test]
@@ -210,10 +255,10 @@ mod tests {
 
     #[test]
     fn flip_toggles_a_choice_in_a_list() {
-        let field = Field { key: "k", label: "K", kind: Kind::Pick { choices: CHOICES.to_vec(), many: true } };
+        let field = Field::new("k", "K", Kind::Pick { choices: choices(), many: true });
         assert_eq!(field.flip(&json!(["a"]), Some("b")), Some(json!(["a", "b"])));
         assert_eq!(field.flip(&json!(["a", "b"]), Some("a")), Some(json!(["b"])));
-        let toggle = Field { key: "t", label: "T", kind: Kind::Toggle };
+        let toggle = Field::new("t", "T", Kind::Toggle);
         assert_eq!(toggle.flip(&json!(true), None), Some(json!(false)));
     }
 }

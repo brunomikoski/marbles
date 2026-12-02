@@ -207,7 +207,7 @@ impl Integration for Calendar {
     }
 
     fn fields(&self) -> Vec<Field> {
-        vec![Field { key: "link", label: "Calendar link", kind: Kind::Link { help: HELP } }]
+        vec![Field::new("link", "Calendar link", Kind::Link { help: HELP.into() })]
     }
 
     fn settings(&self) -> Value {

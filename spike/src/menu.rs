@@ -46,7 +46,7 @@ pub fn island(source: &dyn Integration) -> Vec<Entry> {
     let values = source.settings();
     let mut out = Vec::new();
     for field in source.fields() {
-        out.extend(field_entries(id, &field, &values[field.key]));
+        out.extend(field_entries(id, &field, &values[field.key.as_str()]));
     }
     for command in source.commands() {
         out.push(Entry::command(format!("do:{id}:{}", command.key), command.label, false));
@@ -56,18 +56,19 @@ pub fn island(source: &dyn Integration) -> Vec<Entry> {
 
 fn field_entries(id: &str, field: &Field, value: &Value) -> Vec<Entry> {
     match &field.kind {
-        Kind::Toggle => vec![Entry::command(format!("set:{id}:{}", field.key), field.label, value.as_bool() == Some(true))],
+        Kind::Toggle => vec![Entry::command(format!("set:{id}:{}", field.key), field.label.as_str(), value.as_bool() == Some(true))],
         Kind::Pick { choices, .. } => {
             let picked = |choice: &Choice| match value {
-                Value::Array(list) => list.iter().any(|v| v.as_str() == Some(choice.value)),
-                Value::String(text) => text == choice.value,
+                Value::Array(list) => list.iter().any(|v| v.as_str() == Some(choice.value.as_str())),
+                Value::String(text) => *text == choice.value,
                 _ => false,
             };
-            let entry = |choice: &Choice| Entry::command(format!("set:{id}:{}:{}", field.key, choice.value), choice.label, picked(choice));
+            let entry =
+                |choice: &Choice| Entry::command(format!("set:{id}:{}:{}", field.key, choice.value), choice.label.as_str(), picked(choice));
             let mut groups: Vec<&str> = Vec::new();
             for choice in choices {
-                if !groups.contains(&choice.group) {
-                    groups.push(choice.group);
+                if !groups.contains(&choice.group.as_str()) {
+                    groups.push(choice.group.as_str());
                 }
             }
             let entries = if groups.len() > 1 {
@@ -78,7 +79,7 @@ fn field_entries(id: &str, field: &Field, value: &Value) -> Vec<Entry> {
             } else {
                 choices.iter().map(entry).collect()
             };
-            vec![Entry::Sub(field.label.into(), entries)]
+            vec![Entry::Sub(field.label.clone(), entries)]
         }
         Kind::Link { .. } => {
             let name = field.label.to_lowercase();

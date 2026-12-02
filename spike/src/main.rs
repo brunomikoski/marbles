@@ -634,6 +634,7 @@ impl App {
             }
         }
         if pushed {
+            self.recall(&before);
             self.presence.follow(watched(&self.sources));
             self.adopt(&before)?;
         }
@@ -1481,7 +1482,7 @@ fn run() -> Result<()> {
     ];
     restore(&mut sources);
     let saved = settings::load();
-    settings::apply(&mut sources, &saved);
+    settings::apply(sources.iter_mut(), &saved);
     let watched = watched(&sources);
     let mut plan = group::load(&saved);
     if let Some(id) = pick_start() {

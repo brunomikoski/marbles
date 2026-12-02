@@ -4,6 +4,7 @@ use serde_json::{json, Map, Value};
 
 use crate::draw::Rgba;
 use crate::inbox::Reply;
+use crate::settings::{Choice, Field, Kind as FieldKind};
 use crate::status::{Action, Glyph, Integration, Item, Part, Status, Tone, MAX_SEGMENTS};
 
 const PREFIX: &str = "island/";
@@ -16,9 +17,16 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 7] = ["kind", "title", "accent", "app", "tone", "parts", "items"];
+const ISLAND_FIELDS: [&str; 8] = ["kind", "title", "accent", "app", "tone", "parts", "items", "fields"];
 const APP_LIMIT: usize = 64;
 const ITEM_FIELDS: [&str; 7] = ["key", "name", "tone", "parts", "activity", "open", "focus"];
+const FIELD_LIMIT: usize = 8;
+const CHOICE_LIMIT: usize = 40;
+const LABEL_LIMIT: usize = 40;
+const TOGGLE_FIELDS: [&str; 4] = ["key", "label", "kind", "default"];
+const PICK_FIELDS: [&str; 6] = ["key", "label", "kind", "choices", "many", "default"];
+const LINK_FIELDS: [&str; 3] = ["key", "label", "kind"];
+const CHOICE_FIELDS: [&str; 3] = ["value", "label", "group"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -36,6 +44,8 @@ pub struct Custom {
     app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
+    fields: Vec<Field>,
+    values: Map<String, Value>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -55,6 +65,7 @@ struct Spec {
     app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
+    fields: Vec<(Field, Value)>,
 }
 
 #[derive(Default)]
@@ -128,6 +139,8 @@ impl Custom {
             app: None,
             resting: None,
             entries: Vec::new(),
+            fields: Vec::new(),
+            values: Map::new(),
         })
     }
 
@@ -163,6 +176,15 @@ impl Custom {
         self.app = spec.app;
         self.resting = spec.resting;
         self.entries = entries;
+        self.values = spec
+            .fields
+            .iter()
+            .map(|(field, default)| {
+                let kept = self.values.get(&field.key).and_then(|old| field.check(old).ok());
+                (field.key.clone(), kept.unwrap_or_else(|| default.clone()))
+            })
+            .collect();
+        self.fields = spec.fields.into_iter().map(|(field, _)| field).collect();
     }
 
     fn ended(&self, entry: &Entry, kind: Kind, now: Instant) -> Option<Instant> {
@@ -246,6 +268,26 @@ impl Integration for Custom {
         }
         self.entries.iter().all(|entry| expired(entry, now))
     }
+
+    fn fields(&self) -> Vec<Field> {
+        self.fields.clone()
+    }
+
+    fn settings(&self) -> Value {
+        if self.fields.is_empty() {
+            return Value::Null;
+        }
+        Value::Object(self.values.clone())
+    }
+
+    fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        let Some(field) = self.fields.iter().find(|field| field.key == key) else {
+            return Err(format!("{} has no setting \"{key}\"", self.title));
+        };
+        let value = field.check(value)?;
+        self.values.insert(key.to_string(), value);
+        Ok(())
+    }
 }
 
 fn ends(tone: Tone, kind: Kind) -> bool {
@@ -294,7 +336,8 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     };
     let items = entries(map.get("items"), kind, accent)?;
     let (resting, entries) = shape(name, kind, &title, status, items)?;
-    Ok(Spec { kind, title, accent, app, resting, entries })
+    let fields = declared(map.get("fields"))?;
+    Ok(Spec { kind, title, accent, app, resting, entries, fields })
 }
 
 fn shape(
@@ -422,7 +465,7 @@ fn entry(index: usize, value: &Value, kind: Kind, accent: Rgba) -> Result<Entry,
         return Err(format!("{place} must be an object with key, name, tone and parts"));
     };
     known(map, &ITEM_FIELDS, &place)?;
-    let key = key(map.get("key"), &place)?;
+    let key = token(map.get("key"), &place, "key", "shot-12")?;
     let place = format!("{place} ({key})");
     let Some(name) = map.get("name").and_then(Value::as_str) else {
         return Err(format!("{place}: name must be the row's name on the card, such as \"Shot 12\""));
@@ -436,20 +479,128 @@ fn entry(index: usize, value: &Value, kind: Kind, accent: Rgba) -> Result<Entry,
     Ok(Entry { key, name: name.to_string(), status, activity, action, ended: None })
 }
 
-fn key(value: Option<&Value>, place: &str) -> Result<String, String> {
-    let Some(key) = value.and_then(Value::as_str) else {
-        return Err(format!("{place}: key must be text that names the item, such as \"shot-12\""));
+fn token(value: Option<&Value>, place: &str, name: &str, example: &str) -> Result<String, String> {
+    let Some(token) = value.and_then(Value::as_str) else {
+        return Err(format!("{place}: {name} must be text, such as \"{example}\""));
     };
-    if key.is_empty() {
-        return Err(format!("{place}: key is empty"));
+    if token.is_empty() {
+        return Err(format!("{place}: {name} is empty"));
     }
-    if key.chars().count() > KEY_LIMIT {
-        return Err(format!("{place}: key is over {KEY_LIMIT} characters"));
+    if token.chars().count() > KEY_LIMIT {
+        return Err(format!("{place}: {name} is over {KEY_LIMIT} characters"));
     }
-    if !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
-        return Err(format!("{place}: key \"{key}\" may use only letters, digits, - _ and ."));
+    if !token.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+        return Err(format!("{place}: {name} \"{token}\" may use only letters, digits, - _ and ."));
     }
-    Ok(key.to_string())
+    Ok(token.to_string())
+}
+
+fn declared(value: Option<&Value>) -> Result<Vec<(Field, Value)>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = value.as_array() else {
+        return Err("fields must be a list, such as [{\"key\": \"notify\", \"label\": \"Notify me\", \"kind\": \"toggle\"}]".into());
+    };
+    if list.len() > FIELD_LIMIT {
+        return Err(format!("{} fields; an island has at most {FIELD_LIMIT}", list.len()));
+    }
+    let mut out: Vec<(Field, Value)> = Vec::new();
+    for (index, value) in list.iter().enumerate() {
+        let (field, default) = setting(index, value)?;
+        if out.iter().any(|(other, _)| other.key == field.key) {
+            return Err(format!("field {}: key \"{}\" is used twice; keys must be unique", index + 1, field.key));
+        }
+        out.push((field, default));
+    }
+    Ok(out)
+}
+
+fn setting(index: usize, value: &Value) -> Result<(Field, Value), String> {
+    let place = format!("field {}", index + 1);
+    let Some(map) = value.as_object() else {
+        return Err(format!("{place} must be an object with key, label and kind"));
+    };
+    let key = token(map.get("key"), &place, "key", "notify")?;
+    let place = format!("{place} ({key})");
+    let name = map.get("kind").and_then(Value::as_str).unwrap_or_default();
+    let allowed: &[&str] = match name {
+        "toggle" => &TOGGLE_FIELDS,
+        "pick" => &PICK_FIELDS,
+        "link" => &LINK_FIELDS,
+        _ => return Err(format!("{place}: kind must be \"toggle\" (on or off), \"pick\" (from its choices) or \"link\" (a web link)")),
+    };
+    known(map, allowed, &place)?;
+    let label = label(map.get("label"), &place, "label")?;
+    let kind = match name {
+        "pick" => pick(map, &place)?,
+        "link" => FieldKind::Link { help: String::new() },
+        _ => FieldKind::Toggle,
+    };
+    let field = Field { key, label, kind };
+    let default = match map.get("default") {
+        Some(value) => field.check(value).map_err(|error| format!("{place}: default: {error}"))?,
+        None => blank(&field.kind),
+    };
+    Ok((field, default))
+}
+
+fn pick(map: &Map<String, Value>, place: &str) -> Result<FieldKind, String> {
+    let many = match map.get("many") {
+        Some(value) => value.as_bool().ok_or_else(|| format!("{place}: many must be true or false"))?,
+        None => false,
+    };
+    let Some(list) = map.get("choices").and_then(Value::as_array) else {
+        return Err(format!("{place}: choices must be a list, such as [{{\"value\": \"draft\", \"label\": \"Draft\"}}]"));
+    };
+    if list.is_empty() {
+        return Err(format!("{place}: a pick needs at least one choice"));
+    }
+    if list.len() > CHOICE_LIMIT {
+        return Err(format!("{place}: {} choices; a pick has at most {CHOICE_LIMIT}", list.len()));
+    }
+    let mut choices: Vec<Choice> = Vec::new();
+    for (index, value) in list.iter().enumerate() {
+        let choice = choice(value, &format!("{place}, choice {}", index + 1))?;
+        if choices.iter().any(|other| other.value == choice.value) {
+            return Err(format!("{place}: choice \"{}\" is listed twice", choice.value));
+        }
+        choices.push(choice);
+    }
+    Ok(FieldKind::Pick { choices, many })
+}
+
+fn choice(value: &Value, place: &str) -> Result<Choice, String> {
+    let Some(map) = value.as_object() else {
+        return Err(format!("{place} must be an object with value and label"));
+    };
+    known(map, &CHOICE_FIELDS, place)?;
+    let value = token(map.get("value"), place, "value", "draft")?;
+    let group = match map.get("group") {
+        Some(_) => label(map.get("group"), place, "group")?,
+        None => String::new(),
+    };
+    let label = label(map.get("label"), place, "label")?;
+    Ok(Choice { value, label, group })
+}
+
+fn label(value: Option<&Value>, place: &str, name: &str) -> Result<String, String> {
+    let Some(text) = value.and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty()) else {
+        return Err(format!("{place}: {name} must be the text the gear panel shows"));
+    };
+    if text.chars().count() > LABEL_LIMIT {
+        return Err(format!("{place}: {name} is over {LABEL_LIMIT} characters"));
+    }
+    Ok(text.to_string())
+}
+
+fn blank(kind: &FieldKind) -> Value {
+    match kind {
+        FieldKind::Toggle => json!(false),
+        FieldKind::Pick { choices, many: false } => choices.first().map_or(Value::Null, |choice| json!(choice.value)),
+        FieldKind::Pick { many: true, .. } => json!([]),
+        FieldKind::Link { .. } => Value::Null,
+    }
 }
 
 fn action(map: &Map<String, Value>, place: &str) -> Result<Action, String> {
@@ -781,6 +932,116 @@ mod tests {
         assert!(refusal(twice).contains("used twice"));
     }
 
+    fn blender(fields: Value) -> Value {
+        json!({
+            "kind": "activity",
+            "title": "Blender",
+            "parts": [["glyph", "spark"], ["progress", 0.4], ["title", "Shot 12"]],
+            "fields": fields,
+        })
+    }
+
+    fn quality(choices: &[&str]) -> Value {
+        let list: Vec<Value> = choices.iter().map(|value| json!({ "value": value, "label": value.to_uppercase() })).collect();
+        json!({ "key": "quality", "label": "Preview quality", "kind": "pick", "choices": list })
+    }
+
+    fn post(island: &mut Custom, value: Value) {
+        island.take("", value.to_string().as_bytes(), Instant::now()).unwrap();
+    }
+
+    #[test]
+    fn declared_fields_start_at_their_defaults() {
+        let island = island(
+            blender(json!([
+                { "key": "notify", "label": "Tell me when a render ends", "kind": "toggle", "default": true },
+                quality(&["draft", "final"]),
+                { "key": "shots", "label": "Shots", "kind": "pick", "many": true, "choices": [{ "value": "a", "label": "A" }] },
+                { "key": "farm", "label": "Render farm link", "kind": "link" },
+            ])),
+            Instant::now(),
+        );
+        assert_eq!(island.fields().len(), 4);
+        assert_eq!(island.settings(), json!({ "notify": true, "quality": "draft", "shots": [], "farm": null }));
+    }
+
+    #[test]
+    fn the_user_s_value_outlives_new_posts_until_its_field_changes() {
+        let mut island = island(blender(json!([quality(&["draft", "final"])])), Instant::now());
+        island.set("quality", &json!("final")).unwrap();
+        post(&mut island, blender(json!([quality(&["draft", "final"])])));
+        assert_eq!(island.settings()["quality"], "final");
+        post(&mut island, blender(json!([quality(&["draft", "best"])])));
+        assert_eq!(island.settings()["quality"], "draft");
+        post(&mut island, render("calm", 0.5, "50%"));
+        assert!(island.fields().is_empty());
+        assert_eq!(island.settings(), Value::Null);
+    }
+
+    #[test]
+    fn a_setting_holds_to_its_field() {
+        let fields = json!([quality(&["draft", "final"]), { "key": "farm", "label": "Farm", "kind": "link" }]);
+        let mut island = island(blender(fields), Instant::now());
+        assert!(island.set("quality", &json!("ultra")).unwrap_err().contains("not one of the choices"));
+        assert!(island.set("volume", &json!(1)).unwrap_err().contains("Blender has no setting \"volume\""));
+        assert!(island.set("farm", &json!("file:///c:/x")).is_err());
+        island.set("farm", &json!("webcal://farm.example/a.ics")).unwrap();
+        assert_eq!(island.settings()["farm"], "https://farm.example/a.ics");
+    }
+
+    #[test]
+    fn the_gear_panel_shows_a_pushed_island_s_fields() {
+        let fields = json!([
+            { "key": "notify", "label": "Notify", "kind": "toggle" },
+            quality(&["draft", "final"]),
+            { "key": "farm", "label": "Farm", "kind": "link" },
+        ]);
+        let island = island(blender(fields), Instant::now());
+        let entries: Vec<Value> = crate::menu::island(&island).iter().map(crate::menu::Entry::describe).collect();
+        let text = Value::Array(entries).to_string();
+        for id in ["set:island/render:notify", "set:island/render:quality:final", "paste:island/render:farm"] {
+            assert!(text.contains(id), "{id} is missing from {text}");
+        }
+    }
+
+    #[test]
+    fn field_rules_refuse_with_plain_words() {
+        let toggle = |extra: Value| {
+            let mut field = json!({ "key": "notify", "label": "Notify", "kind": "toggle" });
+            field.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            field
+        };
+        let pick = |extra: Value| {
+            let mut field = json!({ "key": "q", "label": "Q", "kind": "pick", "choices": [{ "value": "a", "label": "A" }] });
+            field.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            field
+        };
+        let nine: Vec<Value> = (0..9).map(|index| json!({ "key": format!("k{index}"), "label": "K", "kind": "toggle" })).collect();
+        let crowd: Vec<Value> = (0..41).map(|index| json!({ "value": format!("v{index}"), "label": "V" })).collect();
+        let cases = [
+            (json!("notify"), "fields must be a list"),
+            (Value::Array(nine), "at most 8"),
+            (json!([toggle(json!({})), toggle(json!({}))]), "used twice"),
+            (json!([toggle(json!({ "kind": "slider" }))]), "kind must be \"toggle\""),
+            (json!([toggle(json!({ "choices": [] }))]), "field 1 (notify): unknown field \"choices\""),
+            (json!([toggle(json!({ "label": "x".repeat(41) }))]), "over 40 characters"),
+            (json!([toggle(json!({ "label": "  " }))]), "label must be the text"),
+            (json!([toggle(json!({ "default": "yes" }))]), "default: expected true or false"),
+            (json!([toggle(json!({ "key": "turn on" }))]), "may use only"),
+            (json!([pick(json!({ "choices": [] }))]), "at least one choice"),
+            (json!([pick(json!({ "choices": crowd }))]), "at most 40"),
+            (json!([pick(json!({ "choices": [{ "value": "a b", "label": "A" }] }))]), "choice 1: value \"a b\" may use only"),
+            (json!([quality(&["draft", "draft"])]), "listed twice"),
+            (json!([pick(json!({ "default": "ultra" }))]), "default: \"ultra\" is not one of the choices"),
+            (json!([pick(json!({ "many": "yes" }))]), "many must be true or false"),
+            (json!([{ "key": "farm", "label": "Farm", "kind": "link", "default": "https://a.example" }]), "unknown field \"default\""),
+        ];
+        for (fields, words) in cases {
+            let error = refusal(blender(fields));
+            assert!(error.contains(words), "expected \"{words}\" in: {error}");
+        }
+    }
+
     #[test]
     fn deliver_adds_updates_and_clears_an_island() {
         let mut sources: Vec<Box<dyn Integration>> = Vec::new();
@@ -818,7 +1079,7 @@ mod tests {
         let guide = include_str!("../../../GUIDELINES.md");
         let section = guide.split("## Build an island").nth(1).unwrap();
         let blocks: Vec<&str> = section.split("```json").skip(1).filter_map(|block| block.split("```").next()).collect();
-        assert_eq!(blocks.len(), 4);
+        assert_eq!(blocks.len(), 5);
         for block in blocks {
             let value: Value = serde_json::from_str(block).unwrap();
             if let Err(error) = read("example", &value) {

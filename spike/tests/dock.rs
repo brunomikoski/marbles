@@ -428,6 +428,36 @@ fn a_pushed_island_that_breaks_the_rules_is_refused() {
     assert!(!state["sources"].as_array().unwrap().contains(&json!("island/render")));
 }
 
+fn values(dock: &Dock, island: &str) -> Value {
+    let run = dock.run(&["settings", island]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    serde_json::from_str::<Value>(&run.out).unwrap()["values"].clone()
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_pushed_island_s_toggle_flips_in_its_gear_and_reads_back() {
+    let blender = json!({ "kind": "own", "title": "Blender", "parts": [["glyph", "spark"], ["title", "Blender"]],
+        "fields": [{ "key": "notify", "label": "Tell me when a render ends", "kind": "toggle", "default": true }] });
+    {
+        let dock = Dock::start();
+        let run = dock.send("island/blender", blender.clone());
+        assert_eq!(run.code, 0, "{}", run.err);
+        dock.wait_for("the blender island", |s| shown(s, "island/blender"));
+        let gear: Value = serde_json::from_str(&dock.run(&["gear", "island/blender"]).out).unwrap();
+        assert_eq!(entry(&gear, "set:island/blender:notify").unwrap()["checked"], true);
+        let run = dock.run(&["pick", "set:island/blender:notify"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(values(&dock, "island/blender"), json!({ "notify": false }));
+        dock.send("island/blender", blender.clone());
+        assert_eq!(values(&dock, "island/blender"), json!({ "notify": false }), "a new post keeps the user's value");
+    }
+    let dock = Dock::again();
+    let run = dock.send("island/blender", blender);
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(values(&dock, "island/blender"), json!({ "notify": false }), "the value comes back after a restart");
+}
+
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn an_unknown_dock_command_fails() {

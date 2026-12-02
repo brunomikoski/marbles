@@ -100,7 +100,11 @@ impl Clocks {
 }
 
 fn choices() -> Vec<Choice> {
-    CITIES.iter().map(|city| Choice { value: city.id, label: city.name, group: city.group }).collect()
+    CITIES.iter().map(|city| Choice::new(city.id, city.name, city.group)).collect()
+}
+
+fn ids() -> Vec<&'static str> {
+    CITIES.iter().map(|city| city.id).collect()
 }
 
 pub fn relative(there: &Wall, here: &Wall) -> String {
@@ -218,8 +222,8 @@ impl Integration for Clocks {
 
     fn fields(&self) -> Vec<Field> {
         vec![
-            Field { key: "cities", label: "Cities", kind: Kind::Pick { choices: choices(), many: true } },
-            Field { key: "hour24", label: "24-hour clock", kind: Kind::Toggle },
+            Field::new("cities", "Cities", Kind::Pick { choices: choices(), many: true }),
+            Field::new("hour24", "24-hour clock", Kind::Toggle),
         ]
     }
 
@@ -229,7 +233,7 @@ impl Integration for Clocks {
 
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
         match key {
-            "cities" => self.cities = settings::many(&choices(), value)?,
+            "cities" => self.cities = settings::many(&ids(), value)?,
             "hour24" => self.hour24 = settings::toggle(value)?,
             _ => return Err(format!("World clock has no setting \"{key}\"")),
         }
