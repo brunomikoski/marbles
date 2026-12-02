@@ -23,7 +23,7 @@ How Smart Dock reaches users, keeps itself up to date and resists tampering. Sta
 Goal: the user never runs an installer twice and never clicks "update".
 
 1. **Install.** `Marbles-win-Setup.exe` from the website, about 10 MB because it carries the updater. One click, no wizard, installs to `%LocalAppData%\Marbles`, starts the dock. No admin prompt. A Start menu shortcut, no desktop icon.
-2. **Check and download.** At start, then every 6 hours, the island starts `dock.exe update`. It reads the GitHub feed, downloads the update (a delta when possible) and exits. The HTTPS client lives only in that short process, never in the resident island. There is no event for "a release exists", so this is the one allowed timer. No check while the dock is hidden for a fullscreen app. GitHub allows 60 calls an hour per IP without a token, far above one every 6 hours.
+2. **Check and download.** At start, then every 6 hours, the island starts `marbles-cli.exe update`. It reads the GitHub feed, downloads the update (a delta when possible) and exits. The HTTPS client lives only in that short process, never in the resident island. There is no event for "a release exists", so this is the one allowed timer. No check while the dock is hidden for a fullscreen app. GitHub allows 60 calls an hour per IP without a token, far above one every 6 hours.
 3. **Apply at a quiet moment.** Only when no card is open, no prompt waits for an answer, nothing is fullscreen and the user has been idle for 2 minutes. The island fades out and relaunches itself; Velopack's startup hook finds the downloaded update, applies it and starts the new version, about 3 seconds in all. If no quiet moment comes, the next start (a Windows sign-in) applies it the same way.
 4. **Say what changed.** The first time a new version runs, the island shows "Updated to 0.4 · What's new" once. A click opens the card with that version's changelog section, read from `CHANGELOG.md` built into the exe. No network needed.
 
@@ -33,15 +33,15 @@ Pillar check:
 
 - UX first: zero clicks to update, plain "Updated to 0.4".
 - Eye candy: the relaunch fades out and springs back in. It never blinks.
-- Expandable: no change. The inbox port and the `dock` CLI stay the same across updates.
-- Blazing fast: the island carries only the startup hook (+0.4 MB). The HTTPS client (+2.4 MB) runs in `dock.exe update` for a few seconds every 6 hours, and never while hidden. Private memory still to measure in the real dock.
+- Expandable: no change. The inbox port and the `marbles-cli` tool stay the same across updates.
+- Blazing fast: the island carries only the startup hook (+0.4 MB). The HTTPS client (+2.4 MB) runs in `marbles-cli.exe update` for a few seconds every 6 hours, and never while hidden. Private memory still to measure in the real dock.
 
-Built in the dock 2026-12-02 (`spike/src/update.rs`, `spike/src/login.rs`, `dock update`), with these details:
+Built in the dock 2026-12-02 (`spike/src/update.rs`, `spike/src/login.rs`, `marbles-cli update`), with these details:
 
 - Installed, the dock keeps its settings, state, log and packages in `%LocalAppData%\Marbles\data\`, because Velopack replaces `current\` on every update. Run from `target/release`, it keeps them beside the exe as before.
-- `dock update` prints one line: `not installed: …` from a build folder, `up to date: X`, or `downloaded X (running Y): …`. The island logs that line and, when a download waits, tries to apply it.
+- `marbles-cli update` prints one line: `not installed: …` from a build folder, `up to date: X`, or `downloaded X (running Y): …`. The island logs that line and, when a download waits, tries to apply it.
 - Leaving for an update, every marble shrinks to nothing over 0.7 s. Then Velopack swaps `current\` and starts the new version, whose marbles grow from nothing. If Velopack refuses, the marbles come back and the dock carries on.
-- What's new: `data\island-spike.version` holds the last version that ran. A higher version shows the marble once, with that version's changelog section: its headings, up to 6 changes clipped at 160 characters, then "N more changes. Click to read them all.", which opens the release page. The marble leaves when its card closes.
+- What's new: `data\marbles.version` holds the last version that ran. A higher version shows the marble once, with that version's changelog section: its headings, up to 6 changes clipped at 160 characters, then "N more changes. Click to read them all.", which opens the release page. The marble leaves when its card closes.
 - Start with Windows: the install hook writes `Marbles` = `"%LocalAppData%\Marbles\Marbles.exe"` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, the uninstall hook removes it, and Settings > General toggles it. From a build folder the toggle reads "Works once Marbles is installed" and writes nothing.
 
 Spike results, 2026-12-01 (`vpk` and `velopack` 1.2.161, a test app installed, updated twice and uninstalled on the founder's PC):
@@ -66,7 +66,7 @@ Spike results, 2026-12-01 (`vpk` and `velopack` 1.2.161, a test app installed, u
 1. `.github/scripts/release-notes.ps1` fails unless the version, `version` in `spike/Cargo.toml` and a non-empty `## [X.Y.Z]` section in `CHANGELOG.md` all agree. It writes that section to `notes.md`.
 2. On a tag: fail unless the tagged commit is on `main`.
 3. `cargo build --release --locked`, `cargo clippy`, `cargo test`, as CI runs them.
-4. Copy `island-spike.exe` and `dock.exe` into `publish/`. Install `vpk` 1.2.161, download the previous release for deltas, `vpk pack --packId Marbles --runtime win-x64` with `notes.md` as the release notes and a Start menu shortcut only.
+4. Copy `Marbles.exe` and `marbles-cli.exe` into `publish/`. Install `vpk` 1.2.161, download the previous release for deltas, `vpk pack --packId Marbles --runtime win-x64` with `notes.md` as the release notes and a Start menu shortcut only.
 5. Attach the packed output (the `Setup.exe` installer and the update packages) to the run, so a release branch can be installed in Windows Sandbox before tagging.
 6. On a tag: `vpk upload github --publish` to the releases repo, and set the release text to `notes.md`.
 
@@ -89,7 +89,7 @@ First dry run, 2026-12-02: `release/0.1.1`, 11 minutes on `windows-latest`. The 
 | Install | Setup finishes in about 1 s. `current\` holds `island-spike.exe` (2.35 MB) and `dock.exe` (2.59 MB), beside the `Marbles.exe` stub (467 KB) and `Update.exe` (5.2 MB). |
 | First start | A normal install runs the install hook (122 ms), then starts the dock. `--silent` installs without starting it. The first update check ran 0.66 s after the start. On a clean PC with no Claude, Codex or other known app, the dock shows nothing: the first-run card (order of work, step 9) has to fill that. |
 | Start with Windows | The install hook wrote the `Run` entry for the stub, and Settings > General shows the toggle on. |
-| `dock update` | "up to date: 0.1.1" in under a second, because the releases repo has no release yet. |
+| `marbles-cli update` | "up to date: 0.1.1" in under a second, because the releases repo has no release yet. |
 | What's new | With `data\island-spike.version` set to 0.0.1, the marble showed "Updated to 0.1.1 · What's new", its card listed the changelog, and the marble left when the card closed. |
 | Uninstall | `Update.exe --uninstall --silent` removed the folder and the `Run` entry. |
 | Not checked | A real update, which needs two published releases; the fade-out and relaunch; the 2-minute idle rule on a live PC; a Windows sign-in running the `Run` entry. |
@@ -126,13 +126,13 @@ A quiet night costs a few seconds of Actions time. A build takes about 11 minute
 
 A hotfix branches from `main` as `hotfix/X.Y.Z`, ships as a stable release at once, and merges into `develop`, so the next nightly carries it too.
 
-**Switching in the app.** Settings > General gets "Updates: Stable / Develop (daily, may break)". The dock keeps the choice in its settings, and `dock update` reads that channel's repo with Velopack's `ExplicitChannel`. Going back from Develop to Stable lands on a lower version (0.3.0-dev.41 to 0.2.0), so that switch also sets `AllowVersionDowngrade`, and settings written by a develop build must still load in stable. Either way the switch downloads at once and applies at the next quiet moment, like any update. There is one installer, the stable one; Develop is picked inside the app.
+**Switching in the app.** Settings > General gets "Updates: Stable / Develop (daily, may break)". The dock keeps the choice in its settings, and `marbles-cli update` reads that channel's repo with Velopack's `ExplicitChannel`. Going back from Develop to Stable lands on a lower version (0.3.0-dev.41 to 0.2.0), so that switch also sets `AllowVersionDowngrade`, and settings written by a develop build must still load in stable. Either way the switch downloads at once and applies at the next quiet moment, like any update. There is one installer, the stable one; Develop is picked inside the app.
 
 Pillar check:
 
 - UX first: one setting with two plain choices. Testers stay on Stable unless they pick Develop.
 - Eye candy: a channel switch is an ordinary update, with the same fade out and back in.
-- Expandable: no change. A given version carries the same `dock` CLI and inbox on both channels.
+- Expandable: no change. A given version carries the same `marbles-cli` tool and inbox on both channels.
 - Blazing fast: no change in the dock: one check every 6 hours, against one feed.
 
 ## Versions
@@ -155,7 +155,7 @@ No client-side protection stops a determined cracker. The aim is that cracking c
 
 | Threat | Defence | When |
 |---|---|---|
-| A web page drives the local inbox: DNS rebinding lets it read `/dock/state` for item keys, then `POST /dock/press` to answer a waiting Claude Code permission prompt | Reject any request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`, and any request with an `Origin` other than the dock's own panel. curl and agents send no `Origin`, so the `dock` CLI and the hooks keep working. | Done 2026-12-01 (`spike/src/inbox.rs`). |
+| A web page drives the local inbox: DNS rebinding lets it read `/dock/state` for item keys, then `POST /dock/press` to answer a waiting Claude Code permission prompt | Reject any request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`, and any request with an `Origin` other than the dock's own panel. curl and agents send no `Origin`, so the `marbles-cli` tool and the hooks keep working. | Done 2026-12-01 (`spike/src/inbox.rs`). |
 | A fake or tampered update reaches every user | Signed binaries and packages, HTTPS feed, release environment with approval, pinned actions | First public build |
 | Someone patches out the licence check | Features that need the server (accounts, profile sync, cloud widgets) only work with a valid entitlement. The entitlement is short-lived, signed by the server (Ed25519) and bound to a device. | With the backend |
 | Repacked copies with malware on piracy sites | Code signing, so the real installer shows our name; the website is the only download link | First public build |
@@ -269,8 +269,8 @@ Every step can be skipped, and "Set up Marbles" in the tray menu opens the card 
 4. Velopack in the dock with the quiet-moment apply, "What's new" and start with Windows. Done 2026-12-02; details under "Updates".
 5. Founder setup. Done 2026-12-02: Google Cloud project `marbles-app-516520` with the Calendar API on, a Desktop OAuth client, and the consent screen "In production" and unverified (100-user cap), with the homepage and privacy policy served by the Worker; Cloudflare account with `wrangler` logged in. `RELEASES_TOKEN` was set 2026-12-01. Left: the domain, before Google verification.
 6. Worker, D1 tables and `invite.ps1` in `server/`. Done and deployed 2026-12-02 at `https://marbles-api.badawe.workers.dev`, with tests, the Google client ID set, `/` and `/privacy` pages.
-7. Sign-in in the dock: browser sign-in, POST and headers in `fetch.rs`, DPAPI storage, the 6-hour pass, the gate, Sign out in the tray. 2 to 3 days.
-8. Google as a Calendar source, with calendar picking. 1 to 2 days.
+7. Sign-in in the dock: browser sign-in, POST and headers in `fetch.rs`, DPAPI storage, the 6-hour pass, the gate, Sign out in the right-click menu. Built 2026-12-02 (`account.rs`, `gate.rs`, `secure.rs`, `integrations/signin.rs`), with unit tests and a signed-out end-to-end test. A test dock (`SMART_DOCK_PORT`) skips the gate unless `SMART_DOCK_GATE` is set; the gate is a door, not a lock, and the server-backed features are what a copied build cannot use. Left: the founder's first real sign-in, and the `GOOGLE_DESKTOP_CLIENT_SECRET` repository secret before the first tagged release (the release workflow stops without it).
+8. Google as a Calendar source, with calendar picking. Built 2026-12-02: the calendar list every 30 minutes, events every 5, the calendars ticked in Google Calendar shown first, a "Google calendars" picker under the gear, duplicates with an iCal link merged, and "Connect calendar" when the calendar boxes were left unticked. Left: checking it against the founder's real calendars.
 9. First-run card. 1 to 2 days.
 10. First beta release: tag it and send the installer. About 1 hour.
 11. Channels, after the first beta release: the `develop` branch and the `marbles-develop` repo, the nightly workflow, the weekly stable check and the Updates setting. About 1 day.

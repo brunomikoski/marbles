@@ -390,18 +390,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "island-spike"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "velopack",
- "windows 0.61.3",
- "windows-collections 0.2.0",
- "windows-core 0.61.2",
- "windows-numerics 0.2.0",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -447,6 +435,18 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "marbles"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "velopack",
+ "windows 0.61.3",
+ "windows-collections 0.2.0",
+ "windows-core 0.61.2",
+ "windows-numerics 0.2.0",
+]
 
 [[package]]
 name = "memchr"

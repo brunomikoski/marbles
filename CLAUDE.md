@@ -6,12 +6,12 @@ A paid, design-first widget bar for the empty space in the Windows 11 taskbar, b
 
 Run these from `spike/`.
 
-- Build: `cargo build --release`. Quit the running island first (`./target/release/dock.exe quit`): Windows locks the exe while it runs.
-- Run: `./target/release/island-spike.exe`. The log is `target/release/island-spike.log`.
+- Build: `cargo build --release`. Quit the running island first (`./target/release/marbles-cli.exe quit`): Windows locks the exe while it runs.
+- Run: `./target/release/Marbles.exe`. The log is `target/release/marbles.log`.
 - Unit tests, as CI runs them: `cargo test`
 - Lint, as CI runs it: `cargo clippy --all-targets -- -D warnings`
 - Full check before a release, on a Windows desktop: `cargo test --release -- --include-ignored`. It starts its own test docks on port 47831, so the real dock can keep running.
-- Drive a running dock: `./target/release/dock.exe help`. Commands: `state`, `send`, `card open|close`, `press`, `move`, `pointer`, `shot`, `quit`.
+- Drive a running dock: `./target/release/marbles-cli.exe help`. Commands: `state`, `send`, `card open|close`, `press`, `move`, `pointer`, `shot`, `quit`.
 
 The sign-in server (Cloudflare Worker) is in `server/`. From there: `npm test`, `npm run check`, and `./invite.ps1 name@gmail.com` to invite someone. Deploy steps are in `server/README.md`.
 
@@ -21,7 +21,7 @@ Every change answers to the four pillars in `PRODUCT.md`. Before calling work do
 
 1. **UX first:** whatever looks doable is doable, in plain human words.
 2. **Eye candy:** every state change animates smoothly, and you have seen it.
-3. **Expandable:** a user's own AI client could build the same thing through `GUIDELINES.md`, the `dock` CLI and the inbox, with no core change.
+3. **Expandable:** a user's own AI client could build the same thing through `GUIDELINES.md`, the `marbles-cli` tool and the inbox, with no core change.
 4. **Blazing fast:** no new polling where an event exists, nothing drawn while hidden, and calls shared, capped and merged by the dock.
 
 Say in the pull request which pillar the change serves and what it costs the others.
@@ -44,7 +44,7 @@ Say in the pull request which pillar the change serves and what it costs the oth
 - No code comments, except where code would otherwise look like a bug (a workaround, an engine gotcha).
 - Guard clauses and early returns. One check per guard.
 - Integrations never touch windows. They turn what they hear into `Item`s and `Status`es; the dock draws, clips and ranks.
-- New logic gets a unit test. New visible behaviour gets an end-to-end test in `spike/tests/dock.rs`, or at least a `dock shot` you have looked at.
+- New logic gets a unit test. New visible behaviour gets an end-to-end test in `spike/tests/dock.rs`, or at least a `marbles-cli shot` you have looked at.
 - A visual change is not done until you have seen it. If you could not look, say "not seen".
 - A task is not done until it is pushed. When you finish, commit your own files and push, without asking. Until the first release, that is straight to `main`.
 
@@ -52,8 +52,9 @@ Say in the pull request which pillar the change serves and what it costs the oth
 
 - The dock's inbox is `127.0.0.1:47821`. Port 39113 belongs to Galleon Deck: never reuse it or touch its hooks.
 - The Claude Code hooks live in the user's `~/.claude/settings.json`. Back it up before any change (`settings.json.bak-smartdock<N>`).
-- Tools that post window messages or read window positions must be per-monitor DPI aware, or Windows scales their coordinates by the display scale. Use `dock press` instead of clicking pixels.
-- The release island is a windowed app with no console. Use `dock.exe` for output and exit codes.
-- `SMART_DOCK_PORT` moves the inbox and the log file name, so a test dock runs beside the real one.
+- Tools that post window messages or read window positions must be per-monitor DPI aware, or Windows scales their coordinates by the display scale. Use `marbles-cli press` instead of clicking pixels.
+- The release island is a windowed app with no console. Use `marbles-cli.exe` for output and exit codes.
+- `SMART_DOCK_PORT` moves the inbox and the log file name, so a test dock runs beside the real one. A test dock skips the sign-in gate; set `SMART_DOCK_GATE=1` to test the signed-out dock.
+- The Google client secret is built in from `GOOGLE_DESKTOP_CLIENT_SECRET` in the environment or the git-ignored `.env.local` (see `spike/build.rs`). Without it the build warns and sign-in fails with a plain message.
 - Several agent sessions may share this checkout. Stage only your own changes. Never switch branches, stash or reset here.
 - Never commit the founder's wallpaper, taskbar capture or `.impeccable/review/` captures.

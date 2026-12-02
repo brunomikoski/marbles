@@ -22,14 +22,14 @@ struct Run {
 }
 
 fn dock(port: &str, args: &[&str], input: Option<&str>) -> Run {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dock"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_marbles-cli"))
         .args(args)
         .env("SMART_DOCK_PORT", port)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("start dock.exe");
+        .expect("start marbles-cli.exe");
     let stdin = child.stdin.take();
     if let (Some(mut stdin), Some(text)) = (stdin, input) {
         stdin.write_all(text.as_bytes()).unwrap();
@@ -48,7 +48,7 @@ struct Dock {
 }
 
 fn app_data() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_BIN_EXE_island-spike")).with_file_name(format!("island-spike.{PORT}.appdata"))
+    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.appdata"))
 }
 
 fn desktop_sessions() -> std::path::PathBuf {
@@ -56,27 +56,35 @@ fn desktop_sessions() -> std::path::PathBuf {
 }
 
 fn settings_file() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_BIN_EXE_island-spike")).with_file_name(format!("island-spike.{PORT}.settings.json"))
+    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.settings.json"))
 }
 
 fn version_file() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_BIN_EXE_island-spike")).with_file_name(format!("island-spike.{PORT}.version"))
+    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.version"))
+}
+
+fn account_file() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.account"))
 }
 
 impl Dock {
     fn start() -> Self {
-        Self::launch(true, None)
+        Self::launch(true, None, false)
     }
 
     fn again() -> Self {
-        Self::launch(false, None)
+        Self::launch(false, None, false)
     }
 
     fn updated(from: &str) -> Self {
-        Self::launch(true, Some(from))
+        Self::launch(true, Some(from), false)
     }
 
-    fn launch(clean: bool, from: Option<&str>) -> Self {
+    fn signed_out() -> Self {
+        Self::launch(true, None, true)
+    }
+
+    fn launch(clean: bool, from: Option<&str>, gate: bool) -> Self {
         let turn = ONE_DOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if clean {
             let _ = std::fs::remove_file(settings_file());
@@ -86,11 +94,13 @@ impl Dock {
             std::fs::write(version_file(), from).expect("write the last version that ran");
         }
         std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
-        let island = Command::new(env!("CARGO_BIN_EXE_island-spike"))
-            .env("SMART_DOCK_PORT", PORT)
-            .env("APPDATA", app_data())
-            .spawn()
-            .expect("start the island");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_Marbles"));
+        command.env("SMART_DOCK_PORT", PORT).env("APPDATA", app_data());
+        if gate {
+            let _ = std::fs::remove_file(account_file());
+            command.env("SMART_DOCK_GATE", "1");
+        }
+        let island = command.spawn().expect("start the island");
         let dock = Dock { island, _turn: turn };
         let deadline = Instant::now() + Duration::from_secs(10);
         while dock.run(&["state"]).code != 0 {
@@ -180,6 +190,24 @@ fn an_update_shows_what_s_new_once() {
     drop(dock);
     let again = Dock::again();
     assert!(!shown(&again.state(), "news"), "What's new shows once");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_signed_out_dock_shows_only_the_sign_in_marble() {
+    let dock = Dock::signed_out();
+    let state = dock.wait_for("the sign-in marble", |s| shown(s, "account"));
+    assert_eq!(texts_of(&state, "account"), ["Sign in to Marbles", "with Google"]);
+    assert!(!shown(&state, "claude"), "nothing else runs before sign-in: {state}");
+    let refused = dock.send("island", json!({ "kind": "own", "title": "Sneaky" }));
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("Sign in to Marbles first."), "{}", refused.err);
+    let open: Value = serde_json::from_str(&dock.run(&["card", "open", "account"]).out).unwrap();
+    assert_eq!(open["source"], "account");
+    assert_eq!(open["sections"][0]["rows"], json!(["account|google"]), "{open}");
+    assert_eq!(open["items"][0]["name"], "Sign in to Marbles", "{open}");
+    dock.run(&["card", "close"]);
+    assert!(!settings_file().exists(), "a signed-out dock never writes settings");
 }
 
 #[test]

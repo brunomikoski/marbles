@@ -1,8 +1,12 @@
 [package]
-name = "island-spike"
+name = "marbles"
 version = "0.1.0"
 edition = "2021"
 publish = false
+
+[[bin]]
+name = "Marbles"
+path = "src/main.rs"
 
 [dependencies]
 windows-core = "0.61"
@@ -42,6 +46,7 @@ features = [
     "Win32_Globalization",
     "Win32_Networking_WinHttp",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",

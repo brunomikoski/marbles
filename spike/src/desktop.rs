@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -36,6 +36,7 @@ fn run(root: &Path, post: &Post) -> Result<()> {
     let dir = unsafe { CreateFileW(&folder, FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None)? };
     note!("claude desktop answers: watching {}", root.display());
     let mut sent: HashMap<PathBuf, String> = HashMap::new();
+    let mut routines: HashSet<PathBuf> = HashSet::new();
     let mut buffer = vec![0u32; BUFFER / 4];
     let changes = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME;
     loop {
@@ -46,7 +47,14 @@ fn run(root: &Path, post: &Post) -> Result<()> {
             if !watched(&path) {
                 continue;
             }
-            let Some(answer) = read(&path) else {
+            let Some(session) = read(&path) else {
+                continue;
+            };
+            if let Some(run) = routine(&session).filter(|_| !routines.contains(&path)) {
+                routines.insert(path.clone());
+                post.send("claude", "routine", run.to_string().into_bytes());
+            }
+            let Some(answer) = answer(&session) else {
                 continue;
             };
             let text = answer.to_string();
@@ -95,11 +103,17 @@ fn read(path: &Path) -> Option<Value> {
     for _ in 0..TRIES {
         let session = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
         if let Some(session) = session {
-            return answer(&session);
+            return Some(session);
         }
         std::thread::sleep(RETRY);
     }
     None
+}
+
+fn routine(session: &Value) -> Option<Value> {
+    let id = session["cliSessionId"].as_str()?;
+    let task = session["scheduledTaskId"].as_str().filter(|task| !task.is_empty())?;
+    Some(json!({ "session_id": id, "routine": task, "host": session["sessionId"] }))
 }
 
 fn answer(session: &Value) -> Option<Value> {
@@ -136,6 +150,16 @@ mod tests {
     fn a_box_left_from_an_earlier_turn_is_not_sent() {
         assert!(answer(&session("m2")).is_none());
         assert!(answer(&json!({ "cliSessionId": "s1", "lastAssistantUuid": "m1" })).is_none());
+    }
+
+    #[test]
+    fn a_scheduled_run_is_told_apart_with_its_host() {
+        let run = json!({ "cliSessionId": "9f7f", "sessionId": "local_151a", "scheduledTaskId": "dream", "title": "Dream" });
+        let told = routine(&run).expect("a routine run");
+        assert_eq!(told["session_id"], "9f7f");
+        assert_eq!(told["routine"], "dream");
+        assert_eq!(told["host"], "local_151a");
+        assert!(routine(&session("m1")).is_none());
     }
 
     #[test]

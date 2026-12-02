@@ -23,6 +23,7 @@ const TIMEOUT_MS: i32 = 15_000;
 const DECOMPRESS_ALL: u32 = 3;
 const TIMER_LIMIT: u128 = 0x7FFF_FFFF;
 const TIMER_SLACK: u32 = 20;
+const GOOGLE_API: &str = "www.googleapis.com";
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fetch {
@@ -170,9 +171,13 @@ impl Drop for Handle {
     }
 }
 
+pub fn google(url: &str) -> bool {
+    host(url) == GOOGLE_API
+}
+
 fn get(url: &str) -> Option<String> {
     let started = Instant::now();
-    let result = request(url);
+    let result = authorized(url);
     match &result {
         Ok(body) => note!("fetched {} ({} KB, {} ms)", host(url), body.len() / 1024, started.elapsed().as_millis()),
         Err(reason) => note!("fetch {} failed: {reason}", host(url)),
@@ -180,7 +185,27 @@ fn get(url: &str) -> Option<String> {
     result.ok()
 }
 
-fn request(url: &str) -> Result<String, String> {
+fn authorized(url: &str) -> Result<String, String> {
+    if !google(url) {
+        return ok(call("GET", url, &[], b"")?);
+    }
+    let token = crate::account::bearer().ok_or("not signed in to Google")?;
+    let bearer = format!("Bearer {token}");
+    let reply = call("GET", url, &[("Authorization", &bearer)], b"")?;
+    if reply.0 == 401 {
+        crate::account::expire();
+    }
+    ok(reply)
+}
+
+fn ok((code, body): (u32, String)) -> Result<String, String> {
+    if code != 200 {
+        return Err(format!("HTTP {code}"));
+    }
+    Ok(body)
+}
+
+pub fn call(method: &str, url: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<(u32, String), String> {
     let wide: Vec<u16> = url.encode_utf16().collect();
     let mut parts = URL_COMPONENTS {
         dwStructSize: std::mem::size_of::<URL_COMPONENTS>() as u32,
@@ -217,12 +242,18 @@ fn request(url: &str) -> Result<String, String> {
             return Err("no connection".into());
         }
         let flags = if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
+        let verb: Vec<u16> = method.encode_utf16().chain([0]).collect();
         let request =
-            Handle(WinHttpOpenRequest(connect.0, w!("GET"), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags));
+            Handle(WinHttpOpenRequest(connect.0, PCWSTR(verb.as_ptr()), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags));
         if request.0.is_null() {
             return Err("no request".into());
         }
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|e| format!("send: {e}"))?;
+        let lines: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+        let lines: Vec<u16> = lines.encode_utf16().collect();
+        let extra = (!lines.is_empty()).then_some(lines.as_slice());
+        let optional = (!body.is_empty()).then_some(body.as_ptr().cast());
+        let size = body.len() as u32;
+        WinHttpSendRequest(request.0, extra, optional, size, size, 0).map_err(|e| format!("send: {e}"))?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|e| format!("receive: {e}"))?;
         let mut code = 0u32;
         let mut size = std::mem::size_of::<u32>() as u32;
@@ -235,9 +266,6 @@ fn request(url: &str) -> Result<String, String> {
             std::ptr::null_mut(),
         )
         .map_err(|e| format!("status: {e}"))?;
-        if code != 200 {
-            return Err(format!("HTTP {code}"));
-        }
         let mut body = Vec::new();
         let mut chunk = vec![0u8; CHUNK];
         loop {
@@ -251,7 +279,8 @@ fn request(url: &str) -> Result<String, String> {
                 return Err("too large".into());
             }
         }
-        String::from_utf8(body).map_err(|_| "not text".into())
+        let text = String::from_utf8(body).map_err(|_| "not text".to_string())?;
+        Ok((code, text))
     }
 }
 

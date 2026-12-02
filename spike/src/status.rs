@@ -67,6 +67,7 @@ pub enum Action {
     Focus(u32),
     Select(u32, String),
     Copy(String, Box<Action>),
+    Connect,
 }
 
 pub struct Command {

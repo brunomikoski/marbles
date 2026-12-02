@@ -4,6 +4,7 @@ macro_rules! note {
     ($($arg:tt)*) => { $crate::write_note(format!($($arg)*)) };
 }
 
+mod account;
 mod card;
 mod catalog;
 mod clock;
@@ -15,6 +16,7 @@ mod codex_watch;
 mod draw;
 mod fetch;
 mod gap;
+mod gate;
 mod glass;
 mod grab;
 mod group;
@@ -32,6 +34,7 @@ mod presence;
 mod process;
 mod quiet;
 mod rail;
+mod secure;
 mod settings;
 mod sheet;
 mod spot;
@@ -102,6 +105,7 @@ use integrations::demo::Demo;
 use integrations::markets::Markets;
 use integrations::media::Media;
 use integrations::news::News;
+use integrations::signin::SignIn;
 use integrations::sim::Sim;
 use group::Lane;
 use island::Island;
@@ -171,8 +175,8 @@ thread_local! {
 
 fn data_path(kind: &str) -> Option<PathBuf> {
     let name = match std::env::var("SMART_DOCK_PORT") {
-        Ok(port) => format!("island-spike.{port}.{kind}"),
-        Err(_) => format!("island-spike.{kind}"),
+        Ok(port) => format!("marbles.{port}.{kind}"),
+        Err(_) => format!("marbles.{kind}"),
     };
     update::home().map(|dir| dir.join(name))
 }
@@ -265,6 +269,9 @@ struct App {
     nudged: Option<Instant>,
     top_after: u32,
     updater: update::Updater,
+    gated: bool,
+    post: Option<inbox::Post>,
+    restarting: Option<String>,
 }
 
 impl App {
@@ -508,6 +515,13 @@ impl App {
         let mut other = false;
         let before: Vec<String> = self.sources.iter().map(|source| source.id().to_string()).collect();
         for Letter { route, path, body, reply } in letters {
+            if self.gated && (route == "island" || route == "settings") {
+                reply.send(serde_json::json!({ "error": "Sign in to Marbles first." }).to_string());
+                continue;
+            }
+            if route == account::ROUTE {
+                self.account_letter(&path);
+            }
             if route == "island" {
                 custom::deliver(&mut self.sources, &path, &body, reply, now);
                 pushed = true;
@@ -994,6 +1008,10 @@ impl App {
     fn open(&mut self, key: &str) -> Result<()> {
         let (source, key) = self.route(key);
         let action = self.sources[source].open(key, Instant::now());
+        if action == Action::Connect {
+            self.connect_google();
+            return self.refresh();
+        }
         perform(self.hwnd, &action);
         self.refresh()
     }
@@ -1066,6 +1084,8 @@ impl App {
             update::CHECK_TIMER => self.check_updates(),
             update::APPLY_TIMER => self.try_apply(),
             update::FADE_TIMER => self.relaunch(),
+            gate::PASS_TIMER => self.renew_pass(),
+            gate::RESTART_TIMER => self.relaunch_self(),
             _ => Ok(()),
         }
     }
@@ -1150,7 +1170,7 @@ fn pick_start() -> Option<String> {
 
 fn perform(hwnd: HWND, action: &Action) {
     match action {
-        Action::None => {}
+        Action::None | Action::Connect => {}
         Action::Open(url) => {
             note!("open {url}");
             unsafe {
@@ -1684,51 +1704,66 @@ fn run() -> Result<()> {
     let sheet_hwnd = create_window(w!("IslandSpikeSettings"), Some(sheet_proc), None, WINDOW_EX_STYLE(0))?;
     let (sheet_target, sheet_root) = host(&comp, sheet_hwnd)?;
 
-    let (remote, listener) = media::channel();
-    let mut sources: Vec<Box<dyn Integration>> = vec![
-        Box::new(Claude::default()),
-        Box::new(Antigravity::default()),
-        Box::new(Codex::default()),
-        Box::new(Clocks::new()),
-        Box::new(Calendar::new()),
-        Box::new(Markets::new()),
-        Box::new(Media::new(Some(remote))),
-        Box::new(Demo::new()),
-        Box::new(Sim::default()),
-    ];
-    let updated = update::updated_from();
-    if let Some(from) = &updated {
-        note!("updated from {from} to {}", update::VERSION);
-        sources.push(Box::new(News::new(update::VERSION, update::CHANGELOG)));
-    }
-    let packages = catalog::load_packages(&mut sources, Instant::now());
-    restore(&mut sources);
+    let signed = account::load();
+    let gated = account::required() && !signed.as_ref().is_some_and(|account| account.fresh(clock::epoch()));
+    let (inbox, post) = match inbox::start(hwnd, INBOX_MSG) {
+        Ok((receiver, post)) => {
+            note!("inbox listening on 127.0.0.1:{}", inbox::port());
+            (Some(receiver), Some(post))
+        }
+        Err(e) => {
+            note!("inbox off: {e}");
+            (None, None)
+        }
+    };
     let saved = settings::load();
-    settings::apply(sources.iter_mut(), &saved);
+    let (sources, packages, updated, mut plan) = match gated {
+        true => {
+            note!("signed out: only the sign-in marble runs");
+            let signin: Box<dyn Integration> = Box::new(SignIn::new(post.clone(), gate::said(), signed.is_some()));
+            (vec![signin], Vec::new(), None, vec![vec![SignIn::ID.to_string()]])
+        }
+        false => {
+            let calendar = signed.as_ref().map(|account| account.calendar);
+            let (remote, listener) = media::channel();
+            let mut sources: Vec<Box<dyn Integration>> = vec![
+                Box::new(Claude::default()),
+                Box::new(Antigravity::default()),
+                Box::new(Codex::default()),
+                Box::new(Clocks::new()),
+                Box::new(Calendar::new().google(calendar)),
+                Box::new(Markets::new()),
+                Box::new(Media::new(Some(remote))),
+                Box::new(Demo::new()),
+                Box::new(Sim::default()),
+            ];
+            if let Some(post) = &post {
+                desktop::watch(post.clone());
+                media::watch(listener, post.clone());
+                codex_watch::watch(post.clone());
+            }
+            let updated = update::updated_from();
+            if let Some(from) = &updated {
+                note!("updated from {from} to {}", update::VERSION);
+                sources.push(Box::new(News::new(update::VERSION, update::CHANGELOG)));
+            }
+            let packages = catalog::load_packages(&mut sources, Instant::now());
+            restore(&mut sources);
+            settings::apply(sources.iter_mut(), &saved);
+            let mut plan = group::load(&saved);
+            if updated.is_some() && group::of(&plan, News::ID).is_none() {
+                plan.push(vec![News::ID.to_string()]);
+            }
+            (sources, packages, updated, plan)
+        }
+    };
     let watched = watched(&sources);
-    let mut plan = group::load(&saved);
     let auto_detect = saved[settings::DOCK]["auto_detect"].as_bool().unwrap_or(true);
-    if let Some(id) = pick_start() {
+    if let Some(id) = pick_start().filter(|_| !gated) {
         if group::of(&plan, &id).is_none() {
             plan.push(vec![id]);
         }
     }
-    if updated.is_some() && group::of(&plan, News::ID).is_none() {
-        plan.push(vec![News::ID.to_string()]);
-    }
-    let inbox = match inbox::start(hwnd, INBOX_MSG) {
-        Ok((receiver, post)) => {
-            note!("inbox listening on 127.0.0.1:{}", inbox::port());
-            desktop::watch(post.clone());
-            media::watch(listener, post.clone());
-            codex_watch::watch(post);
-            Some(receiver)
-        }
-        Err(e) => {
-            note!("inbox off: {e}");
-            None
-        }
-    };
 
     let started = Instant::now();
     let mut rails: Vec<Rail> = Vec::new();
@@ -1744,7 +1779,7 @@ fn run() -> Result<()> {
         }
     }
     for rail in &mut rails {
-        if updated.is_some() {
+        if updated.is_some() || gate::relaunched() {
             rail.stage.spring_in();
         }
         rail.scan(&scanner)?;
@@ -1773,7 +1808,7 @@ fn run() -> Result<()> {
     let presence = Presence::new(hwnd, watched);
     let detected = catalog::detect_installed(|exe| presence.running(exe));
     let first_run = saved[settings::DOCK]["lanes"].is_null() && saved[settings::DOCK]["groups"].is_null();
-    if auto_detect && first_run && std::env::var("SMART_DOCK_PORT").is_err() {
+    if !gated && auto_detect && first_run && std::env::var("SMART_DOCK_PORT").is_err() {
         let added = catalog::auto_setup(&detected, &mut plan);
         if !added.is_empty() {
             note!("first-run auto-setup enabled: {added:?}");
@@ -1827,6 +1862,9 @@ fn run() -> Result<()> {
             nudged: None,
             top_after: TOP_FALLBACK_MS,
             updater: update::Updater::default(),
+            gated,
+            post,
+            restarting: None,
         })
     });
     with_app(|app| {
@@ -1835,6 +1873,7 @@ fn run() -> Result<()> {
         app.refresh()
     });
     with_app(App::start_updates);
+    with_app(App::start_account);
 
     let mut msg = MSG::default();
     loop {
@@ -1854,7 +1893,9 @@ fn run() -> Result<()> {
         }
     }
     if let Some(app) = APP.with(|cell| cell.borrow_mut().take()) {
-        save(&app.sources);
+        if !app.gated {
+            save(&app.sources);
+        }
     }
     note!("exit");
     Ok(())
@@ -1879,6 +1920,7 @@ fn dispatch(msg: &MSG) {
 
 fn main() {
     update::hook();
+    gate::wait_for_parent();
     if let Err(e) = run() {
         note!("fatal: {e:?}");
     }

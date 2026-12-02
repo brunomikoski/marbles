@@ -469,6 +469,9 @@ impl App {
     }
 
     pub(crate) fn keep(&self) {
+        if self.gated {
+            return;
+        }
         let mut all = match settings::load() {
             Value::Object(saved) => saved,
             _ => Map::new(),

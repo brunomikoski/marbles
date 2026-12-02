@@ -15,6 +15,12 @@ use crate::settings::{self, Field, Kind as FieldKind};
 use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone};
 
 static LOGO: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(include_str!("../../assets/icons/claude.path"), Rule::NonZero));
+static ROUTINE: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(ROUTINE_PATH, Rule::NonZero));
+const ROUTINE_PATH: &str = "M18.364 5.636A9 9 0 1 1 12 3L12 1L15.5 4L12 7L12 5A7 7 0 1 0 16.95 7.05ZM11.1 7.5H12.9V11.1H15.5V12.9H11.1Z";
+const ROUTINE_MARK: &str = "<scheduled-task";
+const ROUTINES_KEY: &str = "routines";
+const ROUTINE_STAYS: [(&str, &str, Option<u64>); 3] = [("60", "1 hour", Some(3600)), ("240", "4 hours", Some(4 * 3600)), ("click", "Until I click it", None)];
+const ROUTINE_STAY: Option<Duration> = Some(Duration::from_secs(3600));
 const ORANGE: Rgba = Rgba(0.851, 0.467, 0.341, 1.0);
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
 const LIT: Duration = Duration::from_secs(8);
@@ -267,7 +273,7 @@ impl Session {
         if let Some(path) = input["transcript_path"].as_str() {
             self.transcript = path.to_string();
         }
-        if meta.origin() != Origin::Unknown {
+        if meta.origin() != Origin::Unknown && !self.routine() {
             self.origin = meta.origin();
         }
         if !meta.host.is_empty() {
@@ -280,6 +286,43 @@ impl Session {
 
     fn live(&self) -> bool {
         self.pid == 0 || process::alive(self.pid)
+    }
+
+    fn routine(&self) -> bool {
+        self.origin == Origin::Routine
+    }
+
+    fn ran(&self) -> bool {
+        self.routine() && self.finished.is_some()
+    }
+
+    fn shown(&self) -> bool {
+        if self.ran() {
+            return true;
+        }
+        self.live()
+    }
+
+    fn stays(&self, routines: Option<Duration>) -> Option<Duration> {
+        match self.routine() {
+            true => routines,
+            false => Some(KEPT),
+        }
+    }
+
+    fn kept(&self, now: Instant, routines: Option<Duration>) -> Option<Finished> {
+        let finished = self.finished?;
+        let Some(stays) = self.stays(routines) else {
+            return Some(finished);
+        };
+        Some(finished).filter(|f| now < f.at + stays)
+    }
+
+    fn icon(&self, ink: Rgba) -> Part {
+        match self.routine() {
+            true => Part::Glyph(Glyph::Icon(ROUTINE.clone()), ink),
+            false => logo(),
+        }
     }
 
     fn name(&self) -> String {
@@ -346,6 +389,10 @@ impl Session {
     }
 
     fn activity(&self) -> Option<String> {
+        if self.ran() && self.prompted.is_none() && self.asking.is_empty() {
+            let took = self.finished.and_then(|f| f.took).map(|took| format!("Took {}. ", span(took))).unwrap_or_default();
+            return Some(format!("{took}Click to open the run."));
+        }
         if !self.asking.is_empty() || self.prompted.is_none() {
             return None;
         }
@@ -355,31 +402,36 @@ impl Session {
         self.doing.clone()
     }
 
-    fn status(&self, now: Instant) -> Option<Status> {
+    fn status(&self, now: Instant, routines: Option<Duration>) -> Option<Status> {
         let title = Part::Title(self.name());
         if !self.asking.is_empty() {
             return Some(Status::new(
                 Tone::Attention,
-                vec![logo(), title, Part::Detail("needs you".into()), Part::Beacon],
+                vec![self.icon(ORANGE), title, Part::Detail("needs you".into()), Part::Beacon],
             ));
         }
         if self.failed {
-            return Some(Status::new(Tone::Alert, vec![logo(), title, Part::Detail("failed".into())]));
+            return Some(Status::new(Tone::Alert, vec![self.icon(ORANGE), title, Part::Detail("failed".into())]));
         }
         if let Some(at) = self.prompted {
             return Some(Status::new(
                 Tone::Calm,
-                vec![logo(), title, Part::Detail(working(now - at))],
+                vec![self.icon(ORANGE), title, Part::Detail(working(now - at))],
             ));
         }
         if self.question.is_some() {
             return Some(Status::new(
                 Tone::Attention,
-                vec![logo(), title, Part::Detail(WAITING.into()), Part::Beacon],
+                vec![self.icon(ORANGE), title, Part::Detail(WAITING.into()), Part::Beacon],
             ));
         }
-        let finished = self.finished.filter(|f| now < f.at + KEPT)?;
+        let finished = self.kept(now, routines)?;
         let tone = if now < finished.at + LIT { Tone::Success } else { Tone::Calm };
+        if self.routine() {
+            let at = clock::epoch().saturating_sub(now.saturating_duration_since(finished.at).as_secs());
+            let detail = format!("ran {}", clock::local_time(at));
+            return Some(Status::new(tone, vec![self.icon(GREEN), title, Part::Detail(detail)]));
+        }
         let detail = match finished.took {
             Some(took) => format!("done in {}", span(took)),
             None => "done".to_string(),
@@ -519,11 +571,12 @@ pub struct Claude {
     seven_day: Option<Window>,
     limited: bool,
     idle_limits: bool,
+    routines: Option<Duration>,
 }
 
 impl Default for Claude {
     fn default() -> Self {
-        Self { sessions: BTreeMap::new(), five_hour: None, seven_day: None, limited: false, idle_limits: true }
+        Self { sessions: BTreeMap::new(), five_hour: None, seven_day: None, limited: false, idle_limits: true, routines: ROUTINE_STAY }
     }
 }
 
@@ -533,8 +586,12 @@ impl Claude {
         let Some(id) = event["session_id"].as_str() else {
             return;
         };
+        let routines = self.routines;
+        self.sessions.retain(|_, session| !session.ran() || session.kept(now, routines).is_some());
         if name == "SessionEnd" {
-            self.sessions.remove(id);
+            if !self.sessions.get(id).is_some_and(Session::ran) {
+                self.sessions.remove(id);
+            }
             note!("claude {name} {}", short(id));
             return;
         }
@@ -543,6 +600,9 @@ impl Claude {
         let fresh = !self.sessions.contains_key(id);
         let session = self.sessions.entry(id.to_string()).or_default();
         session.learn(event, meta);
+        if name == "UserPromptSubmit" && text(event, "prompt").trim_start().starts_with(ROUTINE_MARK) {
+            session.origin = Origin::Routine;
+        }
         if fresh || matches!(name, "SessionStart" | "UserPromptSubmit" | "Stop") {
             session.read_title(&TITLE_REACH);
         } else if session.title.is_empty() {
@@ -672,6 +732,18 @@ impl Claude {
         });
     }
 
+    fn scheduled(&mut self, run: &Value) {
+        let Some(id) = run["session_id"].as_str() else {
+            return;
+        };
+        let session = self.sessions.entry(id.to_string()).or_default();
+        session.origin = Origin::Routine;
+        if let Some(host) = run["host"].as_str().filter(|host| !host.is_empty()) {
+            session.host = host.to_string();
+        }
+        note!("claude routine {} {}", short(id), text(run, "routine"));
+    }
+
     fn boxed(&mut self, answer: &Value) {
         let Some(id) = answer["session_id"].as_str() else {
             return;
@@ -760,6 +832,7 @@ impl Integration for Claude {
             "status" => reply.send(self.status_line(&input, &meta)),
             "ask" => self.ask(&input, &meta, reply),
             "box" => self.boxed(&input),
+            "routine" => self.scheduled(&input),
             _ => {}
         }
     }
@@ -782,10 +855,10 @@ impl Integration for Claude {
             });
         }
         for (id, session) in &self.sessions {
-            let Some(status) = session.status(now) else {
+            let Some(status) = session.status(now, self.routines) else {
                 continue;
             };
-            if !session.live() {
+            if !session.shown() {
                 continue;
             }
             items.push(Item {
@@ -821,7 +894,7 @@ impl Integration for Claude {
     }
 
     fn header(&self, now: Instant) -> Vec<Part> {
-        let live = self.sessions.values().filter(|s| s.status(now).is_some() && s.live()).count();
+        let live = self.sessions.values().filter(|s| s.status(now, self.routines).is_some() && s.shown()).count();
         match live {
             0 => Vec::new(),
             1 => vec![Part::Detail("1 session".into())],
@@ -865,6 +938,9 @@ impl Integration for Claude {
         let Some(session) = self.sessions.get_mut(key) else {
             return;
         };
+        if session.routine() {
+            return;
+        }
         session.finished = None;
     }
 
@@ -903,7 +979,9 @@ impl Integration for Claude {
         for session in self.sessions.values() {
             if let Some(f) = session.finished {
                 waits.extend((f.at + LIT).checked_duration_since(now));
-                waits.extend((f.at + KEPT).checked_duration_since(now));
+                if let Some(stays) = session.stays(self.routines) {
+                    waits.extend((f.at + stays).checked_duration_since(now));
+                }
             }
             if let Some(at) = session.prompted {
                 let elapsed = now - at;
@@ -941,10 +1019,11 @@ impl Integration for Claude {
         self.seven_day = window(&state["seven_day"]).filter(|w| w.resets > epoch);
         for (id, saved) in state["sessions"].as_object().into_iter().flatten() {
             let session = Session::restore(saved, &back);
-            if session.pid == 0 {
+            let ran = session.ran();
+            if session.pid == 0 && !ran {
                 continue;
             }
-            if !session.live() {
+            if !session.shown() {
                 continue;
             }
             self.sessions.insert(id.clone(), session);
@@ -953,17 +1032,28 @@ impl Integration for Claude {
     }
 
     fn fields(&self) -> Vec<Field> {
-        vec![Field::new("idle_limits", "Show limits when idle", FieldKind::Toggle)
-            .with_description("Keep the 5-hour usage ring visible when no session is active")]
+        let stays = ROUTINE_STAYS.iter().map(|(value, label, _)| settings::Choice::new(value, label, "")).collect();
+        vec![
+            Field::new("idle_limits", "Show limits when idle", FieldKind::Toggle)
+                .with_description("Keep the 5-hour usage ring visible when no session is active"),
+            Field::new(ROUTINES_KEY, "Finished routines stay", FieldKind::Pick { choices: stays, many: false })
+                .with_description("How long a routine that ran stays in this marble. Clicking it opens the run."),
+        ]
     }
 
     fn settings(&self) -> Value {
-        json!({ "idle_limits": self.idle_limits })
+        let stays = ROUTINE_STAYS.iter().find(|(_, _, secs)| secs.map(Duration::from_secs) == self.routines).map_or("60", |(value, _, _)| *value);
+        json!({ "idle_limits": self.idle_limits, ROUTINES_KEY: stays })
     }
 
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
         match key {
             "idle_limits" => self.idle_limits = settings::toggle(value)?,
+            ROUTINES_KEY => {
+                let allowed: Vec<&str> = ROUTINE_STAYS.iter().map(|(value, _, _)| *value).collect();
+                let picked = settings::one(&allowed, value)?;
+                self.routines = ROUTINE_STAYS.iter().find(|(value, _, _)| *value == picked).and_then(|(_, _, secs)| secs.map(Duration::from_secs));
+            }
             _ => return Err(format!("Claude Code has no setting \"{key}\"")),
         }
         Ok(())
@@ -1264,6 +1354,64 @@ mod tests {
         let item = only(&claude);
         assert_eq!(item.status.tone, Tone::Success);
         assert!(texts(&item)[1].starts_with("done"));
+    }
+
+    fn routine_prompt() -> Value {
+        hook("UserPromptSubmit", json!({ "prompt": "<scheduled-task name=\"dream\" file=\"C:/x/dream/SKILL.md\">\nDream." }))
+    }
+
+    fn routine_icon(item: &Item) -> bool {
+        matches!(&item.status.parts[0], Part::Glyph(Glyph::Icon(icon), _) if Arc::ptr_eq(icon, &*ROUTINE))
+    }
+
+    #[test]
+    fn a_routine_run_has_its_own_icon_and_stays_until_clicked_open() {
+        let mut claude = Claude::default();
+        event(&mut claude, routine_prompt());
+        let item = only(&claude);
+        assert_eq!(item.source, "Routine");
+        assert!(routine_icon(&item));
+        event(&mut claude, hook("Stop", json!({})));
+        event(&mut claude, hook("SessionEnd", json!({})));
+        claude.seen("s1", Instant::now());
+        let item = only(&claude);
+        assert!(routine_icon(&item));
+        assert!(texts(&item)[1].starts_with("ran "), "{:?}", texts(&item));
+        assert!(item.activity.as_deref().is_some_and(|how| how.ends_with("Click to open the run.")));
+        assert_eq!(claude.open("s1", Instant::now()), Action::Open("claude://code/continue?session=local_test".into()));
+        assert!(claude.items(Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn a_ran_routine_leaves_after_an_hour_unless_it_waits_for_a_click() {
+        let mut claude = Claude::default();
+        event(&mut claude, routine_prompt());
+        event(&mut claude, hook("Stop", json!({})));
+        let later = Instant::now() + Duration::from_secs(3601);
+        assert!(claude.items(later).is_empty());
+        claude.set(ROUTINES_KEY, &json!("click")).unwrap();
+        assert_eq!(claude.settings()[ROUTINES_KEY], "click");
+        assert_eq!(claude.items(later).len(), 1);
+        assert!(claude.set(ROUTINES_KEY, &json!("forever")).is_err());
+    }
+
+    #[test]
+    fn a_run_the_desktop_app_scheduled_stays_a_routine() {
+        let mut claude = Claude::default();
+        send(&mut claude, "routine", json!({ "session_id": "s1", "routine": "dream", "host": "local_run" }));
+        event(&mut claude, hook("UserPromptSubmit", json!({ "prompt": "Dream." })));
+        assert_eq!(only(&claude).source, "Routine");
+    }
+
+    #[test]
+    fn a_ran_routine_survives_a_restart() {
+        let mut claude = Claude::default();
+        event(&mut claude, routine_prompt());
+        event(&mut claude, hook("Stop", json!({})));
+        let saved = claude.save(Instant::now());
+        let mut again = Claude::default();
+        again.restore(&saved, Instant::now());
+        assert_eq!(again.items(Instant::now()).len(), 1);
     }
 
     #[test]

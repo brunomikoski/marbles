@@ -7,6 +7,7 @@ use crate::clock::epoch;
 use crate::draw::Rgba;
 use crate::fetch::{self, Fetch};
 use crate::inbox::Reply;
+use crate::secure;
 use crate::settings::{self, Choice, Field, Kind};
 use crate::status::{Action, Command, Glyph, Integration, Item, Notice, Pager, Part, Section, Slot, Status, Tone};
 use crate::zone::{self, civil_from_days, days_from_civil, weekday};
@@ -27,6 +28,13 @@ const STEPS: usize = 20_000;
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const HELP: &str = "https://support.google.com/calendar/answer/37648";
+const GOOGLE_WEB: &str = "https://calendar.google.com/calendar/r";
+const CONNECT: &str = "connect";
+const LIST: &str = "https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&fields=items(id,summary,summaryOverride,primary,selected)";
+const EVENTS: &str = "https://www.googleapis.com/calendar/v3/calendars/";
+const EVENT_FIELDS: &str = "items(status,summary,location,description,start,end,hangoutLink,attendees(email),conferenceData(entryPoints(entryPointType,uri)))";
+const LIST_EVERY: Duration = Duration::from_secs(30 * 60);
+const GOOGLE_EVERY: Duration = Duration::from_secs(5 * 60);
 const LEADS: [(&str, &str, i64); 4] = [("off", "Off", 0), ("2", "2 min", 120), ("5", "5 min", 300), ("10", "10 min", 600)];
 const LEAD: i64 = 120;
 const MEETINGS: [(&str, &str); 5] = [
@@ -97,8 +105,72 @@ impl Feed {
     }
 }
 
+#[derive(Clone, PartialEq, Debug)]
+struct Listed {
+    id: String,
+    name: String,
+    primary: bool,
+    selected: bool,
+}
+
+struct Book {
+    id: String,
+    raws: Vec<Raw>,
+    loaded: bool,
+    problem: Option<Problem>,
+}
+
+#[derive(Default)]
+struct Google {
+    on: bool,
+    offer: bool,
+    listed: Option<Vec<Listed>>,
+    picked: Option<Vec<String>>,
+    books: Vec<Book>,
+    problem: Option<Problem>,
+}
+
+impl Google {
+    fn chosen(&self) -> Vec<&Listed> {
+        let Some(listed) = &self.listed else {
+            return Vec::new();
+        };
+        match &self.picked {
+            Some(picked) => listed.iter().filter(|calendar| picked.contains(&calendar.id)).collect(),
+            None => listed.iter().filter(|calendar| calendar.primary || calendar.selected).collect(),
+        }
+    }
+
+    fn shelve(&mut self) {
+        let wanted: Vec<String> = self.chosen().iter().map(|calendar| calendar.id.clone()).collect();
+        let mut old = std::mem::take(&mut self.books);
+        for id in wanted {
+            let book = match old.iter().position(|book| book.id == id) {
+                Some(at) => old.swap_remove(at),
+                None => Book { id, raws: Vec::new(), loaded: false, problem: None },
+            };
+            self.books.push(book);
+        }
+    }
+
+    fn loaded(&self) -> bool {
+        if self.listed.is_none() {
+            return false;
+        }
+        if self.books.is_empty() {
+            return true;
+        }
+        self.books.iter().any(|book| book.loaded)
+    }
+
+    fn problem(&self) -> Option<Problem> {
+        self.problem.or_else(|| self.books.iter().find_map(|book| book.problem))
+    }
+}
+
 pub struct Calendar {
     feeds: Vec<Feed>,
+    google: Google,
     lead: i64,
     near: Vec<Event>,
     shown: Option<i64>,
@@ -133,11 +205,61 @@ fn row(key: &str, name: &str, detail: &str, how: Option<String>) -> Item {
 
 impl Calendar {
     pub fn new() -> Self {
-        Self { feeds: Vec::new(), lead: LEAD, near: Vec::new(), shown: None, page: Vec::new(), hour24: zone::hour24() }
+        Self { feeds: Vec::new(), google: Google::default(), lead: LEAD, near: Vec::new(), shown: None, page: Vec::new(), hour24: zone::hour24() }
+    }
+
+    pub fn google(mut self, access: Option<bool>) -> Self {
+        self.google.on = access == Some(true);
+        self.google.offer = access == Some(false);
+        self
+    }
+
+    fn offer(&self) -> bool {
+        self.google.offer && self.feeds.is_empty()
     }
 
     fn ready(&self) -> bool {
-        self.feeds.iter().any(|feed| feed.loaded)
+        self.feeds.iter().any(|feed| feed.loaded) || self.google.loaded()
+    }
+
+    fn empty(&self) -> bool {
+        self.feeds.is_empty() && !self.google.on
+    }
+
+    fn problem(&self) -> Option<Problem> {
+        self.feeds.iter().find_map(|feed| feed.problem).or_else(|| self.google.problem())
+    }
+
+    fn take_list(&mut self, body: Option<&str>, now: i64) {
+        let Some(listed) = body.and_then(listed) else {
+            self.google.problem = Some(Problem::Offline);
+            self.rebuild(now);
+            return;
+        };
+        self.google.listed = Some(listed);
+        self.google.problem = None;
+        self.google.shelve();
+        note!("calendar: {} Google calendars, {} shown", self.google.listed.as_ref().map_or(0, Vec::len), self.google.books.len());
+        self.rebuild(now);
+    }
+
+    fn take_book(&mut self, url: &str, body: Option<&str>, now: i64) {
+        let Some(id) = book_id(url) else {
+            return;
+        };
+        let Some(book) = self.google.books.iter_mut().find(|book| book.id == id) else {
+            return;
+        };
+        let Some(raws) = body.and_then(google_raws) else {
+            book.problem = Some(Problem::Offline);
+            self.rebuild(now);
+            return;
+        };
+        book.raws = raws;
+        book.loaded = true;
+        book.problem = None;
+        self.rebuild(now);
+        note!("calendar: {} events in the next 8 days", self.near.len());
     }
 
     fn links(&self) -> Vec<String> {
@@ -157,8 +279,11 @@ impl Calendar {
     }
 
     fn expand(&self, from: i64, to: i64) -> Vec<Event> {
-        let mut events: Vec<Event> = self.feeds.iter().flat_map(|feed| expand(&feed.raws, from, to)).collect();
-        events.sort_by_key(|event| event.start);
+        let ical = self.feeds.iter().map(|feed| &feed.raws);
+        let google = self.google.books.iter().map(|book| &book.raws);
+        let mut events: Vec<Event> = ical.chain(google).flat_map(|raws| expand(raws, from, to)).collect();
+        events.sort_by(|a, b| (a.start, &a.name, a.end).cmp(&(b.start, &b.name, b.end)));
+        events.dedup_by(|a, b| a.start == b.start && a.end == b.end && a.name == b.name);
         events
     }
 
@@ -301,13 +426,16 @@ impl Calendar {
     }
 
     fn rows(&self, now: i64) -> Vec<Item> {
-        if self.feeds.is_empty() {
+        if self.offer() {
+            let how = "Google asks again. Tick both calendar boxes; Marbles only reads them.";
+            return vec![row(CONNECT, "Connect calendar", "with Google", Some(how.into()))];
+        }
+        if self.empty() {
             let how = "Copy its iCal link, then pick Paste link under the gear";
             return vec![row("help", "Add your calendar", "click for help", Some(how.into()))];
         }
         if !self.ready() {
-            let problem = self.feeds.iter().find_map(|feed| feed.problem);
-            let only = match problem {
+            let only = match self.problem() {
                 Some(Problem::Offline) => row("web", "Calendar offline", "trying again", None),
                 Some(Problem::NotCalendar) => {
                     let how = "Copy the secret address in iCal format, then paste again";
@@ -326,11 +454,14 @@ impl Calendar {
 
     fn status(&self, now: i64) -> Status {
         let glyph = Part::Glyph(Glyph::Calendar, INK);
-        if self.feeds.is_empty() {
+        if self.offer() {
+            return Status::new(Tone::Calm, vec![glyph, Part::Title("Connect calendar".into())]);
+        }
+        if self.empty() {
             return Status::new(Tone::Calm, vec![glyph, Part::Title("Add your calendar".into())]);
         }
         if !self.ready() {
-            let text = match self.feeds.iter().find_map(|feed| feed.problem) {
+            let text = match self.problem() {
                 Some(Problem::Offline) => "calendar offline",
                 Some(Problem::NotCalendar) => "not an iCal link",
                 None => "loading",
@@ -371,7 +502,7 @@ impl Calendar {
     }
 
     fn pages(&self, now: i64) -> Option<Pager> {
-        if self.feeds.is_empty() {
+        if self.empty() {
             return None;
         }
         let today = today(now)?;
@@ -406,10 +537,13 @@ impl Calendar {
     }
 
     fn web(&self) -> Action {
+        if self.google.on {
+            return Action::Open(GOOGLE_WEB.into());
+        }
         for feed in &self.feeds {
             let host = fetch::host(&feed.url);
             if host == "calendar.google.com" {
-                return Action::Open("https://calendar.google.com/calendar/r".into());
+                return Action::Open(GOOGLE_WEB.into());
             }
             if host.starts_with("outlook.") {
                 return Action::Open("https://outlook.live.com/calendar/".into());
@@ -477,6 +611,9 @@ impl Integration for Calendar {
         if key == "help" {
             return Action::Open(HELP.into());
         }
+        if key == CONNECT {
+            return Action::Connect;
+        }
         let link = self.target(key, epoch() as i64).and_then(|event| event.link.clone());
         match link {
             Some(link) => Action::Open(link),
@@ -500,17 +637,35 @@ impl Integration for Calendar {
     fn fields(&self) -> Vec<Field> {
         let names = self.feeds.iter().map(Feed::label).collect();
         let leads = LEADS.iter().map(|(value, label, _)| Choice::new(value, label, "")).collect();
-        vec![
-            Field::new("links", "Calendars", Kind::Links { help: HELP.into(), names })
-                .with_description("Copy a secret iCal address from Google Calendar, Outlook or iCloud, then paste it here"),
+        let mut fields = Vec::new();
+        let listed = self.google.listed.as_deref().unwrap_or_default();
+        if self.google.on && !listed.is_empty() {
+            let choices = listed.iter().map(|calendar| Choice::new(&calendar.id, &calendar.name, "")).collect();
+            fields.push(
+                Field::new("google", "Google calendars", Kind::Pick { choices, many: true })
+                    .with_description("Pick the calendars to show. Marbles only reads them."),
+            );
+        }
+        let (label, about) = match self.google.on {
+            true => ("Other calendars", "Paste a secret iCal address from Outlook or iCloud to add it"),
+            false => ("Calendars", "Copy a secret iCal address from Google Calendar, Outlook or iCloud, then paste it here"),
+        };
+        fields.push(Field::new("links", label, Kind::Links { help: HELP.into(), names }).with_description(about));
+        fields.push(
             Field::new("lead", "Heads-up before a meeting", Kind::Pick { choices: leads, many: false })
                 .with_description("The card rises by itself to say what is about to start"),
-        ]
+        );
+        fields
     }
 
     fn settings(&self) -> Value {
         let lead = LEADS.iter().find(|(_, _, seconds)| *seconds == self.lead).map_or("off", |(value, _, _)| value);
-        json!({ "links": self.links(), "lead": lead })
+        let google = match (&self.google.picked, &self.google.listed) {
+            (Some(picked), _) => json!(picked),
+            (None, Some(_)) => json!(self.google.chosen().iter().map(|calendar| calendar.id.as_str()).collect::<Vec<_>>()),
+            (None, None) => Value::Null,
+        };
+        json!({ "links": self.links(), "lead": lead, "google": google })
     }
 
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
@@ -530,6 +685,16 @@ impl Integration for Calendar {
                     links.push(link);
                 }
                 self.connect(links, now);
+                Ok(())
+            }
+            "google" => {
+                self.google.picked = match value {
+                    Value::Null => None,
+                    Value::Array(ids) => Some(ids.iter().filter_map(|id| id.as_str().map(str::to_string)).collect()),
+                    _ => return Err("send a list of calendar ids".into()),
+                };
+                self.google.shelve();
+                self.rebuild(now);
                 Ok(())
             }
             "lead" => {
@@ -554,11 +719,31 @@ impl Integration for Calendar {
     }
 
     fn fetches(&self) -> Vec<Fetch> {
-        self.feeds.iter().map(|feed| Fetch { url: feed.url.clone(), every: EVERY }).collect()
+        let mut fetches: Vec<Fetch> = self.feeds.iter().map(|feed| Fetch { url: feed.url.clone(), every: EVERY }).collect();
+        if !self.google.on {
+            return fetches;
+        }
+        fetches.push(Fetch { url: LIST.into(), every: LIST_EVERY });
+        let Some(today) = today(epoch() as i64) else {
+            return fetches;
+        };
+        for book in &self.google.books {
+            fetches.push(Fetch { url: book_url(&book.id, today), every: GOOGLE_EVERY });
+        }
+        fetches
     }
 
     fn fetched(&mut self, url: &str, body: Option<&str>, _: Instant) {
-        self.take(url, body, epoch() as i64);
+        let now = epoch() as i64;
+        if url == LIST {
+            self.take_list(body, now);
+            return;
+        }
+        if url.starts_with(EVENTS) {
+            self.take_book(url, body, now);
+            return;
+        }
+        self.take(url, body, now);
     }
 }
 
@@ -671,6 +856,107 @@ fn venue(place: &str) -> String {
         return fetch::host(place).to_string();
     }
     place.to_string()
+}
+
+fn listed(body: &str) -> Option<Vec<Listed>> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    let items = value.get("items")?.as_array()?;
+    let calendars = items
+        .iter()
+        .filter_map(|item| {
+            let id = item["id"].as_str()?.to_string();
+            let name = item["summaryOverride"].as_str().or(item["summary"].as_str()).unwrap_or(&id).to_string();
+            let primary = item["primary"].as_bool().unwrap_or(false);
+            let selected = item["selected"].as_bool().unwrap_or(false);
+            Some(Listed { id, name, primary, selected })
+        })
+        .collect();
+    Some(calendars)
+}
+
+fn book_url(id: &str, today: i64) -> String {
+    let from = bounds(today - BACK).map_or(0, |(start, _)| start);
+    let to = bounds(today + FORWARD).map_or(0, |(_, end)| end);
+    format!(
+        "{EVENTS}{}/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin={}&timeMax={}&fields={}",
+        secure::escape(id),
+        rfc3339(from),
+        rfc3339(to),
+        secure::escape(EVENT_FIELDS),
+    )
+}
+
+fn book_id(url: &str) -> Option<String> {
+    let rest = url.strip_prefix(EVENTS)?;
+    let (id, _) = rest.split_once("/events")?;
+    Some(secure::unescape(id))
+}
+
+fn rfc3339(at: i64) -> String {
+    let (year, month, day) = civil_from_days(at.div_euclid(DAY));
+    let second = at.rem_euclid(DAY);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", second / HOUR, second % HOUR / MINUTE, second % MINUTE)
+}
+
+fn google_raws(body: &str) -> Option<Vec<Raw>> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    let items = value.get("items")?.as_array()?;
+    Some(items.iter().filter_map(google_raw).collect())
+}
+
+fn google_raw(item: &Value) -> Option<Raw> {
+    let start = google_stamp(&item["start"])?;
+    let end = google_stamp(&item["end"]);
+    let place = item["location"].as_str().unwrap_or("").to_string();
+    let video = item["conferenceData"]["entryPoints"]
+        .as_array()
+        .and_then(|points| points.iter().find(|point| point["entryPointType"] == "video"))
+        .and_then(|point| point["uri"].as_str());
+    let texts = [item["hangoutLink"].as_str(), video, Some(place.as_str()), item["description"].as_str()];
+    let link = texts.into_iter().flatten().find_map(meeting);
+    Some(Raw {
+        name: item["summary"].as_str().unwrap_or("").to_string(),
+        start: Some(start),
+        end,
+        cancelled: item["status"] == "cancelled",
+        place,
+        link,
+        people: item["attendees"].as_array().map_or(0, Vec::len),
+        ..Raw::default()
+    })
+}
+
+fn google_stamp(value: &Value) -> Option<Stamp> {
+    if let Some(date) = value["date"].as_str() {
+        let mut parts = date.splitn(3, '-').map(str::parse::<u32>);
+        let (year, month, day) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
+        return Some(Stamp { year: year as i32, month, day, time: None, zone: Zone::Floating });
+    }
+    let text = value["dateTime"].as_str()?;
+    let (date, time) = text.split_once('T')?;
+    let mut parts = date.splitn(3, '-').map(str::parse::<u32>);
+    let (year, month, day) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
+    let clock = time.get(..8)?;
+    let mut fields = clock.splitn(3, ':').map(str::parse::<i64>);
+    let (hour, minute, second) = (fields.next()?.ok()?, fields.next()?.ok()?, fields.next()?.ok()?);
+    let rest = time[8..].trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let offset = match rest {
+        "" | "Z" => 0,
+        _ => {
+            let sign = match rest.as_bytes()[0] {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
+            let (hours, minutes) = rest[1..].split_once(':')?;
+            sign * (hours.parse::<i64>().ok()? * HOUR + minutes.parse::<i64>().ok()? * MINUTE)
+        }
+    };
+    let at = days_from_civil(year as i32, month, day) * DAY + hour * HOUR + minute * MINUTE + second - offset;
+    let (year, month, day) = civil_from_days(at.div_euclid(DAY));
+    let clock = at.rem_euclid(DAY);
+    let time = Some(((clock / HOUR) as u32, (clock % HOUR / MINUTE) as u32, (clock % MINUTE) as u32));
+    Some(Stamp { year, month, day, time, zone: Zone::Utc })
 }
 
 fn read(text: &str) -> (String, Vec<Raw>) {
@@ -1092,6 +1378,111 @@ mod tests {
     fn noon() -> i64 {
         let day = today(epoch() as i64).unwrap();
         bounds(day).unwrap().0 + 12 * HOUR
+    }
+
+    fn google(now: i64, events: &str) -> Calendar {
+        let mut calendar = Calendar::new().google(Some(true));
+        calendar.hour24 = true;
+        let list = r#"{"items":[{"id":"me@gmail.com","summary":"me@gmail.com","primary":true},{"id":"pt.brazilian#holiday@group.v.calendar.google.com","summary":"Holidays","selected":true},{"id":"team@group.calendar.google.com","summary":"Team","summaryOverride":"Work team"}]}"#;
+        calendar.take_list(Some(list), now);
+        let url = book_url("me@gmail.com", today(now).unwrap());
+        calendar.take_book(&url, Some(&format!(r#"{{"items":[{events}]}}"#)), now);
+        calendar
+    }
+
+    #[test]
+    fn google_events_read_offsets_all_day_dates_and_meeting_links() {
+        let body = r#"{"items":[
+            {"summary":"Standup","start":{"dateTime":"2026-12-01T09:30:00-03:00"},"end":{"dateTime":"2026-12-01T10:00:00-03:00"},"hangoutLink":"https://meet.google.com/abc-defg-hij","attendees":[{"email":"a@x.example"},{"email":"b@x.example"}]},
+            {"summary":"Holiday","start":{"date":"2026-12-02"},"end":{"date":"2026-12-03"}},
+            {"summary":"Moved","status":"cancelled","start":{"dateTime":"2026-12-01T11:00:00Z"},"end":{"dateTime":"2026-12-01T12:00:00Z"}},
+            {"summary":"Client","location":"https://evil.example/x","start":{"dateTime":"2026-12-01T14:00:00.000Z"},"end":{"dateTime":"2026-12-01T15:00:00.000Z"},"conferenceData":{"entryPoints":[{"entryPointType":"phone","uri":"tel:+1"},{"entryPointType":"video","uri":"https://us02web.zoom.us/j/123"}]}}
+        ]}"#;
+        let raws = google_raws(body).unwrap();
+        let events = expand(&raws, at(2026, 11, 30, 0, 0), at(2026, 12, 5, 0, 0));
+        assert_eq!(events.len(), 3, "the cancelled event is dropped");
+        let standup = events.iter().find(|event| event.name == "Standup").unwrap();
+        assert_eq!((standup.start, standup.end), (at(2026, 12, 1, 12, 30), at(2026, 12, 1, 13, 0)));
+        assert_eq!(standup.link.as_deref(), Some("https://meet.google.com/abc-defg-hij"));
+        assert_eq!(standup.people, 2);
+        let client = events.iter().find(|event| event.name == "Client").unwrap();
+        assert_eq!(client.start, at(2026, 12, 1, 14, 0));
+        assert_eq!(client.place, "Zoom");
+        let holiday = events.iter().find(|event| event.name == "Holiday").unwrap();
+        assert!(holiday.all_day);
+        assert_eq!(holiday.end - holiday.start, DAY);
+    }
+
+    #[test]
+    fn google_shows_the_primary_and_ticked_calendars_until_you_pick() {
+        let now = noon();
+        let mut calendar = google(now, "");
+        let shown: Vec<&str> = calendar.google.books.iter().map(|book| book.id.as_str()).collect();
+        assert_eq!(shown, ["me@gmail.com", "pt.brazilian#holiday@group.v.calendar.google.com"]);
+        assert_eq!(calendar.settings()["google"], json!(["me@gmail.com", "pt.brazilian#holiday@group.v.calendar.google.com"]));
+        let field = calendar.fields().into_iter().find(|field| field.key == "google").unwrap();
+        assert_eq!(field.label, "Google calendars");
+        calendar.set("google", &json!(["team@group.calendar.google.com"])).unwrap();
+        let shown: Vec<&str> = calendar.google.books.iter().map(|book| book.id.as_str()).collect();
+        assert_eq!(shown, ["team@group.calendar.google.com"]);
+        let urls: Vec<String> = calendar.fetches().into_iter().map(|fetch| fetch.url).collect();
+        assert_eq!(urls[0], LIST);
+        assert_eq!(book_id(&urls[1]).as_deref(), Some("team@group.calendar.google.com"));
+        calendar.set("google", &json!([])).unwrap();
+        assert!(calendar.ready(), "no calendars picked is a quiet day, not a load that never ends");
+    }
+
+    #[test]
+    fn a_google_calendar_id_survives_the_events_url() {
+        let id = "pt.brazilian#holiday@group.v.calendar.google.com";
+        let url = book_url(id, days_from_civil(2026, 12, 2));
+        assert!(url.contains("pt.brazilian%23holiday%40group"));
+        assert!(url.contains("timeMin=2026-11-02T"));
+        assert_eq!(book_id(&url).as_deref(), Some(id));
+        assert_eq!(rfc3339(at(2026, 12, 2, 3, 4) + 5), "2026-12-02T03:04:05Z");
+    }
+
+    #[test]
+    fn a_signed_in_google_calendar_fills_the_card() {
+        let now = noon();
+        let start = now + 30 * MINUTE;
+        let event = format!(r#"{{"summary":"Design review","start":{{"dateTime":"{}"}},"end":{{"dateTime":"{}"}}}}"#, rfc3339(start), rfc3339(start + HOUR));
+        let calendar = google(now, &event);
+        assert!(calendar.ready());
+        assert_eq!(calendar.next(now).map(|event| event.name.as_str()), Some("Design review"));
+        assert_eq!(calendar.web(), Action::Open(GOOGLE_WEB.into()));
+    }
+
+    #[test]
+    fn the_same_meeting_from_an_ical_link_and_google_shows_once() {
+        let now = noon();
+        let start = now + 30 * MINUTE;
+        let event = format!(r#"{{"summary":"Standup","start":{{"dateTime":"{}"}},"end":{{"dateTime":"{}"}}}}"#, rfc3339(start), rfc3339(start + 1800));
+        let mut calendar = google(now, &event);
+        calendar.connect(vec!["https://calendar.google.com/a.ics".into()], now);
+        calendar.take("https://calendar.google.com/a.ics", Some(&ics(&meeting_at(start, "Standup", ""))), now);
+        assert_eq!(calendar.near.iter().filter(|event| event.name == "Standup").count(), 1);
+    }
+
+    #[test]
+    fn a_google_calendar_that_fails_says_so() {
+        let now = noon();
+        let mut calendar = Calendar::new().google(Some(true));
+        calendar.take_list(None, now);
+        assert!(!calendar.ready());
+        assert_eq!(calendar.problem(), Some(Problem::Offline));
+    }
+
+    #[test]
+    fn signed_in_without_calendar_access_offers_to_ask_google_again() {
+        let now = noon();
+        let mut calendar = Calendar::new().google(Some(false));
+        assert_eq!(calendar.status(now).conform().summary(), "Calm [Connect calendar]");
+        assert_eq!(calendar.rows(now)[0].key, CONNECT);
+        assert_eq!(calendar.open(CONNECT, Instant::now()), Action::Connect);
+        assert!(calendar.fetches().is_empty());
+        let plain = Calendar::new().google(None);
+        assert_eq!(plain.rows(now)[0].key, "help");
     }
 
     #[test]

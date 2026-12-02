@@ -185,6 +185,9 @@ impl App {
         entries.push(Entry::Sub("Show".into(), show));
         entries.push(Entry::command("pause".into(), "Pause alerts", self.paused));
         entries.push(Entry::command("log".into(), "Open log", false));
+        if let Some(account) = crate::account::load().filter(|_| !self.gated) {
+            entries.push(Entry::command("signout".into(), format!("Sign out ({})", account.email), false));
+        }
         entries.push(Entry::Separator);
         entries.push(Entry::command("quit".into(), "Quit", false));
         entries
@@ -228,6 +231,10 @@ impl App {
                 let on = !crate::login::on();
                 note!("start with Windows: {on}");
                 crate::login::set(on)
+            }
+            ["signout"] => {
+                self.sign_out();
+                Ok(())
             }
             ["quit"] => {
                 unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))? };

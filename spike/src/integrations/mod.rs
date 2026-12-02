@@ -8,4 +8,5 @@ pub mod demo;
 pub mod markets;
 pub mod media;
 pub mod news;
+pub mod signin;
 pub mod sim;
