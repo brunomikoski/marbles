@@ -44,6 +44,7 @@ Say in the pull request which pillar the change serves and what it costs the oth
 - Integrations never touch windows. They turn what they hear into `Item`s and `Status`es; the dock draws, clips and ranks.
 - New logic gets a unit test. New visible behaviour gets an end-to-end test in `spike/tests/dock.rs`, or at least a `dock shot` you have looked at.
 - A visual change is not done until you have seen it. If you could not look, say "not seen".
+- A task is not done until it is pushed. When you finish, commit your own files and push, without asking. Until the first release, that is straight to `main`.
 
 ## Gotchas
 

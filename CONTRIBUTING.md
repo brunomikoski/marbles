@@ -15,10 +15,13 @@ How code moves from an idea to a release. People and agents follow the same flow
 
 Names are short and lowercase with hyphens: `feature/card-hover-glow`, `bugfix/tray-overlap`.
 
+Until the first release, all work commits straight to `main`. These branches start with the first release.
+
 ## Commits
 
 - One short line in the imperative: "Add card hover glow".
 - Commit each working state. Do not leave a branch broken at the end of a session.
+- Push when you finish a task, without being asked. Work that is only on this PC is not done.
 - Several agent sessions may share one checkout. Stage only your own changes; never switch branches, stash or reset in a shared checkout.
 
 ## Pull requests
