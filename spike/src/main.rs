@@ -56,7 +56,7 @@ use windows::Win32::UI::Shell::{
     ABN_STATECHANGE, APPBARDATA, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetWindow, GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindow, GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW,
     LoadIconW, PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetLayeredWindowAttributes,
     SetTimer, SetWindowPos, ShowWindow, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, LWA_ALPHA, MA_NOACTIVATE, MSG,
@@ -131,6 +131,7 @@ const TIMER_MAX_MS: u128 = 0x7FFF_FFFF;
 const FRAME: Duration = Duration::from_millis(16);
 const LOG_FILE: &str = "log";
 const STATE_FILE: &str = "state.json";
+const CAPTURE_OVERLAYS: [&str; 2] = ["snippingtool.exe", "screenclippinghost.exe"];
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -1005,7 +1006,11 @@ impl App {
     fn appbar_notice(&mut self, notice: u32, on: bool) -> Result<()> {
         match notice {
             ABN_FULLSCREENAPP => {
-                note!("fullscreen app: {on}");
+                let front = front_image().unwrap_or_default();
+                note!("fullscreen app: {on} ({front})");
+                if capture_overlay(&front) {
+                    return Ok(());
+                }
                 self.fullscreen = on;
                 if !on {
                     self.watch()?;
@@ -1205,6 +1210,16 @@ fn hook_bar(bar: &Taskbar) -> HWINEVENTHOOK {
             WINEVENT_OUTOFCONTEXT,
         )
     }
+}
+
+fn front_image() -> Option<String> {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    process::image(pid)
+}
+
+fn capture_overlay(image: &str) -> bool {
+    CAPTURE_OVERLAYS.contains(&image)
 }
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
@@ -1634,5 +1649,15 @@ mod tests {
         assert!(refraction_wanted(&Value::Null));
         assert!(refraction_wanted(&json!({ "dock": { "groups": [] } })));
         assert!(!refraction_wanted(&json!({ "dock": { "refraction": false } })));
+    }
+
+    #[test]
+    fn screenshot_overlays_are_not_fullscreen_apps() {
+        assert!(capture_overlay("snippingtool.exe"));
+        assert!(capture_overlay("screenclippinghost.exe"));
+        assert!(!capture_overlay("chrome.exe"));
+        assert!(!capture_overlay("vlc.exe"));
+        assert!(!capture_overlay("dota2.exe"));
+        assert!(!capture_overlay(""));
     }
 }
