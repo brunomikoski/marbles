@@ -6,6 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- Arrange your marbles by hand. Drag one along any free stretch of the taskbar and it stays where you drop it, also after a restart; it never covers your pinned or open app icons and steps aside when they grow. Drag it to another monitor's taskbar and its card opens there. Drag either end to make it wider or narrower, down to a round capsule. While you drag, the others make room: point past the end of a marble and it steps aside to let yours in on that side, and what you see is where it lands. Drop one on the middle of another to merge them, and press and hold a merged one for half a second to pull out the part under the pointer. When one of the two was sized by hand, the merged marble is as wide as both together, and pulling them apart gives each its width back. A picked-up marble lifts and swells, the one under it swells to say "drop here", and a pulled-out one buds from its marble. "Reset position" in the right-click menu sends a marble back to the row. From the command line: `dock move`, `dock resize` and `dock pointer`.
 - The tray icon beside the clock is the Marbles mark instead of the generic Windows icon: light on a dark taskbar, dark on a light one, sized for the display scale, and it swaps when you change the Windows theme. Its tooltip reads "Marbles".
 - Unified Liquid Glass Settings Popup (`sheet.rs`) replacing the small cascading context menu behind each card's gear and adding a full Marbles Settings view (accessible from the tray icon, right-click menu or "All settings"):
   - Per-integration settings popups stay open as you toggle switches, pick currencies or add/remove multiple cities and coins, with removable selected pills, group filter tabs, live type-to-filter search, smooth mouse-wheel scrolling and inline feedback banners.
@@ -57,6 +58,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- The "working 12m" time on the Claude marble counts the whole turn, like Claude's own timer. A message you queue while Claude works, or Claude Desktop's own check-in, no longer restarts it at zero or drops the plan step from the card. After you stop Claude with Esc, the next prompt starts a new count. The count also survives a restart of the dock: a turn that was running when the dock closed carries on from its real start, and "done in 12m" is right for it too.
 - An open card no longer stays up after you move on to another app. Switching apps closes it unless the pointer is on it, and a lost mouse-leave message from Windows can no longer keep it open until the next hover.
 - Neighbouring islands stay optically separate in both glass tiers (per-island smooth union instead of blending across islands) and Tier 2 refraction now supports up to 16 shapes instead of dropping shapes past 4.
 - Empty taskbar space beside or between capsules passes clicks straight through to the Windows taskbar instead of being eaten by the invisible hit-test window.

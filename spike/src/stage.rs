@@ -27,12 +27,6 @@ const LONGEST_FRAME: f32 = 0.034;
 const RISE_BLUR: f32 = 7.0;
 const SHARP: f32 = 0.985;
 
-pub struct Place {
-    pub along: i32,
-    pub length: i32,
-    pub centred: bool,
-}
-
 pub struct Look {
     pub scale: f32,
     pub stem: f32,
@@ -116,21 +110,26 @@ impl Stage {
         self.shell.hover(point)
     }
 
-    pub fn hold(&mut self, islands: &[&Island], card: &Card) -> Result<()> {
+    pub fn clear(&mut self) -> Result<()> {
+        self.shell.content.Children()?.RemoveAll()?;
+        self.card.Children()?.RemoveAll()
+    }
+
+    pub fn hold(&mut self, islands: &[&Island], card: Option<&Card>) -> Result<()> {
         self.wake();
         let children = self.shell.content.Children()?;
-        children.RemoveAll()?;
         for island in islands {
             children.InsertAtTop(island.content())?;
         }
-        self.card.Children()?.RemoveAll()?;
-        self.card.Children()?.InsertAtTop(card.holder())?;
+        if let Some(card) = card {
+            self.card.Children()?.InsertAtTop(card.holder())?;
+        }
         children.InsertAtTop(&self.card)?;
         self.card.SetClip(&self.clip)?;
         self.card.SetIsVisible(false)
     }
 
-    pub fn place(&mut self, bar: &Taskbar, rect: &RECT, at: Place) -> Result<()> {
+    pub fn place(&mut self, bar: &Taskbar, rect: &RECT) -> Result<()> {
         let s = self.scale;
         let m = bar.monitor;
         let across = if bar.horizontal() { m.bottom - m.top } else { m.right - m.left };
@@ -146,11 +145,6 @@ impl Stage {
         self.morph.bar((depth - thickness) / s, (depth - thickness / 2.0) / s);
         let (start, end) = if bar.horizontal() { (m.left - rect.left, m.right - rect.left) } else { (m.top - rect.top, m.bottom - rect.top) };
         self.morph.lane(start as f32 / s + LANE_MARGIN, end as f32 / s - LANE_MARGIN);
-        if at.centred {
-            self.morph.anchor((at.along as f32 + at.length as f32 / 2.0) / s, true);
-        } else {
-            self.morph.anchor((at.along + at.length) as f32 / s, false);
-        }
         self.frame = Frame { edge: bar.edge, depth };
         self.dirty = true;
         if self.shown && stage == self.rect {
@@ -274,11 +268,40 @@ impl Stage {
         unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
     }
 
-    pub fn fit(&mut self, row: &[(String, f32)]) {
+    pub fn fit(&mut self, seats: &[(String, f32, f32)]) {
         self.wake();
         let s = self.scale;
-        let logical: Vec<(String, f32)> = row.iter().map(|(key, width)| (key.clone(), width / s)).collect();
+        let logical: Vec<(String, f32, f32)> =
+            seats.iter().map(|(key, along, length)| (key.clone(), (along + length / 2.0) / s, length / s)).collect();
         self.morph.fit(&logical);
+    }
+
+    pub fn lift(&mut self, key: Option<&str>) {
+        self.wake();
+        self.morph.lift(key);
+    }
+
+    pub fn near(&mut self, key: Option<&str>) {
+        self.wake();
+        self.morph.near(key);
+    }
+
+    pub fn bud(&mut self, key: &str, from: &str, along: f32) {
+        self.wake();
+        self.morph.bud(key, from, along / self.scale);
+    }
+
+    pub fn rekey(&mut self, from: &str, to: &str) {
+        self.morph.rekey(from, to);
+    }
+
+    pub fn melt(&mut self, key: &str, into: &str) {
+        self.wake();
+        self.morph.melt(key, into);
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
     }
 
     pub fn tint(&mut self, key: &str, tint: Option<(Rgba, f32)>) {
@@ -408,6 +431,7 @@ impl Stage {
                 continue;
             };
             content.SetIsVisible(true)?;
+            content.SetOpacity(self.morph.veil(key))?;
             let centre = self.frame.point(Vector2::new(cx * s, self.morph.bar_mid() * s));
             let size = self.frame.size(Vector2::new(width * s, island.height()));
             content.SetOffset(Vector3::new((centre.X - size.X / 2.0).round(), (centre.Y - size.Y / 2.0).round(), 0.0))?;

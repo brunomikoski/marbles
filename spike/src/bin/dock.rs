@@ -50,6 +50,16 @@ usage:
   dock settings <island> [body]
                               print an island's settings and their choices; with a body,
                               change them first: '{\"cities\":[\"lisbon\",\"tokyo\"]}'
+  dock move <island> <x> [bar]
+                              put an island x pixels from the start of the taskbar, where
+                              there is free space; a negative x counts from its end, and
+                              auto sends it back to the row. bar: a taskbar's number or
+                              the end of its name, from `dock state` (bars)
+  dock resize <island> <width>
+                              set an island's width in pixels, or auto to fit its text
+  dock pointer down|move <x> <y>
+  dock pointer up|hold        press, drag and release the pointer at a screen point, or
+                              hold it still: drags, merges and splits as a mouse would
   dock refraction on|off      bend what sits behind the glass, or use the lighter
                               flat glass that also shows in screenshots
   dock shot <file.png>        save the island, the open card and the open menu as a PNG
@@ -85,6 +95,11 @@ fn main() -> ExitCode {
         ["detect"] => post("dock/detect", b""),
         ["settings", island] => post(&format!("settings/{island}"), b""),
         ["settings", island, body] => load(body).and_then(|body| post(&format!("settings/{island}"), &body)),
+        ["move", island, x] => post(&format!("dock/move?island={island}&x={x}"), b""),
+        ["move", island, x, bar] => post(&format!("dock/move?island={island}&x={x}&bar={bar}"), b""),
+        ["resize", island, width] => post(&format!("dock/resize?island={island}&width={width}"), b""),
+        ["pointer", action @ ("down" | "move"), x, y] => post(&format!("dock/pointer?do={action}&x={x}&y={y}"), b""),
+        ["pointer", action @ ("up" | "hold")] => post(&format!("dock/pointer?do={action}"), b""),
         ["refraction", "on"] => post("dock/refraction?on=1", b""),
         ["refraction", "off"] => post("dock/refraction?on=0", b""),
         ["send", route] => stdin().and_then(|body| post(route, &body)),

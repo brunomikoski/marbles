@@ -7,6 +7,7 @@ use crate::card::{Asked, Content};
 use crate::island::Island;
 use crate::presence;
 use crate::settings::{self, DOCK};
+use crate::spot::{self, Seat, Spot};
 use crate::status::{Ask, Item, Part, Section, Tone};
 use crate::App;
 
@@ -17,6 +18,8 @@ pub struct Lane {
     pub ids: Vec<String>,
     pub island: Island,
     pub current: Option<String>,
+    pub rail: usize,
+    pub seat: Option<Seat>,
 }
 
 impl Lane {
@@ -80,6 +83,17 @@ pub fn split(lanes: &mut Vec<Vec<String>>, id: &str) {
     for (offset, member) in lane.into_iter().enumerate() {
         lanes.insert(at + offset, vec![member]);
     }
+}
+
+pub fn detach(lanes: &mut Vec<Vec<String>>, id: &str) {
+    let Some(at) = of(lanes, id) else {
+        return;
+    };
+    if lanes[at].len() < 2 {
+        return;
+    }
+    lanes[at].retain(|member| member != id);
+    lanes.insert(at + 1, vec![id.to_string()]);
 }
 
 pub fn toggle(lanes: &mut Vec<Vec<String>>, id: &str) {
@@ -217,8 +231,10 @@ impl App {
                 None => {
                     let members: Vec<usize> = ids.iter().filter_map(|id| self.index(id)).collect();
                     let status = self.choice(&members, Instant::now()).status;
-                    let island = Island::new(&self.comp, self.painter.clone(), self.bar.scale, self.capsule, status, self.bar.light)?;
-                    Lane { ids, island, current: None }
+                    let at = self.rail_for(&ids[0]);
+                    let rail = &self.rails[at];
+                    let island = Island::new(&self.comp, rail.painter.clone(), rail.bar.scale, rail.capsule, status, rail.bar.light)?;
+                    Lane { ids, island, current: None, rail: at, seat: None }
                 }
             };
             lanes.push(lane);
@@ -230,8 +246,18 @@ impl App {
     }
 
     pub(crate) fn seat(&mut self) -> Result<()> {
-        let islands: Vec<&Island> = self.lanes.iter().map(|lane| &lane.island).collect();
-        self.stage.hold(&islands, &self.card)
+        for rail in &mut self.rails {
+            rail.stage.clear()?;
+        }
+        for (at, rail) in self.rails.iter_mut().enumerate() {
+            let islands: Vec<&Island> = self.lanes.iter().filter(|lane| lane.rail == at).map(|lane| &lane.island).collect();
+            let mut card = None;
+            if at == self.card_rail {
+                card = Some(&self.card);
+            }
+            rail.stage.hold(&islands, card)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn join(&mut self, into: &str, id: &str) -> Result<std::result::Result<(), String>> {
@@ -241,6 +267,14 @@ impl App {
             }
         }
         let mut plan = self.plan();
+        if let Some(lane) = self.lane_of(id).filter(|lane| self.lanes[*lane].key() == id) {
+            let onto = self.lane_of(into).map_or(into, |lane| self.lanes[lane].key()).to_string();
+            self.rails[self.lanes[lane].rail].stage.melt(id, &onto);
+        }
+        if of(&plan, id).is_some_and(|lane| plan[lane].len() == 1) {
+            self.widen(into, id)?;
+            self.set_spot(id, None);
+        }
         merge(&mut plan, into, id);
         note!("merged {id} into {into}'s island");
         self.arrange(plan)?;
@@ -248,13 +282,95 @@ impl App {
         Ok(Ok(()))
     }
 
+    pub(crate) fn widen(&mut self, onto: &str, id: &str) -> Result<()> {
+        let Some(a) = self.lane_of(onto) else {
+            return Ok(());
+        };
+        let Some(b) = self.lane_of(id) else {
+            return Ok(());
+        };
+        let widths = [a, b].map(|at| self.spot(self.lanes[at].key()).and_then(|spot| spot.width));
+        let scale = |at: usize| self.rails[self.lanes[at].rail].bar.scale;
+        let lengths = [a, b].map(|at| self.lanes[at].seat.map_or(0.0, |seat| seat.length / scale(at)));
+        let Some(width) = spot::joined(widths, lengths) else {
+            return Ok(());
+        };
+        let lane = &self.lanes[a];
+        let key = lane.key().to_string();
+        note!("{key} takes the width of both: {width} px");
+        if let Some(home) = self.spot(&key).cloned() {
+            self.set_spot(&key, Some(Spot { width: Some(width), ..home }));
+            return Ok(());
+        }
+        let Some(seat) = lane.seat else {
+            return Ok(());
+        };
+        let bar = &self.rails[lane.rail].bar;
+        let home = Spot::at(&bar.id, seat, bar.length(&bar.rect()?) as f32, bar.scale, Some(width));
+        self.set_spot(&key, Some(home));
+        Ok(())
+    }
+
+    pub(crate) fn remaining(&self, at: usize, gone: &[String]) -> Result<Option<f32>> {
+        let lane = &self.lanes[at];
+        let Some(width) = self.spot(lane.key()).and_then(|spot| spot.width) else {
+            return Ok(None);
+        };
+        let rail = &self.rails[lane.rail];
+        let now = Instant::now();
+        let alone = |ids: &[&String]| {
+            let members: Vec<usize> = ids.iter().filter_map(|id| self.index(id)).collect();
+            lane.island.natural(&self.choice(&members, now).status)
+        };
+        let mut left = width * rail.bar.scale;
+        for id in gone {
+            left -= alone(&[id])?;
+        }
+        let rest: Vec<&String> = lane.ids.iter().filter(|id| !gone.contains(*id)).collect();
+        let natural = alone(&rest)?.max(rail.capsule);
+        Ok(spot::chosen(left.max(rail.capsule), natural, rail.bar.scale))
+    }
+
     pub(crate) fn part(&mut self, id: &str) -> Result<std::result::Result<(), String>> {
         let mut plan = self.plan();
+        let freed = of(&plan, id).map(|lane| plan[lane].clone()).unwrap_or_default();
+        let mut width = None;
+        if let Some(at) = self.lane_of(id) {
+            let gone: Vec<String> = freed.iter().filter(|member| *member != self.lanes[at].key()).cloned().collect();
+            width = self.remaining(at, &gone)?;
+        }
+        let from = self.lane_of(id).map(|lane| (self.lanes[lane].key().to_string(), self.lanes[lane].rail, self.lanes[lane].seat));
+        let home = self.spot(id).cloned();
         split(&mut plan, id);
         note!("split {id}'s island apart");
+        if let Some((key, rail, Some(seat))) = from {
+            let stage = &mut self.rails[rail].stage;
+            for member in freed.iter().filter(|member| **member != key) {
+                stage.bud(member, &key, seat.centre());
+            }
+        }
         self.arrange(plan)?;
+        if let Some(home) = home {
+            for member in freed.iter().skip(1) {
+                self.set_spot(member, Some(Spot { width: None, ..home.clone() }));
+            }
+            if let Some(first) = freed.first() {
+                self.set_spot(first, Some(Spot { width, ..home }));
+            }
+        }
         self.keep();
         Ok(Ok(()))
+    }
+
+    pub(crate) fn unplace(&mut self, id: &str) -> std::result::Result<(), String> {
+        if self.index(id).is_none() {
+            return Err(format!("there is no island \"{id}\""));
+        }
+        self.set_spot(id, None);
+        note!("{id} goes back to the row");
+        self.arranged = true;
+        self.keep();
+        Ok(())
     }
 
     pub(crate) fn show(&mut self, id: &str) -> Result<std::result::Result<(), String>> {
@@ -314,11 +430,11 @@ impl App {
     }
 
     pub(crate) fn point(&mut self, lane: usize) {
-        let Some(key) = self.lanes.get(lane).map(|lane| lane.key().to_string()) else {
+        let Some((key, rail)) = self.lanes.get(lane).map(|lane| (lane.key().to_string(), lane.rail)) else {
             return;
         };
         self.focus = lane;
-        self.stage.focus(&key);
+        self.rails[rail].stage.focus(&key);
     }
 
     pub(crate) fn members(&self, lane: usize) -> Vec<usize> {
@@ -389,8 +505,9 @@ impl App {
         }
         let dock = json!({
             "lanes": self.plan(),
+            "spots": spot::store(&self.spots),
             "pinned": self.pinned,
-            "refraction": self.stage.refracting(),
+            "refraction": self.refracting(),
             "auto_detect": self.auto_detect,
         });
         all.insert(DOCK.to_string(), dock);
@@ -433,6 +550,17 @@ mod tests {
         let mut row = lanes(&[&["claude"]]);
         merge(&mut row, "claude", "calendar");
         assert_eq!(ids(&row), [vec!["claude", "calendar"]]);
+    }
+
+    #[test]
+    fn pulling_one_member_out_leaves_the_rest_together() {
+        let mut row = lanes(&[&["a", "b", "c"], &["d"]]);
+        detach(&mut row, "b");
+        assert_eq!(ids(&row), [vec!["a", "c"], vec!["b"], vec!["d"]]);
+        detach(&mut row, "a");
+        assert_eq!(ids(&row), [vec!["c"], vec!["a"], vec!["b"], vec!["d"]]);
+        detach(&mut row, "d");
+        assert_eq!(ids(&row).len(), 4, "an island on its own has nothing to leave");
     }
 
     #[test]

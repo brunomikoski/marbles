@@ -30,6 +30,8 @@ const RISE_GAP: f32 = 3.0;
 const SINK_DEPTH: f32 = 10.0;
 const NECK: f32 = 38.0;
 pub const SPACE: f32 = 12.0;
+const LIFT: f32 = 2.0;
+const PULL: f32 = 2.5;
 
 pub type Tinted = (f32, f32, (Rgba, f32));
 const GLOW: Vector2 = Vector2 { X: 64.0, Y: 18.0 };
@@ -193,22 +195,36 @@ impl Tint {
 
 struct Segment {
     key: String,
+    x: Spring,
     width: Spring,
+    lift: Spring,
     tint: Tint,
     gone: bool,
+    kin: Option<String>,
 }
 
 impl Segment {
-    fn new(key: &str, width: f32) -> Self {
-        Self { key: key.to_string(), width: Spring::new(width, 0.46, 0.8), tint: Tint::new(), gone: false }
+    fn new(key: &str, x: f32, width: f32) -> Self {
+        Self {
+            key: key.to_string(),
+            x: Spring::new(x, 0.46, 0.8),
+            width: Spring::new(width, 0.46, 0.8),
+            lift: Spring::new(0.0, 0.3, 0.6),
+            tint: Tint::new(),
+            gone: false,
+            kin: None,
+        }
     }
 
     fn moving(&self) -> bool {
-        self.width.moving() || self.tint.amount.moving() || self.tint.blend.moving()
+        let springs = [&self.x, &self.width, &self.lift, &self.tint.amount, &self.tint.blend];
+        springs.iter().any(|spring| spring.moving())
     }
 
     fn step(&mut self, dt: f32) {
+        self.x.step(dt);
         self.width.step(dt);
+        self.lift.step(dt);
         self.tint.amount.step(dt);
         self.tint.blend.step(dt);
     }
@@ -221,9 +237,9 @@ fn reach(spring: &Spring, target: bool) -> f32 {
     spring.x.max(0.0)
 }
 
-// A row of islands in edge space, in logical px: u runs along the taskbar, v grows towards the screen edge,
-// so the head always rises towards smaller v whichever edge the taskbar is on. Each segment is one capsule;
-// the head rises from the focused one.
+// The islands of one taskbar in edge space, in logical px: u runs along the taskbar, v grows towards the
+// screen edge, so the head always rises towards smaller v whichever edge the taskbar is on. Each segment is
+// one capsule at its own place; the head rises from the focused one.
 pub struct Morph {
     pub bulge: Spring,
     pub fade: Spring,
@@ -231,8 +247,9 @@ pub struct Morph {
     segments: Vec<Segment>,
     focus: String,
     fitted: bool,
-    anchor: f32,
-    centred: bool,
+    held: String,
+    hint: String,
+    pull: Spring,
     lane: (f32, f32),
     stem: f32,
     bar_top: f32,
@@ -260,8 +277,9 @@ impl Morph {
             segments: Vec::new(),
             focus: String::new(),
             fitted: false,
-            anchor: 0.0,
-            centred: false,
+            held: String::new(),
+            hint: String::new(),
+            pull: Spring::new(0.0, 0.3, 0.6),
             lane: (f32::MIN, f32::MAX),
             stem,
             bar_top: 0.0,
@@ -289,49 +307,121 @@ impl Morph {
         self.bar_mid
     }
 
-    pub fn anchor(&mut self, at: f32, centred: bool) {
-        self.anchor = at;
-        self.centred = centred;
-    }
-
     pub fn lane(&mut self, start: f32, end: f32) {
         self.lane = (start, end);
     }
 
-    pub fn fit(&mut self, list: &[(String, f32)]) {
+    pub fn fit(&mut self, list: &[(String, f32, f32)]) {
         let first = !self.fitted;
         self.fitted = true;
-        let old: Vec<String> = self.segments.iter().map(|segment| segment.key.clone()).collect();
         let mut pool: Vec<Option<Segment>> = std::mem::take(&mut self.segments).into_iter().map(Some).collect();
         let mut next: Vec<Segment> = Vec::new();
-        for (key, width) in list {
-            let found = old.iter().position(|k| k == key).and_then(|at| pool[at].take());
-            let mut segment = match found {
+        for (key, x, width) in list {
+            let found = pool.iter().position(|slot| slot.as_ref().is_some_and(|segment| segment.key == *key));
+            let mut segment = match found.and_then(|at| pool[at].take()) {
                 Some(segment) => segment,
-                None if first => Segment::new(key, *width),
-                None => Segment::new(key, 0.0),
+                None if first => Segment::new(key, *x, *width),
+                None => Segment::new(key, *x, 0.0),
             };
             segment.gone = false;
             segment.width.to(*width, 0.46, 0.78);
+            if segment.key == self.held {
+                segment.x.to(*x, 0.12, 1.0);
+                segment.lift.to(1.0, 0.22, 0.7);
+            } else {
+                segment.x.to(*x, 0.4, 0.74);
+            }
             next.push(segment);
         }
-        for (at, slot) in pool.into_iter().enumerate() {
-            let Some(mut segment) = slot else {
-                continue;
-            };
+        for mut segment in pool.into_iter().flatten() {
             segment.gone = true;
             segment.width.to(0.0, 0.4, 0.9);
-            let before = old[..at].iter().rev().find_map(|k| next.iter().position(|s| &s.key == k));
-            next.insert(before.map_or(0, |i| i + 1), segment);
+            let into = segment.kin.as_ref().and_then(|kin| next.iter().find(|other| other.key == *kin));
+            if let Some(into) = into {
+                segment.x.to(into.x.target(), 0.4, 0.9);
+            }
+            next.push(segment);
         }
         self.segments = next;
-        let held = list.iter().any(|(key, _)| *key == self.focus);
+        let held = list.iter().any(|(key, _, _)| *key == self.focus);
         if held {
             return;
         }
-        if let Some((key, _)) = list.first() {
+        if let Some((key, _, _)) = list.first() {
             self.focus(key);
         }
+    }
+
+    pub fn lift(&mut self, key: Option<&str>) {
+        self.held = key.unwrap_or_default().to_string();
+        for segment in &mut self.segments {
+            if segment.key == self.held {
+                segment.lift.to(1.0, 0.22, 0.7);
+                continue;
+            }
+            segment.lift.to(0.0, 0.42, 0.45);
+        }
+        if key.is_none() {
+            self.near(None);
+        }
+    }
+
+    pub fn near(&mut self, key: Option<&str>) {
+        let key = key.unwrap_or_default();
+        if key == self.hint {
+            return;
+        }
+        let old = std::mem::replace(&mut self.hint, key.to_string());
+        let held = self.held.clone();
+        if let Some(segment) = self.segments.iter_mut().find(|segment| segment.key == held) {
+            if segment.kin.as_deref() == Some(old.as_str()) {
+                segment.kin = None;
+            }
+            if !key.is_empty() {
+                segment.kin = Some(key.to_string());
+            }
+        }
+        if key.is_empty() {
+            self.pull.to(0.0, 0.4, 0.5);
+            return;
+        }
+        self.pull.snap(0.0);
+        self.pull.to(1.0, 0.26, 0.55);
+    }
+
+    pub fn bud(&mut self, key: &str, from: &str, at: f32) {
+        if self.segments.iter().any(|segment| segment.key == key && !segment.gone) {
+            return;
+        }
+        let mut segment = Segment::new(key, at, 0.0);
+        segment.kin = Some(from.to_string());
+        self.segments.push(segment);
+    }
+
+    pub fn rekey(&mut self, from: &str, to: &str) {
+        if from == to {
+            return;
+        }
+        for segment in &mut self.segments {
+            if segment.key == from {
+                segment.key = to.to_string();
+            }
+            if segment.kin.as_deref() == Some(from) {
+                segment.kin = Some(to.to_string());
+            }
+        }
+        for name in [&mut self.focus, &mut self.held, &mut self.hint] {
+            if name == from {
+                *name = to.to_string();
+            }
+        }
+    }
+
+    pub fn melt(&mut self, key: &str, into: &str) {
+        let Some(segment) = self.segments.iter_mut().find(|segment| segment.key == key && !segment.gone) else {
+            return;
+        };
+        segment.kin = Some(into.to_string());
     }
 
     pub fn tint(&mut self, key: &str, tint: Option<(Rgba, f32)>) {
@@ -363,36 +453,64 @@ impl Morph {
             .collect()
     }
 
+    pub fn veil(&self, key: &str) -> f32 {
+        if key != self.held {
+            return 1.0;
+        }
+        1.0 - self.pull.x.clamp(0.0, 1.0)
+    }
+
     pub fn segment(&self, key: &str) -> Option<(f32, f32)> {
         let at = self.segments.iter().position(|segment| segment.key == key && !segment.gone)?;
         self.layout(false).get(at).copied()
     }
 
     fn layout(&self, target: bool) -> Vec<(f32, f32)> {
-        let widths: Vec<f32> = self.segments.iter().map(|segment| reach(&segment.width, target)).collect();
-        let presence: Vec<f32> = widths.iter().map(|width| (width / self.stem).clamp(0.0, 1.0)).collect();
-        let mut total = 0.0;
-        let mut starts = Vec::new();
-        for (at, width) in widths.iter().enumerate() {
-            if at > 0 {
-                total += SPACE * presence[at - 1].min(presence[at]);
-            }
-            starts.push(total);
-            total += width;
-        }
-        let mut left = self.anchor - total;
-        if self.centred {
-            left = self.anchor - total / 2.0;
-        }
-        starts.iter().zip(&widths).map(|(start, width)| (left + start + width / 2.0, *width)).collect()
+        self.segments
+            .iter()
+            .map(|segment| {
+                let mut x = segment.x.x;
+                if target {
+                    x = segment.x.target();
+                }
+                (x, reach(&segment.width, target))
+            })
+            .collect()
     }
 
     pub fn cx(&self) -> f32 {
         let placed = self.layout(false);
-        let (Some(first), Some(last)) = (placed.first(), placed.last()) else {
-            return self.anchor;
-        };
-        (first.0 - first.1 / 2.0 + last.0 + last.1 / 2.0) / 2.0
+        if placed.is_empty() {
+            return 0.0;
+        }
+        let low = placed.iter().map(|(x, width)| x - width / 2.0).fold(f32::MAX, f32::min);
+        let high = placed.iter().map(|(x, width)| x + width / 2.0).fold(f32::MIN, f32::max);
+        (low + high) / 2.0
+    }
+
+    fn part(&mut self) {
+        let placed = self.layout(false);
+        let keys: Vec<String> = self.segments.iter().map(|segment| segment.key.clone()).collect();
+        let hint = self.hint.clone();
+        for (at, segment) in self.segments.iter_mut().enumerate() {
+            if segment.gone {
+                continue;
+            }
+            let Some(kin) = segment.kin.as_ref() else {
+                continue;
+            };
+            if *kin == hint {
+                continue;
+            }
+            let Some(other) = keys.iter().position(|key| key == kin) else {
+                segment.kin = None;
+                continue;
+            };
+            let gap = (placed[at].0 - placed[other].0).abs() - (placed[at].1 + placed[other].1) / 2.0;
+            if gap >= SPACE - 0.5 {
+                segment.kin = None;
+            }
+        }
     }
 
     fn focus_cx(&self, target: bool) -> f32 {
@@ -495,7 +613,7 @@ impl Morph {
     }
 
     pub fn moving(&self) -> bool {
-        let springs = [&self.bulge, &self.fade, &self.head.w, &self.head.h, &self.head.b, &self.head.x];
+        let springs = [&self.bulge, &self.fade, &self.pull, &self.head.w, &self.head.h, &self.head.b, &self.head.x];
         if !self.cues.is_empty() {
             return true;
         }
@@ -520,13 +638,14 @@ impl Morph {
             self.relax = None;
             self.bulge.to(0.0, 0.5, 0.42);
         }
-        for spring in [&mut self.bulge, &mut self.fade, &mut self.head.w, &mut self.head.h, &mut self.head.b] {
+        for spring in [&mut self.bulge, &mut self.fade, &mut self.pull, &mut self.head.w, &mut self.head.h, &mut self.head.b] {
             spring.step(dt);
         }
         for segment in &mut self.segments {
             segment.step(dt);
         }
         self.segments.retain(|segment| !segment.gone || segment.width.moving());
+        self.part();
         let to = self.focus_cx(false);
         if self.head.on {
             self.head.x.to(to, 0.36, 0.82);
@@ -545,14 +664,18 @@ impl Morph {
         let g = self.bulge.x;
         let mut out = Vec::new();
         let mut focus = None;
-        for ((cx, width), segment) in self.layout(false).into_iter().zip(&self.segments) {
+        for (at, ((cx, width), segment)) in self.layout(false).into_iter().zip(&self.segments).enumerate() {
             if width < 0.5 {
                 continue;
             }
-            let group = out.len() as u32;
-            let mut swell = 0.0;
+            let kin = segment.kin.as_ref().and_then(|kin| self.segments.iter().position(|other| other.key == *kin));
+            let group = kin.unwrap_or(at) as u32;
+            let mut swell = segment.lift.x * LIFT;
             if segment.key == self.focus {
-                swell = g;
+                swell += g;
+            }
+            if segment.key == self.hint {
+                swell += self.pull.x * PULL;
             }
             let half = (self.stem / 2.0).min(width / 2.0) + swell * 0.75;
             out.push(Shape { cx, cy: self.bar_mid, hw: width / 2.0 + swell * 1.5, hh: half, r: half, group });
@@ -674,6 +797,39 @@ fn field(shapes: &[Shape], x: f32, y: f32) -> f32 {
 // Marching squares over the same smooth-union field the mock's shader draws, so the outline
 // keeps the mock's blob-like rise; returns closed loops in physical pixels.
 pub fn trace(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
+    clusters(shapes).iter().flat_map(|cluster| outline(cluster, scale)).collect()
+}
+
+fn touching(a: &Shape, b: &Shape) -> bool {
+    let reach = K + 4.0;
+    (a.cx - b.cx).abs() <= a.hw + b.hw + reach && (a.cy - b.cy).abs() <= a.hh + b.hh + reach
+}
+
+// Islands may sit at both ends of a taskbar. Tracing each cluster of touching shapes on its own keeps the
+// work to the pixels around the glass, not the whole stretch between them.
+fn clusters(shapes: &[Shape]) -> Vec<Vec<Shape>> {
+    let mut of: Vec<usize> = (0..shapes.len()).collect();
+    for a in 0..shapes.len() {
+        for b in 0..a {
+            if !touching(&shapes[a], &shapes[b]) {
+                continue;
+            }
+            let (from, to) = (of[a], of[b]);
+            for slot in of.iter_mut().filter(|slot| **slot == from) {
+                *slot = to;
+            }
+        }
+    }
+    let mut names: Vec<usize> = of.clone();
+    names.sort_unstable();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|name| shapes.iter().zip(&of).filter(|(_, cluster)| **cluster == name).map(|(shape, _)| *shape).collect())
+        .collect()
+}
+
+fn outline(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
     let pad = K / 2.0 + 2.0;
     let left = shapes.iter().map(|s| s.cx - s.hw).fold(f32::MAX, f32::min) - pad;
     let right = shapes.iter().map(|s| s.cx + s.hw).fold(f32::MIN, f32::max) + pad;
@@ -1342,13 +1498,12 @@ mod tests {
     fn morph() -> Morph {
         let mut morph = Morph::new(32.0);
         morph.bar(BAR_TOP, BAR_TOP + 24.0);
-        morph.anchor(260.0, false);
-        morph.fit(&row(&[("a", 120.0)]));
+        morph.fit(&row(&[("a", 200.0, 120.0)]));
         morph
     }
 
-    fn row(list: &[(&str, f32)]) -> Vec<(String, f32)> {
-        list.iter().map(|(key, width)| (key.to_string(), *width)).collect()
+    fn row(list: &[(&str, f32, f32)]) -> Vec<(String, f32, f32)> {
+        list.iter().map(|(key, x, width)| (key.to_string(), *x, *width)).collect()
     }
 
     fn settle(morph: &mut Morph) {
@@ -1446,7 +1601,8 @@ mod tests {
     #[test]
     fn the_head_stays_inside_the_lane_but_the_neck_stays_on_the_island() {
         let mut morph = morph();
-        morph.anchor(390.0, false);
+        morph.fit(&row(&[("a", 330.0, 120.0)]));
+        settle(&mut morph);
         morph.lane(0.0, 450.0);
         morph.rise(CARD);
         settle(&mut morph);
@@ -1461,8 +1617,7 @@ mod tests {
     fn a_round_island_still_grows_a_neck() {
         let mut morph = Morph::new(32.0);
         morph.bar(BAR_TOP, BAR_TOP + 24.0);
-        morph.anchor(100.0, true);
-        morph.fit(&row(&[("a", 32.0)]));
+        morph.fit(&row(&[("a", 100.0, 32.0)]));
         morph.rise(CARD);
         settle(&mut morph);
         assert_eq!(morph.shapes().len(), 3);
@@ -1490,12 +1645,11 @@ mod tests {
     #[test]
     fn islands_sit_side_by_side_as_separate_capsules() {
         let mut morph = morph();
-        morph.fit(&row(&[("a", 120.0), ("b", 80.0)]));
+        morph.fit(&row(&[("a", 108.0, 120.0), ("b", 220.0, 80.0)]));
         settle(&mut morph);
         let (a, a_width) = morph.segment("a").unwrap();
         let (b, b_width) = morph.segment("b").unwrap();
-        assert_eq!((a_width, b_width), (120.0, 80.0));
-        assert_eq!(b + 40.0, 260.0);
+        assert_eq!((a, a_width, b, b_width), (108.0, 120.0, 220.0, 80.0));
         assert_eq!(b - 40.0 - SPACE, a + 60.0);
         assert_eq!(trace(&morph.shapes(), 1.25).len(), 2);
         assert_eq!(morph.tints().len(), 2);
@@ -1504,10 +1658,10 @@ mod tests {
     #[test]
     fn a_new_island_grows_from_nothing_and_a_hidden_one_shrinks_away() {
         let mut morph = morph();
-        morph.fit(&row(&[("a", 120.0), ("b", 80.0)]));
-        assert_eq!(morph.segment("b").unwrap().1, 0.0);
+        morph.fit(&row(&[("a", 108.0, 120.0), ("b", 220.0, 80.0)]));
+        assert_eq!(morph.segment("b").unwrap(), (220.0, 0.0));
         settle(&mut morph);
-        morph.fit(&row(&[("b", 80.0)]));
+        morph.fit(&row(&[("b", 220.0, 80.0)]));
         assert!(morph.segment("a").is_none());
         assert_eq!(morph.shapes().len(), 2);
         settle(&mut morph);
@@ -1519,7 +1673,7 @@ mod tests {
     fn the_card_rises_from_the_focused_island_and_glides_to_another() {
         let mut morph = morph();
         morph.lane(-1000.0, 2000.0);
-        morph.fit(&row(&[("a", 120.0), ("b", 80.0)]));
+        morph.fit(&row(&[("a", 108.0, 120.0), ("b", 220.0, 80.0)]));
         settle(&mut morph);
         morph.focus("a");
         morph.rise(CARD);
@@ -1538,7 +1692,7 @@ mod tests {
     fn a_hand_over_sinks_into_the_old_island_fast_and_rises_fresh_from_the_new_one() {
         let mut morph = morph();
         morph.lane(-1000.0, 2000.0);
-        morph.fit(&row(&[("a", 120.0), ("b", 80.0)]));
+        morph.fit(&row(&[("a", 108.0, 120.0), ("b", 220.0, 80.0)]));
         settle(&mut morph);
         morph.focus("a");
         morph.rise(CARD);
@@ -1573,6 +1727,90 @@ mod tests {
         morph.rise(CARD);
         assert_eq!(morph.head.w.x, SEED_W);
         assert_eq!(morph.fade.x, 0.0);
+    }
+
+    #[test]
+    fn a_held_island_swells_follows_fast_and_settles_where_it_is_dropped() {
+        let mut morph = morph();
+        morph.lift(Some("a"));
+        morph.fit(&row(&[("a", 500.0, 120.0)]));
+        for _ in 0..18 {
+            morph.step(STEP);
+        }
+        let (x, _) = morph.segment("a").unwrap();
+        assert!(x > 470.0, "0.15 s after the pointer jumped 300 px the island is at {x}");
+        assert!(morph.shapes()[0].hh > 16.5, "a held island is a little larger");
+        morph.lift(None);
+        morph.fit(&row(&[("a", 480.0, 120.0)]));
+        settle(&mut morph);
+        assert_eq!(morph.segment("a").unwrap(), (480.0, 120.0));
+        assert_eq!(morph.shapes()[0].hh, 16.0);
+    }
+
+    #[test]
+    fn an_island_dropped_on_another_melts_into_it() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 200.0, 120.0), ("b", 400.0, 80.0)]));
+        settle(&mut morph);
+        morph.lift(Some("b"));
+        morph.fit(&row(&[("a", 200.0, 120.0), ("b", 250.0, 80.0)]));
+        morph.near(Some("a"));
+        for _ in 0..30 {
+            morph.step(STEP);
+        }
+        let shapes = morph.shapes();
+        assert_eq!(shapes[0].group, shapes[1].group, "over another island the two flow together");
+        assert!(shapes[0].hh > 16.5, "the island under the pointer swells to take it");
+        assert_eq!(trace(&shapes, 1.0).len(), 1);
+        assert!(morph.veil("b") < 0.2, "the dragged island's text clears so the two do not print over each other");
+        assert_eq!(morph.veil("a"), 1.0);
+        morph.melt("b", "a");
+        morph.lift(None);
+        morph.fit(&row(&[("a", 180.0, 200.0)]));
+        let mut steps = 0;
+        while morph.shapes().len() > 1 {
+            morph.step(STEP);
+            steps += 1;
+            assert_eq!(trace(&morph.shapes(), 1.0).len(), 1, "it never comes apart on the way in");
+            assert!(steps < 600, "the island never melted away");
+        }
+        settle(&mut morph);
+        assert_eq!(morph.segment("a").unwrap(), (180.0, 200.0));
+        assert_eq!(morph.shapes()[0].hh, 16.0);
+    }
+
+    #[test]
+    fn a_split_island_buds_out_of_its_parent_and_lets_go() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 200.0, 200.0)]));
+        settle(&mut morph);
+        morph.bud("b", "a", 240.0);
+        morph.lift(Some("b"));
+        morph.fit(&row(&[("a", 180.0, 120.0), ("b", 240.0, 80.0)]));
+        for _ in 0..10 {
+            morph.step(STEP);
+        }
+        let shapes = morph.shapes();
+        assert_eq!(shapes.len(), 2);
+        assert_eq!(shapes[0].group, shapes[1].group);
+        assert_eq!(trace(&shapes, 1.0).len(), 1, "it starts inside its parent");
+        morph.fit(&row(&[("a", 180.0, 120.0), ("b", 420.0, 80.0)]));
+        morph.lift(None);
+        settle(&mut morph);
+        let shapes = morph.shapes();
+        assert_ne!(shapes[0].group, shapes[1].group, "once apart they no longer pull on each other");
+        assert_eq!(trace(&shapes, 1.0).len(), 2);
+    }
+
+    #[test]
+    fn islands_far_apart_are_traced_one_by_one() {
+        let a = Shape { cx: 60.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 0 };
+        let b = Shape { cx: 3000.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 1 };
+        let near = Shape { cx: 172.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 2 };
+        let found = clusters(&[a, b, near]);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].len(), 2);
+        assert_eq!(trace(&[a, b, near], 1.25).len(), 3);
     }
 
     #[test]

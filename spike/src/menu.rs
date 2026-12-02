@@ -153,6 +153,9 @@ impl App {
             if members.len() > 1 {
                 entries.push(Entry::command(format!("split:{id}"), "Split apart", false));
             }
+            if self.spot(id).is_some() {
+                entries.push(Entry::command(format!("unplace:{id}"), "Reset position", false));
+            }
         }
         if !entries.is_empty() {
             entries.push(Entry::Separator);
@@ -174,7 +177,7 @@ impl App {
             .collect();
         entries.push(Entry::Sub("Show".into(), show));
         entries.push(Entry::command("pause".into(), "Pause alerts", self.paused));
-        entries.push(Entry::command("refraction".into(), "Glass refraction", self.stage.refracting()));
+        entries.push(Entry::command("refraction".into(), "Glass refraction", self.refracting()));
         entries.push(Entry::command("log".into(), "Open log", false));
         entries.push(Entry::Separator);
         entries.push(Entry::command("quit".into(), "Quit", false));
@@ -202,6 +205,7 @@ impl App {
             }
             ["merge", a, b] => self.join(a, b)?,
             ["split", a] => self.part(a)?,
+            ["unplace", a] => self.unplace(a),
             ["show", island] => self.show(island)?,
             ["pin", island] => self.pin(island),
             ["pause"] => {
@@ -210,7 +214,7 @@ impl App {
                 Ok(())
             }
             ["refraction"] => {
-                self.refract(!self.stage.refracting())?;
+                self.refract(!self.refracting())?;
                 Ok(())
             }
             ["log"] => {
@@ -326,7 +330,7 @@ impl App {
         }
         self.sheet.close(false);
         self.close_card()?;
-        let region = self.region()?;
+        let region = self.anchor(at)?;
         self.popup.open(entries, at, region)
     }
 
@@ -345,7 +349,7 @@ impl App {
             self.open_card()?;
         }
         let at = self.gear_anchor().or_else(|| self.island_top()).unwrap_or_else(cursor);
-        let region = self.region()?;
+        let region = self.anchor(at)?;
         let view = View::Island { members, active: 0, from_app: None };
         let data = self.sheet_data(&view);
         note!("settings popup open: island");
@@ -361,7 +365,7 @@ impl App {
             }
         }
         let at = self.gear_anchor().or_else(|| self.island_top()).unwrap_or_else(cursor);
-        let region = self.region()?;
+        let region = self.anchor(at)?;
         let view = View::Island { members: vec![id.to_string()], active: 0, from_app: None };
         let data = self.sheet_data(&view);
         note!("settings popup open: {id}");
@@ -372,7 +376,7 @@ impl App {
         self.popup.close(false);
         self.close_card()?;
         let at = self.island_top().unwrap_or_else(cursor);
-        let region = self.region()?;
+        let region = self.anchor(at)?;
         let view = View::App { tab };
         let data = self.sheet_data(&view);
         note!("settings popup open: app/{}", tab.name());
@@ -443,7 +447,7 @@ impl App {
             island,
             catalog,
             paused: self.paused,
-            refraction: self.stage.refracting(),
+            refraction: self.refracting(),
             auto_detect: self.auto_detect,
             detected_count: self.detected.len(),
             packages_dir,
@@ -613,25 +617,23 @@ impl App {
         }
     }
 
-    fn region(&self) -> Result<RECT> {
-        let m = self.bar.monitor;
-        let bar = self.bar.rect()?;
-        let region = match self.bar.edge {
-            Edge::Bottom => RECT { bottom: bar.top, ..m },
-            Edge::Top => RECT { top: bar.bottom, ..m },
-            Edge::Left => RECT { left: bar.right, ..m },
-            Edge::Right => RECT { right: bar.left, ..m },
+    fn anchor(&mut self, at: POINT) -> Result<RECT> {
+        let rail = self.rail_under(at).unwrap_or(self.home());
+        self.host(rail)?;
+        let bar = &self.rails[rail].bar;
+        let m = bar.monitor;
+        let rect = bar.rect()?;
+        let region = match bar.edge {
+            Edge::Bottom => RECT { bottom: rect.top, ..m },
+            Edge::Top => RECT { top: rect.bottom, ..m },
+            Edge::Left => RECT { left: rect.right, ..m },
+            Edge::Right => RECT { right: rect.left, ..m },
         };
         Ok(region)
     }
 
     fn island_top(&self) -> Option<POINT> {
-        let slot = self.slot?;
-        if !self.shown {
-            return None;
-        }
-        let bar = self.bar.rect().ok()?;
-        let r = self.bar.place(&bar, slot.along, slot.length);
+        let r = self.seat_rect(self.lanes.get(self.focus)?)?;
         Some(POINT { x: (r.left + r.right) / 2, y: r.top })
     }
 

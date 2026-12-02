@@ -383,6 +383,7 @@ impl SettingsSheet {
     pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32, light: bool) -> Result<()> {
         self.reset()?;
         self.root.Children()?.RemoveAll()?;
+        self.shell.content.Children()?.Remove(&self.layer)?;
         self.palette = Palette::new(light);
         self.shell = Shell::new(&self.comp, scale, light)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;

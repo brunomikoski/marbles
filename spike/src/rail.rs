@@ -1,0 +1,568 @@
+use std::rc::Rc;
+use std::time::Instant;
+
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::PtInRect;
+use windows::Win32::UI::Accessibility::UnhookWinEvent;
+use windows::Win32::UI::Shell::{ABM_NEW, ABM_REMOVE, NIM_MODIFY};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, GetWindow, SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, GW_HWNDPREV, HWND_TOPMOST,
+    LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TRANSPARENT,
+};
+use windows::UI::Composition::Compositor;
+
+use crate::draw::Painter;
+use crate::gap::{Gap, Scanner};
+use crate::island::{self, Island};
+use crate::spot::{self, Seat, Spot, Want};
+use crate::stage::{Look, Stage};
+use crate::status::Status;
+use crate::taskbar::Taskbar;
+use crate::{morph, tray, App, TOP_FALLBACK_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS, WATCH_TIMER};
+
+// One taskbar's share of the dock: the invisible window that takes the pointer over that taskbar, the stage
+// that draws on it, and the free stretches between its buttons.
+pub(crate) struct Rail {
+    pub bar: Taskbar,
+    pub hwnd: HWND,
+    pub stage: Stage,
+    pub painter: Rc<Painter>,
+    pub capsule: f32,
+    pub thickness: i32,
+    pub free: Vec<Gap>,
+    pub hit_rects: Vec<RECT>,
+    pub shown: bool,
+    pub fullscreen: bool,
+}
+
+impl Rail {
+    pub fn new(comp: &Compositor, bar: Taskbar, hwnd: HWND, refract: bool) -> Result<Rail> {
+        let style = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        let stage_hwnd = crate::create_window(w!("IslandSpikeStage"), Some(crate::stage_proc), None, style)?;
+        unsafe { SetLayeredWindowAttributes(stage_hwnd, COLORREF(0), 255, LWA_ALPHA)? };
+        let (target, root) = crate::host(comp, stage_hwnd)?;
+        let rect = bar.rect()?;
+        let capsule = crate::capsule(&bar, &rect);
+        let painter = Rc::new(Painter::new(comp, bar.scale)?);
+        let look = Look { scale: bar.scale, stem: capsule, refract, light: bar.light };
+        let stage = Stage::new(comp, stage_hwnd, target, root, look)?;
+        crate::appbar(hwnd, ABM_NEW);
+        Ok(Rail {
+            thickness: bar.thickness(&rect),
+            bar,
+            hwnd,
+            stage,
+            painter,
+            capsule,
+            free: Vec::new(),
+            hit_rects: Vec::new(),
+            shown: false,
+            fullscreen: false,
+        })
+    }
+
+    pub fn open(comp: &Compositor, bar: Taskbar, refract: bool) -> Result<Rail> {
+        let hwnd = crate::create_window(w!("IslandSpikeRail"), Some(crate::rail_proc), None, WS_EX_NOACTIVATE)?;
+        Rail::new(comp, bar, hwnd, refract)
+    }
+
+    fn close(self) {
+        let (hwnd, stage) = (self.hwnd, self.stage.hwnd());
+        crate::appbar(hwnd, ABM_REMOVE);
+        drop(self);
+        unsafe {
+            let _ = DestroyWindow(stage);
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    fn adopt(&mut self, comp: &Compositor, bar: Taskbar) -> Result<bool> {
+        let rect = bar.rect()?;
+        let capsule = crate::capsule(&bar, &rect);
+        let rebuilt = bar.scale != self.bar.scale || bar.light != self.bar.light || capsule != self.capsule;
+        self.bar = bar;
+        self.thickness = self.bar.thickness(&rect);
+        if !rebuilt {
+            return Ok(false);
+        }
+        self.capsule = capsule;
+        self.painter = Rc::new(Painter::new(comp, self.bar.scale)?);
+        self.stage.rebuild(self.bar.scale, capsule, self.bar.light)?;
+        note!("rebuilt the dock on {}: scale={} light={} capsule={capsule} px", self.bar.id, self.bar.scale, self.bar.light);
+        Ok(true)
+    }
+
+    pub fn scan(&mut self, scanner: &Scanner) -> Result<bool> {
+        let gaps = self.bar.gaps(scanner, self.capsule as i32 + crate::margin(&self.bar) * 2)?;
+        if gaps == self.free {
+            return Ok(false);
+        }
+        self.free = gaps;
+        Ok(true)
+    }
+
+    pub fn open_spans(&self) -> Vec<(f32, f32)> {
+        let margin = crate::margin(&self.bar);
+        self.free
+            .iter()
+            .map(|gap| ((gap.start + margin) as f32, (gap.end - margin) as f32))
+            .filter(|(start, end)| end > start)
+            .collect()
+    }
+}
+
+pub(crate) fn seat_rects(seats: &[Seat], thickness: i32, horizontal: bool) -> Vec<RECT> {
+    seats
+        .iter()
+        .map(|seat| (seat.along.floor() as i32, seat.end().ceil() as i32))
+        .filter(|(start, end)| end > start)
+        .map(|(start, end)| {
+            if horizontal {
+                return RECT { left: start, top: 0, right: end, bottom: thickness };
+            }
+            RECT { left: 0, top: start, right: thickness, bottom: end }
+        })
+        .collect()
+}
+
+impl App {
+    pub(crate) fn home(&self) -> usize {
+        self.lanes.get(self.focus).map_or(0, |lane| lane.rail)
+    }
+
+    pub(crate) fn shown(&self) -> bool {
+        self.rails.iter().any(|rail| rail.shown)
+    }
+
+    pub(crate) fn refracting(&self) -> bool {
+        self.rails[0].stage.refracting()
+    }
+
+    pub(crate) fn rail_of(&self, hwnd: HWND) -> Option<usize> {
+        self.rails.iter().position(|rail| rail.hwnd == hwnd)
+    }
+
+    pub(crate) fn stage_of(&self, hwnd: HWND) -> Option<usize> {
+        self.rails.iter().position(|rail| rail.stage.hwnd() == hwnd)
+    }
+
+    pub(crate) fn rail_under(&self, point: POINT) -> Option<usize> {
+        self.rails.iter().position(|rail| unsafe { PtInRect(&rail.bar.monitor, point) }.as_bool())
+    }
+
+    pub(crate) fn rail_named(&self, id: &str) -> Option<usize> {
+        self.rails.iter().position(|rail| rail.bar.id == id)
+    }
+
+    pub(crate) fn spot_key(&self, id: &str) -> String {
+        let lane = self.layout.iter().find(|lane| lane.iter().any(|member| member == id));
+        lane.and_then(|lane| lane.first()).cloned().unwrap_or_else(|| id.to_string())
+    }
+
+    pub(crate) fn spot(&self, id: &str) -> Option<&Spot> {
+        let key = self.spot_key(id);
+        self.spots.iter().find(|(owner, _)| *owner == key).map(|(_, spot)| spot)
+    }
+
+    pub(crate) fn set_spot(&mut self, id: &str, spot: Option<Spot>) {
+        let key = self.spot_key(id);
+        self.spots.retain(|(owner, _)| *owner != key);
+        if let Some(spot) = spot {
+            self.spots.push((key, spot));
+        }
+    }
+
+    pub(crate) fn rail_for(&self, key: &str) -> usize {
+        if let Some(grab) = self.grab.as_ref().filter(|grab| grab.key == key) {
+            return grab.rail.min(self.rails.len() - 1);
+        }
+        self.spot(key).and_then(|spot| self.rail_named(&spot.bar)).unwrap_or(0)
+    }
+
+    pub(crate) fn statuses(&self) -> Vec<Status> {
+        self.lanes.iter().map(|lane| lane.island.status().clone()).collect()
+    }
+
+    pub(crate) fn seats_but(&self, rail: usize, but: usize) -> Vec<Seat> {
+        self.lanes
+            .iter()
+            .enumerate()
+            .filter(|(at, lane)| *at != but && lane.rail == rail)
+            .filter_map(|(_, lane)| lane.seat)
+            .collect()
+    }
+
+    pub(crate) fn lane_under(&self, rail: usize, along: f32) -> Option<usize> {
+        self.lanes.iter().position(|lane| lane.rail == rail && lane.seat.is_some_and(|seat| seat.holds(along)))
+    }
+
+    pub(crate) fn lane_at(&self, rail: usize, along: f32) -> Option<usize> {
+        if let Some(lane) = self.lane_under(rail, along) {
+            return Some(lane);
+        }
+        let far = |seat: Seat| (seat.centre() - along).abs();
+        let on = self.lanes.iter().enumerate().filter(|(_, lane)| lane.rail == rail);
+        let seated = on.filter_map(|(at, lane)| lane.seat.map(|seat| (at, far(seat))));
+        seated.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(at, _)| at)
+    }
+
+    pub(crate) fn on_island(&self, cursor: POINT) -> bool {
+        for rail in &self.rails {
+            if !rail.shown {
+                continue;
+            }
+            let Ok(bar) = rail.bar.rect() else {
+                continue;
+            };
+            let local = POINT { x: cursor.x - bar.left, y: cursor.y - bar.top };
+            if rail.hit_rects.iter().any(|rect| unsafe { PtInRect(rect, local) }.as_bool()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn dress(&mut self, at: usize) -> Result<()> {
+        let lane = &self.lanes[at];
+        let rail = &self.rails[lane.rail];
+        let status = lane.island.status().clone();
+        let quiet = lane.island.quiet;
+        let mut island = Island::new(&self.comp, rail.painter.clone(), rail.bar.scale, rail.capsule, status, rail.bar.light)?;
+        island.quiet = quiet;
+        self.lanes[at].island = island;
+        Ok(())
+    }
+
+    pub(crate) fn rehome(&mut self) -> Result<bool> {
+        let mut moved = false;
+        for at in 0..self.lanes.len() {
+            let rail = self.rail_for(self.lanes[at].key());
+            if rail == self.lanes[at].rail {
+                continue;
+            }
+            self.lanes[at].rail = rail;
+            self.dress(at)?;
+            moved = true;
+        }
+        if moved {
+            self.seat()?;
+        }
+        Ok(moved)
+    }
+
+    pub(crate) fn host(&mut self, rail: usize) -> Result<()> {
+        let bar = &self.rails[rail].bar;
+        let look = (bar.scale, bar.light);
+        let mut changed = rail != self.card_rail;
+        if changed && self.card.open {
+            self.rails[self.card_rail].stage.close();
+        }
+        if self.dressed != Some(look) {
+            let painter = self.rails[rail].painter.clone();
+            self.card.rescale(painter.clone(), look.0, look.1)?;
+            self.popup.rescale(painter.clone(), look.0, look.1)?;
+            self.sheet.rescale(painter, look.0, look.1)?;
+            self.dressed = Some(look);
+            changed = true;
+        }
+        if !changed {
+            return Ok(());
+        }
+        self.card_rail = rail;
+        self.seat()
+    }
+
+    pub(crate) fn relayout(&mut self) -> Result<()> {
+        let mut bars = Taskbar::all()?;
+        let first = bars.remove(0);
+        if first.hwnd != self.rails[0].bar.hwnd {
+            unsafe {
+                let _ = UnhookWinEvent(self.hook);
+            }
+            self.hook = crate::hook_bar(&first);
+        }
+        let homes: Vec<String> = self.lanes.iter().map(|lane| self.rails[lane.rail].bar.id.clone()).collect();
+        let refract = self.refracting();
+        let mut rebuilt = vec![self.rails[0].adopt(&self.comp, first)?];
+        let mut old: Vec<Option<Rail>> = self.rails.drain(1..).map(Some).collect();
+        for bar in bars {
+            let found = old.iter_mut().find(|slot| slot.as_ref().is_some_and(|rail| rail.bar.id == bar.id));
+            if let Some(mut rail) = found.and_then(Option::take) {
+                rebuilt.push(rail.adopt(&self.comp, bar)?);
+                self.rails.push(rail);
+                continue;
+            }
+            let id = bar.id.clone();
+            match Rail::open(&self.comp, bar, refract) {
+                Ok(rail) => {
+                    note!("a taskbar on {id} joined");
+                    rebuilt.push(true);
+                    self.rails.push(rail);
+                }
+                Err(e) => note!("the taskbar on {id} gets no dock: {e:?}"),
+            }
+        }
+        for rail in old.into_iter().flatten() {
+            note!("the taskbar on {} left", rail.bar.id);
+            rail.close();
+        }
+        self.card_rail = self.card_rail.min(self.rails.len() - 1);
+        for at in 0..self.lanes.len() {
+            let rail = self.rail_for(self.lanes[at].key());
+            let same = self.rails[rail].bar.id == homes[at];
+            self.lanes[at].rail = rail;
+            if same && !rebuilt[rail] {
+                continue;
+            }
+            self.dress(at)?;
+        }
+        self.dressed = None;
+        self.host(self.home())?;
+        self.seat()?;
+        tray::show(self.hwnd, NIM_MODIFY, &self.rails[0].bar);
+        for rail in &mut self.rails {
+            rail.scan(&self.scanner)?;
+            note!("layout {} edge={:?} autohide={} free={:?}", rail.bar.id, rail.bar.edge, rail.bar.autohide, rail.free);
+        }
+        self.place(self.statuses())
+    }
+
+    pub(crate) fn place(&mut self, statuses: Vec<Status>) -> Result<()> {
+        self.rehome()?;
+        for r in 0..self.rails.len() {
+            let on: Vec<usize> = (0..self.lanes.len()).filter(|&at| self.lanes[at].rail == r).collect();
+            let rail = &self.rails[r];
+            let scale = rail.bar.scale;
+            let capsule = rail.capsule;
+            let length = rail.bar.length(&rail.bar.rect()?) as f32;
+            let mut wants = Vec::new();
+            let mut lifted = None;
+            for (slot, &at) in on.iter().enumerate() {
+                let lane = &self.lanes[at];
+                let spot = self.spot(lane.key());
+                let mut full = capsule;
+                if rail.bar.horizontal() {
+                    full = lane.island.natural(&statuses[at])?.max(capsule);
+                }
+                if let Some(width) = spot.and_then(|spot| spot.width).filter(|_| rail.bar.horizontal()) {
+                    full = (width * scale).max(capsule);
+                }
+                let mut wish = spot.map(|spot| spot.wish(length, full, scale));
+                if let Some(grab) = self.grab.as_ref().filter(|grab| grab.moved && grab.key == lane.key()) {
+                    lifted = Some(slot);
+                    wish = Some(grab.wish);
+                    full = grab.length.unwrap_or(full);
+                }
+                wants.push(Want { wish, full, least: capsule });
+            }
+            let hollow = self.grab.as_ref().filter(|grab| grab.rail == r).and_then(|grab| grab.hollow);
+            let spans = rail.open_spans();
+            let space = morph::SPACE * scale;
+            let mut seats = spot::settle(&spans, &wants, space, lifted, hollow);
+            let aim = self.grab.as_ref().filter(|grab| grab.rail == r).and_then(|grab| grab.aim);
+            let mut target = None;
+            let mut pushed = Vec::new();
+            if let (Some(slot), Some(pointer)) = (lifted, aim) {
+                let rest = seats.clone();
+                let onto = spot::make_way(&spans, &mut seats, slot, pointer, capsule / 2.0, space);
+                target = onto.map(|slot| self.lanes[on[slot]].key().to_string());
+                let moved = (0..on.len()).filter(|&other| other != slot && rest[other] != seats[other]);
+                pushed = moved.map(|other| self.lanes[on[other]].key().to_string()).collect();
+            }
+            let mut fit = Vec::new();
+            let mut tints = Vec::new();
+            for (&at, seat) in on.iter().zip(seats) {
+                let lane = &mut self.lanes[at];
+                let status = statuses[at].clone();
+                let key = lane.key().to_string();
+                tints.push((key.clone(), island::tint(status.tone)));
+                lane.seat = seat;
+                lane.island.show(status, seat.map_or(capsule, |seat| seat.length))?;
+                if let Some(seat) = seat {
+                    fit.push((key, seat.along, seat.length));
+                }
+            }
+            let stage = &mut self.rails[r].stage;
+            stage.fit(&fit);
+            for (key, tint) in tints {
+                stage.tint(&key, tint);
+            }
+            let Some(grab) = self.grab.as_mut().filter(|grab| grab.rail == r && grab.aim.is_some()) else {
+                continue;
+            };
+            grab.pushed = pushed;
+            if grab.onto == target {
+                continue;
+            }
+            grab.onto = target;
+            stage.near(grab.onto.as_deref());
+        }
+        for r in 0..self.rails.len() {
+            self.follow(r)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn follow(&mut self, r: usize) -> Result<()> {
+        let rail = &self.rails[r];
+        let rect = rail.bar.rect()?;
+        if rail.bar.thickness(&rect) != rail.thickness {
+            crate::schedule_layout(self.hwnd);
+        }
+        let seats: Vec<Seat> = self.lanes.iter().filter(|lane| lane.rail == r).filter_map(|lane| lane.seat).collect();
+        if seats.is_empty() || rail.fullscreen || !rail.bar.visible(&rect) {
+            return self.hide(r, &rect);
+        }
+        unsafe {
+            SetWindowPos(
+                rail.hwnd,
+                Some(HWND_TOPMOST),
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )?;
+        }
+        let rects = seat_rects(&seats, rail.bar.thickness(&rect), rail.bar.horizontal());
+        let rail = &mut self.rails[r];
+        if rects != rail.hit_rects {
+            crate::apply_hit_region(rail.hwnd, &rects);
+            rail.hit_rects = rects;
+        }
+        rail.stage.place(&rail.bar, &rect)?;
+        if self.card.open && self.card_rail == r {
+            let landing = rail.stage.landing(self.card.size());
+            self.card.open_at(landing)?;
+        }
+        if rail.shown {
+            return Ok(());
+        }
+        rail.shown = true;
+        note!("shown on {} at {rect:?}", rail.bar.id);
+        self.check_top(TOP_FALLBACK_MS);
+        self.refresh()
+    }
+
+    fn hide(&mut self, r: usize, rect: &RECT) -> Result<()> {
+        if !self.rails[r].shown {
+            return Ok(());
+        }
+        let rail = &mut self.rails[r];
+        unsafe {
+            let _ = ShowWindow(rail.hwnd, SW_HIDE);
+        }
+        rail.shown = false;
+        rail.hit_rects.clear();
+        let _ = rail.stage.hover(None);
+        note!("hidden on {}: fullscreen={} bar={rect:?}", rail.bar.id, rail.fullscreen);
+        if self.card_rail == r {
+            self.close_card()?;
+        }
+        self.rails[r].stage.hide();
+        if self.shown() {
+            return Ok(());
+        }
+        self.over_island = false;
+        self.stop(WAKE_TIMER);
+        self.stop(TOP_TIMER);
+        Ok(())
+    }
+
+    pub(crate) fn nudge(&mut self) -> Result<()> {
+        self.check_top(TOP_SOON_MS);
+        let now = Instant::now();
+        let first = *self.nudged.get_or_insert(now);
+        if now - first >= WATCH_MAX {
+            return Ok(());
+        }
+        unsafe { SetTimer(Some(self.hwnd), WATCH_TIMER, WATCH_QUIET_MS, None) };
+        Ok(())
+    }
+
+    pub(crate) fn watch(&mut self) -> Result<()> {
+        self.nudged = None;
+        let started = Instant::now();
+        let mut changed = false;
+        for r in 0..self.rails.len() {
+            if self.rails[r].fullscreen {
+                continue;
+            }
+            let used = self.grab.is_some() || self.lanes.iter().any(|lane| lane.rail == r);
+            if !used {
+                continue;
+            }
+            if !self.rails[r].scan(&self.scanner)? {
+                continue;
+            }
+            let rail = &self.rails[r];
+            note!("free space on {} changed: {:?} (scan {} ms)", rail.bar.id, rail.free, started.elapsed().as_millis());
+            changed = true;
+        }
+        if !changed {
+            return Ok(());
+        }
+        self.place(self.statuses())
+    }
+
+    pub(crate) fn check_top(&mut self, after: u32) {
+        if !self.shown() {
+            return;
+        }
+        self.top_after = after;
+        unsafe { SetTimer(Some(self.hwnd), TOP_TIMER, after, None) };
+    }
+
+    pub(crate) fn keep_on_top(&mut self) -> Result<()> {
+        let after = self.top_after;
+        self.stop(TOP_TIMER);
+        self.check_top(TOP_FALLBACK_MS);
+        if !self.rails.iter().any(|rail| rail.shown && below(rail)) {
+            return Ok(());
+        }
+        self.drops += 1;
+        note!("island was below the taskbar: re-raised (drop {}, {after} ms check)", self.drops);
+        self.raise()
+    }
+
+    pub(crate) fn raise(&self) -> Result<()> {
+        for rail in self.rails.iter().filter(|rail| rail.shown) {
+            rail.stage.raise()?;
+            unsafe { SetWindowPos(rail.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)? };
+        }
+        Ok(())
+    }
+}
+
+fn below(rail: &Rail) -> bool {
+    let mut current = rail.hwnd;
+    for _ in 0..1024 {
+        let Ok(above) = (unsafe { GetWindow(current, GW_HWNDPREV) }) else {
+            return false;
+        };
+        if above == rail.bar.hwnd {
+            return true;
+        }
+        current = above;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_islands_take_the_pointer_and_the_taskbar_between_them_stays_clickable() {
+        let seats = [Seat { along: 108.2, length: 99.6 }, Seat { along: 220.0, length: 80.0 }];
+        assert_eq!(
+            seat_rects(&seats, 48, true),
+            [RECT { left: 108, top: 0, right: 208, bottom: 48 }, RECT { left: 220, top: 0, right: 300, bottom: 48 }]
+        );
+        let side = [Seat { along: 22.0, length: 32.0 }];
+        assert_eq!(seat_rects(&side, 48, false), [RECT { left: 0, top: 22, right: 48, bottom: 54 }]);
+        assert!(seat_rects(&[], 48, true).is_empty());
+    }
+}

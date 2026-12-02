@@ -14,6 +14,7 @@ mod draw;
 mod fetch;
 mod gap;
 mod glass;
+mod grab;
 mod group;
 mod inbox;
 mod integrations;
@@ -25,9 +26,11 @@ mod popup;
 mod presence;
 mod process;
 mod quiet;
+mod rail;
 mod refract;
 mod settings;
 mod sheet;
+mod spot;
 mod stage;
 mod status;
 mod taskbar;
@@ -39,13 +42,12 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::mem::size_of;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, Interface, Result, BOOL, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, PtInRect, SetWindowRgn, RGN_OR};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -54,33 +56,35 @@ use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
 };
-use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ShellExecuteW, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE,
-    APPBARDATA, NIM_ADD, NIM_MODIFY,
+    APPBARDATA, NIM_ADD,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ASFW_ANY,
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW,
-    PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetLayeredWindowAttributes,
-    SetTimer, SetWindowPos, ShowWindow, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE,
-    EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, MA_NOACTIVATE, MSG,
-    OBJID_WINDOW, PM_REMOVE, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_MOUSEWHEEL, WM_RBUTTONDOWN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNORMAL,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW,
+    PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+    SetTimer, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE,
+    EVENT_SYSTEM_FOREGROUND, IDC_ARROW, MA_NOACTIVATE, MSG,
+    OBJID_WINDOW, PM_REMOVE, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_MOUSEWHEEL, WM_RBUTTONDOWN, SW_SHOWNORMAL,
     WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, ContainerVisual};
 
 use serde_json::{Map, Value};
+use windows::Win32::Foundation::ERROR_CLASS_ALREADY_EXISTS;
+use windows::Win32::UI::WindowsAndMessaging::{SetCursor, IDC_SIZEWE, WM_CAPTURECHANGED, WM_SETCURSOR};
 
 use card::{Card, Content, Hit};
-use draw::Painter;
-use gap::{Gap, Scanner};
+use gap::Scanner;
+use grab::Grab;
 use inbox::Letter;
 use fetch::Fetcher;
 use integrations::antigravity::Antigravity;
@@ -92,13 +96,15 @@ use integrations::demo::Demo;
 use integrations::markets::Markets;
 use integrations::sim::Sim;
 use group::Lane;
-use island::{Form, Island};
+use island::Island;
 use menu::Answer;
 use popup::{Key, Popup};
 use presence::{Presence, PRESENCE_MSG};
 use quiet::Quiet;
+use rail::Rail;
 use sheet::{SettingsSheet, Tab};
-use stage::{Place, Stage, CAPTURE_MSG};
+use spot::{Grip, Spot};
+use stage::CAPTURE_MSG;
 use status::{Action, Integration, Item, Outcome, Part, Status, Tone};
 use taskbar::Taskbar;
 use tray::TRAY_MSG;
@@ -112,7 +118,6 @@ const LAYOUT_TIMER: usize = 2;
 const WATCH_TIMER: usize = 3;
 const TOP_TIMER: usize = 4;
 const WAKE_TIMER: usize = 5;
-const SETTLE_TIMER: usize = 6;
 const ROTATE_TIMER: usize = 7;
 const OPEN_TIMER: usize = 8;
 const CLOSE_TIMER: usize = 9;
@@ -133,6 +138,8 @@ const CLOSE_MS: u32 = 400;
 const LINGER_MS: u32 = 6000;
 const HOLD_TIMER: usize = 25;
 const HOLD_MS: u32 = 7000;
+const SPLIT_TIMER: usize = 26;
+const SPLIT_MS: u32 = 450;
 const HIDE_MS: u32 = 160;
 const LAYOUT_DEBOUNCE_MS: u32 = 300;
 const WATCH_QUIET_MS: u32 = 200;
@@ -141,7 +148,6 @@ const TOP_SOON_MS: u32 = 300;
 // Windows raises no event when another window moves above ours, and the taskbar sometimes rises with no click,
 // so this slow check backs up the checks that follow every foreground and taskbar event.
 const TOP_FALLBACK_MS: u32 = 5000;
-const SETTLE_MS: u32 = 700;
 const WAKE_SLACK_MS: u32 = 20;
 const TIMER_MAX_MS: u128 = 0x7FFF_FFFF;
 const FRAME: Duration = Duration::from_millis(16);
@@ -209,31 +215,21 @@ fn write_note(text: String) {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Slot {
-    form: Form,
-    along: i32,
-    length: i32,
-}
-
 struct App {
     hwnd: HWND,
     comp: Compositor,
-    stage: Stage,
+    rails: Vec<Rail>,
     scanner: Scanner,
-    bar: Taskbar,
-    thickness: i32,
-    gap: Option<Gap>,
-    slot: Option<Slot>,
-    pending: Option<Slot>,
     lanes: Vec<Lane>,
     layout: Vec<Vec<String>>,
+    spots: Vec<(String, Spot)>,
+    grab: Option<Grab>,
+    card_rail: usize,
+    dressed: Option<(f32, bool)>,
     pinned: Vec<String>,
     presence: Presence,
     focus: usize,
     arranged: bool,
-    painter: Rc<Painter>,
-    capsule: f32,
     card: Card,
     popup: Popup,
     sheet: SettingsSheet,
@@ -256,226 +252,29 @@ struct App {
     handing: Option<Handoff>,
     inbox: Option<Receiver<Letter>>,
     hook: HWINEVENTHOOK,
-    fullscreen: bool,
-    shown: bool,
     paused: bool,
     drops: u32,
     nudged: Option<Instant>,
     top_after: u32,
-    hit_rects: Vec<RECT>,
 }
 
 impl App {
     fn tick(&mut self) -> Result<()> {
-        let islands: Vec<(&str, &Island)> = self.lanes.iter().map(|lane| (lane.key(), &lane.island)).collect();
-        self.stage.tick(&islands, &self.card)?;
+        for (at, rail) in self.rails.iter_mut().enumerate() {
+            let islands: Vec<(&str, &Island)> =
+                self.lanes.iter().filter(|lane| lane.rail == at).map(|lane| (lane.key(), &lane.island)).collect();
+            rail.stage.tick(&islands, &self.card)?;
+        }
         self.popup.tick()?;
         self.sheet.tick()
     }
 
-    fn follow(&mut self) -> Result<()> {
-        let rect = self.bar.rect()?;
-        if self.bar.thickness(&rect) != self.thickness {
-            schedule_layout(self.hwnd);
-        }
-        let slot = match self.slot {
-            Some(slot) if !self.fullscreen && self.bar.visible(&rect) => slot,
-            _ => {
-                if self.shown {
-                    unsafe {
-                        let _ = ShowWindow(self.hwnd, SW_HIDE);
-                    }
-                    self.shown = false;
-                    self.over_island = false;
-                    let _ = self.stage.hover(None);
-                    self.close_card()?;
-                    self.stage.hide();
-                    self.stop(WAKE_TIMER);
-                    self.stop(TOP_TIMER);
-                    note!("hidden: fullscreen={} slot={:?} bar={rect:?}", self.fullscreen, self.slot);
-                }
-                return Ok(());
-            }
-        };
-        let r = self.bar.place(&rect, slot.along, slot.length);
-        unsafe {
-            SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            )?;
-        }
-        let widths: Vec<f32> = self.lanes.iter().map(|lane| lane.island.width()).collect();
-        let rects = pill_rects(
-            slot.length,
-            self.bar.thickness(&rect),
-            self.bar.horizontal(),
-            slot.form == Form::Compact,
-            &widths,
-            morph::SPACE * self.bar.scale,
-        );
-        if rects != self.hit_rects {
-            apply_hit_region(self.hwnd, &rects);
-            self.hit_rects = rects;
-        }
-        let centred = slot.form == Form::Compact;
-        self.stage.place(&self.bar, &rect, Place { along: slot.along, length: slot.length, centred })?;
-        if self.card.open {
-            let landing = self.stage.landing(self.card.size());
-            self.card.open_at(landing)?;
-        }
-        if !self.shown {
-            self.shown = true;
-            note!("shown at {r:?}");
-            self.check_top(TOP_FALLBACK_MS);
-            return self.refresh();
+    fn light(&self, cursor: Option<POINT>) -> Result<()> {
+        for rail in &self.rails {
+            let on = cursor.filter(|point| unsafe { PtInRect(&rail.bar.monitor, *point) }.as_bool());
+            rail.stage.hover(on.map(|point| (point.x, point.y)))?;
         }
         Ok(())
-    }
-
-    fn relayout(&mut self) -> Result<()> {
-        let bar = Taskbar::find()?;
-        if bar.hwnd != self.bar.hwnd {
-            unsafe {
-                let _ = UnhookWinEvent(self.hook);
-            }
-            self.hook = hook_bar(&bar);
-        }
-        let rect = bar.rect()?;
-        let rebuild = bar.scale != self.bar.scale || bar.light != self.bar.light || capsule(&bar, &rect) != self.capsule;
-        self.bar = bar;
-        self.thickness = self.bar.thickness(&rect);
-        if rebuild {
-            self.capsule = capsule(&self.bar, &rect);
-            self.painter = Rc::new(Painter::new(&self.comp, self.bar.scale)?);
-            for lane in &mut self.lanes {
-                let quiet = lane.island.quiet;
-                let status = lane.island.status().clone();
-                lane.island = Island::new(&self.comp, self.painter.clone(), self.bar.scale, self.capsule, status, self.bar.light)?;
-                lane.island.quiet = quiet;
-            }
-            self.popup.rescale(self.painter.clone(), self.bar.scale, self.bar.light)?;
-            self.sheet.rescale(self.painter.clone(), self.bar.scale, self.bar.light)?;
-            self.card.rescale(self.painter.clone(), self.bar.scale, self.bar.light)?;
-            self.stage.rebuild(self.bar.scale, self.capsule, self.bar.light)?;
-            self.seat()?;
-            tray::show(self.hwnd, NIM_MODIFY, &self.bar);
-            self.slot = None;
-            self.pending = None;
-            note!("rebuilt island: scale={} light={} capsule={} px", self.bar.scale, self.bar.light, self.capsule);
-        }
-        self.gap = scan(&self.bar, &self.scanner, self.capsule)?;
-        note!("layout edge={:?} autohide={} bar={rect:?} gap={:?}", self.bar.edge, self.bar.autohide, self.gap);
-        self.place(self.statuses())
-    }
-
-    fn statuses(&self) -> Vec<Status> {
-        self.lanes.iter().map(|lane| lane.island.status().clone()).collect()
-    }
-
-    fn place(&mut self, statuses: Vec<Status>) -> Result<()> {
-        if self.lanes.is_empty() {
-            self.slot = None;
-            self.pending = None;
-            self.stage.fit(&[]);
-            return self.follow();
-        }
-        let mut wide = 0.0;
-        for (lane, status) in self.lanes.iter().zip(&statuses) {
-            wide += lane.island.wide_width(status)?;
-        }
-        let count = self.lanes.len() as f32;
-        let space = morph::SPACE * self.bar.scale * (count - 1.0).max(0.0);
-        let target = slot_for(&self.bar, self.gap, wide + space, self.capsule * count + space);
-        self.pending = None;
-        let window = match (self.slot, target) {
-            (Some(now), Some(next))
-                if next.form == now.form && next.length < now.length && next.along + next.length == now.along + now.length =>
-            {
-                self.pending = Some(next);
-                unsafe { SetTimer(Some(self.hwnd), SETTLE_TIMER, SETTLE_MS, None) };
-                Some(Slot { form: next.form, ..now })
-            }
-            _ => target,
-        };
-        self.slot = window;
-        let form = window.map_or(Form::Compact, |slot| slot.form);
-        let mut row = Vec::new();
-        let mut tints = Vec::new();
-        for (lane, status) in self.lanes.iter_mut().zip(statuses) {
-            tints.push((lane.key().to_string(), island::tint(status.tone)));
-            lane.island.show(status, form)?;
-            row.push((lane.key().to_string(), lane.island.width()));
-        }
-        self.stage.fit(&row);
-        for (key, tint) in tints {
-            self.stage.tint(&key, tint);
-        }
-        self.follow()
-    }
-
-    fn lane_at(&self, x: f32, y: f32) -> Option<usize> {
-        let slot = self.slot?;
-        let mut along = x;
-        if !self.bar.horizontal() {
-            along = y;
-        }
-        let space = morph::SPACE * self.bar.scale;
-        let widths: Vec<f32> = self.lanes.iter().map(|lane| lane.island.width()).collect();
-        let total = widths.iter().sum::<f32>() + space * (widths.len() as f32 - 1.0).max(0.0);
-        let mut edge = slot.length as f32 - total;
-        if slot.form == Form::Compact {
-            edge = (slot.length as f32 - total) / 2.0;
-        }
-        for (at, width) in widths.iter().enumerate() {
-            edge += width + space / 2.0;
-            if along < edge {
-                return Some(at);
-            }
-            edge += space / 2.0;
-        }
-        self.lanes.len().checked_sub(1)
-    }
-
-    fn settle(&mut self) -> Result<()> {
-        let Some(next) = self.pending.take() else {
-            return Ok(());
-        };
-        self.slot = Some(next);
-        self.follow()
-    }
-
-    fn nudge(&mut self) -> Result<()> {
-        self.check_top(TOP_SOON_MS);
-        if self.fullscreen {
-            return Ok(());
-        }
-        let now = Instant::now();
-        let first = *self.nudged.get_or_insert(now);
-        if now - first >= WATCH_MAX {
-            return Ok(());
-        }
-        unsafe { SetTimer(Some(self.hwnd), WATCH_TIMER, WATCH_QUIET_MS, None) };
-        Ok(())
-    }
-
-    fn watch(&mut self) -> Result<()> {
-        self.nudged = None;
-        if self.fullscreen {
-            return Ok(());
-        }
-        let started = Instant::now();
-        let gap = scan(&self.bar, &self.scanner, self.capsule)?;
-        if gap == self.gap {
-            return Ok(());
-        }
-        note!("gap changed: {:?} -> {gap:?} (scan {} ms)", self.gap, started.elapsed().as_millis());
-        self.gap = gap;
-        self.place(self.statuses())
     }
 
     fn content(&self, now: Instant) -> Content {
@@ -553,7 +352,7 @@ impl App {
             lane.current = choice.key.clone();
         }
         self.sync_rotation();
-        if !self.shown {
+        if !self.shown() {
             self.stop(WAKE_TIMER);
             self.stop(FETCH_TIMER);
             return Ok(());
@@ -571,7 +370,7 @@ impl App {
             let size = self.card.size();
             self.card.show(self.content(now))?;
             if self.card.size() != size {
-                let landing = self.stage.open(self.card.size());
+                let landing = self.rails[self.card_rail].stage.open(self.card.size());
                 self.card.open_at(landing)?;
             }
             if held && !self.card.holds() {
@@ -647,7 +446,7 @@ impl App {
         self.card.hover(None)?;
         self.card.close();
         self.card.hide();
-        self.stage.hand_over();
+        self.rails[self.card_rail].stage.hand_over();
         self.stop(CLOSE_TIMER);
         unsafe { SetTimer(Some(self.hwnd), HANDOFF_TIMER, HANDOFF_MS, None) };
         note!("card hands over to lane {}", handoff.lane);
@@ -660,7 +459,7 @@ impl App {
             return Ok(());
         };
         if handoff.hovered && !self.over_island {
-            self.stage.close();
+            self.rails[self.card_rail].stage.close();
             self.sync_rotation();
             return Ok(());
         }
@@ -694,7 +493,11 @@ impl App {
                 continue;
             }
             if route == "dock" {
-                match self.menu_route(&path)? {
+                let mut answer = self.menu_route(&path)?;
+                if answer.is_none() {
+                    answer = self.place_route(&path)?;
+                }
+                match answer {
                     Some(Answer::Now(text)) => reply.send(text),
                     Some(Answer::State) => asked.push(reply),
                     None if self.control(&path)? => asked.push(reply),
@@ -756,7 +559,7 @@ impl App {
 
     fn sync_rotation(&mut self) {
         let held = self.over_island || self.card.open;
-        self.rotate(self.cycling && self.shown && !held);
+        self.rotate(self.cycling && self.shown() && !held);
     }
 
     fn rotate(&mut self, on: bool) {
@@ -774,24 +577,29 @@ impl App {
     }
 
     fn open_card(&mut self) -> Result<()> {
-        if self.slot.is_none() {
+        let Some(lane) = self.lanes.get(self.focus) else {
+            return Ok(());
+        };
+        if lane.seat.is_none() {
             return Ok(());
         }
-        if !self.shown {
+        let rail = lane.rail;
+        if !self.rails[rail].shown {
             return Ok(());
         }
-        if self.lanes.is_empty() {
+        if self.grab.as_ref().is_some_and(|grab| grab.moved) {
             return Ok(());
         }
         self.handing = None;
         self.stop(HANDOFF_TIMER);
         self.settle_outcome();
+        self.host(rail)?;
         let content = self.content(Instant::now());
         let rows = content.items().len();
         self.card.show(content)?;
         let was = self.card.open;
         self.point(self.focus);
-        let landing = self.stage.open(self.card.size());
+        let landing = self.rails[rail].stage.open(self.card.size());
         self.card.open_at(landing)?;
         if !was {
             note!("card open: {rows} items, question {}", self.card.waiting());
@@ -808,13 +616,13 @@ impl App {
         self.stop(HOLD_TIMER);
         if self.handing.take().is_some() {
             self.stop(HANDOFF_TIMER);
-            self.stage.close();
+            self.rails[self.card_rail].stage.close();
         }
         if !self.card.open {
             return Ok(());
         }
         self.card.close();
-        self.stage.close();
+        self.rails[self.card_rail].stage.close();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), CLOSE_TIMER);
             SetTimer(Some(self.hwnd), HIDE_TIMER, HIDE_MS, None);
@@ -844,7 +652,7 @@ impl App {
         self.outcome = Some(outcome);
         self.card.hover(None)?;
         self.stop(CLOSE_TIMER);
-        self.stage.dim();
+        self.rails[self.card_rail].stage.dim();
         unsafe { SetTimer(Some(self.hwnd), SWAP_TIMER, SWAP_MS, None) };
         Ok(())
     }
@@ -857,7 +665,7 @@ impl App {
             return Ok(());
         }
         self.card.resolve(&outcome)?;
-        let landing = self.stage.open(self.card.size());
+        let landing = self.rails[self.card_rail].stage.open(self.card.size());
         self.card.open_at(landing)?;
         self.count();
         unsafe { SetTimer(Some(self.hwnd), RESULT_TIMER, RESULT_MS, None) };
@@ -901,13 +709,13 @@ impl App {
         note!("pointer left without a leave message (island {}, card {})", self.over_island, self.over_card);
         self.over_island = false;
         self.over_card = false;
-        let _ = self.stage.hover(None);
+        let _ = self.light(None);
         false
     }
 
     fn pointer_on(&self) -> bool {
         let cursor = menu::cursor();
-        if covers(self.hwnd, cursor) {
+        if self.on_island(cursor) {
             return true;
         }
         if !self.card.open {
@@ -923,18 +731,19 @@ impl App {
         unsafe { SetTimer(Some(self.hwnd), CLOSE_TIMER, after, None) };
     }
 
-    fn hover_island(&mut self, x: f32, y: f32) -> Result<()> {
-        unsafe {
-            let _ = KillTimer(Some(self.hwnd), CLOSE_TIMER);
-        }
-        let cursor = menu::cursor();
-        self.stage.hover(Some((cursor.x, cursor.y)))?;
-        track(self.hwnd);
+    fn hover_island(&mut self, rail: usize, x: f32, y: f32) -> Result<()> {
+        self.stop(CLOSE_TIMER);
+        self.light(Some(menu::cursor()))?;
+        track(self.rails[rail].hwnd);
         if !self.over_island {
             self.over_island = true;
             self.sync_rotation();
         }
-        let under = self.lane_at(x, y).unwrap_or(self.focus);
+        let mut along = x;
+        if !self.rails[rail].bar.horizontal() {
+            along = y;
+        }
+        let under = self.lane_at(rail, along).unwrap_or(self.focus);
         if let Some(handoff) = self.handing.as_mut() {
             handoff.lane = under;
             handoff.hovered = true;
@@ -959,7 +768,7 @@ impl App {
     fn leave_island(&mut self) -> Result<()> {
         self.over_island = false;
         if !self.over_card {
-            self.stage.hover(None)?;
+            self.light(None)?;
         }
         unsafe {
             let _ = KillTimer(Some(self.hwnd), OPEN_TIMER);
@@ -976,8 +785,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), CLOSE_TIMER);
         }
-        let cursor = menu::cursor();
-        self.stage.hover(Some((cursor.x, cursor.y)))?;
+        self.light(Some(menu::cursor()))?;
         track(self.card.hwnd());
         self.over_card = true;
         self.card.hover(Some((x, y)))
@@ -993,7 +801,7 @@ impl App {
     fn leave_card(&mut self) -> Result<()> {
         self.over_card = false;
         if !self.over_island {
-            self.stage.hover(None)?;
+            self.light(None)?;
         }
         self.card.press(None)?;
         self.card.hover(None)?;
@@ -1071,52 +879,12 @@ impl App {
     }
 
     pub(crate) fn refract(&mut self, on: bool) -> Result<()> {
-        self.stage.refraction(on)?;
-        note!("glass refraction: wanted {on}, running {}", self.stage.refracting());
+        for rail in &mut self.rails {
+            rail.stage.refraction(on)?;
+        }
+        note!("glass refraction: wanted {on}, running {}", self.refracting());
         self.keep();
         Ok(())
-    }
-
-    fn check_top(&mut self, after: u32) {
-        if !self.shown {
-            return;
-        }
-        self.top_after = after;
-        unsafe { SetTimer(Some(self.hwnd), TOP_TIMER, after, None) };
-    }
-
-    fn keep_on_top(&mut self) -> Result<()> {
-        let after = self.top_after;
-        self.stop(TOP_TIMER);
-        self.check_top(TOP_FALLBACK_MS);
-        if !self.shown || !self.below_taskbar() {
-            return Ok(());
-        }
-        self.drops += 1;
-        note!("island was below the taskbar: re-raised (drop {}, {after} ms check)", self.drops);
-        self.raise()
-    }
-
-    fn below_taskbar(&self) -> bool {
-        let mut current = self.hwnd;
-        for _ in 0..1024 {
-            let Ok(above) = (unsafe { GetWindow(current, GW_HWNDPREV) }) else {
-                return false;
-            };
-            if above == self.bar.hwnd {
-                return true;
-            }
-            current = above;
-        }
-        false
-    }
-
-    fn raise(&self) -> Result<()> {
-        if !self.shown {
-            return Ok(());
-        }
-        self.stage.raise()?;
-        unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
     }
 
     fn timer(&mut self, id: usize) -> Result<()> {
@@ -1129,10 +897,7 @@ impl App {
                 self.stop(id);
                 self.refresh()
             }
-            SETTLE_TIMER => {
-                self.stop(id);
-                self.settle()
-            }
+            SPLIT_TIMER => self.hold(),
             HANDOFF_TIMER => {
                 self.stop(id);
                 self.handed()
@@ -1193,19 +958,19 @@ impl App {
         }
     }
 
-    fn appbar_notice(&mut self, notice: u32, on: bool) -> Result<()> {
+    fn appbar_notice(&mut self, rail: usize, notice: u32, on: bool) -> Result<()> {
         match notice {
             ABN_FULLSCREENAPP => {
                 let front = front_image().unwrap_or_default();
-                note!("fullscreen app: {on} ({front})");
+                note!("fullscreen app on {}: {on} ({front})", self.rails[rail].bar.id);
                 if capture_overlay(&front) {
                     return Ok(());
                 }
-                self.fullscreen = on;
+                self.rails[rail].fullscreen = on;
                 if !on {
                     self.watch()?;
                 }
-                self.follow()
+                self.follow(rail)
             }
             ABN_POSCHANGED | ABN_STATECHANGE => {
                 schedule_layout(self.hwnd);
@@ -1213,6 +978,13 @@ impl App {
             }
             _ => Ok(()),
         }
+    }
+
+    fn sizing(&self, hwnd: HWND) -> bool {
+        let Some(rail) = self.rail_of(hwnd) else {
+            return false;
+        };
+        matches!(self.grip_at(rail, menu::cursor()), Some(Grip::Start | Grip::End))
     }
 }
 
@@ -1300,47 +1072,6 @@ fn margin(bar: &Taskbar) -> i32 {
     (12.0 * bar.scale).round() as i32
 }
 
-fn scan(bar: &Taskbar, scanner: &Scanner, height: f32) -> Result<Option<Gap>> {
-    bar.gap(scanner, height as i32 + margin(bar) * 2)
-}
-
-fn slot_for(bar: &Taskbar, gap: Option<Gap>, wide: f32, compact: f32) -> Option<Slot> {
-    let gap = gap?;
-    let margin = margin(bar);
-    let wide = wide.ceil() as i32;
-    let compact = compact.ceil() as i32;
-    let room = gap.end - gap.start - margin * 2;
-    let form = if bar.horizontal() && room >= wide { Form::Wide } else { Form::Compact };
-    let length = match form {
-        Form::Wide => wide,
-        Form::Compact => compact,
-    };
-    Some(Slot { form, along: gap.end - margin - length, length })
-}
-
-fn pill_rects(length: i32, thickness: i32, horizontal: bool, compact: bool, widths: &[f32], space: f32) -> Vec<RECT> {
-    if widths.is_empty() || length <= 0 || thickness <= 0 {
-        return Vec::new();
-    }
-    let total = widths.iter().sum::<f32>() + space * (widths.len() as f32 - 1.0).max(0.0);
-    let mut cursor = if compact { (length as f32 - total) / 2.0 } else { length as f32 - total };
-    let mut rects = Vec::with_capacity(widths.len());
-    for &width in widths {
-        let start = cursor.floor().max(0.0) as i32;
-        let end = (cursor + width).ceil().min(length as f32) as i32;
-        if end > start {
-            let rect = if horizontal {
-                RECT { left: start, top: 0, right: end, bottom: thickness }
-            } else {
-                RECT { left: 0, top: start, right: thickness, bottom: end }
-            };
-            rects.push(rect);
-        }
-        cursor += width + space;
-    }
-    rects
-}
-
 // HTTRANSPARENT in WM_NCHITTEST only passes through to windows on the same thread; SetWindowRgn
 // lets clicks on empty taskbar space between or beside capsules reach explorer.exe underneath.
 fn apply_hit_region(hwnd: HWND, rects: &[RECT]) {
@@ -1361,7 +1092,7 @@ fn busy() -> bool {
     APP.with(|cell| {
         cell.try_borrow()
             .ok()
-            .and_then(|app| app.as_ref().map(|app| app.stage.busy() || app.popup.busy() || app.sheet.busy()))
+            .and_then(|app| app.as_ref().map(|app| app.rails.iter().any(|rail| rail.stage.busy()) || app.popup.busy() || app.sheet.busy()))
             .unwrap_or(false)
     })
 }
@@ -1477,36 +1208,94 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
         return;
     }
     with_app(|app| {
-        if hwnd == app.bar.hwnd {
-            return app.follow();
+        if let Some(rail) = app.rails.iter().position(|rail| rail.bar.hwnd == hwnd) {
+            return app.follow(rail);
         }
-        if !unsafe { IsChild(app.bar.hwnd, hwnd) }.as_bool() {
+        if !app.rails.iter().any(|rail| unsafe { IsChild(rail.bar.hwnd, hwnd) }.as_bool()) {
             return Ok(());
         }
         app.nudge()
     });
 }
 
-unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+fn island_input(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     match msg {
-        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE => Some(LRESULT(MA_NOACTIVATE as isize)),
         WM_MOUSEMOVE => {
             let (x, y) = point_of(lparam);
-            with_app(|app| app.hover_island(x, y));
-            return LRESULT(0);
+            with_app(|app| {
+                if app.grab.is_some() {
+                    return app.drag(menu::cursor());
+                }
+                let Some(rail) = app.rail_of(hwnd) else {
+                    return Ok(());
+                };
+                app.hover_island(rail, x, y)
+            });
+            Some(LRESULT(0))
         }
         WM_MOUSELEAVE => {
             with_app(App::leave_island);
-            return LRESULT(0);
+            Some(LRESULT(0))
+        }
+        WM_LBUTTONDOWN => {
+            with_app(|app| {
+                let Some(rail) = app.rail_of(hwnd) else {
+                    return Ok(());
+                };
+                app.press(rail, menu::cursor())
+            });
+            Some(LRESULT(0))
         }
         WM_LBUTTONUP => {
-            with_app(App::click_island);
-            return LRESULT(0);
+            with_app(|app| app.release(true));
+            Some(LRESULT(0))
+        }
+        WM_CAPTURECHANGED => {
+            with_app(|app| app.release(false));
+            Some(LRESULT(0))
         }
         WM_RBUTTONUP => {
             with_app(|app| app.open_menu(menu::cursor()));
-            return LRESULT(0);
+            Some(LRESULT(0))
         }
+        WM_SETCURSOR => {
+            let mut sizing = false;
+            with_app(|app| {
+                sizing = app.sizing(hwnd);
+                Ok(())
+            });
+            if !sizing {
+                return None;
+            }
+            unsafe { SetCursor(LoadCursorW(None, IDC_SIZEWE).ok()) };
+            Some(LRESULT(1))
+        }
+        APPBAR_MSG => {
+            with_app(|app| {
+                let Some(rail) = app.rail_of(hwnd) else {
+                    return Ok(());
+                };
+                app.appbar_notice(rail, wparam.0 as u32, lparam.0 != 0)
+            });
+            Some(LRESULT(0))
+        }
+        _ => None,
+    }
+}
+
+unsafe extern "system" fn rail_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if let Some(done) = island_input(hwnd, msg, wparam, lparam) {
+        return done;
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if let Some(done) = island_input(hwnd, msg, wparam, lparam) {
+        return done;
+    }
+    match msg {
         TRAY_MSG => {
             let event = lparam.0 as u32;
             if event == WM_LBUTTONUP {
@@ -1536,10 +1325,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with_app(|app| app.timer(wparam.0));
             return LRESULT(0);
         }
-        APPBAR_MSG => {
-            with_app(|app| app.appbar_notice(wparam.0 as u32, lparam.0 != 0));
-            return LRESULT(0);
-        }
         WM_SETTINGCHANGE => {
             let area = if lparam.0 == 0 { String::new() } else { PCWSTR(lparam.0 as *const u16).to_string().unwrap_or_default() };
             note!("setting change '{area}'");
@@ -1559,10 +1344,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
     if msg == TASKBAR_CREATED.with(Cell::get) {
         note!("explorer restarted: re-register and relayout");
-        appbar(hwnd, ABM_REMOVE);
-        appbar(hwnd, ABM_NEW);
         with_app(|app| {
-            tray::show(hwnd, NIM_ADD, &app.bar);
+            for rail in &app.rails {
+                appbar(rail.hwnd, ABM_REMOVE);
+                appbar(rail.hwnd, ABM_NEW);
+            }
+            tray::show(hwnd, NIM_ADD, &app.rails[0].bar);
             Ok(())
         });
         schedule_layout(hwnd);
@@ -1573,7 +1360,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 unsafe extern "system" fn stage_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == CAPTURE_MSG {
         with_app(|app| {
-            app.stage.captured();
+            let Some(rail) = app.stage_of(hwnd) else {
+                return Ok(());
+            };
+            app.rails[rail].stage.captured();
             Ok(())
         });
         return LRESULT(0);
@@ -1709,7 +1499,10 @@ fn create_window(class: PCWSTR, proc: WNDPROC, owner: Option<HWND>, extra: WINDO
             ..Default::default()
         };
         if RegisterClassExW(&info) == 0 {
-            return Err(windows::core::Error::from_win32());
+            let error = windows::core::Error::from_win32();
+            if error.code() != ERROR_CLASS_ALREADY_EXISTS.to_hresult() {
+                return Err(error);
+            }
         }
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP | extra,
@@ -1754,25 +1547,16 @@ fn run() -> Result<()> {
     };
     TASKBAR_CREATED.with(|c| c.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }));
 
-    let bar = Taskbar::find()?;
-    let rect = bar.rect()?;
-    note!(
-        "start edge={:?} autohide={} scale={} bar={rect:?} monitor={:?} {:?}",
-        bar.edge,
-        bar.autohide,
-        bar.scale,
-        bar.monitor,
-        Quiet::read()
-    );
+    let bars = Taskbar::all()?;
+    for bar in &bars {
+        note!("start {} edge={:?} autohide={} scale={} monitor={:?}", bar.id, bar.edge, bar.autohide, bar.scale, bar.monitor);
+    }
+    note!("{:?}", Quiet::read());
     let comp = Compositor::new()?;
     let scanner = Scanner::new()?;
 
     let owned = std::env::args().any(|a| a == "owned");
-    let stage_hwnd =
-        create_window(w!("IslandSpikeStage"), Some(stage_proc), None, WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT)?;
-    unsafe { SetLayeredWindowAttributes(stage_hwnd, COLORREF(0), 255, LWA_ALPHA)? };
-    let (target, root) = host(&comp, stage_hwnd)?;
-    let hwnd = create_window(w!("IslandSpike"), Some(wndproc), owned.then_some(bar.hwnd), WS_EX_NOACTIVATE)?;
+    let hwnd = create_window(w!("IslandSpike"), Some(wndproc), owned.then_some(bars[0].hwnd), WS_EX_NOACTIVATE)?;
     let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None, WS_EX_NOACTIVATE)?;
     let menu_hwnd = create_window(w!("IslandSpikeMenu"), Some(menu_proc), None, WINDOW_EX_STYLE(0))?;
     let (menu_target, menu_root) = host(&comp, menu_hwnd)?;
@@ -1813,23 +1597,31 @@ fn run() -> Result<()> {
     };
 
     let started = Instant::now();
-    let height = capsule(&bar, &rect);
-    let painter = Rc::new(Painter::new(&comp, bar.scale)?);
-    let popup = Popup::new(&comp, menu_hwnd, menu_target, menu_root, painter.clone(), bar.scale, bar.light)?;
-    let sheet = SettingsSheet::new(&comp, sheet_hwnd, sheet_target, sheet_root, painter.clone(), bar.scale, bar.light)?;
-    let card = Card::new(&comp, card_hwnd, painter.clone(), bar.scale, bar.light)?;
-    let stage = Stage::new(
-        &comp,
-        stage_hwnd,
-        target,
-        root,
-        stage::Look { scale: bar.scale, stem: height, refract: refraction_wanted(&saved), light: bar.light },
-    )?;
-    let gap = scan(&bar, &scanner, height)?;
-    note!("window owned={owned} capsule={height} px gap={gap:?} build {} ms", started.elapsed().as_millis());
+    let refract = refraction_wanted(&saved);
+    let mut rails: Vec<Rail> = Vec::new();
+    for bar in bars {
+        let id = bar.id.clone();
+        if rails.is_empty() {
+            rails.push(Rail::new(&comp, bar, hwnd, refract)?);
+            continue;
+        }
+        match Rail::open(&comp, bar, refract) {
+            Ok(rail) => rails.push(rail),
+            Err(e) => note!("the taskbar on {id} gets no dock: {e:?}"),
+        }
+    }
+    for rail in &mut rails {
+        rail.scan(&scanner)?;
+        note!("taskbar {} capsule={} px free={:?}", rail.bar.id, rail.capsule, rail.free);
+    }
+    let (scale, light) = (rails[0].bar.scale, rails[0].bar.light);
+    let painter = rails[0].painter.clone();
+    let popup = Popup::new(&comp, menu_hwnd, menu_target, menu_root, painter.clone(), scale, light)?;
+    let sheet = SettingsSheet::new(&comp, sheet_hwnd, sheet_target, sheet_root, painter.clone(), scale, light)?;
+    let card = Card::new(&comp, card_hwnd, painter, scale, light)?;
+    note!("window owned={owned} taskbars={} build {} ms", rails.len(), started.elapsed().as_millis());
 
-    appbar(hwnd, ABM_NEW);
-    tray::show(hwnd, NIM_ADD, &bar);
+    tray::show(hwnd, NIM_ADD, &rails[0].bar);
     unsafe {
         SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -1841,7 +1633,7 @@ fn run() -> Result<()> {
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
         );
     }
-    let hook = hook_bar(&bar);
+    let hook = hook_bar(&rails[0].bar);
     let presence = Presence::new(hwnd, watched);
     let detected = catalog::detect_installed(|exe| presence.running(exe));
     let first_run = saved[settings::DOCK]["lanes"].is_null() && saved[settings::DOCK]["groups"].is_null();
@@ -1851,27 +1643,24 @@ fn run() -> Result<()> {
             note!("first-run auto-setup enabled: {added:?}");
         }
     }
-    let thickness = bar.thickness(&rect);
+    let spots = spot::load(&saved);
 
     APP.with(|cell| {
         *cell.borrow_mut() = Some(App {
             hwnd,
             comp,
-            stage,
+            rails,
             scanner,
-            bar,
-            thickness,
-            gap,
-            slot: None,
-            pending: None,
             lanes: Vec::new(),
             layout: Vec::new(),
+            spots,
+            grab: None,
+            card_rail: 0,
+            dressed: Some((scale, light)),
             pinned: group::pinned(&saved),
             presence,
             focus: 0,
             arranged: false,
-            painter,
-            capsule: height,
             card,
             popup,
             sheet,
@@ -1894,13 +1683,10 @@ fn run() -> Result<()> {
             handing: None,
             inbox,
             hook,
-            fullscreen: false,
-            shown: false,
             paused: false,
             drops: 0,
             nudged: None,
             top_after: TOP_FALLBACK_MS,
-            hit_rects: Vec::new(),
         })
     });
     with_app(|app| {
@@ -1979,23 +1765,4 @@ mod tests {
         assert!(!capture_overlay(""));
     }
 
-    #[test]
-    fn hit_rects_exclude_empty_margin_and_gaps_between_islands() {
-        let rects = pill_rects(300, 48, true, false, &[100.0, 80.0], 12.0);
-        assert_eq!(
-            rects,
-            [
-                RECT { left: 108, top: 0, right: 208, bottom: 48 },
-                RECT { left: 220, top: 0, right: 300, bottom: 48 },
-            ]
-        );
-        let vertical = pill_rects(120, 48, false, true, &[32.0, 32.0], 12.0);
-        assert_eq!(
-            vertical,
-            [
-                RECT { left: 0, top: 22, right: 48, bottom: 54 },
-                RECT { left: 0, top: 66, right: 48, bottom: 98 },
-            ]
-        );
-    }
 }

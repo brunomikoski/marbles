@@ -32,6 +32,7 @@ const WAITING: &str = "waiting for you";
 const TODO_TOOL: &str = "TodoWrite";
 const TITLE_MARK: &[u8] = b"\"type\":\"custom-title\"";
 const TITLE_REACH: [u64; 3] = [64 << 10, 1 << 20, 4 << 20];
+const INTERRUPT_MARK: &str = "[Request interrupted by user";
 const APPS: [&str; 1] = ["claude.exe"];
 const CHOICE_LIMIT: usize = 4;
 const COPY_HINT: &str = "Copies your answer and opens the session to paste it.";
@@ -139,10 +140,17 @@ struct Session {
     asking: HashSet<String>,
     pending: Option<Pending>,
     prompted: Option<Instant>,
+    resume: Option<Resume>,
     question: Option<String>,
     choices: Vec<Choice>,
     finished: Option<Finished>,
     failed: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Resume {
+    since: Instant,
+    seen: u64,
 }
 
 struct Choice {
@@ -420,6 +428,14 @@ impl Session {
         }
     }
 
+    fn carried(&mut self) -> Option<Instant> {
+        let resume = self.resume.take()?;
+        if turned(&self.transcript, resume.seen) {
+            return None;
+        }
+        Some(resume.since)
+    }
+
     fn ask_over(&mut self) {
         self.question = None;
         self.choices.clear();
@@ -443,6 +459,9 @@ impl Session {
     fn save(&self, stamp: &impl Fn(Instant) -> u64) -> Value {
         let plan: Vec<Value> = self.plan.iter().map(|s| json!({ "content": s.text, "status": s.mark.name() })).collect();
         let finished = self.finished.map(|f| json!({ "at": stamp(f.at), "took": f.took.map(|t| t.as_secs()) }));
+        let seen = std::fs::metadata(&self.transcript).map_or(0, |data| data.len());
+        let working = self.prompted.map(|since| Resume { since, seen }).or(self.resume);
+        let working = working.map(|resume| json!({ "since": stamp(resume.since), "seen": resume.seen }));
         json!({
             "project": self.project,
             "title": self.title,
@@ -453,6 +472,7 @@ impl Session {
             "pid": self.pid,
             "asking": self.asking,
             "waiting": self.question.is_some(),
+            "working": working,
             "finished": finished,
             "failed": self.failed,
         })
@@ -460,6 +480,7 @@ impl Session {
 
     fn restore(saved: &Value, back: &impl Fn(&Value) -> Option<Instant>) -> Session {
         let finished = &saved["finished"];
+        let working = &saved["working"];
         let mut session = Session {
             project: text(saved, "project").to_string(),
             title: text(saved, "title").to_string(),
@@ -472,6 +493,7 @@ impl Session {
             asking: saved["asking"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
             pending: None,
             prompted: None,
+            resume: back(&working["since"]).map(|since| Resume { since, seen: working["seen"].as_u64().unwrap_or(0) }),
             question: saved["waiting"].as_bool().unwrap_or(false).then(String::new),
             choices: Vec::new(),
             finished: back(&finished["at"]).map(|at| Finished { at, took: finished["took"].as_u64().map(Duration::from_secs) }),
@@ -523,10 +545,11 @@ impl Claude {
         } else if session.title.is_empty() {
             session.read_title(&TITLE_REACH[..1]);
         }
+        let joins = name == "UserPromptSubmit" && session.prompted.is_some() && !interrupted(&session.transcript);
         match name {
             "PreToolUse" => {
                 if session.prompted.is_none() {
-                    session.prompted = Some(now);
+                    session.prompted = Some(session.carried().unwrap_or(now));
                     session.finished = None;
                     session.ask_over();
                 }
@@ -538,7 +561,7 @@ impl Claude {
                 }
             }
             "PostToolUse" => session.follow(tool, &event["tool_input"]),
-            "UserPromptSubmit" => {
+            "UserPromptSubmit" if !joins => {
                 session.plan.clear();
                 session.doing = None;
             }
@@ -566,7 +589,10 @@ impl Claude {
         match name {
             "UserPromptSubmit" => {
                 session.asking.clear();
-                session.prompted = Some(now);
+                if !joins {
+                    session.prompted = Some(now);
+                    session.resume = None;
+                }
                 session.ask_over();
                 session.finished = None;
                 session.failed = false;
@@ -592,7 +618,7 @@ impl Claude {
             }
             "Stop" => {
                 session.asking.clear();
-                let took = session.prompted.take().map(|at| now - at);
+                let took = session.prompted.take().or_else(|| session.carried()).map(|at| now - at);
                 session.finished = Some(Finished { at: now, took });
                 if session.question.is_none() {
                     session.question = asked(text(event, "last_assistant_message"));
@@ -601,6 +627,7 @@ impl Claude {
             "StopFailure" => {
                 session.asking.clear();
                 session.prompted = None;
+                session.resume = None;
                 session.ask_over();
                 session.failed = text(event, "error") != "rate_limit";
             }
@@ -1011,6 +1038,68 @@ fn mark(status: &str) -> Mark {
     }
 }
 
+fn tail(path: &str, from: impl Fn(u64) -> Option<u64>) -> Option<Vec<u8>> {
+    let mut file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let start = from(size)?;
+    let mut bytes = vec![0; size.checked_sub(start)? as usize];
+    file.seek(SeekFrom::Start(start)).ok()?;
+    file.read_exact(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+fn interrupted(path: &str) -> bool {
+    tail(path, |size| Some(size.saturating_sub(TITLE_REACH[0]))).is_some_and(|bytes| cut_short(&bytes))
+}
+
+fn turned(path: &str, seen: u64) -> bool {
+    let Some(bytes) = tail(path, |size| Some(seen).filter(|seen| size.saturating_sub(*seen) <= TITLE_REACH[1])) else {
+        return true;
+    };
+    bytes.split(|&byte| byte == b'\n').filter_map(|line| serde_json::from_slice::<Value>(line).ok()).any(|row| begins(&row))
+}
+
+fn begins(row: &Value) -> bool {
+    if row["type"] != "user" {
+        return false;
+    }
+    if ["isMeta", "isCompactSummary", "isSidechain"].iter().any(|key| row[*key] == true) {
+        return false;
+    }
+    let content = &row["message"]["content"];
+    let Some(parts) = content.as_array() else {
+        return content.is_string();
+    };
+    if parts.iter().any(|part| part["type"] == "tool_result") {
+        return false;
+    }
+    parts.iter().any(|part| part["type"] == "text")
+}
+
+fn cut_short(tail: &[u8]) -> bool {
+    for line in tail.rsplit(|&byte| byte == b'\n') {
+        let Ok(row) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        if row["type"] == "assistant" {
+            return false;
+        }
+        if row["type"] != "user" {
+            continue;
+        }
+        let Some(parts) = row["message"]["content"].as_array() else {
+            continue;
+        };
+        if parts.iter().any(|part| text(part, "text").starts_with(INTERRUPT_MARK)) {
+            return true;
+        }
+        if parts.iter().any(|part| part["type"] == "tool_result") {
+            return false;
+        }
+    }
+    false
+}
+
 fn read_title(path: &str, reaches: &[u64]) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
@@ -1164,6 +1253,56 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_that_joins_a_running_turn_keeps_its_timer_and_plan() {
+        let path = std::env::temp_dir().join(format!("smart-dock-joined-prompt-{}.jsonl", std::process::id()));
+        let running = [
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#,
+            r#"{"type":"attachment"}"#,
+        ];
+        std::fs::write(&path, running.join("\n") + "\n").unwrap();
+        let start = Instant::now();
+        let mut claude = Claude::default();
+        let at = |claude: &mut Claude, seconds: u64, body: Value| {
+            let (reply, _answer) = inbox::reply();
+            claude.receive(&format!("event?{DESKTOP}"), body.to_string().as_bytes(), reply, start + Duration::from_secs(seconds));
+        };
+        let prompt = hook("UserPromptSubmit", json!({ "transcript_path": path.to_string_lossy() }));
+        let plan = json!({ "tool_name": PLAN_TOOL, "tool_input": { "items": [{ "content": "Build", "status": "in_progress" }] } });
+        at(&mut claude, 0, prompt.clone());
+        at(&mut claude, 10, hook("PostToolUse", plan));
+        at(&mut claude, 600, prompt.clone());
+        let item = claude.items(start + Duration::from_secs(660)).remove(0);
+        assert_eq!(texts(&item), ["match-defense", "working 11m"], "a nudge or a queued message is the same turn");
+        assert_eq!(claude.sessions["s1"].plan.len(), 1, "and the same plan");
+
+        let stopped = r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#;
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, format!("{stopped}\n").as_bytes()).unwrap();
+        drop(file);
+        at(&mut claude, 900, prompt);
+        let item = claude.items(start + Duration::from_secs(960)).remove(0);
+        assert_eq!(texts(&item), ["match-defense", "working 1m"], "after Esc the next prompt is a new turn");
+        assert!(claude.sessions["s1"].plan.is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_turn_was_cut_short_only_when_nothing_ran_after_the_interrupt() {
+        let stopped = r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#;
+        let typed = r#"{"type":"user","message":{"content":"try the other way"}}"#;
+        let answer = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}"#;
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#;
+        let tail = |rows: &[&str]| rows.join("\n").into_bytes();
+        assert!(cut_short(&tail(&[answer, stopped])));
+        assert!(cut_short(&tail(&[answer, stopped, typed, r#"{"type":"queue-operation"}"#])), "the new prompt may already be written");
+        assert!(!cut_short(&tail(&[stopped, typed, answer])));
+        assert!(!cut_short(&tail(&[stopped, typed, answer, result])));
+        assert!(!cut_short(&tail(&[r#"ntent":"half a row"}}"#, typed])));
+        assert!(!cut_short(b""));
+    }
+
+    #[test]
     fn a_permission_needs_you_until_the_tool_runs() {
         let mut claude = Claude::default();
         event(&mut claude, hook("UserPromptSubmit", json!({})));
@@ -1200,6 +1339,7 @@ mod tests {
         assert_eq!(only(&claude).activity.as_deref(), Some("3/3 \u{b7} Test it"));
         event(&mut claude, hook("PostToolUse", json!({ "tool_name": PLAN_TOOL, "tool_input": { "done": [3], "start": 1 } })));
         assert_eq!(only(&claude).activity.as_deref(), Some("1/3 \u{b7} Read the code"));
+        event(&mut claude, hook("Stop", json!({})));
         event(&mut claude, hook("UserPromptSubmit", json!({})));
         assert_eq!(only(&claude).activity, None);
     }
@@ -1345,6 +1485,67 @@ mod tests {
         assert_eq!(texts(&item), ["match-defense", "done in 0s"]);
         send(&mut claude, &live, hook("PreToolUse", json!({ "tool_name": "Read" })));
         assert_eq!(only(&claude).activity.as_deref(), Some("1/1 \u{b7} Write the fix"));
+    }
+
+    #[test]
+    fn a_working_session_keeps_its_start_across_a_restart() {
+        let path = std::env::temp_dir().join(format!("smart-dock-resumed-turn-{}.jsonl", std::process::id()));
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#;
+        std::fs::write(&path, format!("{result}\n")).unwrap();
+        let live = format!("event?{DESKTOP}{}", std::process::id());
+        let start = Instant::now();
+        let after = |seconds: u64| start + Duration::from_secs(seconds);
+        let at = |claude: &mut Claude, seconds: u64, body: Value| {
+            let (reply, _answer) = inbox::reply();
+            claude.receive(&live, body.to_string().as_bytes(), reply, after(seconds));
+        };
+        let detail = |claude: &Claude, seconds: u64| texts(&claude.items(after(seconds)).remove(0))[1].clone();
+        let mut claude = Claude::default();
+        at(&mut claude, 0, hook("UserPromptSubmit", json!({ "transcript_path": path.to_string_lossy() })));
+        let saved = claude.save(after(600));
+        let restart = || {
+            let mut fresh = Claude::default();
+            fresh.restore(&saved, after(600));
+            fresh
+        };
+
+        let mut back = restart();
+        assert!(!back.items(after(605)).iter().any(|item| item.busy), "it waits for a sign of life before it says working");
+        at(&mut back, 630, hook("PreToolUse", json!({ "tool_name": "Read" })));
+        assert_eq!(detail(&back, 690), "working 11m", "the turn began before the dock restarted");
+        let mut again = Claude::default();
+        again.restore(&back.save(after(700)), after(700));
+        at(&mut again, 730, hook("PreToolUse", json!({ "tool_name": "Read" })));
+        assert_eq!(detail(&again, 750), "working 12m", "and it survives a second restart");
+
+        let mut back = restart();
+        at(&mut back, 690, hook("Stop", json!({})));
+        assert!(detail(&back, 691).starts_with("done in 11m"), "a turn that ends with no tool after the restart knows how long it took");
+
+        let mut back = restart();
+        at(&mut back, 630, hook("UserPromptSubmit", json!({})));
+        assert_eq!(detail(&back, 690), "working 1m", "a prompt to a session not seen working is a new turn");
+
+        let typed = r#"{"type":"user","message":{"content":"now the other bug"}}"#;
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, format!("{result}\n{typed}\n").as_bytes()).unwrap();
+        drop(file);
+        let mut back = restart();
+        at(&mut back, 630, hook("PreToolUse", json!({ "tool_name": "Read" })));
+        assert_eq!(detail(&back, 690), "working 1m", "a prompt typed while the dock was closed began a new turn");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn only_a_typed_prompt_or_an_interrupt_begins_a_new_turn() {
+        let row = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        assert!(begins(&row(r#"{"type":"user","message":{"content":"hello"}}"#)));
+        assert!(begins(&row(r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#)));
+        assert!(!begins(&row(r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#)));
+        assert!(!begins(&row(r#"{"type":"user","isMeta":true,"message":{"content":"a reminder"}}"#)));
+        assert!(!begins(&row(r#"{"type":"user","isCompactSummary":true,"message":{"content":"a summary"}}"#)));
+        assert!(!begins(&row(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}"#)));
+        assert!(turned("no such transcript.jsonl", 0), "with nothing to read the count starts over");
     }
 
     #[test]

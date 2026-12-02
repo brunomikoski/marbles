@@ -31,21 +31,8 @@ impl Scanner {
         }
     }
 
-    pub fn last_gap(&self, taskbar: HWND, span: (i32, i32), horizontal: bool, min_len: i32) -> Result<Option<Gap>> {
-        let (lo, hi) = span;
-        let mut cursor = lo;
-        let mut best = None;
-        for (start, end) in self.occupied(taskbar, horizontal, hi - lo)? {
-            let (start, end) = (start.clamp(lo, hi), end.clamp(lo, hi));
-            if start - cursor >= min_len {
-                best = Some(Gap { start: cursor, end: start });
-            }
-            cursor = cursor.max(end);
-        }
-        if hi - cursor >= min_len {
-            best = Some(Gap { start: cursor, end: hi });
-        }
-        Ok(best)
+    pub fn gaps(&self, taskbar: HWND, span: (i32, i32), horizontal: bool, min_len: i32) -> Result<Vec<Gap>> {
+        Ok(between(&self.occupied(taskbar, horizontal, span.1 - span.0)?, span, min_len))
     }
 
     fn occupied(&self, taskbar: HWND, horizontal: bool, length: i32) -> Result<Vec<(i32, i32)>> {
@@ -77,5 +64,36 @@ impl Scanner {
         }
         spans.sort();
         Ok(spans)
+    }
+}
+
+fn between(occupied: &[(i32, i32)], span: (i32, i32), min_len: i32) -> Vec<Gap> {
+    let (lo, hi) = span;
+    let mut cursor = lo;
+    let mut gaps = Vec::new();
+    for &(start, end) in occupied {
+        let (start, end) = (start.clamp(lo, hi), end.clamp(lo, hi));
+        if start - cursor >= min_len {
+            gaps.push(Gap { start: cursor, end: start });
+        }
+        cursor = cursor.max(end);
+    }
+    if hi - cursor >= min_len {
+        gaps.push(Gap { start: cursor, end: hi });
+    }
+    gaps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_stretch_between_the_taskbar_s_buttons_is_free() {
+        let buttons = [(0, 60), (60, 120), (900, 1400), (1380, 1500), (3500, 3840)];
+        let gaps = between(&buttons, (0, 3840), 64);
+        assert_eq!(gaps, [Gap { start: 120, end: 900 }, Gap { start: 1500, end: 3500 }]);
+        assert_eq!(between(&[(100, 130)], (0, 200), 64), [Gap { start: 0, end: 100 }, Gap { start: 130, end: 200 }]);
+        assert_eq!(between(&[(40, 180)], (0, 200), 64), []);
     }
 }

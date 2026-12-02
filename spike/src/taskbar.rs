@@ -3,13 +3,15 @@ use std::mem::size_of;
 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, RECT};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTOPRIMARY,
+};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA,
 };
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowRect, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetWindowRect, GetWindowThreadProcessId};
 
 use crate::gap::{Gap, Scanner};
 
@@ -23,6 +25,7 @@ pub enum Edge {
 
 pub struct Taskbar {
     pub hwnd: HWND,
+    pub id: String,
     pub edge: Edge,
     pub autohide: bool,
     pub light: bool,
@@ -43,17 +46,65 @@ impl Taskbar {
                 _ => Edge::Bottom,
             };
             let state = SHAppBarMessage(ABM_GETSTATE, &mut data) as u32;
-            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mut info).ok()?;
+            Taskbar::on(hwnd, Some(edge), state & ABS_AUTOHIDE != 0)
+        }
+    }
+
+    pub fn all() -> Result<Vec<Taskbar>> {
+        let first = Taskbar::find()?;
+        let mut bars: Vec<Taskbar> = Vec::new();
+        let mut after = None;
+        while let Ok(hwnd) = unsafe { FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), PCWSTR::null()) } {
+            after = Some(hwnd);
+            let Ok(bar) = Taskbar::on(hwnd, None, first.autohide) else {
+                continue;
+            };
+            if bar.id == first.id {
+                continue;
+            }
+            if bars.iter().any(|other| other.id == bar.id) {
+                continue;
+            }
+            bars.push(bar);
+        }
+        bars.insert(0, first);
+        Ok(bars)
+    }
+
+    fn on(hwnd: HWND, edge: Option<Edge>, autohide: bool) -> Result<Taskbar> {
+        unsafe {
+            let mut info = MONITORINFOEXW::default();
+            info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+            let plain = (&mut info as *mut MONITORINFOEXW).cast::<MONITORINFO>();
+            GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), plain).ok()?;
+            let monitor = info.monitorInfo.rcMonitor;
+            let length = info.szDevice.iter().position(|&unit| unit == 0).unwrap_or(info.szDevice.len());
+            let mut rect = RECT::default();
+            GetWindowRect(hwnd, &mut rect)?;
             Ok(Taskbar {
                 hwnd,
-                edge,
-                autohide: state & ABS_AUTOHIDE != 0,
+                id: String::from_utf16_lossy(&info.szDevice[..length]),
+                edge: edge.unwrap_or_else(|| edge_of(&rect, &monitor)),
+                autohide,
                 light: system_light_theme(),
                 scale: GetDpiForWindow(hwnd) as f32 / 96.0,
-                monitor: info.rcMonitor,
+                monitor,
             })
         }
+    }
+
+    pub fn length(&self, rect: &RECT) -> i32 {
+        if self.horizontal() {
+            return rect.right - rect.left;
+        }
+        rect.bottom - rect.top
+    }
+
+    pub fn along(&self, rect: &RECT, x: i32, y: i32) -> i32 {
+        if self.horizontal() {
+            return x - rect.left;
+        }
+        y - rect.top
     }
 
     pub fn horizontal(&self) -> bool {
@@ -90,11 +141,11 @@ impl Taskbar {
         }
     }
 
-    pub fn gap(&self, scanner: &Scanner, min_len: i32) -> Result<Option<Gap>> {
+    pub fn gaps(&self, scanner: &Scanner, min_len: i32) -> Result<Vec<Gap>> {
         let r = self.rect()?;
         let (span, origin) = if self.horizontal() { ((r.left, r.right), r.left) } else { ((r.top, r.bottom), r.top) };
-        let found = scanner.last_gap(self.hwnd, span, self.horizontal(), min_len)?;
-        Ok(found.map(|g| Gap { start: g.start - origin, end: g.end - origin }))
+        let found = scanner.gaps(self.hwnd, span, self.horizontal(), min_len)?;
+        Ok(found.into_iter().map(|g| Gap { start: g.start - origin, end: g.end - origin }).collect())
     }
 
     pub fn place(&self, rect: &RECT, along: i32, length: i32) -> RECT {
@@ -104,6 +155,20 @@ impl Taskbar {
             RECT { left: rect.left, top: rect.top + along, right: rect.right, bottom: rect.top + along + length }
         }
     }
+}
+
+fn edge_of(rect: &RECT, monitor: &RECT) -> Edge {
+    let wide = rect.right - rect.left >= rect.bottom - rect.top;
+    if wide && (rect.top + rect.bottom) / 2 < (monitor.top + monitor.bottom) / 2 {
+        return Edge::Top;
+    }
+    if wide {
+        return Edge::Bottom;
+    }
+    if (rect.left + rect.right) / 2 < (monitor.left + monitor.right) / 2 {
+        return Edge::Left;
+    }
+    Edge::Right
 }
 
 fn system_light_theme() -> bool {
@@ -121,4 +186,18 @@ fn system_light_theme() -> bool {
         )
     };
     status == ERROR_SUCCESS && value != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_taskbar_s_edge_is_read_from_where_it_sits_on_its_monitor() {
+        let monitor = RECT { left: -3200, top: 405, right: 0, bottom: 2205 };
+        assert_eq!(edge_of(&RECT { left: -3200, top: 2145, right: 0, bottom: 2205 }, &monitor), Edge::Bottom);
+        assert_eq!(edge_of(&RECT { left: -3200, top: 405, right: 0, bottom: 465 }, &monitor), Edge::Top);
+        assert_eq!(edge_of(&RECT { left: -3200, top: 405, right: -3140, bottom: 2205 }, &monitor), Edge::Left);
+        assert_eq!(edge_of(&RECT { left: -60, top: 405, right: 0, bottom: 2205 }, &monitor), Edge::Right);
+    }
 }

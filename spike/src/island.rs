@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -7,6 +8,7 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::{Item, Painter, Rgba};
 use crate::glass::{argb, ms, Blur, Motion, BLUR_AMOUNT};
+use crate::spot;
 use crate::status::{Glyph, Part, Status, Tone};
 
 const LEAVE_AFTER: Duration = Duration::from_millis(400);
@@ -29,16 +31,9 @@ const DARK_TRACK: Rgba = Rgba(0.0, 0.0, 0.0, 0.18);
 const RED_TRACK: Rgba = Rgba(1.0, 1.0, 1.0, 0.3);
 pub const LIMIT_RED: Rgba = Rgba(1.0, 0.412, 0.380, 1.0);
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Form {
-    Wide,
-    Compact,
-}
-
 struct View {
     holder: LayerVisual,
     blur: CompositionEffectBrush,
-    width: f32,
     dot: Option<ShapeVisual>,
 }
 
@@ -51,8 +46,8 @@ pub struct Island {
     view: Option<View>,
     leaving: Vec<(LayerVisual, Instant)>,
     status: Status,
-    form: Form,
-    width: f32,
+    count: usize,
+    sizes: RefCell<Option<(Status, Vec<f32>)>>,
     height: f32,
     pad: f32,
     line_h: f32,
@@ -70,6 +65,7 @@ impl Island {
         }
         let content = comp.CreateContainerVisual()?;
         content.SetSize(Vector2::new(height, height))?;
+        let count = status.parts.len().max(1);
         Ok(Self {
             comp: comp.clone(),
             painter,
@@ -79,8 +75,8 @@ impl Island {
             view: None,
             leaving: Vec::new(),
             status,
-            form: Form::Wide,
-            width: height,
+            count,
+            sizes: RefCell::new(None),
             height,
             pad,
             line_h,
@@ -98,28 +94,56 @@ impl Island {
         self.height
     }
 
-    pub fn width(&self) -> f32 {
-        self.width
-    }
-
     pub fn content(&self) -> &ContainerVisual {
         &self.content
     }
 
-    pub fn wide_width(&self, status: &Status) -> Result<f32> {
-        Ok(self.painter.measure(&items(status, Form::Wide, self.light))? + self.pad * 2.0)
+    fn sizes(&self, status: &Status) -> Result<Vec<f32>> {
+        if let Some((_, sizes)) = self.sizes.borrow().as_ref().filter(|(known, _)| known == status) {
+            return Ok(sizes.clone());
+        }
+        let all = status.parts.len().max(1);
+        let mut sizes = vec![self.height];
+        for count in 2..=all {
+            sizes.push(self.painter.measure(&items(status, count, self.light))? + self.pad * 2.0);
+        }
+        if all == 1 {
+            sizes[0] = self.painter.measure(&items(status, 1, self.light))? + self.pad * 2.0;
+        }
+        *self.sizes.borrow_mut() = Some((status.clone(), sizes.clone()));
+        Ok(sizes)
     }
 
-    pub fn show(&mut self, status: Status, form: Form) -> Result<()> {
-        if self.view.is_some() && status == self.status && form == self.form {
+    pub fn natural(&self, status: &Status) -> Result<f32> {
+        Ok(self.sizes(status)?.last().copied().unwrap_or(self.height))
+    }
+
+    fn fitting(&self, status: &Status, length: f32) -> Result<usize> {
+        let sizes = self.sizes(status)?;
+        if sizes.len() == 1 {
+            return Ok(1);
+        }
+        let count = spot::fitting(&sizes, length);
+        if count > 1 && status.parts[count - 1] == Part::Divider {
+            return Ok(count - 1);
+        }
+        Ok(count)
+    }
+
+    pub fn cut(&self) -> bool {
+        self.count < self.status.parts.len()
+    }
+
+    pub fn show(&mut self, status: Status, length: f32) -> Result<()> {
+        let count = self.fitting(&status, length)?;
+        if self.view.is_some() && status == self.status && count == self.count {
             return Ok(());
         }
-        let pop = status.tone != self.status.tone || form != self.form;
+        let pop = status.tone != self.status.tone || (count == 1) != (self.count == 1);
         self.status = status;
-        self.form = form;
+        self.count = count;
 
         let new = self.render()?;
-        self.width = self.target_width(&new);
         match self.view.take() {
             None => {
                 new.holder.SetOpacity(1.0)?;
@@ -150,7 +174,7 @@ impl Island {
     }
 
     fn render(&self) -> Result<View> {
-        let list = items(&self.status, self.form, self.light);
+        let list = items(&self.status, self.count, self.light);
         let line = self.painter.line(&list, self.line_h)?;
         let room = (BLUR_ROOM * self.scale).ceil();
         let size = Vector2::new(line.width + room * 2.0, line.height + room * 2.0);
@@ -184,7 +208,7 @@ impl Island {
             dot = Some(v);
         }
         self.content.Children()?.InsertAtTop(&holder)?;
-        Ok(View { holder, blur, width: line.width, dot })
+        Ok(View { holder, blur, dot })
     }
 
     fn sweep(&mut self) -> Result<()> {
@@ -229,16 +253,9 @@ impl Island {
         size.SetIterationCount(4)?;
         dot.StartAnimation(h!("Scale"), &size)
     }
-
-    fn target_width(&self, view: &View) -> f32 {
-        match self.form {
-            Form::Wide => view.width + self.pad * 2.0,
-            Form::Compact => self.height,
-        }
-    }
 }
 
-fn items(status: &Status, form: Form, light: bool) -> Vec<Item> {
+fn items(status: &Status, count: usize, light: bool) -> Vec<Item> {
     let (ink, ink2, track) = match status.tone {
         Tone::Calm if light => (LIGHT_INK, LIGHT_INK2, LIGHT_TRACK),
         Tone::Calm => (INK, INK2, TRACK),
@@ -247,7 +264,6 @@ fn items(status: &Status, form: Form, light: bool) -> Vec<Item> {
         Tone::Alert => (INK, RED_INK2, RED_TRACK),
     };
     let calm = status.tone == Tone::Calm;
-    let count = if form == Form::Wide { status.parts.len() } else { 1 };
     status.parts.iter().take(count).map(|part| draw_part(part, calm, ink, ink2, track)).collect()
 }
 
@@ -293,8 +309,8 @@ mod tests {
     #[test]
     fn calm_items_switch_ink_between_dark_and_light_taskbars() {
         let status = Status::new(Tone::Calm, vec![Part::Title("Ready".into())]);
-        let dark = items(&status, Form::Wide, false);
-        let light = items(&status, Form::Wide, true);
+        let dark = items(&status, 1, false);
+        let light = items(&status, 1, true);
         let Item::Text { color: dark_ink, .. } = &dark[0] else { panic!("expected title text") };
         let Item::Text { color: light_ink, .. } = &light[0] else { panic!("expected title text") };
         assert_eq!(*dark_ink, INK);
