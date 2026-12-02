@@ -1,6 +1,6 @@
 # Distribution
 
-How Smart Dock reaches users, keeps itself up to date and resists tampering. Status on 2026-12-01: a plan. Nothing here is built yet, and every "Proposed" line waits for the founder's yes.
+How Smart Dock reaches users, keeps itself up to date and resists tampering. Status on 2026-12-02: mostly a plan; what is built says "Done". Every "Proposed" line waits for the founder's yes.
 
 ## Proposals at a glance
 
@@ -13,6 +13,9 @@ How Smart Dock reaches users, keeps itself up to date and resists tampering. Sta
 | Build numbers | Do not use increment.build; use `github.run_number` if a build number is ever needed | See "Versions". |
 | Changelog | Keep the hand-written `CHANGELOG.md`; CI checks it and copies the version's section | Release notes and "What's new" come from one file, in human words. |
 | Security | The server is the lock; the binary is only the door | A client binary can always be patched. What a crack cannot fake is the server. |
+| Online services | One Cloudflare account: a Worker, D1, Durable Objects and the domain | One dashboard and one bill for the API, the invite list, the website and the cloud bridge. Free for the beta. See "Private beta". |
+| Sign-in | Google sign-in from the dock; our Worker checks the invite list and signs a 24-hour pass | One consent screen covers the account and the calendar. The founder invites people by email. |
+| Google Calendar | The dock reads Google Calendar directly with the user's own token | Calendar data and Google tokens never reach our server. |
 
 ## Updates
 
@@ -115,14 +118,102 @@ Sign-in is required, and the dock checks in with the server regularly.
 
 Pieces the backend will need: sign-in, entitlement signing, the device list, profile sync, a webhook from the payment provider, and the cloud bridge (`CLOUD.md`). A merchant of record (Paddle, Lemon Squeezy, Polar and similar) collects VAT and sales tax in every country; compare them before building payments.
 
+## Private beta: sign-in, invites and Google Calendar
+
+Proposed 2026-12-02. The founder sends the installer to a few named people. They sign in with Google, see their own Google calendars on the taskbar, and get every new version with no clicks. Nobody else can use the app. This is the first part of "Accounts": sign-in, the 24-hour pass and its renewal. The device limit, payments and profile sync come later.
+
+### One place: Cloudflare
+
+Everything Marbles runs online lives in one Cloudflare account, with one dashboard and one bill:
+
+| Piece | Cloudflare product |
+|---|---|
+| API: sign-in, invite check, 24-hour pass | A Worker (TypeScript) at `api.<domain>` |
+| Invites and devices | D1 (SQLite) |
+| Website, privacy policy, later the account page | The same Worker's static assets at `<domain>` |
+| Cloud bridge sockets (`CLOUD.md`) | Durable Objects, one per account |
+| Domain and DNS | Cloudflare Registrar |
+| Admin pages, later | Cloudflare Access in front of `/admin`, free up to 50 users |
+
+The beta fits the Workers Free plan, which includes SQLite-backed Durable Objects. Workers Paid is $5 a month per account once limits bite. Update files stay on the GitHub releases repo, which already works and costs nothing.
+
+Considered:
+
+| Option | Why not |
+|---|---|
+| Supabase, with Vercel for the site | The Superlativos setup. Sign-in comes ready-made, but it is two dashboards, plus a third place for the cloud bridge sockets. A Free project pauses after a week of low database activity; Pro is $25 a month. |
+| Vercel alone | No sign-in or database of its own; it adds them from marketplace partners, so it is still several services. |
+| hospedeaqui.cloud | One panel for apps, databases and domains, at a fixed price in reais from R$ 9.90 a month (yearly). But it runs containers we write and keep running, with no sign-in service: the same auth code as on Cloudflare, plus a server to look after. Its uptime record is unknown to us, and a 24-hour outage signs every dock out. |
+
+What Cloudflare costs over Supabase: we write the session code ourselves, about 300 lines plus tests. It stays small because Google does the sign-in and the dock does the browser part.
+
+### Flow
+
+```
+dock ──1. browser: Google sign-in, PKCE, 127.0.0.1 listener ──▶ Google
+     ◀────────── ID token, calendar access and refresh tokens ─┘
+dock ──2. Google ID token ──▶ Worker: valid? email in invites? ──▶ device token + 24-hour pass
+dock ──3. every 6 h: device token ──▶ Worker: still invited? ──▶ new pass, or "removed"
+dock ──4. every 5 min: calendar list and events, Google token ──▶ Google Calendar API
+```
+
+1. **Sign in.** The dock opens the browser at Google's sign-in with a desktop OAuth client, PKCE and a one-shot listener on `127.0.0.1` at a random port. One consent screen asks for the email and to read calendars. The tab then says "You're signed in to Marbles. You can close this tab." The dock trades the code for Google's tokens itself.
+2. **Check the invite.** The dock sends Google's ID token to the Worker. The Worker checks its signature against Google's published keys, its audience (our client ID) and `email_verified`, then looks the email up in `invites`. Invited: it returns a device token, stored hashed in `devices`, and a 24-hour pass signed with Ed25519, as in "Accounts". Not invited: "Marbles is invite-only for now. <email> isn't on the list yet."
+3. **Stay signed in.** The device token and Google's refresh token are kept encrypted for the Windows user (DPAPI) under `%LocalAppData%\Marbles`. At start and every 6 hours, the dock trades the device token for a new pass. A refusal signs out at once. No answer keeps everything running until the pass runs out, 24 hours after the last success.
+4. **Gate.** Signed out, the dock shows one marble, "Sign in to Marbles", and runs nothing else: no integrations and no inbox.
+5. **Calendar.** The Calendar marble gains Google as a source beside iCal links. It reads the calendar list, then the chosen calendars' events for the days it shows, straight from Google, every 5 minutes, the same timer as iCal links today. Sync tokens make a quiet calendar cost one small call. Google pushes changes only to a public web address, so the dock polls.
+
+Founder admin, from the repo:
+
+- Give access: `./server/invite.ps1 name@gmail.com`. It wraps `wrangler d1 execute`. The same insert also works from the D1 console in the Cloudflare dashboard.
+- Take access away: `./server/invite.ps1 -Remove name@gmail.com`. It deletes the invite and that email's devices; the dock signs out at its next check, within 6 hours.
+
+Google's rules that shape this, checked 2026-12-02:
+
+| Rule | What we do |
+|---|---|
+| A consent screen left in "Testing" issues refresh tokens that expire after 7 days ([Google](https://developers.google.com/google-ads/api/docs/common-errors)). | Publish it "In production" from day one, or testers sign in again every week. |
+| Reading calendar events is a sensitive scope ([Google](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification)). An unverified app shows "Google hasn't verified this app" and takes 100 new users in total ([Google](https://support.google.com/cloud/answer/7454865)). | Fine for the beta: testers click Advanced, then Go to Marbles. Get verified before the public launch. |
+| Verification asks for a homepage and a privacy policy on our own domain, and a reason for each scope. | The website comes before the public launch. |
+| Ask for the narrowest scope ([Calendar scopes](https://developers.google.com/workspace/calendar/api/auth)). | `openid email profile`, `calendar.calendarlist.readonly` and `calendar.events.readonly`. Answering invites later adds `calendar.events`, asked the first time the user clicks Accept. |
+
+In the dock: `fetch.rs` only sends GET with no headers today. Google needs a POST (token refresh) and a bearer header.
+
+### Install and first run
+
+1. **Install.** `Marbles-win-Setup.exe`, as in "Updates". Until the exe is signed, Windows shows "Windows protected your PC"; the invite message tells testers to click More info, then Run anyway.
+2. **First run.** One card rises from the first marble and walks through:
+   1. Sign in with Google.
+   2. Pick calendars: the Google calendar list, the main one ticked.
+   3. Pick marbles: the catalog, with what first-run auto-setup already detects turned on (`catalog::auto_setup`).
+   4. Start Marbles with Windows: on by default.
+   5. Make room: shown only when the free stretch is short, a button that opens Settings > Personalization > Taskbar. The dock never edits taskbar settings itself.
+3. **Claude Code hooks** are offered as a step only when Claude Code is installed, with the `settings.json` backup rule.
+
+Every step can be skipped, and "Set up Marbles" in the tray menu opens the card again.
+
+### Pillar check
+
+- UX first: one "Sign in with Google", one consent screen, and the calendars are there. An uninvited person gets a plain sentence, not an error code.
+- Eye candy: the sign-in marble and the first-run card are new pieces to design; the card rises out of the marble like every other card.
+- Expandable: no change once signed in. Signed out, the inbox is closed, so hooks and scripts reach nothing until sign-in.
+- Blazing fast: one small HTTPS call every 6 hours for the pass. Google calendar calls replace the iCal fetch on the same timer, with smaller bodies. No server sits between the dock and the calendar.
+
 ## Order of work
 
 1. Inbox `Host` and `Origin` check, with a unit test and an end-to-end test. Done 2026-12-01.
 2. `release.yml`, the changelog check and the public releases repo. Written 2026-12-01, not yet run. A `release/` branch dry run needs only a push; a tagged release also needs `RELEASES_TOKEN` and step 4.
 3. Velopack spike. Done 2026-12-01; results under "Updates".
-4. Velopack in the dock with the quiet-moment apply and "What's new". 1 to 2 days.
-5. Code signing, once a certificate is bought. About 2 hours of setup.
-6. Backend, accounts and payments. Later; scope it once the name and price are set.
+4. Velopack in the dock with the quiet-moment apply, "What's new" and start with Windows. 1 to 2 days. Can start now.
+5. Founder setup, about 45 minutes: a Google Cloud project with the Calendar API on, the consent screen published "In production" and a Desktop OAuth client; a Cloudflare account and the domain; `RELEASES_TOKEN`.
+6. Worker, D1 tables and `invite.ps1` in `server/`. 1 to 2 days. Can start now, with the client ID filled in after step 5.
+7. Sign-in in the dock: browser sign-in, POST and headers in `fetch.rs`, DPAPI storage, the 6-hour pass, the gate, Sign out in the tray. 2 to 3 days.
+8. Google as a Calendar source, with calendar picking. 1 to 2 days.
+9. First-run card. 1 to 2 days.
+10. First beta release: tag it and send the installer. About 1 hour.
+11. Before the public launch: code signing (about 2 hours once a certificate is bought), the website with the privacy policy, Google verification (weeks on Google's side), payments and the device limit.
+
+Steps 4 and 6 can run side by side. Step 7 needs 5 and 6; steps 8 and 9 need 7. About 2 weeks of work to the first tester's PC.
 
 ## Decisions and open questions
 
@@ -133,3 +224,7 @@ Pieces the backend will need: sign-in, entitlement signing, the device list, pro
 | Offline grace | 24 hours, decided 2026-12-01. |
 | Code signing | Open. A paid yearly certificate; needed before the first public download (see "Security"). |
 | Microsoft Store | Open. The Store signs the app and updates it itself, so it would be a second path beside Velopack, not a replacement. |
+| Online services | Proposed 2026-12-02: one Cloudflare account for the API, database, website, sockets and domain, because the founder wants a single place (see "Private beta"). |
+| Sign-in methods | Proposed: Google only for the beta. An email code and Microsoft later. |
+| Server language | Proposed: TypeScript on Workers, the best-supported path there. |
+| Domain | Open. Needed for the API address, the website and Google verification. |

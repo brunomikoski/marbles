@@ -117,8 +117,8 @@ About 2.5 weeks on top of accounts.
 
 | Question | Notes |
 |---|---|
-| Server stack | Proposal to price: Cloudflare Workers with one Durable Object per account holding that account's sockets, against a small always-on server. Decide with the rest of the backend. |
-| Sign-in provider | Whatever runs accounts must act as an OAuth authorization server that claude.ai and ChatGPT can register with. Check this before choosing a provider. |
+| Server stack | Cloudflare Workers with one Durable Object per account holding that account's sockets. Proposed 2026-12-02 with the rest of the online services (`DISTRIBUTION.md`, "Private beta"). |
+| Sign-in provider | Whatever runs accounts must act as an OAuth authorization server that claude.ai and ChatGPT can register with. The beta's accounts are our own Worker, so the MCP door adds that OAuth server there; check Cloudflare's OAuth provider library for Workers before building it. |
 | Free tier | Proposal: cloud bridge paid, local inbox free. |
 | Local MCP | The same tool list over stdio (`dock mcp`) would let Claude Desktop's chat drive the dock with no server. About 1 day. Only if someone asks. |
 | Phone answers | The dock is the PC. If the PC is off, an `ask` waits. Answering from a phone is a separate product question. |
