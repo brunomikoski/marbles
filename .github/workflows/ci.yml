@@ -18,3 +18,19 @@ jobs:
       - run: cargo build --release --locked
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test

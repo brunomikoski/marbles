@@ -13,6 +13,8 @@ Run these from `spike/`.
 - Full check before a release, on a Windows desktop: `cargo test --release -- --include-ignored`. It starts its own test docks on port 47831, so the real dock can keep running.
 - Drive a running dock: `./target/release/dock.exe help`. Commands: `state`, `send`, `card open|close`, `press`, `move`, `pointer`, `shot`, `quit`.
 
+The sign-in server (Cloudflare Worker) is in `server/`. From there: `npm test`, `npm run check`, and `./invite.ps1 name@gmail.com` to invite someone. Deploy steps are in `server/README.md`.
+
 ## Pillars
 
 Every change answers to the four pillars in `PRODUCT.md`. Before calling work done, check each one:

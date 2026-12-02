@@ -1,0 +1,44 @@
+# Marbles API
+
+The Cloudflare Worker behind sign-in. It checks a Google ID token, looks the email up in the invite list, and signs the dock's 24-hour pass. The plan is in `DISTRIBUTION.md`, "Private beta".
+
+## Invite people
+
+From `server/`:
+
+```powershell
+./invite.ps1 name@gmail.com
+./invite.ps1 name@gmail.com -Remove
+./invite.ps1 -List
+```
+
+Removing an invite also forgets that email's PCs; each one signs out at its next check, within 6 hours. Add `-Local` to work on the local test database.
+
+## Routes
+
+| Route | Send | Answer |
+|---|---|---|
+| `POST /v1/session` | `{"id_token": "<Google ID token>", "device": "<PC name>"}` | 200 `{email, device_token, pass, expires_at}`; 403 `not_invited`; 401 `bad_token`; 400 `bad_request` |
+| `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` |
+| `DELETE /v1/session` | `Authorization: Bearer <device_token>` | 204 |
+
+Every refusal is `{"error": "<code>", "message": "<words to show the user>"}`.
+
+The pass is a JWT signed with Ed25519 (`alg: EdDSA`): `sub` is the email, `dev` the device id, `exp` 24 hours after `iat`. The dock checks it with the key in `pass-public-key.txt`. Device tokens are stored only as SHA-256 hashes.
+
+## First deploy
+
+One time, about 15 minutes, after the Google Desktop OAuth client exists:
+
+1. `npm install`, then `npx wrangler login`.
+2. `npx wrangler d1 create marbles`, and paste the printed `database_id` into `wrangler.jsonc`.
+3. `npx wrangler d1 migrations apply marbles --remote`.
+4. Put the Google Desktop client ID in `GOOGLE_CLIENT_IDS` in `wrangler.jsonc` (comma-separated for more than one).
+5. `npx wrangler deploy`. It prints the address, `https://marbles-api.<account>.workers.dev`; move to `api.<domain>` once the domain exists.
+6. `node scripts/keys.mjs | npx wrangler secret put PASS_KEY`, then commit the new `pass-public-key.txt`. The private key never touches the disk.
+
+## Develop
+
+- `npm test` runs the Worker in the local Workers runtime with a local D1.
+- `npm run check` type-checks the Worker and the tests.
+- A schema change is a new file in `migrations/`, applied with `npx wrangler d1 migrations apply marbles --remote`.
