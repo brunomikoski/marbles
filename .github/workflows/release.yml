@@ -42,7 +42,7 @@ jobs:
       - name: Build and test
         working-directory: spike
         run: |
-          rustup component add clippy
+          rustup toolchain install
           cargo build --release --locked
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked

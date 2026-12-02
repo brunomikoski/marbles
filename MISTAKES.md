@@ -5,7 +5,7 @@ Mistakes this project has already made once, each with the rule that keeps it fr
 ## CI failed on lints the PC never ran
 
 Three pushes in a row failed CI on clippy while `cargo clippy` passed on the PC. CI installs the newest stable Rust on every run (clippy for 1.100), and the PC had 1.93, which lacked two newer lints: `Some(x).filter(|_| ...)` and draining a whole `Vec` into a new one.
-**Rule:** when clippy passes here and fails in CI, compare the toolchains before reading the code: the CI log names its Rust version in the toolchain step.
+**Rule:** Rust is pinned in `spike/rust-toolchain.toml`. Change it on purpose, in its own commit, with the fixes the new clippy asks for.
 
 ## A test CLI session posed as this Desktop session
 
