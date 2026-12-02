@@ -6,8 +6,8 @@ How code moves from an idea to a release. People and agents follow the same flow
 
 | Branch | Holds | Starts from | Merges into |
 |---|---|---|---|
-| `main` | Released code only. Every merge is a tagged release. | | |
-| `develop` | The next release. | `main` | `main`, through a release branch |
+| `main` | Released code only. Every merge is a tagged release on the Stable channel. | | |
+| `develop` | The next release, built every night for the Develop channel. | `main` | `main`, through a release branch |
 | `feature/<name>` | New work, one feature per branch. | `develop` | `develop`, by pull request |
 | `bugfix/<name>` | A fix for something not yet released. | `develop` | `develop`, by pull request |
 | `release/<version>` | A release being prepared: fixes, changelog, version bump only. | `develop` | `main` (tagged), then back into `develop` |
@@ -15,7 +15,7 @@ How code moves from an idea to a release. People and agents follow the same flow
 
 Names are short and lowercase with hyphens: `feature/card-hover-glow`, `bugfix/tray-overlap`.
 
-Until the first release, all work commits straight to `main`. These branches start with the first release.
+Until the first release, all work commits straight to `main`. These branches start with the first release, and so do the two release channels (`DISTRIBUTION.md`, "Channels").
 
 ## Commits
 
@@ -44,6 +44,8 @@ Run from `spike/`. The end-to-end tests leave the real dock on port 47821 alone.
 
 ## Releasing
 
+Develop builds need no steps: a workflow builds `develop` every night it changed, and on demand from the Actions tab. A stable release ships when the founder says so, on demand or answering the weekly "Stable X.Y.Z?" issue:
+
 1. Branch `release/X.Y.Z` from `develop`.
 2. Set `version` in `spike/Cargo.toml` to `X.Y.Z`.
 3. In `CHANGELOG.md`, move Unreleased under `## [X.Y.Z] - YYYY-MM-DD`.
@@ -52,7 +54,9 @@ Run from `spike/`. The end-to-end tests leave the real dock on port 47821 alone.
 6. Walk the manual checks in `spike/NOTES.md` ("Still to test") that touch this release, and attach `dock shot` captures to the pull request.
 7. Merge into `main`, tag `vX.Y.Z` and push the tag. The Release workflow publishes to [brunomikoski/marbles-releases](https://github.com/brunomikoski/marbles-releases). Merge `main` back into `develop`.
 
-The workflow needs one repository secret, `RELEASES_TOKEN`: a fine-grained personal access token with access to `brunomikoski/marbles-releases` only and Contents set to "Read and write". Set it with `gh secret set RELEASES_TOKEN --repo brunomikoski/taslkbar-island`. Details: `DISTRIBUTION.md`, "Releases".
+A hotfix takes the same steps from `hotfix/X.Y.Z`, branched from `main`, and merges into `develop` after the tag.
+
+The workflows need one repository secret, `RELEASES_TOKEN`: a fine-grained personal access token with access to `brunomikoski/marbles-releases` only (plus `brunomikoski/marbles-develop` once the Develop channel exists) and Contents set to "Read and write". Set it with `gh secret set RELEASES_TOKEN --repo brunomikoski/taslkbar-island`. Details: `DISTRIBUTION.md`, "Releases".
 
 ## Versions
 

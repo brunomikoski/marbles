@@ -9,6 +9,7 @@ How Smart Dock reaches users, keeps itself up to date and resists tampering. Sta
 | Updates | [Velopack](https://docs.velopack.io/): Rust crate in the app, `vpk` in CI | Per-user install with no admin, delta updates, apply and relaunch in one call, MIT licence. |
 | Install ID | `Marbles` (decided 2026-12-01) | Velopack names the install folder after it, and it can never change without breaking updates. |
 | Update feed | A public releases-only GitHub repo; the source repo stays private | Free, with nothing to host or run. The client reads it with no token. The binaries are not the secret; the account is. |
+| Channels | Stable from tags on `main`; Develop built every night from `develop`, in its own releases repo. From the first release on. | Testers get what the founder has already lived with; the founder gets every change the next morning. See "Channels". |
 | Versions | `version` in `spike/Cargo.toml` is the one source; a `vX.Y.Z` tag starts a release | Semantic Versioning already set in `CONTRIBUTING.md`. No second counter to keep in sync. |
 | Build numbers | Do not use increment.build; use `github.run_number` if a build number is ever needed | See "Versions". |
 | Changelog | Keep the hand-written `CHANGELOG.md`; CI checks it and copies the version's section | Release notes and "What's new" come from one file, in human words. |
@@ -26,7 +27,7 @@ Goal: the user never runs an installer twice and never clicks "update".
 3. **Apply at a quiet moment.** Only when no card is open, no prompt waits for an answer, nothing is fullscreen and the user has been idle for 2 minutes. The island fades out and relaunches itself; Velopack's startup hook finds the downloaded update, applies it and starts the new version, about 3 seconds in all. If no quiet moment comes, the next start (a Windows sign-in) applies it the same way.
 4. **Say what changed.** The first time a new version runs, the island shows "Updated to 0.4 · What's new" once. A click opens the card with that version's changelog section, read from `CHANGELOG.md` built into the exe. No network needed.
 
-Later, with the backend: a minimum version the server can raise for a security fix, and a beta channel (Velopack channels) for alpha testers.
+Later, with the backend: a minimum version the server can raise for a security fix. The Stable and Develop channels are under "Channels".
 
 Pillar check:
 
@@ -92,6 +93,47 @@ First dry run, 2026-12-02: `release/0.1.1`, 11 minutes on `windows-latest`. The 
 | What's new | With `data\island-spike.version` set to 0.0.1, the marble showed "Updated to 0.1.1 · What's new", its card listed the changelog, and the marble left when the card closed. |
 | Uninstall | `Update.exe --uninstall --silent` removed the folder and the `Run` entry. |
 | Not checked | A real update, which needs two published releases; the fade-out and relaunch; the 2-minute idle rule on a live PC; a Windows sign-in running the `Run` entry. |
+
+## Channels
+
+Proposed 2026-12-02. Starts with the first stable release, together with the branches in `CONTRIBUTING.md`. Until then there is one channel, built from tags on `main`.
+
+| | Stable | Develop |
+|---|---|---|
+| Built from | A `vX.Y.Z` tag on `main` | The tip of `develop` |
+| When | When the founder says it is ready: answering a weekly reminder, or on demand | Every night if `develop` changed, or by hand from the Actions tab |
+| Version | `0.2.0` | `0.3.0-dev.41`: the next minor after the newest stable, then the build number |
+| Feed | [brunomikoski/marbles-releases](https://github.com/brunomikoski/marbles-releases), as today | `brunomikoski/marbles-develop`, a second public releases-only repo |
+| Velopack channel | `win`, the default | `develop` |
+| For | Testers, later everyone | The founder, and any tester who asks |
+| What's new shows | That version's changelog section | The Unreleased section |
+
+Why a second repo instead of prereleases in the first: the Velopack client reads only the 10 newest releases of a repo, and drops prereleases after that (`velopack` 1.2.161, `sources/github.rs`). After ten nightly builds with no stable release in between, a PC that missed the last stable update would find no stable release at all. A separate repo also means a broken nightly can never publish to stable users. Cost: one more repo to create, and `RELEASES_TOKEN` gets write access to both.
+
+**Develop builds.** `.github/workflows/develop.yml`, on a nightly schedule (03:00 in Brasília) and by hand (`workflow_dispatch`):
+
+1. On a Linux runner, skip the rest when the newest release in `marbles-develop` was built from the same `develop` commit. Each release's notes name its commit.
+2. Work out the version: the next minor after the newest `vX.Y.Z` tag, plus `-dev.<run_number>`. Write it into `spike/Cargo.toml` for this build only, so the exe and the package agree.
+3. Build, clippy and tests, as CI runs them.
+4. `vpk pack --channel develop` with the Unreleased section of `CHANGELOG.md` as the notes, then `vpk upload github` to `marbles-develop`.
+
+A quiet night costs a few seconds of Actions time. A build takes about 11 minutes, like the release dry run; Windows runners count double against a private repo's free minutes, so a month of nightly builds is roughly 660 minutes.
+
+**Stable releases.** The steps in `CONTRIBUTING.md`, "Releasing", and `release.yml`, as today. Two ways in:
+
+- On demand: the founder asks an agent for a stable release. The agent runs the release steps, then waits for the Sandbox check and the founder's yes before pushing the tag. The tag push stays the approval, as in "Releases". About 30 minutes, most of it CI.
+- Weekly: on Mondays, a scheduled check opens one GitHub issue, "Stable 0.3.0?", when `develop` has changes `main` lacks and its newest nightly passed. The issue lists the Unreleased changelog. Whether it is stable enough stays the founder's call, made from running the develop build all week.
+
+A hotfix branches from `main` as `hotfix/X.Y.Z`, ships as a stable release at once, and merges into `develop`, so the next nightly carries it too.
+
+**Switching in the app.** Settings > General gets "Updates: Stable / Develop (daily, may break)". The dock keeps the choice in its settings, and `dock update` reads that channel's repo with Velopack's `ExplicitChannel`. Going back from Develop to Stable lands on a lower version (0.3.0-dev.41 to 0.2.0), so that switch also sets `AllowVersionDowngrade`, and settings written by a develop build must still load in stable. Either way the switch downloads at once and applies at the next quiet moment, like any update. There is one installer, the stable one; Develop is picked inside the app.
+
+Pillar check:
+
+- UX first: one setting with two plain choices. Testers stay on Stable unless they pick Develop.
+- Eye candy: a channel switch is an ordinary update, with the same fade out and back in.
+- Expandable: no change. A given version carries the same `dock` CLI and inbox on both channels.
+- Blazing fast: no change in the dock: one check every 6 hours, against one feed.
 
 ## Versions
 
@@ -225,13 +267,14 @@ Every step can be skipped, and "Set up Marbles" in the tray menu opens the card 
 2. `release.yml`, the changelog check and the public releases repo. Written 2026-12-01; first dry run passed 2026-12-02, results under "Releases". A tagged release needs nothing more.
 3. Velopack spike. Done 2026-12-01; results under "Updates".
 4. Velopack in the dock with the quiet-moment apply, "What's new" and start with Windows. Done 2026-12-02; details under "Updates".
-5. Founder setup. Done 2026-12-02: Google Cloud project `marbles-app-516520` with the Calendar API on, a Desktop OAuth client, and the consent screen "In production" and unverified (100-user cap), with the homepage and privacy policy served by the Worker; Cloudflare account with `wrangler` logged in. Left: `RELEASES_TOKEN`, and the domain before Google verification.
+5. Founder setup. Done 2026-12-02: Google Cloud project `marbles-app-516520` with the Calendar API on, a Desktop OAuth client, and the consent screen "In production" and unverified (100-user cap), with the homepage and privacy policy served by the Worker; Cloudflare account with `wrangler` logged in. `RELEASES_TOKEN` was set 2026-12-01. Left: the domain, before Google verification.
 6. Worker, D1 tables and `invite.ps1` in `server/`. Done and deployed 2026-12-02 at `https://marbles-api.badawe.workers.dev`, with tests, the Google client ID set, `/` and `/privacy` pages.
 7. Sign-in in the dock: browser sign-in, POST and headers in `fetch.rs`, DPAPI storage, the 6-hour pass, the gate, Sign out in the tray. 2 to 3 days.
 8. Google as a Calendar source, with calendar picking. 1 to 2 days.
 9. First-run card. 1 to 2 days.
 10. First beta release: tag it and send the installer. About 1 hour.
-11. Before the public launch: code signing (about 2 hours once a certificate is bought), the website with the privacy policy, Google verification (weeks on Google's side), payments and the device limit.
+11. Channels, after the first beta release: the `develop` branch and the `marbles-develop` repo, the nightly workflow, the weekly stable check and the Updates setting. About 1 day.
+12. Before the public launch: code signing (about 2 hours once a certificate is bought), the website with the privacy policy, Google verification (weeks on Google's side), payments and the device limit.
 
 Steps 4 and 6 can run side by side. Step 7 needs 5 and 6; steps 8 and 9 need 7. About 2 weeks of work to the first tester's PC.
 
@@ -248,3 +291,6 @@ Steps 4 and 6 can run side by side. Step 7 needs 5 and 6; steps 8 and 9 need 7. 
 | Sign-in methods | Proposed: Google only for the beta. An email code and Microsoft later. |
 | Server language | Proposed: TypeScript on Workers, the best-supported path there. |
 | Domain | Open. Needed for the API address, the website and Google verification. |
+| Release channels | Proposed 2026-12-02: Stable and Develop, starting with the first stable release (see "Channels"). |
+| Develop feed | Proposed: its own public releases repo, `marbles-develop`, because the client reads only the 10 newest releases of a repo. |
+| Stable cadence | Proposed: a weekly reminder issue, or on demand. The founder decides when develop is stable enough. |
