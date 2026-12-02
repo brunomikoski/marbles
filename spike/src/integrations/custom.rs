@@ -911,7 +911,8 @@ fn glyph(value: Option<&Value>, look: &Look) -> Result<Glyph, String> {
         Some("clock") => Ok(Glyph::Clock),
         Some("calendar") => Ok(Glyph::Calendar),
         Some("chart") => Ok(Glyph::Chart),
-        _ => Err("glyph must be \"spark\", \"star\", \"check\", \"clock\", \"calendar\" or \"chart\" from the dock's icon set, or \"icon\" for the island's own icon".into()),
+        Some("music") => Ok(Glyph::Music),
+        _ => Err("glyph must be \"spark\", \"star\", \"check\", \"clock\", \"calendar\", \"chart\" or \"music\" from the dock's icon set, or \"icon\" for the island's own icon".into()),
     }
 }
 

@@ -333,6 +333,7 @@ pub fn draw_glyph(glyph: &Glyph, color: Rgba) -> Item {
         Glyph::Clock => Item::Clock(color),
         Glyph::Calendar => Item::Calendar(color),
         Glyph::Chart => Item::Chart(color),
+        Glyph::Music => Item::Music(color),
     }
 }
 

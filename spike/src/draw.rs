@@ -24,6 +24,11 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
+    WICBitmapInterpolationModeHighQualityCubic, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand,
+};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::WinRT::Composition::{ICompositionDrawingSurfaceInterop, ICompositorInterop};
 use windows_numerics::{Matrix3x2, Vector2};
 
@@ -46,8 +51,20 @@ impl Rgba {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Symbol {
+    Music,
+    Play,
+    Pause,
+    Previous,
+    Next,
+    Speaker(u8),
+    Muted,
+}
+
 pub enum Item {
     Icon(Arc<Icon>, Rgba),
+    Music(Rgba),
     Mark(Rgba),
     Star(Rgba),
     Check(Rgba),
@@ -73,6 +90,7 @@ pub enum Item {
 
 type Part = (f32, Option<(IDWriteTextLayout, f32)>);
 
+#[derive(Clone)]
 pub struct Line {
     pub surface: CompositionDrawingSurface,
     pub width: f32,
@@ -205,6 +223,10 @@ impl Painter {
                     Item::Clock(c) => self.clock(dc, x, mid, *c)?,
                     Item::Calendar(c) => self.calendar(dc, x, mid, *c)?,
                     Item::Chart(c) => self.chart(dc, x, mid, *c)?,
+                    Item::Music(c) => {
+                        let k = ICON * s / 16.0;
+                        self.symbol_at(dc, Symbol::Music, Vector2::new(x, mid - 8.0 * k), k, *c)?
+                    }
                     Item::Gear(c) => self.gear(dc, x, mid, *c)?,
                     Item::Close(c) => self.close(dc, x, mid, *c)?,
                     Item::Back(c) => self.back(dc, x, mid, *c)?,
@@ -225,6 +247,44 @@ impl Painter {
             Ok(())
         })?;
         Ok(Line { surface, width, height, slot_x })
+    }
+
+    pub fn symbol(&self, symbol: Symbol, size: f32, color: Rgba) -> Result<Line> {
+        let side = size.ceil();
+        let surface = self.paint(side, side, |dc| unsafe {
+            self.symbol_at(dc, symbol, Vector2::new((side - size) / 2.0, (side - size) / 2.0), size / 16.0, color)
+        })?;
+        Ok(Line { surface, width: side, height: side, slot_x: 0.0 })
+    }
+
+    pub fn art(&self, bytes: &[u8], size: f32, radius: f32) -> Result<Line> {
+        let side = size.ceil();
+        unsafe {
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let stream = wic.CreateStream()?;
+            stream.InitializeFromMemory(bytes)?;
+            let decoder = wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+            let frame = decoder.GetFrame(0)?;
+            let (mut w, mut h) = (0u32, 0u32);
+            frame.GetSize(&mut w, &mut h)?;
+            let fit = side / w.min(h).max(1) as f32;
+            let sw = ((w as f32 * fit).round() as u32).max(side as u32);
+            let sh = ((h as f32 * fit).round() as u32).max(side as u32);
+            let scaler = wic.CreateBitmapScaler()?;
+            scaler.Initialize(&frame, sw, sh, WICBitmapInterpolationModeHighQualityCubic)?;
+            let pixels = wic.CreateFormatConverter()?;
+            pixels.Initialize(&scaler, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut)?;
+            let surface = self.paint(side, side, |dc| {
+                let bitmap = dc.CreateBitmapFromWicBitmap(&pixels, None)?;
+                let brush = dc.CreateBitmapBrush(&bitmap, None, None)?;
+                let shift = Matrix3x2::translation(-((sw as f32 - side) / 2.0).round(), -((sh as f32 - side) / 2.0).round());
+                brush.SetTransform(&shift);
+                let rect = D2D_RECT_F { left: 0.0, top: 0.0, right: side, bottom: side };
+                dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius }, &brush);
+                Ok(())
+            })?;
+            Ok(Line { surface, width: side, height: side, slot_x: 0.0 })
+        }
     }
 
     pub fn block(&self, text: &str, bold: bool, color: Rgba, width: f32) -> Result<Line> {
@@ -358,6 +418,84 @@ impl Painter {
         let placed = self.factory.CreateTransformedGeometry(&geometry, &fit)?;
         let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
         dc.FillGeometry(&placed, &brush, None);
+        Ok(())
+    }
+
+    unsafe fn symbol_at(&self, dc: &ID2D1DeviceContext, symbol: Symbol, at: Vector2, k: f32, color: Rgba) -> Result<()> {
+        let p = |px: f32, py: f32| Vector2::new(at.X + px * k, at.Y + py * k);
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        let polygon = |points: &[(f32, f32)]| -> Result<()> {
+            let geometry = self.factory.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            sink.BeginFigure(p(points[0].0, points[0].1), D2D1_FIGURE_BEGIN_FILLED);
+            for &(px, py) in &points[1..] {
+                sink.AddLine(p(px, py));
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            dc.FillGeometry(&geometry, &brush, None);
+            dc.DrawGeometry(&geometry, &brush, 1.1 * k, &self.round);
+            Ok(())
+        };
+        let bar = |left: f32, top: f32, right: f32, bottom: f32, r: f32| {
+            let rect = D2D_RECT_F { left: at.X + left * k, top: at.Y + top * k, right: at.X + right * k, bottom: at.Y + bottom * k };
+            dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: r * k, radiusY: r * k }, &brush);
+        };
+        let wave = |radius: f32| -> Result<()> {
+            let (from, to) = (-48f32.to_radians(), 48f32.to_radians());
+            let point = |angle: f32| p(8.6 + radius * angle.cos(), 8.0 + radius * angle.sin());
+            let geometry = self.factory.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            sink.BeginFigure(point(from), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: point(to),
+                size: D2D_SIZE_F { width: radius * k, height: radius * k },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            dc.DrawGeometry(&geometry, &brush, 1.4 * k, &self.round);
+            Ok(())
+        };
+        let cone = [(1.8, 6.1), (4.6, 6.1), (8.2, 3.2), (8.2, 12.8), (4.6, 9.9), (1.8, 9.9)];
+        match symbol {
+            Symbol::Music => {
+                dc.FillEllipse(&D2D1_ELLIPSE { point: p(4.7, 12.1), radiusX: 2.4 * k, radiusY: 1.9 * k }, &brush);
+                dc.FillEllipse(&D2D1_ELLIPSE { point: p(11.5, 10.7), radiusX: 2.4 * k, radiusY: 1.9 * k }, &brush);
+                dc.DrawLine(p(6.45, 12.0), p(6.45, 4.4), &brush, 1.3 * k, None);
+                dc.DrawLine(p(13.25, 10.6), p(13.25, 3.0), &brush, 1.3 * k, None);
+                polygon(&[(5.8, 5.4), (5.8, 3.3), (13.9, 1.7), (13.9, 3.8)])?;
+            }
+            Symbol::Play => polygon(&[(5.2, 3.0), (13.4, 8.0), (5.2, 13.0)])?,
+            Symbol::Pause => {
+                bar(3.9, 2.8, 6.9, 13.2, 1.1);
+                bar(9.1, 2.8, 12.1, 13.2, 1.1);
+            }
+            Symbol::Next => {
+                polygon(&[(3.0, 3.6), (10.2, 8.0), (3.0, 12.4)])?;
+                bar(11.0, 3.2, 12.9, 12.8, 0.9);
+            }
+            Symbol::Previous => {
+                polygon(&[(13.0, 3.6), (5.8, 8.0), (13.0, 12.4)])?;
+                bar(3.1, 3.2, 5.0, 12.8, 0.9);
+            }
+            Symbol::Speaker(waves) => {
+                polygon(&cone)?;
+                if waves > 0 {
+                    wave(2.8)?;
+                }
+                if waves > 1 {
+                    wave(5.4)?;
+                }
+            }
+            Symbol::Muted => {
+                polygon(&cone)?;
+                dc.DrawLine(p(10.6, 6.0), p(14.2, 10.0), &brush, 1.4 * k, &self.round);
+                dc.DrawLine(p(14.2, 6.0), p(10.6, 10.0), &brush, 1.4 * k, &self.round);
+            }
+        }
         Ok(())
     }
 

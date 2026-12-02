@@ -133,6 +133,10 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
             }
             Section::Tiles(tiles)
         }
+        Section::Player(mut player) => {
+            player.owner = id.to_string();
+            Section::Player(player)
+        }
         meters => meters,
     }
 }

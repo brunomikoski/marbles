@@ -1197,3 +1197,34 @@ fn the_others_make_room_while_an_island_is_dragged_among_them() {
     let state = dock.wait_for("both islands after a restart", |s| !island(s, "calendar")["rect"].is_null());
     assert_eq!((rect_of(&state, "calendar"), rect_of(&state, "clocks")), (held, aside), "the new order is kept");
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn now_playing_shows_the_song_and_a_player_card() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let run = dock.run(&["pick", "show:media"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let song = json!({
+        "app": "Spotify.exe", "title": "Teardrop", "artist": "Massive Attack", "playing": true,
+        "back": true, "forward": false, "toggle": true, "seek": true,
+        "position": 30_000, "length": 330_000, "age": 0, "volume": 0.5, "muted": false
+    });
+    dock.wait_for("the song on the island", |s| {
+        dock.send("media/now", song.clone());
+        texts_of(s, "media") == ["Teardrop", "Massive Attack"]
+    });
+    let opened: Value = serde_json::from_str(&dock.run(&["card", "open", "media"]).out).unwrap();
+    let player = &opened["sections"][0]["player"];
+    assert_eq!(player["title"], "Teardrop");
+    assert_eq!(player["artist"], "Massive Attack");
+    assert_eq!((player["back"].clone(), player["forward"].clone()), (json!(true), json!(false)));
+    assert_eq!(player["volume"], 0.5);
+    assert!(player["position"].as_u64().unwrap() >= 30_000);
+    let mut paused = song.clone();
+    paused["playing"] = json!(false);
+    dock.wait_for("the paused song", |s| {
+        dock.send("media/now", paused.clone());
+        texts_of(s, "media") == ["Teardrop", "Paused"]
+    });
+}

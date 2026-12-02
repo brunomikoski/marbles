@@ -35,9 +35,12 @@ impl App {
             "refraction" => self.refract(param(query, "on").as_deref() == Some("1"))?,
             "press" => {
                 let key = param(query, "key").unwrap_or_default();
-                let hit = match param(query, "answer").and_then(|a| a.parse().ok()) {
-                    Some(index) => Hit::Answer(key, index),
-                    None => Hit::Open(key),
+                let answer = param(query, "answer").and_then(|a| a.parse().ok());
+                let value = param(query, "value").and_then(|v| v.parse().ok());
+                let hit = match (answer, value) {
+                    (Some(index), _) => Hit::Answer(key, index),
+                    (None, Some(value)) => Hit::Slide(key, value),
+                    (None, None) => Hit::Open(key),
                 };
                 self.choose(hit)?;
             }
@@ -276,6 +279,18 @@ fn section(s: &Section) -> Value {
         Section::Meters(meters) => json!({
             "meters": meters.iter().map(|m| json!({ "label": m.label, "used": m.used, "value": m.value, "note": m.note })).collect::<Vec<_>>()
         }),
+        Section::Player(p) => {
+            let now = std::time::Instant::now();
+            json!({
+                "player": {
+                    "title": p.title, "artist": p.artist, "art": p.art.is_some(), "playing": p.playing,
+                    "back": p.back, "toggle": p.toggle, "forward": p.forward, "seek": p.seek,
+                    "position": p.timeline.map(|t| t.at(now, p.playing).as_millis() as u64),
+                    "length": p.timeline.map(|t| t.length.as_millis() as u64),
+                    "volume": p.volume, "muted": p.muted,
+                }
+            })
+        }
     }
 }
 

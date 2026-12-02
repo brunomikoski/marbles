@@ -44,6 +44,7 @@ pub enum Glyph {
     Clock,
     Calendar,
     Chart,
+    Music,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -137,12 +138,46 @@ pub struct Notice {
     pub text: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Timeline {
+    pub position: Duration,
+    pub length: Duration,
+    pub since: Instant,
+}
+
+impl Timeline {
+    pub fn at(&self, now: Instant, playing: bool) -> Duration {
+        let mut at = self.position;
+        if playing {
+            at += now.saturating_duration_since(self.since);
+        }
+        at.min(self.length)
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Player {
+    pub owner: String,
+    pub title: String,
+    pub artist: String,
+    pub art: Option<Arc<[u8]>>,
+    pub playing: bool,
+    pub back: bool,
+    pub toggle: bool,
+    pub forward: bool,
+    pub seek: bool,
+    pub timeline: Option<Timeline>,
+    pub volume: Option<f32>,
+    pub muted: bool,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Section {
     Rows(Vec<Item>),
     Agenda(Vec<Slot>),
     Tiles(Vec<Tile>),
     Meters(Vec<Meter>),
+    Player(Box<Player>),
 }
 
 impl Section {
@@ -152,6 +187,7 @@ impl Section {
             Section::Agenda(slots) => slots.is_empty(),
             Section::Tiles(tiles) => tiles.is_empty(),
             Section::Meters(meters) => meters.is_empty(),
+            Section::Player(_) => false,
         }
     }
 }
@@ -280,6 +316,7 @@ pub trait Integration {
     fn answer(&mut self, _: &str, _: usize, _: Instant) -> (Action, Option<Outcome>) {
         (Action::None, None)
     }
+    fn press(&mut self, _: &str, _: Option<f32>, _: Instant) {}
     fn apps(&self) -> Vec<&str> {
         Vec::new()
     }

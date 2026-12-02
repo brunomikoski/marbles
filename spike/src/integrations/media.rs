@@ -1,0 +1,429 @@
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::draw::Rgba;
+use crate::inbox::Reply;
+use crate::media::{Order, Remote};
+use crate::status::{Action, Glyph, Integration, Item, Part, Player, Section, Status, Timeline, Tone};
+
+const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
+const WHEEL_STEP: f32 = 0.02;
+const NOTHING: &str = "Nothing playing";
+const HINT: &str = "Play music or a video in any app";
+const APPS: [(&str, &str); 18] = [
+    ("spotify", "Spotify"),
+    ("msedge", "Edge"),
+    ("chrome", "Chrome"),
+    ("firefox", "Firefox"),
+    ("308046b0af4a39cb", "Firefox"),
+    ("opera", "Opera"),
+    ("brave", "Brave"),
+    ("vivaldi", "Vivaldi"),
+    ("zunemusic", "Media Player"),
+    ("zunevideo", "Films & TV"),
+    ("applemusic", "Apple Music"),
+    ("itunes", "iTunes"),
+    ("vlc", "VLC"),
+    ("tidal", "TIDAL"),
+    ("deezer", "Deezer"),
+    ("musicbee", "MusicBee"),
+    ("foobar2000", "foobar2000"),
+    ("aimp", "AIMP"),
+];
+
+#[derive(Clone, Default, PartialEq, Debug)]
+struct Now {
+    app: String,
+    title: String,
+    artist: String,
+    playing: bool,
+    back: bool,
+    toggle: bool,
+    forward: bool,
+    seek: bool,
+    timeline: Option<Timeline>,
+}
+
+pub struct Media {
+    remote: Option<Remote>,
+    now: Option<Now>,
+    art: Option<Arc<[u8]>>,
+    volume: Option<f32>,
+    muted: bool,
+}
+
+impl Media {
+    pub fn new(remote: Option<Remote>) -> Self {
+        Self { remote, now: None, art: None, volume: None, muted: false }
+    }
+
+    fn send(&self, order: Order) {
+        if let Some(remote) = &self.remote {
+            remote.send(order);
+        }
+    }
+
+    fn take(&mut self, body: &Value, at: Instant) {
+        self.volume = body["volume"].as_f64().map(|level| level.clamp(0.0, 1.0) as f32);
+        self.muted = body["muted"].as_bool().unwrap_or(false);
+        let app = text(body, "app");
+        if app.is_empty() {
+            self.now = None;
+            return;
+        }
+        let timeline = match (body["position"].as_u64(), body["length"].as_u64()) {
+            (Some(position), Some(length)) if length > 0 => {
+                let age = Duration::from_millis(body["age"].as_u64().unwrap_or(0));
+                Some(Timeline {
+                    position: Duration::from_millis(position.min(length)),
+                    length: Duration::from_millis(length),
+                    since: at.checked_sub(age).unwrap_or(at),
+                })
+            }
+            _ => None,
+        };
+        let flag = |key: &str| body[key].as_bool().unwrap_or(false);
+        self.now = Some(Now {
+            app: app_name(&app),
+            title: text(body, "title"),
+            artist: text(body, "artist"),
+            playing: flag("playing"),
+            back: flag("back"),
+            toggle: flag("toggle"),
+            forward: flag("forward"),
+            seek: flag("seek"),
+            timeline,
+        });
+    }
+
+    fn set_volume(&mut self, level: f32) {
+        let level = (level * 100.0).round().clamp(0.0, 100.0) / 100.0;
+        self.volume = Some(level);
+        if level > 0.0 {
+            self.muted = false;
+        }
+        self.send(Order::Volume(level));
+    }
+
+    fn control(&mut self, key: &str, value: Option<f32>, at: Instant) -> bool {
+        match (key, value) {
+            ("volume", Some(level)) => self.set_volume(level),
+            ("wheel", Some(steps)) => {
+                let Some(level) = self.volume else {
+                    return false;
+                };
+                self.set_volume(level + steps * WHEEL_STEP);
+            }
+            ("mute", _) => {
+                if self.volume.is_none() {
+                    return false;
+                }
+                self.muted = !self.muted;
+                self.send(Order::Mute(self.muted));
+            }
+            ("toggle", _) => {
+                let Some(now) = self.now.as_mut().filter(|now| now.toggle) else {
+                    return false;
+                };
+                if let Some(line) = &mut now.timeline {
+                    line.position = line.at(at, now.playing);
+                    line.since = at;
+                }
+                now.playing = !now.playing;
+                self.send(Order::Toggle);
+            }
+            ("back", _) => {
+                if !self.now.as_ref().is_some_and(|now| now.back) {
+                    return false;
+                }
+                self.send(Order::Back);
+            }
+            ("forward", _) => {
+                if !self.now.as_ref().is_some_and(|now| now.forward) {
+                    return false;
+                }
+                self.send(Order::Forward);
+            }
+            ("seek", Some(fraction)) => {
+                let Some(now) = self.now.as_mut().filter(|now| now.seek) else {
+                    return false;
+                };
+                let Some(line) = &mut now.timeline else {
+                    return false;
+                };
+                line.position = line.length.mul_f32(fraction.clamp(0.0, 1.0));
+                line.since = at;
+                let to = line.position;
+                self.send(Order::Seek(to));
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+fn text(body: &Value, key: &str) -> String {
+    body[key].as_str().unwrap_or_default().trim().to_string()
+}
+
+pub fn app_name(id: &str) -> String {
+    let lower = id.to_lowercase();
+    if let Some((_, name)) = APPS.iter().find(|(needle, _)| lower.contains(needle)) {
+        return name.to_string();
+    }
+    let base = id.rsplit(['\\', '/']).next().unwrap_or(id);
+    let base = base.split('!').next().unwrap_or(base);
+    let base = base.split('_').next().unwrap_or(base);
+    let exe = base.len() > 4 && base.get(base.len() - 4..).is_some_and(|tail| tail.eq_ignore_ascii_case(".exe"));
+    let base = match exe {
+        true => &base[..base.len() - 4],
+        false => base,
+    };
+    base.rsplit('.').next().unwrap_or(base).to_string()
+}
+
+impl Integration for Media {
+    fn id(&self) -> &str {
+        "media"
+    }
+
+    fn title(&self) -> &str {
+        "Now playing"
+    }
+
+    fn summary(&self) -> &str {
+        "Whatever is playing, from any app, with play, skip and volume"
+    }
+
+    fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant) {
+        match path {
+            "now" => match serde_json::from_slice::<Value>(body) {
+                Ok(value) if value.is_object() => {
+                    self.take(&value, now);
+                    reply.send("ok".into());
+                }
+                _ => reply.send(json!({ "error": "send the now-playing state as a JSON object" }).to_string()),
+            },
+            "art" => {
+                self.art = match body.is_empty() {
+                    true => None,
+                    false => Some(Arc::from(body)),
+                };
+                reply.send("ok".into());
+            }
+            _ => reply.send(json!({ "error": format!("unknown media route \"{path}\"") }).to_string()),
+        }
+    }
+
+    fn items(&self, _: Instant) -> Vec<Item> {
+        Vec::new()
+    }
+
+    fn sections(&self, _: Instant) -> Vec<Section> {
+        let mut player = Player {
+            owner: String::new(),
+            title: NOTHING.into(),
+            artist: HINT.into(),
+            art: None,
+            playing: false,
+            back: false,
+            toggle: false,
+            forward: false,
+            seek: false,
+            timeline: None,
+            volume: self.volume,
+            muted: self.muted,
+        };
+        if let Some(now) = &self.now {
+            player.title = match now.title.is_empty() {
+                true => now.app.clone(),
+                false => now.title.clone(),
+            };
+            player.artist = match now.artist.is_empty() {
+                true => now.app.clone(),
+                false => now.artist.clone(),
+            };
+            player.art = self.art.clone();
+            player.playing = now.playing;
+            player.back = now.back;
+            player.toggle = now.toggle;
+            player.forward = now.forward;
+            player.seek = now.seek && now.timeline.is_some();
+            player.timeline = now.timeline;
+        }
+        vec![Section::Player(Box::new(player))]
+    }
+
+    fn idle(&self, _: Instant) -> Status {
+        let glyph = Part::Glyph(Glyph::Music, INK);
+        let Some(now) = &self.now else {
+            return Status::new(Tone::Calm, vec![glyph]);
+        };
+        let title = match now.title.is_empty() {
+            true => now.app.clone(),
+            false => now.title.clone(),
+        };
+        let detail = match (now.playing, now.artist.is_empty()) {
+            (false, _) => "Paused".to_string(),
+            (true, true) => now.app.clone(),
+            (true, false) => now.artist.clone(),
+        };
+        Status::new(Tone::Calm, vec![glyph, Part::Title(title), Part::Detail(detail)])
+    }
+
+    fn header(&self, _: Instant) -> Vec<Part> {
+        match &self.now {
+            Some(now) => vec![Part::Detail(now.app.clone())],
+            None => Vec::new(),
+        }
+    }
+
+    fn open(&mut self, key: &str, now: Instant) -> Action {
+        self.control(key, None, now);
+        Action::None
+    }
+
+    fn press(&mut self, key: &str, value: Option<f32>, now: Instant) {
+        if !self.control(key, value, now) {
+            note!("media: nothing to do for {key}");
+        }
+    }
+
+    fn wake(&self, _: Instant) -> Option<Duration> {
+        None
+    }
+
+    fn widget(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inbox;
+    use crate::media;
+
+    fn post(media: &mut Media, path: &str, body: Value, at: Instant) -> String {
+        let (reply, answer) = inbox::reply();
+        media.receive(path, body.to_string().as_bytes(), reply, at);
+        answer.recv().unwrap()
+    }
+
+    fn song() -> Value {
+        json!({
+            "app": "Spotify.exe", "title": "Teardrop", "artist": "Massive Attack", "playing": true,
+            "back": true, "forward": true, "toggle": true, "seek": true,
+            "position": 30_000, "length": 330_000, "age": 2_000, "volume": 0.62, "muted": false
+        })
+    }
+
+    fn player(media: &Media, at: Instant) -> Player {
+        let Section::Player(player) = media.sections(at).remove(0) else {
+            panic!("the media card is a player");
+        };
+        *player
+    }
+
+    #[test]
+    fn nothing_playing_rests_on_the_note_and_keeps_the_volume() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        assert_eq!(post(&mut media, "now", json!({ "volume": 0.3, "muted": false }), at), "ok");
+        assert_eq!(media.idle(at).parts, [Part::Glyph(Glyph::Music, INK)]);
+        let player = player(&media, at);
+        assert_eq!(player.title, NOTHING);
+        assert!(!player.toggle && !player.back && !player.forward);
+        assert_eq!(player.volume, Some(0.3));
+    }
+
+    #[test]
+    fn a_song_shows_its_title_and_artist_and_its_app_in_the_header() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        post(&mut media, "now", song(), at);
+        let parts = media.idle(at).parts;
+        assert_eq!(parts[1], Part::Title("Teardrop".into()));
+        assert_eq!(parts[2], Part::Detail("Massive Attack".into()));
+        assert_eq!(media.header(at), [Part::Detail("Spotify".into())]);
+        let player = player(&media, at);
+        assert_eq!(player.timeline.unwrap().at(at, true), Duration::from_secs(32));
+    }
+
+    #[test]
+    fn a_paused_song_says_paused_and_its_time_stands_still() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        let mut paused = song();
+        paused["playing"] = json!(false);
+        post(&mut media, "now", paused, at);
+        assert_eq!(media.idle(at).parts[2], Part::Detail("Paused".into()));
+        let line = player(&media, at).timeline.unwrap();
+        assert_eq!(line.at(at + Duration::from_secs(9), false), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_video_without_a_title_is_named_after_its_app() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        post(&mut media, "now", json!({ "app": "MSEdge", "playing": true }), at);
+        assert_eq!(media.idle(at).parts[1], Part::Title("Edge".into()));
+        assert_eq!(player(&media, at).title, "Edge");
+    }
+
+    #[test]
+    fn controls_reach_the_watcher_and_show_at_once() {
+        let (remote, _listener) = media::channel();
+        let mut media = Media::new(Some(remote));
+        let at = Instant::now();
+        post(&mut media, "now", song(), at);
+        media.press("toggle", None, at);
+        assert!(!player(&media, at).playing);
+        media.press("volume", Some(0.25), at);
+        assert_eq!(player(&media, at).volume, Some(0.25));
+        media.press("wheel", Some(-2.0), at);
+        assert_eq!(player(&media, at).volume, Some(0.21));
+        media.press("seek", Some(0.5), at);
+        assert_eq!(player(&media, at).timeline.unwrap().at(at, false), Duration::from_secs(165));
+        media.press("mute", None, at);
+        assert!(player(&media, at).muted);
+    }
+
+    #[test]
+    fn a_disabled_control_does_nothing() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        let mut single = song();
+        single["forward"] = json!(false);
+        post(&mut media, "now", single, at);
+        assert!(!media.control("forward", None, at));
+        assert!(media.control("back", None, at));
+    }
+
+    #[test]
+    fn art_comes_and_goes() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        post(&mut media, "now", song(), at);
+        let (reply, answer) = inbox::reply();
+        media.receive("art", &[1, 2, 3], reply, at);
+        assert_eq!(answer.recv().unwrap(), "ok");
+        assert_eq!(player(&media, at).art.as_deref(), Some(&[1u8, 2, 3][..]));
+        let (reply, _) = inbox::reply();
+        media.receive("art", &[], reply, at);
+        assert!(player(&media, at).art.is_none());
+    }
+
+    #[test]
+    fn app_names_read_like_people_say_them() {
+        assert_eq!(app_name("Spotify.exe"), "Spotify");
+        assert_eq!(app_name("Chrome"), "Chrome");
+        assert_eq!(app_name("MSEdge"), "Edge");
+        assert_eq!(app_name("308046B0AF4A39CB"), "Firefox");
+        assert_eq!(app_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
+        assert_eq!(app_name("C:\\Tools\\Winamp.exe"), "Winamp");
+        assert_eq!(app_name("Contoso.Radio_abc123!App"), "Radio");
+    }
+}

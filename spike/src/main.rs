@@ -23,6 +23,7 @@ mod icon;
 mod inbox;
 mod integrations;
 mod island;
+mod media;
 mod menu;
 mod morph;
 mod paste;
@@ -62,7 +63,7 @@ use windows::Win32::System::WinRT::{
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ShellExecuteW, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE,
     APPBARDATA, NIM_ADD,
@@ -99,6 +100,7 @@ use integrations::clocks::Clocks;
 use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
 use integrations::markets::Markets;
+use integrations::media::Media;
 use integrations::sim::Sim;
 use group::Lane;
 use island::Island;
@@ -707,6 +709,9 @@ impl App {
             return Ok(());
         }
         self.wheel -= steps * WHEEL_NOTCH;
+        if let Some(key) = self.card.wheel_key() {
+            return self.control_card(&key, Some(steps as f32));
+        }
         self.turn_card(-steps)
     }
 
@@ -750,7 +755,7 @@ impl App {
     }
 
     fn count(&mut self) {
-        let on = self.card.open && self.card.waiting();
+        let on = self.card.open && (self.card.waiting() || self.card.ticking());
         if on == self.counting {
             return;
         }
@@ -865,6 +870,9 @@ impl App {
         self.light(Some(menu::cursor()))?;
         track(self.card.hwnd());
         self.over_card = true;
+        if let Some(hit) = self.card.drag(x) {
+            return self.choose(hit);
+        }
         self.card.hover(Some((x, y)))
     }
 
@@ -872,10 +880,32 @@ impl App {
         if !self.card.open {
             return Ok(());
         }
+        if let Some(hit) = self.card.grab(x, y) {
+            unsafe { SetCapture(self.card.hwnd()) };
+            return self.choose(hit);
+        }
         self.card.press(Some((x, y)))
     }
 
+    fn drop_slider(&mut self) -> Result<()> {
+        if !self.card.release() {
+            return Ok(());
+        }
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        let mut rect = RECT::default();
+        let inside = unsafe { GetWindowRect(self.card.hwnd(), &mut rect).is_ok() && PtInRect(&rect, menu::cursor()).as_bool() };
+        if inside {
+            return Ok(());
+        }
+        self.leave_card()
+    }
+
     fn leave_card(&mut self) -> Result<()> {
+        if self.card.holding() {
+            return Ok(());
+        }
         self.over_card = false;
         if !self.over_island {
             self.light(None)?;
@@ -906,6 +936,9 @@ impl App {
     }
 
     fn click_card(&mut self, x: f32, y: f32) -> Result<()> {
+        if self.card.holding() {
+            return self.drop_slider();
+        }
         if !self.card.open {
             note!("card click {x},{y} while closed");
             return Ok(());
@@ -944,9 +977,20 @@ impl App {
                 }
                 self.close_card()
             }
+            Hit::Press(key) => {
+                note!("card press {key}");
+                self.control_card(&key, None)
+            }
+            Hit::Slide(key, value) => self.control_card(&key, Some(value)),
             Hit::Gear => self.open_gear(),
             Hit::Turn(step) => self.turn_card(step),
         }
+    }
+
+    fn control_card(&mut self, key: &str, value: Option<f32>) -> Result<()> {
+        let (source, key) = self.route(key);
+        self.sources[source].press(key, value, Instant::now());
+        self.refresh()
     }
 
     fn open(&mut self, key: &str) -> Result<()> {
@@ -1003,7 +1047,11 @@ impl App {
                 self.card.hide();
                 Ok(())
             }
-            CHIP_TIMER => self.card.wait(Instant::now()),
+            CHIP_TIMER => {
+                let now = Instant::now();
+                self.card.wait(now)?;
+                self.card.tick(now)
+            }
             SWAP_TIMER => {
                 self.stop(id);
                 self.show_outcome()
@@ -1475,6 +1523,10 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             with_app(|app| app.wheel_card(delta));
             return LRESULT(0);
         }
+        WM_CAPTURECHANGED => {
+            with_app(App::drop_slider);
+            return LRESULT(0);
+        }
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -1645,6 +1697,7 @@ fn run() -> Result<()> {
     let sheet_hwnd = create_window(w!("IslandSpikeSettings"), Some(sheet_proc), None, WINDOW_EX_STYLE(0))?;
     let (sheet_target, sheet_root) = host(&comp, sheet_hwnd)?;
 
+    let (remote, listener) = media::channel();
     let mut sources: Vec<Box<dyn Integration>> = vec![
         Box::new(Claude::default()),
         Box::new(Antigravity::default()),
@@ -1652,6 +1705,7 @@ fn run() -> Result<()> {
         Box::new(Clocks::new()),
         Box::new(Calendar::new()),
         Box::new(Markets::new()),
+        Box::new(Media::new(Some(remote))),
         Box::new(Demo::new()),
         Box::new(Sim::default()),
     ];
@@ -1671,6 +1725,7 @@ fn run() -> Result<()> {
         Ok((receiver, post)) => {
             note!("inbox listening on 127.0.0.1:{}", inbox::port());
             desktop::watch(post.clone());
+            media::watch(listener, post.clone());
             codex_watch::watch(post);
             Some(receiver)
         }

@@ -37,6 +37,7 @@ usage:
   dock card next|prev|today   step the open card to the next or the previous day, or back
                               to today (a card with days, such as the calendar)
   dock press <key> [answer]   open a row, or answer its prompt (answers count from 0)
+  dock slide <key> <value>    set a slider on the open card, from 0 to 1: media|volume 0.4
   dock menu [island]          print the right-click menu of an island, as JSON: the one
                               named, else the one last pointed at
   dock menu open|close        open the right-click menu over the island, or close it
@@ -83,6 +84,7 @@ fn main() -> ExitCode {
         ["card", "today"] => post("dock/card/turn?step=0", b""),
         ["press", key] => post(&format!("dock/press?key={key}"), b""),
         ["press", key, answer] => post(&format!("dock/press?key={key}&answer={answer}"), b""),
+        ["slide", key, value] => post(&format!("dock/press?key={key}&value={value}"), b""),
         ["menu"] => post("dock/menu", b""),
         ["menu", "open"] => post("dock/menu/open", b""),
         ["menu", "close"] => post("dock/menu/close", b""),

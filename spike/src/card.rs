@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use windows::core::{h, Interface, Result};
@@ -13,10 +15,10 @@ use windows::UI::Composition::{
 };
 use windows_numerics::{Vector2, Vector3};
 
-use crate::draw::{self, Painter, Rgba};
+use crate::draw::{self, Painter, Rgba, Symbol};
 use crate::glass::{argb, color, ms, Motion};
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
-use crate::status::{Ask, Glyph, Item, Meter, Outcome, Pager, Part, Section, Slot, Tile, Tone};
+use crate::status::{Ask, Glyph, Item, Meter, Outcome, Pager, Part, Player, Section, Slot, Tile, Timeline, Tone};
 
 const MIN_WIDTH: f32 = 280.0;
 const ASK_WIDTH: f32 = 360.0;
@@ -83,6 +85,31 @@ const NOTICE_WIDTH: f32 = 300.0;
 const NOTICE_GAP: f32 = 8.0;
 const SLIDE: f32 = 16.0;
 const SLIDE_FADE_MS: u32 = 160;
+const PLAYER_WIDTH: f32 = 320.0;
+const ART: f32 = 64.0;
+const ART_RADIUS: f32 = 10.0;
+const ART_GAP: f32 = 14.0;
+const ART_GLYPH: f32 = 26.0;
+const TRACK_LIMIT: usize = 40;
+const SEEK_GAP: f32 = 16.0;
+const BAR: f32 = 4.0;
+const BAR_REACH: f32 = 9.0;
+const TIME_GAP: f32 = 5.0;
+const TIME_H: f32 = 16.0;
+const KEYS_GAP: f32 = 10.0;
+const KEY: f32 = 38.0;
+const PLAY: f32 = 48.0;
+const KEY_SPACE: f32 = 24.0;
+const KEY_GLYPH: f32 = 17.0;
+const PLAY_GLYPH: f32 = 21.0;
+const VOLUME_GAP: f32 = 8.0;
+const VOLUME_ROW: f32 = 32.0;
+const SPEAKER: f32 = 28.0;
+const SPEAKER_GLYPH: f32 = 16.0;
+const KNOB: f32 = 12.0;
+const DIM: f32 = 0.32;
+const LOUD: f32 = 0.5;
+const LONGEST_RUN_MS: u128 = 86_400_000;
 
 const INK3: Rgba = Rgba(0.922, 0.922, 0.961, 0.46);
 const LIGHT_INK3: Rgba = Rgba(0.059, 0.078, 0.110, 0.40);
@@ -213,10 +240,12 @@ impl Content {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Hit {
     Open(String),
     Answer(String, usize),
+    Press(String),
+    Slide(String, f32),
     Gear,
     Turn(i32),
 }
@@ -234,8 +263,7 @@ struct Button {
     top: f32,
     width: f32,
     height: f32,
-    key: String,
-    index: usize,
+    hit: Hit,
     primary: bool,
     held: bool,
     brush: CompositionColorBrush,
@@ -287,6 +315,35 @@ struct PlannedSlot {
     key: String,
 }
 
+struct PlannedPlayer {
+    player: Player,
+    art: Option<draw::Line>,
+    title: draw::Line,
+    artist: draw::Line,
+    length: Option<draw::Line>,
+    keys: [draw::Line; 3],
+    speaker: draw::Line,
+    level: Option<draw::Line>,
+    level_room: f32,
+}
+
+struct Clock {
+    timeline: Timeline,
+    playing: bool,
+    text: String,
+    left: f32,
+    top: f32,
+    holder: ContainerVisual,
+}
+
+type KnownArt = Option<(Arc<[u8]>, Option<draw::Line>)>;
+
+struct Held {
+    key: String,
+    left: f32,
+    width: f32,
+}
+
 struct Nav {
     back: draw::Line,
     forward: draw::Line,
@@ -299,6 +356,7 @@ enum Block {
     Agenda(Vec<PlannedSlot>, Option<draw::Line>),
     Tiles(Vec<PlannedTile>),
     Meters(Vec<PlannedMeter>),
+    Player(Box<PlannedPlayer>),
 }
 
 pub struct Card {
@@ -317,6 +375,9 @@ pub struct Card {
     buttons: Vec<Button>,
     gear: Option<GearSpot>,
     chip: Option<Chip>,
+    clock: Option<Clock>,
+    held: Option<Held>,
+    art: RefCell<KnownArt>,
     hot: Option<usize>,
     hot_button: Option<usize>,
     hot_gear: bool,
@@ -347,6 +408,9 @@ impl Card {
             buttons: Vec::new(),
             gear: None,
             chip: None,
+            clock: None,
+            held: None,
+            art: RefCell::new(None),
             hot: None,
             hot_button: None,
             hot_gear: false,
@@ -387,6 +451,9 @@ impl Card {
         self.buttons.clear();
         self.gear = None;
         self.chip = None;
+        self.clock = None;
+        self.held = None;
+        self.art.replace(None);
         self.hot = None;
         self.hot_button = None;
         self.hot_gear = false;
@@ -414,6 +481,7 @@ impl Card {
         let mut buttons = Vec::new();
         let mut gear = None;
         let mut chip = None;
+        let mut clock = None;
         let size = match (&content.asked, &content.noted) {
             (Some(asked), _) => {
                 let (size, made) = self.question(&sheet, asked, &mut spots, &mut buttons)?;
@@ -421,9 +489,10 @@ impl Card {
                 size
             }
             (None, Some(noted)) => self.notice(&sheet, noted, &mut spots)?,
-            (None, None) => self.list(&sheet, &content, slide, &mut spots, &mut buttons, &mut gear)?,
+            (None, None) => self.list(&sheet, &content, slide, &mut spots, &mut buttons, &mut gear, &mut clock)?,
         };
         self.install(sheet, spots, buttons, gear, chip, size)?;
+        self.clock = clock;
         self.content = Some(content);
         Ok(())
     }
@@ -445,6 +514,7 @@ impl Card {
         self.put(&sheet, &title, left, top)?;
         self.put(&sheet, &note, left, top + title.height)?;
         self.install(sheet, Vec::new(), Vec::new(), None, None, Vector2::new(width, height))?;
+        self.clock = None;
         self.content = None;
         Ok(())
     }
@@ -528,6 +598,7 @@ impl Card {
         self.content.as_ref().is_some_and(|content| content.asked.is_none() && content.noted.is_some())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn list(
         &self,
         sheet: &ContainerVisual,
@@ -536,6 +607,7 @@ impl Card {
         spots: &mut Vec<Spot>,
         buttons: &mut Vec<Button>,
         gear: &mut Option<GearSpot>,
+        clock: &mut Option<Clock>,
     ) -> Result<Vector2> {
         let s = self.scale;
         let line_h = self.painter.line_height();
@@ -603,6 +675,7 @@ impl Card {
                 Block::Agenda(slots, more) => self.agenda(&body, slots, more, y, width, spots)?,
                 Block::Tiles(tiles) => self.tiles(&body, tiles, y, width, spots)?,
                 Block::Meters(meters) => self.meters(&body, meters, y, width)?,
+                Block::Player(player) => self.player(&body, *player, y, width, spots, buttons, clock)?,
             };
         }
         if let Some(from) = slide {
@@ -813,6 +886,63 @@ impl Card {
         self.chip.is_some()
     }
 
+    pub fn tick(&mut self, now: Instant) -> Result<()> {
+        let Some(mut clock) = self.clock.take() else {
+            return Ok(());
+        };
+        let text = elapsed(clock.timeline.at(now, clock.playing));
+        let mut drawn = Ok(());
+        if text != clock.text {
+            drawn = self.draw_elapsed(&clock.holder, &text, clock.left, clock.top);
+            clock.text = text;
+        }
+        self.clock = Some(clock);
+        drawn
+    }
+
+    pub fn ticking(&self) -> bool {
+        self.clock.as_ref().is_some_and(|clock| clock.playing)
+    }
+
+    fn draw_elapsed(&self, holder: &ContainerVisual, text: &str, left: f32, top: f32) -> Result<()> {
+        holder.Children()?.RemoveAll()?;
+        let line = self.painter.line(&[draw::Item::Small(text.to_string(), self.palette.ink2)], (TIME_H * self.scale).ceil())?;
+        self.put(holder, &line, left, top)
+    }
+
+    pub fn grab(&mut self, x: f32, y: f32) -> Option<Hit> {
+        let spot = &self.spots[self.spot_at(x, y)?];
+        let Some(Hit::Slide(key, _)) = &spot.hit else {
+            return None;
+        };
+        self.held = Some(Held { key: key.clone(), left: spot.left, width: spot.width });
+        self.drag(x)
+    }
+
+    pub fn drag(&self, x: f32) -> Option<Hit> {
+        let held = self.held.as_ref()?;
+        Some(Hit::Slide(held.key.clone(), fraction(x, held.left, held.width)))
+    }
+
+    pub fn release(&mut self) -> bool {
+        self.held.take().is_some()
+    }
+
+    pub fn holding(&self) -> bool {
+        self.held.is_some()
+    }
+
+    pub fn wheel_key(&self) -> Option<String> {
+        let content = self.content.as_ref()?;
+        if content.asked.is_some() || content.noted.is_some() {
+            return None;
+        }
+        content.sections.iter().find_map(|section| match section {
+            Section::Player(player) if player.volume.is_some() => Some(format!("{}|wheel", player.owner)),
+            _ => None,
+        })
+    }
+
     fn natural(&self, block: &Block) -> f32 {
         let s = self.scale;
         let pad = (PAD * s).round();
@@ -849,7 +979,156 @@ impl Card {
                 pad * 2.0 + widest(|m| m.label.width) + widest(|m| m.value.width) + widest(|m| m.note.width) + gaps
                     + (METER_MIN_BAR * s).round()
             }
+            Block::Player(player) => {
+                let text = player.title.width.max(player.artist.width);
+                let wide = pad * 2.0 + (ART * s).round() + (ART_GAP * s).round() + text;
+                wide.max((PLAYER_WIDTH * s).round())
+            }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn player(
+        &self,
+        sheet: &ContainerVisual,
+        planned: PlannedPlayer,
+        top: f32,
+        width: f32,
+        spots: &mut Vec<Spot>,
+        buttons: &mut Vec<Button>,
+        clock: &mut Option<Clock>,
+    ) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let pad = (PAD * s).round();
+        let line_h = self.painter.line_height();
+        let player = &planned.player;
+        let key = |action: &str| format!("{}|{action}", player.owner);
+        let art = (ART * s).round();
+        let mut y = top + (SPACE * s).round();
+        match &planned.art {
+            Some(line) => self.put(sheet, line, pad, y)?,
+            None => {
+                self.plate(sheet, Vector2::new(pad, y), Vector2::new(art, art), (ART_RADIUS * s).round(), p.well, Some(p.well_edge))?;
+                let glyph = self.painter.symbol(Symbol::Music, (ART_GLYPH * s).round(), p.ink3)?;
+                self.put(sheet, &glyph, pad + ((art - glyph.width) / 2.0).round(), y + ((art - glyph.height) / 2.0).round())?;
+            }
+        }
+        let text_left = pad + art + (ART_GAP * s).round();
+        let text_top = y + ((art - line_h * 2.0) / 2.0).round();
+        self.put(sheet, &planned.title, text_left, text_top)?;
+        self.put(sheet, &planned.artist, text_left, text_top + line_h)?;
+        y += art;
+
+        let bar = (BAR * s).round().max(2.0);
+        let reach = (BAR_REACH * s).round();
+        let span = width - pad * 2.0;
+        if let (Some(timeline), Some(length)) = (player.timeline, &planned.length) {
+            y += (SEEK_GAP * s).round();
+            self.progress(sheet, Vector2::new(pad, y), Vector2::new(span, bar), timeline, player.playing)?;
+            if player.seek {
+                let hit = Some(Hit::Slide(key("seek"), 0.0));
+                spots.push(Spot { left: pad, top: y - reach, width: span, height: bar + reach * 2.0, hit });
+            }
+            y += bar + (TIME_GAP * s).round();
+            let holder = self.comp.CreateContainerVisual()?;
+            sheet.Children()?.InsertAtTop(&holder)?;
+            let text = elapsed(timeline.at(Instant::now(), player.playing));
+            self.draw_elapsed(&holder, &text, pad, y)?;
+            self.put(sheet, length, width - pad - length.width, y)?;
+            *clock = Some(Clock { timeline, playing: player.playing, text, left: pad, top: y, holder });
+            y += (TIME_H * s).ceil();
+        }
+
+        y += (KEYS_GAP * s).round();
+        let key_size = (KEY * s).round();
+        let play_size = (PLAY * s).round();
+        let space = (KEY_SPACE * s).round();
+        let mut x = ((width - key_size * 2.0 - play_size - space * 2.0) / 2.0).round();
+        let keys = [("back", player.back, key_size), ("toggle", player.toggle, play_size), ("forward", player.forward, key_size)];
+        for ((action, enabled, size), glyph) in keys.into_iter().zip(&planned.keys) {
+            let primary = action == "toggle";
+            let at = Vector2::new(x, y + ((play_size - size) / 2.0).round());
+            let edge = match primary {
+                true => None,
+                false => Some(p.hair),
+            };
+            let (visual, brush) = self.plate(sheet, at, Vector2::new(size, size), size / 2.0, fill(p.light, primary, false), edge)?;
+            self.put(&visual.cast()?, glyph, ((size - glyph.width) / 2.0).round(), ((size - glyph.height) / 2.0).round())?;
+            x += size + space;
+            if !enabled {
+                visual.SetOpacity(DIM)?;
+                continue;
+            }
+            buttons.push(Button {
+                left: at.X,
+                top: at.Y,
+                width: size,
+                height: size,
+                hit: Hit::Press(key(action)),
+                primary,
+                held: false,
+                brush,
+                visual,
+            });
+        }
+        y += play_size;
+
+        let Some(volume) = player.volume else {
+            return Ok(y);
+        };
+        y += (VOLUME_GAP * s).round();
+        let row = (VOLUME_ROW * s).round();
+        let speaker = (SPEAKER * s).round();
+        let speaker_left = pad - ((speaker - planned.speaker.width) / 2.0).round();
+        let mid = y + row / 2.0;
+        self.put(sheet, &planned.speaker, pad, (mid - planned.speaker.height / 2.0).round())?;
+        let hit = Some(Hit::Press(key("mute")));
+        spots.push(Spot { left: speaker_left, top: (mid - speaker / 2.0).round(), width: speaker, height: speaker, hit });
+        let gap = (METER_GAP * s).round();
+        let bar_left = pad + planned.speaker.width + gap;
+        let bar_w = (width - pad - planned.level_room - gap - bar_left).max(bar * 2.0);
+        let bar_top = (mid - bar / 2.0).round();
+        self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(bar_w, bar), bar / 2.0, p.bar_track, None)?;
+        let mut level = sheet.clone();
+        if player.muted {
+            level = self.comp.CreateContainerVisual()?;
+            level.SetOpacity(DIM)?;
+            sheet.Children()?.InsertAtTop(&level)?;
+        }
+        let knob = (KNOB * s).round();
+        let filled = (bar_w * volume.clamp(0.0, 1.0)).round();
+        if filled > 0.0 {
+            self.plate(&level, Vector2::new(bar_left, bar_top), Vector2::new(filled.max(bar), bar), bar / 2.0, p.bar_fill, None)?;
+        }
+        let knob_left = (bar_left + filled - knob / 2.0).clamp(bar_left - knob / 2.0, bar_left + bar_w - knob / 2.0);
+        self.plate(&level, Vector2::new(knob_left, (mid - knob / 2.0).round()), Vector2::new(knob, knob), knob / 2.0, p.bar_fill, Some(p.hair))?;
+        let hit = Some(Hit::Slide(key("volume"), 0.0));
+        spots.push(Spot { left: bar_left, top: y, width: bar_w, height: row, hit });
+        if let Some(line) = &planned.level {
+            self.put(sheet, line, width - pad - line.width, (mid - line.height / 2.0).round())?;
+        }
+        Ok(y + row)
+    }
+
+    fn progress(&self, sheet: &ContainerVisual, at: Vector2, size: Vector2, timeline: Timeline, playing: bool) -> Result<()> {
+        let p = self.palette;
+        self.plate(sheet, at, size, size.Y / 2.0, p.bar_track, None)?;
+        let (fill, _) = self.plate(sheet, at, size, size.Y / 2.0, p.bar_fill, None)?;
+        let now = Instant::now();
+        let done = timeline.at(now, playing);
+        let length = timeline.length.as_secs_f32().max(0.001);
+        let clip = self.comp.CreateInsetClip()?;
+        clip.SetRightInset(size.X * (1.0 - done.as_secs_f32() / length).clamp(0.0, 1.0))?;
+        fill.SetClip(&clip)?;
+        let left = timeline.length.saturating_sub(done).as_millis().min(LONGEST_RUN_MS);
+        if !playing || left == 0 {
+            return Ok(());
+        }
+        let run = self.comp.CreateScalarKeyFrameAnimation()?;
+        run.InsertKeyFrameWithEasingFunction(1.0, 0.0, &self.comp.CreateLinearEasingFunction()?)?;
+        run.SetDuration(ms(left as u32))?;
+        clip.StartAnimation(h!("RightInset"), &run)
     }
 
     fn rows(
@@ -1030,8 +1309,7 @@ impl Card {
                 top: y,
                 width: w,
                 height,
-                key: key.to_string(),
-                index,
+                hit: Hit::Answer(key.to_string(), index),
                 primary,
                 held: ask.held,
                 brush,
@@ -1120,7 +1398,10 @@ impl Card {
                 self.motion.fade(&target, to, 120, 0)?;
             }
         }
-        let hot = point.and_then(|(x, y)| self.spot_at(x, y)).filter(|&i| self.spots[i].hit.is_some());
+        let hot = point
+            .and_then(|(x, y)| self.spot_at(x, y))
+            .filter(|&i| self.spots[i].hit.as_ref().is_some_and(|hit| !matches!(hit, Hit::Slide(..))))
+            .filter(|_| self.held.is_none());
         if hot == self.hot {
             return Ok(());
         }
@@ -1148,12 +1429,16 @@ impl Card {
 
     pub fn hit(&self, x: f32, y: f32) -> Option<Hit> {
         if let Some(button) = self.button_at(x, y).and_then(|i| self.buttons.get(i)) {
-            return Some(Hit::Answer(button.key.clone(), button.index));
+            return Some(button.hit.clone());
         }
         if self.on_gear(x, y) {
             return Some(Hit::Gear);
         }
-        self.spot_at(x, y).and_then(|i| self.spots[i].hit.clone())
+        let spot = &self.spots[self.spot_at(x, y)?];
+        match &spot.hit {
+            Some(Hit::Slide(key, _)) => Some(Hit::Slide(key.clone(), fraction(x, spot.left, spot.width))),
+            hit => hit.clone(),
+        }
     }
 
     pub fn holds(&self) -> bool {
@@ -1208,6 +1493,7 @@ impl Card {
                 Section::Agenda(slots) => self.plan_agenda(slots, line_h)?,
                 Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
                 Section::Meters(meters) => Block::Meters(self.plan_meters(meters, line_h)?),
+                Section::Player(player) => Block::Player(Box::new(self.plan_player(player, line_h)?)),
             };
             blocks.push(block);
         }
@@ -1328,6 +1614,81 @@ impl Card {
         Ok(planned)
     }
 
+    fn plan_player(&self, player: &Player, line_h: f32) -> Result<PlannedPlayer> {
+        let s = self.scale;
+        let p = self.palette;
+        let text = |text: &str, bold: bool, color: Rgba| {
+            self.painter.line(&[draw::Item::Text { text: clip(text, TRACK_LIMIT), bold, color }], line_h)
+        };
+        let small = |text: String| self.painter.line(&[draw::Item::Small(text, p.ink2)], (TIME_H * s).ceil());
+        let length = match player.timeline {
+            Some(timeline) => Some(small(elapsed(timeline.length))?),
+            None => None,
+        };
+        let toggle = match player.playing {
+            true => Symbol::Pause,
+            false => Symbol::Play,
+        };
+        let keys = [
+            self.painter.symbol(Symbol::Previous, (KEY_GLYPH * s).round(), p.ink)?,
+            self.painter.symbol(toggle, (PLAY_GLYPH * s).round(), p.primary_ink)?,
+            self.painter.symbol(Symbol::Next, (KEY_GLYPH * s).round(), p.ink)?,
+        ];
+        let level = player.volume.unwrap_or(0.0);
+        let speaker = match (player.muted, level) {
+            (true, _) => Symbol::Muted,
+            (false, level) if level <= 0.0 => Symbol::Speaker(0),
+            (false, level) if level < LOUD => Symbol::Speaker(1),
+            _ => Symbol::Speaker(2),
+        };
+        let percent = |level: f32| format!("{}%", (level * 100.0).round() as u32);
+        let (level_line, level_room) = match player.volume {
+            Some(volume) => {
+                let room = self.painter.measure(&[draw::Item::Small(percent(1.0), p.ink2)])?;
+                let shown = match player.muted {
+                    true => "Muted".to_string(),
+                    false => percent(volume),
+                };
+                let line = small(shown)?;
+                let room = room.max(line.width);
+                (Some(line), room)
+            }
+            None => (None, 0.0),
+        };
+        Ok(PlannedPlayer {
+            player: player.clone(),
+            art: self.art_line(player.art.as_ref())?,
+            title: text(&player.title, true, p.ink)?,
+            artist: text(&player.artist, false, p.ink2)?,
+            length,
+            keys,
+            speaker: self.painter.symbol(speaker, (SPEAKER_GLYPH * s).round(), p.ink2)?,
+            level: level_line,
+            level_room,
+        })
+    }
+
+    fn art_line(&self, bytes: Option<&Arc<[u8]>>) -> Result<Option<draw::Line>> {
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
+        if let Some((known, line)) = self.art.borrow().as_ref() {
+            if Arc::ptr_eq(known, bytes) {
+                return Ok(line.clone());
+            }
+        }
+        let s = self.scale;
+        let line = match self.painter.art(bytes, (ART * s).round(), (ART_RADIUS * s).round()) {
+            Ok(line) => Some(line),
+            Err(e) => {
+                note!("album art not drawn: {e:?}");
+                None
+            }
+        };
+        self.art.replace(Some((bytes.clone(), line.clone())));
+        Ok(line)
+    }
+
     fn plan_meters(&self, meters: &[Meter], line_h: f32) -> Result<Vec<PlannedMeter>> {
         let p = self.palette;
         let mut planned = Vec::new();
@@ -1446,6 +1807,18 @@ fn fill(light: bool, primary: bool, hot: bool) -> Color {
     }
 }
 
+fn elapsed(at: Duration) -> String {
+    let seconds = at.as_secs();
+    if seconds >= 3600 {
+        return format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    }
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn fraction(x: f32, left: f32, width: f32) -> f32 {
+    ((x - left) / width.max(1.0)).clamp(0.0, 1.0)
+}
+
 fn waiting(waited: Duration) -> String {
     let seconds = waited.as_secs();
     format!("Waiting {}:{:02}", seconds / 60, seconds % 60)
@@ -1522,6 +1895,20 @@ fn dress(comp: &Compositor, scale: f32, tint: Color) -> Result<(ContainerVisual,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_read_as_minutes_and_hours() {
+        assert_eq!(elapsed(Duration::from_secs(7)), "0:07");
+        assert_eq!(elapsed(Duration::from_secs(222)), "3:42");
+        assert_eq!(elapsed(Duration::from_secs(3_725)), "1:02:05");
+    }
+
+    #[test]
+    fn a_slider_reads_the_pointer_as_a_fraction_of_its_bar() {
+        assert_eq!(fraction(150.0, 100.0, 200.0), 0.25);
+        assert_eq!(fraction(20.0, 100.0, 200.0), 0.0);
+        assert_eq!(fraction(400.0, 100.0, 200.0), 1.0);
+    }
 
     #[test]
     fn clip_flattens_and_cuts() {

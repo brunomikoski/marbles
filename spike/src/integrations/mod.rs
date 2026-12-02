@@ -6,4 +6,5 @@ pub mod codex;
 pub mod custom;
 pub mod demo;
 pub mod markets;
+pub mod media;
 pub mod sim;
