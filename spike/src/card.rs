@@ -323,6 +323,7 @@ pub struct Card {
     pressed: Option<usize>,
     slide: Option<i32>,
     size: Vector2,
+    seen: Vec<String>,
     pub open: bool,
 }
 
@@ -352,6 +353,7 @@ impl Card {
             pressed: None,
             slide: None,
             size: Vector2::new(0.0, 0.0),
+            seen: Vec::new(),
             open: false,
         })
     }
@@ -389,7 +391,12 @@ impl Card {
         self.hot_button = None;
         self.hot_gear = false;
         self.pressed = None;
+        self.seen.clear();
         Ok(())
+    }
+
+    pub fn take_seen(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.seen)
     }
 
     pub fn gear_point(&self) -> Option<Vector2> {
@@ -457,6 +464,14 @@ impl Card {
         }
         children.InsertAtTop(&sheet)?;
         self.sheet = Some(sheet);
+        for spot in &spots {
+            let Some(Hit::Open(key)) = &spot.hit else {
+                continue;
+            };
+            if !self.seen.contains(key) {
+                self.seen.push(key.clone());
+            }
+        }
         self.spots = spots;
         self.buttons = buttons;
         self.gear = gear;

@@ -181,7 +181,7 @@ A white-on-glass world with four state colours, each with exactly one meaning. N
 
 ### State glass (the island surface itself)
 - **Waiting Glass** (tint-wait, light yellow): Claude is waiting on you (a permission prompt or an idle prompt). Held until answered. Ink turns dark: `ink-on-light` and `ink-on-light-secondary`; the Claude mark and the pulsing dot are drawn in dark ink too.
-- **Finished Glass** (tint-done, green): a session just finished. Held for 8000 ms from the moment the "done" view first shows, then the glass fades to neutral while the "done" text and green check stay until the user opens the island. Dark ink while green.
+- **Finished Glass** (tint-done, green): a session just finished. Held for 8000 ms from the moment the "done" view first shows, then the glass fades to neutral while the "done" text and green check stay until the user has seen them on the open card. Dark ink while green.
 - **Blocked Glass** (tint-block, deep red): Claude cannot continue because the 5-hour limit is reached. Held until the limit resets. White ink, secondary at `ink-on-red-secondary`; the ring is drawn full in white.
 - **Neutral glass:** everything else, including the usage warning at 80% or more (shown by the red ring only).
 - Tint strength 0.88 in the capsule. The colour climbs the neck and fades 18 px into the risen card's bottom edge, within about 50 px of the neck; the card body stays neutral. Colour changes spring (0.4 s, 1.0), and the ink crossfades in 300 ms.
@@ -393,7 +393,7 @@ All values above are authored; the build plays them at TEMPO 0.72.
 - **Alert hold:** permission and meeting cards fold back into the strip after 7000 ms with no hover over the island or focus inside the card. Leaving restarts the 7000 ms hold.
 - **Pending permission:** while a permission is unanswered the strip keeps "Needs you". Hovering (after the delay) or clicking the strip re-raises the permission card.
 - **Amber pulse:** the dot pulses 4 times, 1.5 s each (opacity 1 to 0.4, scale 1 to 0.72, ease-in-out), on each rise and each fold, then holds solid.
-- **Finished:** "done" stays in the strip until the user opens the Claude island; its green glass lasts 8000 ms from when the view first shows, so a finish that lands while a permission is pending still gets its full glow after the answer.
+- **Finished:** "done" stays in the strip until the user has seen it: when a card that showed the done row closes, the strip goes back to its resting view. Its green glass lasts 8000 ms from when the view first shows, so a finish that lands while a permission is pending still gets its full glow after the answer.
 - **Blocked:** holds until the 5-hour window resets, then the strip returns to its resting view. The mock compresses this to 6000 ms, after which usage drops to 4% to stand in for the reset.
 - **Strip priority:** waiting, then blocked, then done, then idle.
 - **Quiet mode:** in Windows Do Not Disturb, Focus, presentation mode or quiet hours, alert cards do not rise by themselves and the dot does not pulse. The state glass still changes colour, and hover or click still opens detail.

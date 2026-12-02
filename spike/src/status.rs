@@ -257,6 +257,7 @@ pub trait Integration {
         None
     }
     fn open(&mut self, key: &str, now: Instant) -> Action;
+    fn seen(&mut self, _: &str, _: Instant) {}
     fn answer(&mut self, _: &str, _: usize, _: Instant) -> (Action, Option<Outcome>) {
         (Action::None, None)
     }

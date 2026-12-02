@@ -861,6 +861,13 @@ impl Integration for Claude {
         session.action()
     }
 
+    fn seen(&mut self, key: &str, _: Instant) {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return;
+        };
+        session.finished = None;
+    }
+
     fn answer(&mut self, key: &str, index: usize, _: Instant) -> (Action, Option<Outcome>) {
         let Some(session) = self.sessions.get_mut(key) else {
             return (Action::None, None);
@@ -1257,6 +1264,20 @@ mod tests {
         let item = only(&claude);
         assert_eq!(item.status.tone, Tone::Success);
         assert!(texts(&item)[1].starts_with("done"));
+    }
+
+    #[test]
+    fn a_finished_session_leaves_once_the_card_has_shown_it() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        claude.seen("s1", Instant::now());
+        assert!(only(&claude).busy, "seeing a working session leaves it working");
+        event(&mut claude, hook("Stop", json!({})));
+        claude.seen("s1", Instant::now());
+        assert!(claude.items(Instant::now()).is_empty());
+        assert!(claude.header(Instant::now()).is_empty(), "the island goes back to idle");
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        assert!(only(&claude).busy, "the next prompt brings it back");
     }
 
     #[test]

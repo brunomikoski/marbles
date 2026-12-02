@@ -202,6 +202,12 @@ impl Integration for Codex {
             .map(Action::Focus)
             .unwrap_or(Action::None)
     }
+    fn seen(&mut self, key: &str, _: Instant) {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return;
+        };
+        session.finished = None;
+    }
     fn wake(&self, now: Instant) -> Option<Duration> {
         let session = self
             .sessions
@@ -268,6 +274,18 @@ mod tests {
         event(&mut c, "task_started", now + KEPT);
         event(&mut c, "turn_aborted", now + KEPT);
         assert!(c.items(now + KEPT).is_empty());
+    }
+
+    #[test]
+    fn a_finished_turn_leaves_once_the_card_has_shown_it() {
+        let now = Instant::now();
+        let mut c = Codex::default();
+        event(&mut c, "task_started", now);
+        c.seen("one", now);
+        assert!(c.items(now)[0].busy, "seeing a working turn leaves it working");
+        event(&mut c, "task_complete", now);
+        c.seen("one", now);
+        assert!(c.items(now).is_empty());
     }
 
     #[test]

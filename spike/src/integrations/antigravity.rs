@@ -544,6 +544,13 @@ impl Integration for Antigravity {
         session.action()
     }
 
+    fn seen(&mut self, key: &str, _: Instant) {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return;
+        };
+        session.finished = None;
+    }
+
     fn wake(&self, now: Instant) -> Option<Duration> {
         let mut waits = Vec::new();
         for session in self.sessions.values() {
@@ -939,6 +946,18 @@ mod tests {
         let calm = only(&agy, t2 + LIT);
         assert_eq!(calm.status.tone, Tone::Calm);
         assert!(agy.items(t2 + KEPT).is_empty());
+    }
+
+    #[test]
+    fn a_finished_run_leaves_once_the_card_has_shown_it() {
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        send(&mut agy, hook("PreInvocation", json!({})), now);
+        agy.seen("test-conv-1", now);
+        assert!(only(&agy, now).busy, "seeing a working run leaves it working");
+        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })), now);
+        agy.seen("test-conv-1", now);
+        assert!(agy.items(now).is_empty());
     }
 
     #[test]

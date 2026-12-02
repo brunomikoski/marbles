@@ -470,6 +470,7 @@ impl App {
         self.card.hover(None)?;
         self.card.close();
         self.card.hide();
+        self.forget_seen();
         self.rails[self.card_rail].stage.hand_over();
         self.stop(CLOSE_TIMER);
         unsafe { SetTimer(Some(self.hwnd), HANDOFF_TIMER, HANDOFF_MS, None) };
@@ -653,9 +654,23 @@ impl App {
             SetTimer(Some(self.hwnd), HIDE_TIMER, HIDE_MS, None);
         }
         note!("card closed");
+        self.forget_seen();
         self.sync_rotation();
         self.count();
         Ok(())
+    }
+
+    fn forget_seen(&mut self) {
+        let seen = self.card.take_seen();
+        if seen.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        for key in &seen {
+            let (source, inner) = self.route(key);
+            self.sources[source].seen(inner, now);
+        }
+        unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, HIDE_MS, None) };
     }
 
     fn rest_pages(&mut self) {

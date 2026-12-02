@@ -257,6 +257,39 @@ fn a_finished_session_is_still_there_after_a_restart() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_finished_session_leaves_once_the_card_has_shown_it() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    dock.send(DESKTOP, hook("Stop", json!({})));
+    let done = |s: &Value| s["island"]["status"]["texts"][1].as_str().is_some_and(|t| t.starts_with("done"));
+    dock.wait_for("the finished session on the island", done);
+    let open: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
+    assert_eq!(open["card"]["open"], true);
+    assert_eq!(open["items"][0]["key"], "claude|e2e", "the card shows the finished row");
+    dock.run(&["card", "close"]);
+    let state = dock.wait_for("the island to go back to idle", |s| !done(s));
+    assert_eq!(state["items"], json!([]), "the finished row has left the card");
+    assert_eq!(state["island"]["status"]["tone"], "Calm");
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    dock.wait_for("the next prompt to bring the session back", |s| s["items"][0]["busy"] == true);
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_pushed_success_leaves_once_the_card_has_shown_it() {
+    let dock = Dock::start();
+    dock.send("island/render", render("success", 1.0, "done"));
+    dock.wait_for("the finished render", |s| island(s, "island/render")["status"]["tone"] == "Success");
+    let open: Value = serde_json::from_str(&dock.run(&["card", "open", "island/render"]).out).unwrap();
+    assert_eq!(open["source"], "island/render");
+    dock.run(&["card", "close"]);
+    let state = dock.wait_for("the render to leave", |s| s["lanes"] == json!([["claude"]]));
+    assert!(!state["sources"].as_array().unwrap().contains(&json!("island/render")));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_closing_question_waits_until_the_next_prompt() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));

@@ -334,6 +334,17 @@ impl Integration for Custom {
         action
     }
 
+    fn seen(&mut self, key: &str, _: Instant) {
+        let Some(index) = self.entries.iter().position(|entry| entry.key == key) else {
+            return;
+        };
+        if self.entries[index].status.tone != Tone::Success {
+            return;
+        }
+        note!("{} saw {key}", self.id);
+        self.entries.remove(index);
+    }
+
     fn wake(&self, now: Instant) -> Option<Duration> {
         self.entries.iter().filter_map(|entry| next(entry, now)).min()
     }
@@ -1039,6 +1050,20 @@ mod tests {
         let now = Instant::now();
         let mut island = island(render("success", 1.0, "done"), now);
         island.open("render", now);
+        assert!(island.gone(now));
+    }
+
+    #[test]
+    fn a_success_leaves_once_the_card_has_shown_it() {
+        let now = Instant::now();
+        let mut island = island(render("calm", 0.4, "40%"), now);
+        island.seen("render", now);
+        assert_eq!(island.items(now).len(), 1, "seeing a running item keeps it");
+        island.take("", render("alert", 0.4, "failed").to_string().as_bytes(), now).unwrap();
+        island.seen("render", now);
+        assert_eq!(island.items(now).len(), 1, "a failure waits until it is opened");
+        island.take("", render("success", 1.0, "done").to_string().as_bytes(), now).unwrap();
+        island.seen("render", now);
         assert!(island.gone(now));
     }
 
