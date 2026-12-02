@@ -122,6 +122,13 @@ pub struct Slot {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Note {
+    pub key: String,
+    pub text: String,
+    pub heading: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct Pager {
     pub title: String,
     pub detail: String,
@@ -176,6 +183,7 @@ pub enum Section {
     Rows(Vec<Item>),
     Agenda(Vec<Slot>),
     Tiles(Vec<Tile>),
+    Notes(Vec<Note>),
     Meters(Vec<Meter>),
     Player(Box<Player>),
 }
@@ -186,6 +194,7 @@ impl Section {
             Section::Rows(items) => items.is_empty(),
             Section::Agenda(slots) => slots.is_empty(),
             Section::Tiles(tiles) => tiles.is_empty(),
+            Section::Notes(notes) => notes.is_empty(),
             Section::Meters(meters) => meters.is_empty(),
             Section::Player(_) => false,
         }

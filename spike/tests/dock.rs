@@ -59,19 +59,31 @@ fn settings_file() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_BIN_EXE_island-spike")).with_file_name(format!("island-spike.{PORT}.settings.json"))
 }
 
+fn version_file() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_BIN_EXE_island-spike")).with_file_name(format!("island-spike.{PORT}.version"))
+}
+
 impl Dock {
     fn start() -> Self {
-        Self::launch(true)
+        Self::launch(true, None)
     }
 
     fn again() -> Self {
-        Self::launch(false)
+        Self::launch(false, None)
     }
 
-    fn launch(clean: bool) -> Self {
+    fn updated(from: &str) -> Self {
+        Self::launch(true, Some(from))
+    }
+
+    fn launch(clean: bool, from: Option<&str>) -> Self {
         let turn = ONE_DOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if clean {
             let _ = std::fs::remove_file(settings_file());
+            let _ = std::fs::remove_file(version_file());
+        }
+        if let Some(from) = from {
+            std::fs::write(version_file(), from).expect("write the last version that ran");
         }
         std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
         let island = Command::new(env!("CARGO_BIN_EXE_island-spike"))
@@ -145,6 +157,29 @@ fn a_closed_dock_exits_1() {
     let run = dock(IDLE_PORT, &["state"], None);
     assert_eq!(run.code, 1);
     assert!(run.err.contains("not running"), "{}", run.err);
+}
+
+#[test]
+fn update_from_the_build_folder_says_not_installed() {
+    let run = dock(IDLE_PORT, &["update"], None);
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert!(run.out.contains("not installed"), "{}", run.out);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn an_update_shows_what_s_new_once() {
+    let dock = Dock::updated("0.0.1");
+    let state = dock.wait_for("the What's new marble", |s| shown(s, "news"));
+    assert_eq!(texts_of(&state, "news"), [format!("Updated to {}", env!("CARGO_PKG_VERSION")), "What's new".into()]);
+    let open: Value = serde_json::from_str(&dock.run(&["card", "open", "news"]).out).unwrap();
+    assert_eq!(open["source"], "news");
+    assert!(open["sections"][0]["notes"].as_array().is_some_and(|notes| !notes.is_empty()), "{open}");
+    dock.run(&["card", "close"]);
+    dock.wait_for("the marble to leave once seen", |s| !shown(s, "news"));
+    drop(dock);
+    let again = Dock::again();
+    assert!(!shown(&again.state(), "news"), "What's new shows once");
 }
 
 #[test]

@@ -183,6 +183,7 @@ pub struct SheetData {
     pub catalog: Vec<CatalogView>,
     pub paused: bool,
     pub auto_detect: bool,
+    pub login: Option<bool>,
     pub detected_count: usize,
     pub packages_dir: String,
 }
@@ -1691,6 +1692,21 @@ impl SettingsSheet {
             "Find known tools installed on this PC and set up their marbles",
             data.auto_detect,
             HitKind::ToggleAutoDetect,
+            y,
+            width,
+        )?;
+        y += 6.0;
+        self.rule(&self.body, PAD, y, width - PAD * 2.0)?;
+        y += 8.0;
+        let login_note = match data.login {
+            Some(_) => "Open Marbles when you sign in to Windows",
+            None => "Works once Marbles is installed",
+        };
+        y = self.draw_toggle_row(
+            "Start Marbles with Windows",
+            login_note,
+            data.login.unwrap_or(false),
+            HitKind::Pick("login".into()),
             y,
             width,
         )?;

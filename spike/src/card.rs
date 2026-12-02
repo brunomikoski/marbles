@@ -18,7 +18,7 @@ use windows_numerics::{Vector2, Vector3};
 use crate::draw::{self, Painter, Rgba, Symbol};
 use crate::glass::{argb, color, ms, Motion};
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
-use crate::status::{Ask, Glyph, Item, Meter, Outcome, Pager, Part, Player, Section, Slot, Tile, Timeline, Tone};
+use crate::status::{Ask, Glyph, Item, Meter, Note, Outcome, Pager, Part, Player, Section, Slot, Tile, Timeline, Tone};
 
 const MIN_WIDTH: f32 = 280.0;
 const ASK_WIDTH: f32 = 360.0;
@@ -82,6 +82,9 @@ const AGENDA_GAP: f32 = 12.0;
 const NAV_BOX: f32 = 28.0;
 const NAV_REACH: f32 = 10.0;
 const NOTICE_WIDTH: f32 = 300.0;
+const NOTES_WIDTH: f32 = 360.0;
+const NOTE_GAP: f32 = 6.0;
+const BULLET: f32 = 14.0;
 const NOTICE_GAP: f32 = 8.0;
 const SLIDE: f32 = 16.0;
 const SLIDE_FADE_MS: u32 = 160;
@@ -308,6 +311,12 @@ struct PlannedMeter {
     used: f32,
 }
 
+struct PlannedNote {
+    line: draw::Line,
+    heading: bool,
+    key: Option<String>,
+}
+
 struct PlannedSlot {
     when: draw::Line,
     name: draw::Line,
@@ -355,6 +364,7 @@ enum Block {
     Rows(Vec<Planned>),
     Agenda(Vec<PlannedSlot>, Option<draw::Line>),
     Tiles(Vec<PlannedTile>),
+    Notes(Vec<PlannedNote>, draw::Line),
     Meters(Vec<PlannedMeter>),
     Player(Box<PlannedPlayer>),
 }
@@ -674,6 +684,7 @@ impl Card {
                 Block::Rows(rows) => self.rows(&body, rows, y, width, spots, buttons)?,
                 Block::Agenda(slots, more) => self.agenda(&body, slots, more, y, width, spots)?,
                 Block::Tiles(tiles) => self.tiles(&body, tiles, y, width, spots)?,
+                Block::Notes(notes, dot) => self.notes(&body, notes, &dot, y, width, spots)?,
                 Block::Meters(meters) => self.meters(&body, meters, y, width)?,
                 Block::Player(player) => self.player(&body, *player, y, width, spots, buttons, clock)?,
             };
@@ -761,6 +772,42 @@ impl Card {
         if let Some(more) = &more {
             self.put(body, more, pad, (y + (row_h - line_h) / 2.0).round())?;
             y += row_h;
+        }
+        Ok(y)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn notes(
+        &self,
+        body: &ContainerVisual,
+        notes: Vec<PlannedNote>,
+        dot: &draw::Line,
+        top: f32,
+        width: f32,
+        spots: &mut Vec<Spot>,
+    ) -> Result<f32> {
+        let s = self.scale;
+        let pad = (PAD * s).round();
+        let inset = (INSET * s).round();
+        let indent = (BULLET * s).round();
+        let gap = (NOTE_GAP * s).round();
+        let mut y = top;
+        for (at, note) in notes.into_iter().enumerate() {
+            if note.heading && at > 0 {
+                y += gap;
+            }
+            let height = note.line.height + gap;
+            match note.heading {
+                true => self.put(body, &note.line, pad, y)?,
+                false => {
+                    self.put(body, dot, pad, y)?;
+                    self.put(body, &note.line, pad + indent, y)?;
+                }
+            }
+            if let Some(key) = note.key {
+                spots.push(Spot { left: inset, top: y, width: width - inset * 2.0, height, hit: Some(Hit::Open(key)) });
+            }
+            y += height;
         }
         Ok(y)
     }
@@ -973,6 +1020,7 @@ impl Card {
                 let inner = column + (TILE_PAD * s).round() * 2.0;
                 (INSET * s).round() * 2.0 + inner * columns + (TILE_GAP * s).round() * (columns - 1.0)
             }
+            Block::Notes(..) => (NOTES_WIDTH * s).round(),
             Block::Meters(meters) => {
                 let widest = |pick: fn(&PlannedMeter) -> f32| meters.iter().map(pick).fold(0.0, f32::max);
                 let gaps = (METER_GAP * s).round() * 3.0;
@@ -1492,6 +1540,7 @@ impl Card {
                 Section::Rows(items) => Block::Rows(self.plan_rows(items, line_h, asks, &mut expanded)?),
                 Section::Agenda(slots) => self.plan_agenda(slots, line_h)?,
                 Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
+                Section::Notes(notes) => self.plan_notes(notes, line_h)?,
                 Section::Meters(meters) => Block::Meters(self.plan_meters(meters, line_h)?),
                 Section::Player(player) => Block::Player(Box::new(self.plan_player(player, line_h)?)),
             };
@@ -1595,6 +1644,22 @@ impl Card {
             false => None,
         };
         Ok(Block::Agenda(planned, more))
+    }
+
+    fn plan_notes(&self, notes: &[Note], line_h: f32) -> Result<Block> {
+        let p = self.palette;
+        let room = ((NOTES_WIDTH - PAD * 2.0 - BULLET) * self.scale).round();
+        let mut planned = Vec::new();
+        for note in notes {
+            let line = match note.heading {
+                true => self.painter.line(&[draw::Item::SmallBold(note.text.clone(), p.ink2)], line_h)?,
+                false => self.painter.block(&note.text, false, p.ink, room)?,
+            };
+            let key = Some(note.key.clone()).filter(|key| !key.is_empty());
+            planned.push(PlannedNote { line, heading: note.heading, key });
+        }
+        let dot = self.painter.line(&[draw::Item::Text { text: "\u{2022}".into(), bold: false, color: p.ink3 }], line_h)?;
+        Ok(Block::Notes(planned, dot))
     }
 
     fn plan_tiles(&self, tiles: &[Tile]) -> Result<Vec<PlannedTile>> {

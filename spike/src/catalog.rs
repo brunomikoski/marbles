@@ -110,7 +110,7 @@ pub fn packages_dir() -> Option<PathBuf> {
         Ok(port) => format!("island-spike.{port}.packages"),
         Err(_) => "packages".to_string(),
     };
-    std::env::current_exe().ok().map(|exe| exe.with_file_name(folder))
+    crate::update::home().map(|dir| dir.join(folder))
 }
 
 pub fn load_packages(sources: &mut Vec<Box<dyn Integration>>, now: Instant) -> Vec<String> {

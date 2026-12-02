@@ -20,6 +20,7 @@ const PORT: u16 = 47821;
 const CONNECT: Duration = Duration::from_secs(2);
 const HOLD: Duration = Duration::from_secs(620);
 const MARGIN: i32 = 24;
+const FEED: &str = "https://github.com/brunomikoski/marbles-releases";
 
 const USAGE: &str = "\
 dock: drive a running Smart Dock from the command line
@@ -63,6 +64,8 @@ usage:
                               hold it still: drags, merges and splits as a mouse would
   dock shot <file.png>        save the island, the open card and the open menu as a PNG
   dock quit                   close the dock
+  dock update                 check for a new Marbles and download it; the dock applies it
+                              at the next quiet moment. Says so when Marbles is not installed
 
 SMART_DOCK_PORT picks another port (default 47821), for a test dock beside the real one.
 exit codes: 0 done, 1 the dock is not running or failed, 2 bad usage
@@ -106,6 +109,7 @@ fn main() -> ExitCode {
         ["send", route, body] => load(body).and_then(|body| post(route, &body)),
         ["shot", file] => shot(file),
         ["quit"] => post("dock/quit", b"").map(|_| String::new()),
+        ["update"] => update(),
         ["help" | "--help" | "-h"] => {
             print!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -155,6 +159,23 @@ fn stdin() -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     std::io::stdin().read_to_end(&mut body).map_err(|e| e.to_string())?;
     Ok(body)
+}
+
+fn update() -> Result<String, String> {
+    let source = velopack::sources::GithubSource::new(FEED, None, false);
+    let manager = match velopack::UpdateManager::new(source, None, None) {
+        Ok(manager) => manager,
+        Err(velopack::Error::NotInstalled(_)) => return Ok("not installed: only an installed Marbles updates itself".into()),
+        Err(e) => return Err(format!("update check failed: {e}")),
+    };
+    let running = manager.get_current_version_as_string();
+    let found = manager.check_for_updates().map_err(|e| format!("update check failed: {e}"))?;
+    let velopack::UpdateCheck::UpdateAvailable(update) = found else {
+        return Ok(format!("up to date: {running}"));
+    };
+    let version = update.TargetFullRelease.Version.clone();
+    manager.download_updates(&update, None).map_err(|e| format!("download of {version} failed: {e}"))?;
+    Ok(format!("downloaded {version} (running {running}): the dock applies it at the next quiet moment"))
 }
 
 fn load(body: &str) -> Result<Vec<u8>, String> {

@@ -133,6 +133,12 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
             }
             Section::Tiles(tiles)
         }
+        Section::Notes(mut notes) => {
+            for note in notes.iter_mut().filter(|note| !note.key.is_empty()) {
+                note.key = own(&note.key);
+            }
+            Section::Notes(notes)
+        }
         Section::Player(mut player) => {
             player.owner = id.to_string();
             Section::Player(player)

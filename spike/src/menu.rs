@@ -224,6 +224,11 @@ impl App {
                 crate::open_log();
                 Ok(())
             }
+            ["login"] => {
+                let on = !crate::login::on();
+                note!("start with Windows: {on}");
+                crate::login::set(on)
+            }
             ["quit"] => {
                 unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))? };
                 Ok(())
@@ -451,6 +456,7 @@ impl App {
             catalog,
             paused: self.paused,
             auto_detect: self.auto_detect,
+            login: crate::login::available().then(crate::login::on),
             detected_count: self.detected.len(),
             packages_dir,
         }

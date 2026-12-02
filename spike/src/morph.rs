@@ -250,6 +250,7 @@ pub struct Morph {
     segments: Vec<Segment>,
     focus: String,
     fitted: bool,
+    leaving: bool,
     held: String,
     hint: String,
     pull: Spring,
@@ -280,6 +281,7 @@ impl Morph {
             segments: Vec::new(),
             focus: String::new(),
             fitted: false,
+            leaving: false,
             held: String::new(),
             hint: String::new(),
             pull: Spring::new(0.0, 0.3, 0.6),
@@ -310,7 +312,21 @@ impl Morph {
         self.lane = (start, end);
     }
 
+    pub fn spring_in(&mut self) {
+        self.fitted = true;
+    }
+
+    pub fn leave(&mut self, on: bool) {
+        if on {
+            self.fit(&[]);
+        }
+        self.leaving = on;
+    }
+
     pub fn fit(&mut self, list: &[(String, f32, f32)]) {
+        if self.leaving {
+            return;
+        }
         let first = !self.fitted;
         self.fitted = true;
         let mut pool: Vec<Option<Segment>> = std::mem::take(&mut self.segments).into_iter().map(Some).collect();
@@ -1497,6 +1513,32 @@ mod tests {
         morph.bar(BAR_TOP, BAR_TOP + 24.0);
         morph.fit(&row(&[("a", 200.0, 120.0)]));
         morph
+    }
+
+    #[test]
+    fn after_an_update_the_marbles_spring_in_from_nothing() {
+        let mut morph = Morph::new(32.0);
+        morph.bar(BAR_TOP, BAR_TOP + 24.0);
+        morph.spring_in();
+        morph.fit(&row(&[("a", 200.0, 120.0)]));
+        assert_eq!(morph.segments[0].width.x, 0.0);
+        assert_eq!(morph.segments[0].width.target(), 120.0);
+        for _ in 0..240 {
+            morph.step(STEP);
+        }
+        assert!((morph.segments[0].width.x - 120.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn leaving_shrinks_every_marble_and_ignores_new_seats() {
+        let mut morph = morph();
+        morph.leave(true);
+        assert!(morph.segments.iter().all(|segment| segment.gone && segment.width.target() == 0.0));
+        morph.fit(&row(&[("a", 200.0, 120.0)]));
+        assert!(morph.segments.iter().all(|segment| segment.gone));
+        morph.leave(false);
+        morph.fit(&row(&[("a", 200.0, 120.0)]));
+        assert!(morph.segments.iter().any(|segment| !segment.gone && segment.width.target() == 120.0));
     }
 
     fn row(list: &[(&str, f32, f32)]) -> Vec<(String, f32, f32)> {

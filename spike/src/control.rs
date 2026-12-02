@@ -269,6 +269,9 @@ fn section(s: &Section) -> Value {
         Section::Tiles(tiles) => json!({
             "tiles": tiles.iter().map(|t| json!({ "key": t.key, "label": t.label, "value": t.value, "note": t.note })).collect::<Vec<_>>()
         }),
+        Section::Notes(notes) => json!({
+            "notes": notes.iter().map(|n| json!({ "key": n.key, "text": n.text, "heading": n.heading })).collect::<Vec<_>>()
+        }),
         Section::Meters(meters) => json!({
             "meters": meters.iter().map(|m| json!({ "label": m.label, "used": m.used, "value": m.value, "note": m.note })).collect::<Vec<_>>()
         }),

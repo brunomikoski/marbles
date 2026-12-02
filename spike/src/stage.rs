@@ -167,6 +167,15 @@ impl Stage {
         self.morph.fit(&logical);
     }
 
+    pub fn spring_in(&mut self) {
+        self.morph.spring_in();
+    }
+
+    pub fn leave(&mut self, on: bool) {
+        self.wake();
+        self.morph.leave(on);
+    }
+
     pub fn lift(&mut self, key: Option<&str>) {
         self.wake();
         self.morph.lift(key);

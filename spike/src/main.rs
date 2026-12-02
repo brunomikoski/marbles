@@ -22,6 +22,7 @@ mod icon;
 mod inbox;
 mod integrations;
 mod island;
+mod login;
 mod media;
 mod menu;
 mod morph;
@@ -38,6 +39,7 @@ mod stage;
 mod status;
 mod taskbar;
 mod tray;
+mod update;
 mod zone;
 
 use std::cell::{Cell, RefCell};
@@ -99,6 +101,7 @@ use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
 use integrations::markets::Markets;
 use integrations::media::Media;
+use integrations::news::News;
 use integrations::sim::Sim;
 use group::Lane;
 use island::Island;
@@ -116,6 +119,7 @@ use tray::TRAY_MSG;
 const APPBAR_MSG: u32 = WM_APP + 1;
 const INBOX_MSG: u32 = WM_APP + 3;
 const FETCH_MSG: u32 = WM_APP + 4;
+const UPDATE_MSG: u32 = WM_APP + 6;
 // windows-rs only exports this from the heavy Win32_UI_Controls feature.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const LAYOUT_TIMER: usize = 2;
@@ -170,7 +174,7 @@ fn data_path(kind: &str) -> Option<PathBuf> {
         Ok(port) => format!("island-spike.{port}.{kind}"),
         Err(_) => format!("island-spike.{kind}"),
     };
-    std::env::current_exe().ok().map(|exe| exe.with_file_name(name))
+    update::home().map(|dir| dir.join(name))
 }
 
 fn restore(sources: &mut [Box<dyn Integration>]) {
@@ -260,6 +264,7 @@ struct App {
     drops: u32,
     nudged: Option<Instant>,
     top_after: u32,
+    updater: update::Updater,
 }
 
 impl App {
@@ -1058,6 +1063,9 @@ impl App {
                 self.watch()
             }
             TOP_TIMER => self.keep_on_top(),
+            update::CHECK_TIMER => self.check_updates(),
+            update::APPLY_TIMER => self.try_apply(),
+            update::FADE_TIMER => self.relaunch(),
             _ => Ok(()),
         }
     }
@@ -1079,6 +1087,7 @@ impl App {
                 self.rails[rail].fullscreen = on;
                 if !on {
                     self.watch()?;
+                    self.resume_updates()?;
                 }
                 self.follow(rail)
             }
@@ -1422,6 +1431,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with_app(App::landed);
             return LRESULT(0);
         }
+        UPDATE_MSG => {
+            with_app(App::update_ready);
+            return LRESULT(0);
+        }
         PRESENCE_MSG => {
             with_app(|app| {
                 app.presence.scan();
@@ -1683,6 +1696,11 @@ fn run() -> Result<()> {
         Box::new(Demo::new()),
         Box::new(Sim::default()),
     ];
+    let updated = update::updated_from();
+    if let Some(from) = &updated {
+        note!("updated from {from} to {}", update::VERSION);
+        sources.push(Box::new(News::new(update::VERSION, update::CHANGELOG)));
+    }
     let packages = catalog::load_packages(&mut sources, Instant::now());
     restore(&mut sources);
     let saved = settings::load();
@@ -1694,6 +1712,9 @@ fn run() -> Result<()> {
         if group::of(&plan, &id).is_none() {
             plan.push(vec![id]);
         }
+    }
+    if updated.is_some() && group::of(&plan, News::ID).is_none() {
+        plan.push(vec![News::ID.to_string()]);
     }
     let inbox = match inbox::start(hwnd, INBOX_MSG) {
         Ok((receiver, post)) => {
@@ -1723,6 +1744,9 @@ fn run() -> Result<()> {
         }
     }
     for rail in &mut rails {
+        if updated.is_some() {
+            rail.stage.spring_in();
+        }
         rail.scan(&scanner)?;
         note!("taskbar {} capsule={} px free={:?}", rail.bar.id, rail.capsule, rail.free);
     }
@@ -1802,6 +1826,7 @@ fn run() -> Result<()> {
             drops: 0,
             nudged: None,
             top_after: TOP_FALLBACK_MS,
+            updater: update::Updater::default(),
         })
     });
     with_app(|app| {
@@ -1809,6 +1834,7 @@ fn run() -> Result<()> {
         app.place(app.statuses())?;
         app.refresh()
     });
+    with_app(App::start_updates);
 
     let mut msg = MSG::default();
     loop {
@@ -1852,6 +1878,7 @@ fn dispatch(msg: &MSG) {
 }
 
 fn main() {
+    update::hook();
     if let Err(e) = run() {
         note!("fatal: {e:?}");
     }
