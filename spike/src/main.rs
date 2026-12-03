@@ -9,6 +9,7 @@ mod card;
 mod catalog;
 mod clock;
 mod control;
+mod crash;
 mod desktop;
 #[allow(dead_code)]
 mod codex_approval;
@@ -159,6 +160,9 @@ const WATCH_QUIET_MS: u32 = 200;
 const WATCH_MAX: Duration = Duration::from_millis(1000);
 const WATCH_SETTLE_MS: u32 = 150;
 const WATCH_SETTLE_MAX: Duration = Duration::from_millis(2000);
+// The taskbar rises about 2 ms after the foreground event. Pressed to close the hidden-icons flyout, it takes
+// focus only once the button is let go, so this check catches what the focus event would leave hidden.
+const TOP_RISE_MS: u32 = 10;
 const TOP_SOON_MS: u32 = 300;
 // Windows raises no event when another window moves above ours, and the taskbar sometimes rises with no click,
 // so this slow check backs up the checks that follow every foreground and taskbar event.
@@ -167,6 +171,7 @@ const WAKE_SLACK_MS: u32 = 20;
 const TIMER_MAX_MS: u128 = 0x7FFF_FFFF;
 const FRAME: Duration = Duration::from_millis(16);
 const LOG_FILE: &str = "log";
+const PREVIOUS_LOG_FILE: &str = "previous.log";
 const STATE_FILE: &str = "state.json";
 const CAPTURE_OVERLAYS: [&str; 2] = ["snippingtool.exe", "screenclippinghost.exe"];
 
@@ -1328,7 +1333,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         paste::front(pid);
         with_app(|app| {
-            app.check_top(TOP_SOON_MS);
+            app.check_top(TOP_RISE_MS);
             app.raise()?;
             if app.card.open {
                 note!("{} came to the front: the card closes unless the pointer is on it", process::image(pid).unwrap_or_default());
@@ -1919,8 +1924,21 @@ fn dispatch(msg: &MSG) {
     }
 }
 
+fn start_log() {
+    let Some(log) = data_path(LOG_FILE) else {
+        return;
+    };
+    let Some(previous) = data_path(PREVIOUS_LOG_FILE) else {
+        return;
+    };
+    let _ = std::fs::rename(log, previous);
+    note!("session {} (version {}, pid {})", clock::stamp(), update::VERSION, std::process::id());
+}
+
 fn main() {
     update::hook();
+    start_log();
+    crash::watch();
     gate::wait_for_parent();
     if let Err(e) = run() {
         note!("fatal: {e:?}");

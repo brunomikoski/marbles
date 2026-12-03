@@ -21,7 +21,7 @@ use crate::stage::{Look, Stage};
 use crate::status::{Status, TEXT_LIMIT};
 use crate::taskbar::Taskbar;
 use crate::{
-    morph, tray, App, TOP_FALLBACK_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS, WATCH_SETTLE_MAX,
+    morph, tray, App, TOP_FALLBACK_MS, TOP_RISE_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS, WATCH_SETTLE_MAX,
     WATCH_SETTLE_MS, WATCH_TIMER,
 };
 
@@ -583,7 +583,7 @@ impl App {
     pub(crate) fn keep_on_top(&mut self) -> Result<()> {
         let after = self.top_after;
         self.stop(TOP_TIMER);
-        self.check_top(TOP_FALLBACK_MS);
+        self.check_top(next_check(after));
         self.lift(&format!("{after} ms check"))
     }
 
@@ -605,6 +605,13 @@ impl App {
     }
 }
 
+fn next_check(after: u32) -> u32 {
+    if after == TOP_RISE_MS {
+        return TOP_SOON_MS;
+    }
+    TOP_FALLBACK_MS
+}
+
 fn below(window: HWND, bar: HWND) -> bool {
     let mut current = window;
     for _ in 0..1024 {
@@ -622,6 +629,13 @@ fn below(window: HWND, bar: HWND) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quick_check_after_a_foreground_change_keeps_the_later_ones() {
+        assert_eq!(next_check(TOP_RISE_MS), TOP_SOON_MS);
+        assert_eq!(next_check(TOP_SOON_MS), TOP_FALLBACK_MS);
+        assert_eq!(next_check(TOP_FALLBACK_MS), TOP_FALLBACK_MS);
+    }
 
     #[test]
     fn only_the_islands_take_the_pointer_and_the_taskbar_between_them_stays_clickable() {

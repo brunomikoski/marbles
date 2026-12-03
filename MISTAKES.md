@@ -57,6 +57,11 @@ A `DropShadow` on a `LayerVisual` in the stage window painted the layer's whole 
 Two docks died with heap corruption (0xc0000374 in ntdll) seconds after a taskbar change. windows-rs 0.61 generates `HandlePropertyChangedEvent` with the `VARIANT` passed by value and drops it, so `VariantClear` frees UI Automation's bounding-rectangle array a second time.
 **Rule:** never implement a COM callback that takes a `VARIANT` by value with windows-rs `#[implement]`. Use a WinEvent if one covers the change; otherwise write that callback's vtable by hand with a raw pointer.
 
+## The audio listener was freed while Windows still called it
+
+Marbles crashed now and then with an access violation inside `MMDevAPI.dll`, and once by jumping into freed heap. The media watcher dropped its `IMMNotificationClient` right after `RegisterEndpointNotificationCallback`. That call takes no reference of its own (the count stays at 1), so the next audio device notification called a freed object. None of this reached the dock's log; the crashes were found in the Windows Application event log and in the dumps under `%LOCALAPPDATA%\CrashDumps`.
+**Rule:** keep every COM callback you register alive in a struct that unregisters it on drop, and never assume a register call holds a reference. When the dock dies with no log line, look in the Application event log (Application Error, event 1000) and in `marbles.crash.dmp` before guessing.
+
 ## Swept another session's work into a commit
 
 Two agent sessions edited one checkout at the same time, and `git add -A` would have committed the other session's half-done files.
@@ -104,6 +109,9 @@ The taskbar sometimes moves above other topmost windows with no click at all.
 
 The check later looked only at the window that takes the pointer. Once the stage started drawing the island in a window of its own, the taskbar could slip between the two: opening or closing the hidden-icons arrow left the pointer window on top and the stage under the taskbar, so the island vanished with no drop logged. The re-raise on the foreground event also lost a race: the taskbar rises about 1 ms after that event fires.
 **Rule:** check the window that draws, not only the one that takes the pointer. Re-check on the taskbar's focus event, which fires about 2.5 ms after it has risen.
+
+The focus event did not cover every press. Held on the hidden-icons arrow to close its flyout, the taskbar rises at the press but takes focus only when the button is let go, so the island stayed hidden for the whole press: 33 to 167 ms in the founder's recording.
+**Rule:** also re-check 10 ms after every foreground change. To line a screen recording up with the log, use the session's wall-clock start at the top of the log and the recording's `creation_time` (ffprobe).
 
 ## Marble text stayed soft after every colour change
 

@@ -100,6 +100,32 @@ impl IAudioEndpointVolumeCallback_Impl for Level_Impl {
     }
 }
 
+struct Endpoints {
+    enumerator: IMMDeviceEnumerator,
+    client: IMMNotificationClient,
+}
+
+impl Endpoints {
+    fn open(sender: &Sender<Note>) -> Option<Endpoints> {
+        let enumerator: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()? };
+        let client: IMMNotificationClient = Devices(sender.clone()).into();
+        if let Err(e) = unsafe { enumerator.RegisterEndpointNotificationCallback(&client) } {
+            note!("audio device changes not followed: {e:?}");
+        }
+        Some(Endpoints { enumerator, client })
+    }
+}
+
+// The audio service keeps a bare pointer to the client and takes no reference of its own, so the client has to
+// live until it is unregistered. Dropping it early crashed the dock inside MMDevAPI.dll.
+impl Drop for Endpoints {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.enumerator.UnregisterEndpointNotificationCallback(&self.client);
+        }
+    }
+}
+
 #[implement(IMMNotificationClient)]
 struct Devices(Sender<Note>);
 
@@ -131,7 +157,7 @@ impl IMMNotificationClient_Impl for Devices_Impl {
 struct Watcher {
     manager: Manager,
     sender: Sender<Note>,
-    devices: Option<IMMDeviceEnumerator>,
+    devices: Option<Endpoints>,
     watched: Vec<Watched>,
     shown: Option<Session>,
     sound: Option<Sound>,
@@ -153,13 +179,7 @@ fn run(listener: Listener, post: &Post) -> Result<()> {
         let _ = wake.send(Note::Sessions);
         Ok(())
     }))?;
-    let devices: Option<IMMDeviceEnumerator> = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok() };
-    if let Some(devices) = &devices {
-        let client: IMMNotificationClient = Devices(sender.clone()).into();
-        unsafe {
-            let _ = devices.RegisterEndpointNotificationCallback(&client);
-        }
-    }
+    let devices = Endpoints::open(&sender);
     let mut watcher =
         Watcher { manager, sender, devices, watched: Vec::new(), shown: None, sound: None, posted: None, art: None };
     let (mut sessions, mut device, mut track) = (true, true, true);
@@ -216,7 +236,7 @@ impl Watcher {
 
     fn open_sound(&self) -> Option<Sound> {
         unsafe {
-            let device = self.devices.as_ref()?.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+            let device = self.devices.as_ref()?.enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
             let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
             let callback: IAudioEndpointVolumeCallback = Level(self.sender.clone()).into();
             volume.RegisterControlChangeNotify(&callback).ok()?;
@@ -433,6 +453,27 @@ mod tests {
         let sent = aged(&now, 52_500);
         assert_eq!(sent["age"], 2_500);
         assert!(sent.get("updated").is_none());
+    }
+
+    #[test]
+    fn the_device_listener_stays_alive_until_it_is_unregistered() {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let (sender, _receiver) = mpsc::channel();
+        let Some(endpoints) = Endpoints::open(&sender) else {
+            return;
+        };
+        let (enumerator, client) = (endpoints.enumerator.clone(), endpoints.client.clone());
+        let raw = windows::core::Interface::as_raw(&client);
+        let release = windows::core::Interface::vtable(&client).base__.Release;
+        let add = windows::core::Interface::vtable(&client).base__.AddRef;
+        let held = unsafe {
+            add(raw);
+            release(raw)
+        };
+        assert_eq!(held, 2, "the listener holds its own reference while Windows may call it");
+        drop(endpoints);
+        let again = unsafe { enumerator.UnregisterEndpointNotificationCallback(&client) };
+        assert!(again.is_err(), "dropping the listener unregisters it");
     }
 
     #[test]

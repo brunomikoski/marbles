@@ -18,6 +18,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 - A Codex marble follows local chats while they work, shows when a turn finishes and displays usage limits reported by Codex. Click a desktop chat to open it.
 - The Claude, Codex and Antigravity marbles show their own logos instead of the spark and the star. A pushed island can bring its own flat icon too: send `icon` with an SVG path and use `["glyph", "icon"]`; the dock fits it to the glyph box and draws it in the island's accent colour.
 
+- Marbles keeps the log of the session before this one as `marbles.previous.log`, beside `marbles.log`, so what happened before a crash is still there after you restart. Each log starts with the date, time and version. If Marbles crashes, the log's last line says where, and a `marbles.crash.dmp` file is saved beside it for the developers.
 - The tray icon beside the clock is the Marbles mark instead of the generic Windows icon: light on a dark taskbar, dark on a light one, sized for the display scale, and it swaps when you change the Windows theme. Its tooltip reads "Marbles".
 - Unified Liquid Glass Settings Popup (`sheet.rs`) replacing the small cascading context menu behind each card's gear and adding a full Marbles Settings view (accessible from the tray icon, right-click menu or "All settings"):
   - Per-integration settings popups stay open as you toggle switches, pick currencies or add/remove multiple cities and coins, with removable selected pills, group filter tabs, live type-to-filter search, smooth mouse-wheel scrolling and inline feedback banners.
@@ -69,6 +70,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Fixed
 
 - Marbles no longer vanish when you open or close the hidden-icons arrow (^) by the clock. The taskbar slipped above the marbles, and they stayed hidden until another app came to the front. Now they come back within 3 ms, well under one screen refresh.
+- Marbles no longer blink out while you hold the mouse on the hidden-icons arrow (^) to close its flyout. The taskbar rose at the press and the marbles came back only when you let go, up to 170 ms later. Now they come back within 10 ms.
+- Marbles no longer close by themselves now and then. When Windows reported a change to your audio devices, it called back into a listener Marbles had already let go of, and the app crashed. Three crashes on 2 and 3 December came from this.
 - Marbles no longer end up on top of an app icon after you open or close an app. The taskbar's icons slide and bounce into place for up to 0.7 s, and the marbles used to measure the taskbar halfway through that slide and stay there. Now they wait until the icons stop, then move once.
 - A marble that slides under a mouse you are not moving no longer grabs the card or opens its own. Before, when a card handed over to another marble, the marble under a resting pointer could take the card instead. Move the mouse and hover works as before.
 - Text on a marble stays sharp after the marble changes colour, such as when a task finishes or a finished one leaves. Before, it stayed slightly soft until the next update.
