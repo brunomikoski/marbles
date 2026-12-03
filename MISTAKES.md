@@ -147,3 +147,8 @@ A marble that pops on a tone change scales from 0.9 back to 1 with a Composition
 
 Every test dock listened on 47831, so two sessions running the end-to-end tests at once drove each other's docks: 11 of 46 tests failed in one run, four of them finding no dock answering. On a port of its own, the same build passed.
 **Rule:** each run claims the first port from 47831 to 47850 whose lock file (`marbles.<port>.lock` beside the exe) it can open exclusively and that nothing listens on, and keeps it until it exits. A test that talks to the dock uses `PORT`, never a number.
+
+## A shot never showed the caret blink
+
+Testing the Feedback marble, the caret never showed in `marbles-cli shot`, nor the focus edge's colour change, so an hour went into "Composition animations are dead". They were not proven dead: a timer that set the caret's opacity directly every 530 ms never showed in a shot either. A shot (GDI `BitBlt` of the screen) sees the card as it was when the card was last rebuilt or the stage drew a frame that moved it; with the stage window made non-layered, it showed an animation's first keyframe and nothing after.
+**Rule:** a shot proves the card's still frame, not its motion. Set an animation's end value directly before you start it, so the still frame is right, then judge the motion by eye or list it under "Still to test" as not seen.

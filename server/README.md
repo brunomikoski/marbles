@@ -29,7 +29,7 @@ From `server/`:
 ./reports.ps1 <id>
 ```
 
-The first lists the 30 latest crash reports and feedback. The second saves one report's `log.txt`, `message.txt` and crash snapshot (`crash.dmp`, open it in WinDbg) to `reports/<id>/`, which git ignores. Reports are deleted after 90 days, and feedback nobody wrote within a day. Add `-Local` for the local test database.
+The first lists the 30 latest crash reports and feedback. The second saves one report's `log.txt`, `message.txt`, `setup.json` (the marbles, Windows, processor, memory and screens of that PC) and crash snapshot (`crash.dmp`, open it in WinDbg) to `reports/<id>/`, which git ignores. Reports are deleted after 90 days. Add `-Local` for the local test database.
 
 ## Marbles for new sign-ups and crash reports
 
@@ -70,15 +70,13 @@ Register-ScheduledTask -TaskName "Marbles sign-ups and crashes" -Action $action 
 | `POST /password/<token>` | Form field `key` | "Your password is set"; 404 once used or 7 days old |
 | `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` |
 | `DELETE /v1/session` | `Authorization: Bearer <device_token>` | 204 |
-| `POST /v1/report` | `Authorization: Bearer <device_token>`, `{"kind": "crash" or "feedback", version, log, dump}` (dump is the minidump in base64url) | 201 `{id}`, for feedback `{id, url}`; 401 `removed`; 400 `bad_request`; 413 `too_large` |
+| `POST /v1/report` | `Authorization: Bearer <device_token>`, `{"kind": "crash" or "feedback", version, message, log, dump, setup}` (dump is the minidump in base64url, setup a JSON object; feedback needs a message) | 201 `{id}`; 401 `removed`; 400 `bad_request` or `empty`; 413 `too_large` |
 | `GET /` | | The homepage, with the invite form |
 | `POST /` | Form field `email` | The "You're on the list" page; 400 with the form and the reason |
 | `GET /guide` | | The getting-started page |
 | `GET /install.ps1` | | The install script, as `text/plain` |
 | `GET /showcase` | | The password form, or the showcase once the cookie is set |
 | `POST /showcase` | Form field `password` | 303 to `/showcase` with a 30-day cookie; else the form again, 401 |
-| `GET /feedback/<id>` | | The feedback form, for a day |
-| `POST /feedback/<id>` | Form fields `message`, and `log=on` to keep the log | The thank-you page; 404 once answered or a day old |
 
 Every refusal is `{"error": "<code>", "message": "<words to show the user>"}`.
 

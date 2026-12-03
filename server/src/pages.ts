@@ -151,36 +151,6 @@ export function showcaseGate(error: string): string {
 	);
 }
 
-export function feedback(error: string): string {
-	let said = "";
-	if (error) {
-		said = `<p class="error">${error}</p>`;
-	}
-	return page(
-		"Send feedback to Marbles",
-		`<h1>Send feedback</h1>
-<p class="muted">What happened, what you expected, or what you would like Marbles to do. We read every message.</p>
-${said}<form method="post">
-<textarea name="message" required maxlength="10000" autofocus placeholder="Tell us here"></textarea>
-<label><input type="checkbox" name="log" checked> Attach the log of this Marbles session</label>
-<button type="submit">Send feedback</button>
-</form>
-<p class="muted">The log shows what Marbles did and the names on your marbles, such as songs and AI sessions. It never includes your calendar. <a href="/privacy">Privacy policy</a></p>`,
-	);
-}
-
-export const thanks = page(
-	"Thanks",
-	`<h1>Thanks</h1>
-<p>Your feedback reached us. You can close this tab.</p>`,
-);
-
-export const expired = page(
-	"Link expired",
-	`<h1>This link has expired</h1>
-<p>Feedback links work for a day. In Marbles, right-click a marble and pick Send feedback again.</p>`,
-);
-
 export const privacy = page(
 	"Marbles privacy policy",
 	`<h1>Privacy policy</h1>
@@ -211,11 +181,12 @@ export const privacy = page(
 <p>Marbles' use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
 
 <h2>Crash reports and feedback</h2>
-<p>If Marbles closes unexpectedly, it asks whether to send a report the next time it starts. When you pick Send feedback, a page opens where you write to us. Only then, our server keeps:</p>
+<p>If Marbles closes unexpectedly, it asks whether to send a report the next time it starts. The Feedback marble sends what you type in it when you pick Send. Only then, our server keeps:</p>
 <ul>
 <li>your message, if you wrote one;</li>
-<li>the log of that Marbles session, unless you untick it: what Marbles did, and the names on your marbles, such as songs and AI sessions;</li>
-<li>for a crash, a snapshot of the memory Marbles was using at that moment;</li>
+<li>your setup: which marbles you have and where they sit, your Windows version, processor, memory and screens, and which AI tools Marbles found running, never what your marbles show;</li>
+<li>the log of this Marbles session, unless you untick it: what Marbles did, and the names on your marbles, such as songs and AI sessions;</li>
+<li>for a crash, a snapshot of the memory Marbles was using at that moment, which feedback carries only when you tick it;</li>
 <li>your email, the PC's random ID and the Marbles version, so we can reply and match the report to a release.</li>
 </ul>
 <p>Marbles leaves your calendar out of its log, so a report never carries calendar data. Reports are read only to fix and improve Marbles, and deleted after 90 days.</p>

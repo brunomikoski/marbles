@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { encode } from "../src/jwt";
-import { ANSWER_SECONDS, KEEP_SECONDS, LOG_LIMIT } from "../src/reports";
+import { KEEP_SECONDS, LOG_LIMIT, MESSAGE_LIMIT, SETUP_LIMIT } from "../src/reports";
 
 const TOKEN = "device-token-for-tests";
 
@@ -27,17 +27,6 @@ function send(body: unknown, token: string | null = TOKEN): Promise<Response> {
 		headers.authorization = `Bearer ${token}`;
 	}
 	return worker.fetch(new Request("https://api.test/v1/report", { method: "POST", headers, body: JSON.stringify(body) }), env);
-}
-
-function page(path: string, fields?: Record<string, string>): Promise<Response> {
-	if (!fields) {
-		return worker.fetch(new Request(`https://api.test${path}`), env);
-	}
-	const body = new FormData();
-	for (const [key, value] of Object.entries(fields)) {
-		body.set(key, value);
-	}
-	return worker.fetch(new Request(`https://api.test${path}`, { method: "POST", body }), env);
 }
 
 async function stored(id: string): Promise<Record<string, unknown> | null> {
@@ -70,72 +59,60 @@ describe("crash reports", () => {
 		expect((await send({ kind: "crash", log: "x".repeat(LOG_LIMIT + 1) })).status).toBe(413);
 	});
 
-	it("forgets reports after 90 days and unanswered feedback after a day", async () => {
+	it("forgets reports after 90 days", async () => {
 		await env.DB.batch([
 			env.DB.prepare("insert into reports (id, email, device, kind, created_at) values ('old', 'friend@gmail.com', 'pc-1', 'crash', ?)").bind(now() - KEEP_SECONDS - 60),
-			env.DB.prepare("insert into reports (id, email, device, kind, created_at) values ('recent', 'friend@gmail.com', 'pc-1', 'crash', ?)").bind(now() - 3600),
-			env.DB.prepare("insert into reports (id, email, device, kind, created_at) values ('abandoned', 'friend@gmail.com', 'pc-1', 'feedback', ?)").bind(now() - ANSWER_SECONDS - 60),
+			env.DB.prepare("insert into reports (id, email, device, kind, created_at) values ('recent', 'friend@gmail.com', 'pc-1', 'feedback', ?)").bind(now() - 3600),
 		]);
 		await send({ kind: "crash" });
 		expect(await stored("old")).toBeNull();
-		expect(await stored("abandoned")).toBeNull();
 		expect(await stored("recent")).not.toBeNull();
 	});
 });
 
 describe("feedback", () => {
-	async function started(): Promise<{ id: string; url: string }> {
-		const response = await send({ kind: "feedback", version: "0.1.0", log: "the session log" });
+	const SETUP = { version: "0.3.0-dev.4", windows: { build: "26100.2605" }, lanes: [["claude"], ["feedback"]] };
+
+	it("keeps the message, the setup and the log in one go", async () => {
+		const response = await send({ kind: "feedback", version: "0.3.0-dev.4", message: "  The marble vanished.  ", log: "the session log", setup: SETUP });
 		expect(response.status).toBe(201);
-		return response.json<{ id: string; url: string }>();
-	}
-
-	it("gives a link to a page where the words are written", async () => {
-		const { id, url } = await started();
-		expect(url).toBe(`https://api.test/feedback/${id}`);
-		const form = await page(`/feedback/${id}`);
-		expect(form.status).toBe(200);
-		expect(await form.text()).toContain('<textarea name="message"');
-	});
-
-	it("keeps the message with the log, once", async () => {
-		const { id } = await started();
-		const sent = await page(`/feedback/${id}`, { message: "  The marble vanished.  ", log: "on" });
-		expect(sent.status).toBe(200);
-		expect(await sent.text()).toContain("Your feedback reached us");
+		const { id } = await response.json<{ id: string }>();
 		const report = await stored(id);
+		expect(report?.kind).toBe("feedback");
+		expect(report?.email).toBe("friend@gmail.com");
 		expect(report?.message).toBe("The marble vanished.");
 		expect(report?.log).toBe("the session log");
-		expect(report?.answered_at).not.toBeNull();
-		expect((await page(`/feedback/${id}`, { message: "again" })).status).toBe(404);
-		expect(await (await page(`/feedback/${id}`)).text()).toContain("Your feedback reached us");
+		expect(report?.dump).toBe("");
+		expect(JSON.parse(String(report?.setup))).toEqual(SETUP);
 	});
 
-	it("drops the log when it is unticked", async () => {
-		const { id } = await started();
-		await page(`/feedback/${id}`, { message: "No log, please." });
-		expect((await stored(id))?.log).toBe("");
+	it("carries a crash snapshot only when the PC sends one", async () => {
+		const response = await send({ kind: "feedback", message: "It crashed when I dragged it.", dump: "TURNUA", setup: SETUP });
+		const { id } = await response.json<{ id: string }>();
+		expect((await stored(id))?.dump).toBe("TURNUA");
 	});
 
 	it("asks for words when the message is empty", async () => {
-		const { id } = await started();
-		const sent = await page(`/feedback/${id}`, { message: "   " });
-		expect(sent.status).toBe(400);
-		expect(await sent.text()).toContain("Write a few words first.");
-		expect((await stored(id))?.answered_at).toBeNull();
+		const response = await send({ kind: "feedback", message: "   ", setup: SETUP });
+		expect(response.status).toBe(400);
+		expect((await response.json<{ message: string }>()).message).toBe("Write a few words first.");
+		expect((await env.DB.prepare("select count(*) as count from reports").first<{ count: number }>())?.count).toBe(0);
 	});
 
-	it("says a day-old or unknown link has expired", async () => {
-		const { id } = await started();
-		await env.DB.prepare("update reports set created_at = ? where id = ?").bind(now() - ANSWER_SECONDS - 60, id).run();
-		expect((await page(`/feedback/${id}`)).status).toBe(404);
-		expect((await page(`/feedback/${id}`, { message: "late" })).status).toBe(404);
-		expect((await page(`/feedback/${crypto.randomUUID()}`)).status).toBe(404);
+	it("refuses a message or a setup that is too long", async () => {
+		expect((await send({ kind: "feedback", message: "x".repeat(MESSAGE_LIMIT + 1) })).status).toBe(413);
+		expect((await send({ kind: "feedback", message: "ok", setup: { pad: "x".repeat(SETUP_LIMIT) } })).status).toBe(413);
 	});
 
-	it("has no page for a crash report", async () => {
-		const response = await send({ kind: "crash" });
+	it("keeps no setup that is not an object", async () => {
+		const response = await send({ kind: "feedback", message: "ok", setup: "free text" });
 		const { id } = await response.json<{ id: string }>();
-		expect((await page(`/feedback/${id}`)).status).toBe(404);
+		expect((await stored(id))?.setup).toBe("");
+	});
+
+	it("has no page in the browser anymore", async () => {
+		const response = await send({ kind: "feedback", message: "ok" });
+		const { id } = await response.json<{ id: string }>();
+		expect((await worker.fetch(new Request(`https://api.test/feedback/${id}`), env)).status).toBe(404);
 	});
 });

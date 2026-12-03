@@ -73,6 +73,21 @@ pub fn updated_from() -> Option<String> {
     Some(before.to_string())
 }
 
+pub fn develop() -> bool {
+    nightly(VERSION)
+}
+
+pub fn channel() -> &'static str {
+    match develop() {
+        true => "develop",
+        false => "stable",
+    }
+}
+
+fn nightly(version: &str) -> bool {
+    version.contains("-dev")
+}
+
 pub fn newer(now: &str, before: &str) -> bool {
     let Some(now) = triple(now) else {
         return false;
@@ -382,6 +397,13 @@ mod tests {
 
     fn moment() -> Moment {
         Moment { open: false, asking: false, fullscreen: false, idle: IDLE }
+    }
+
+    #[test]
+    fn a_nightly_version_is_a_develop_build() {
+        assert!(nightly("0.3.0-dev.41"));
+        assert!(!nightly("0.2.0"));
+        assert!(!nightly("1.0.0-rc.1"));
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod codex_watch;
 mod control;
 mod crash;
 mod desktop;
+mod draft;
 mod draw;
 mod fetch;
 mod gap;
@@ -26,6 +27,7 @@ mod inbox;
 mod integrations;
 mod island;
 mod login;
+mod machine;
 mod media;
 mod menu;
 mod morph;
@@ -44,6 +46,7 @@ mod stage;
 mod status;
 mod taskbar;
 mod tray;
+mod typing;
 mod update;
 mod zone;
 
@@ -99,6 +102,7 @@ use integrations::clocks::Clocks;
 use integrations::codex::Codex;
 use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
+use integrations::feedback::Feedback;
 use integrations::markets::Markets;
 use integrations::media::Media;
 use integrations::news::News;
@@ -112,7 +116,7 @@ use quiet::Quiet;
 use rail::Rail;
 use sheet::{SettingsSheet, Tab};
 use spot::Spot;
-use status::{Action, Integration, Item, Outcome, Part, Status, Tone};
+use status::{Action, Integration, Item, Outcome, Part, Section, Status, Tone};
 use taskbar::Taskbar;
 use tray::TRAY_MSG;
 
@@ -143,6 +147,7 @@ const HANDOFF_MS: u32 = 170;
 const ROTATE_MS: u32 = 5000;
 const OPEN_MS: u32 = 300;
 const CLOSE_MS: u32 = 400;
+const THANKS_MS: u32 = 2400;
 const LINGER_MS: u32 = 6000;
 const HOLD_TIMER: usize = 25;
 const HOLD_MS: u32 = 7000;
@@ -275,6 +280,8 @@ struct App {
     gated: bool,
     post: Option<inbox::Post>,
     restarting: Option<String>,
+    before_typing: Option<HWND>,
+    offered: Vec<String>,
 }
 
 impl App {
@@ -411,6 +418,9 @@ impl App {
             }
             if held && !self.card.holds() {
                 self.linger(CLOSE_MS);
+            }
+            if self.card.take_landed() && !self.pointer_on() {
+                self.linger(THANKS_MS);
             }
             self.count();
         }
@@ -560,7 +570,7 @@ impl App {
                 match answer {
                     Some(Answer::Now(text)) => reply.send(text),
                     Some(Answer::State) => asked.push(reply),
-                    None if self.control(&path)? => asked.push(reply),
+                    None if self.control(&path, &body)? => asked.push(reply),
                     None => reply.send(serde_json::json!({ "error": format!("unknown command /dock/{path}") }).to_string()),
                 }
                 continue;
@@ -681,6 +691,7 @@ impl App {
         if !self.card.open {
             return Ok(());
         }
+        self.stop_typing()?;
         self.rest_pages();
         self.card.close();
         self.rails[self.card_rail].stage.close();
@@ -807,6 +818,12 @@ impl App {
         if self.hovered() {
             return true;
         }
+        if self.card.typing().is_some() {
+            return true;
+        }
+        if self.card.sending() {
+            return true;
+        }
         if self.outcome.is_some() {
             return true;
         }
@@ -866,7 +883,7 @@ impl App {
             handoff.hovered = true;
             return Ok(());
         }
-        if under != self.focus {
+        if under != self.focus && self.card.typing().is_none() {
             if self.card.open {
                 return self.hand_over(Handoff { lane: under, hovered: true });
             }
@@ -960,6 +977,11 @@ impl App {
             self.sheet.close(true);
             return Ok(());
         }
+        if self.content(Instant::now()).sections.iter().any(|section| matches!(section, Section::Compose(_))) {
+            self.open_card()?;
+            self.focus_field(true)?;
+            return Ok(());
+        }
         let Some(key) = self.lanes.get(self.focus).and_then(|lane| lane.current.clone()) else {
             if self.card.open {
                 return self.close_card();
@@ -1016,6 +1038,11 @@ impl App {
                 note!("card press {key}");
                 self.control_card(&key, None)
             }
+            Hit::Field(_) => {
+                self.focus_field(true)?;
+                Ok(())
+            }
+            Hit::Submit(_) => self.stroke(draft::Stroke::Send),
             Hit::Slide(key, value) => self.control_card(&key, Some(value)),
             Hit::Gear => self.open_gear(),
             Hit::Turn(step) => self.turn_card(step),
@@ -1552,6 +1579,19 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             with_app(App::drop_slider);
             return LRESULT(0);
         }
+        WM_KEYDOWN => {
+            with_app(|app| app.card_key(wparam.0));
+            return LRESULT(0);
+        }
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wparam.0 as u32) {
+                with_app(|app| app.card_char(ch));
+            }
+            return LRESULT(0);
+        }
+        WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
+            with_app(App::card_blurred);
+        }
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -1735,6 +1775,8 @@ fn run() -> Result<()> {
         }
     };
     let saved = settings::load();
+    let mut offered = group::offered(&saved);
+    let offering = offered.len();
     let (sources, packages, updated, mut plan) = match gated {
         true => {
             note!("signed out: only the sign-in marble runs");
@@ -1754,6 +1796,7 @@ fn run() -> Result<()> {
                 Box::new(Media::new(Some(remote))),
                 Box::new(Demo::new()),
                 Box::new(Sim::default()),
+                Box::new(Feedback::new(post.clone())),
             ];
             if let Some(post) = &post {
                 desktop::watch(post.clone());
@@ -1780,6 +1823,9 @@ fn run() -> Result<()> {
             }
             if crashed && group::of(&plan, Report::ID).is_none() {
                 plan.push(vec![Report::ID.to_string()]);
+            }
+            if update::develop() && group::offer(&mut plan, &mut offered, Feedback::ID) {
+                note!("develop build: the feedback marble is on the dock by default");
             }
             (sources, packages, updated, plan)
         }
@@ -1893,10 +1939,15 @@ fn run() -> Result<()> {
             gated,
             post,
             restarting: None,
+            before_typing: None,
+            offered,
         })
     });
     with_app(|app| {
         app.arrange(plan)?;
+        if app.offered.len() != offering {
+            app.keep();
+        }
         app.place(app.statuses())?;
         app.refresh()
     });

@@ -1,22 +1,37 @@
 use std::time::Instant;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use windows::core::Result;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PostMessageW, WM_CLOSE};
 
 use crate::card::Hit;
+use crate::draft::{Edit, Stroke};
 use crate::group::Lane;
+use crate::machine;
 use crate::menu::Answer;
 use crate::spot::{Seat, Spot};
 use crate::status::{Item, Part, Section, Status};
+use crate::update;
 use crate::App;
 
 impl App {
-    pub(crate) fn control(&mut self, path: &str) -> Result<bool> {
+    pub(crate) fn control(&mut self, path: &str, body: &[u8]) -> Result<bool> {
         let (command, query) = path.split_once('?').unwrap_or((path, ""));
         match command {
             "state" => {}
+            "type" => {
+                if self.focus_field(false)? {
+                    self.stroke(Stroke::Edit(Edit::Type(String::from_utf8_lossy(body).into_owned())))?;
+                }
+            }
+            "key" => {
+                let stroke = param(query, "name").and_then(|name| Stroke::named(&name));
+                if let Some(stroke) = stroke.filter(|_| self.card.field_key().is_some()) {
+                    self.focus_field(false)?;
+                    self.stroke(stroke)?;
+                }
+            }
             "card/open" => match param(query, "island").and_then(|id| self.lane_of(&id)) {
                 Some(lane) => self.summon(lane)?,
                 None => self.open_card()?,
@@ -157,8 +172,79 @@ impl App {
                 bottom: a.bottom.max(b.bottom),
             })
             .map(rect);
-        let bars: Vec<Value> = self
-            .rails
+        let card = self.card.open.then(|| {
+            let mut r = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(self.card.hwnd(), &mut r);
+            }
+            rect(r)
+        });
+        let content = self.content(Instant::now());
+        let items: Vec<Value> = content.items().iter().map(item).collect();
+        let sections: Vec<Value> = content.sections.iter().map(section).collect();
+        let focus = self.lanes.get(self.focus);
+        json!({
+            "source": focus.map(|lane| lane.key()),
+            "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
+            "paused": self.paused,
+            "bars": self.bars(),
+            "held": self.grab.as_ref().filter(|grab| grab.moved).map(|grab| grab.key.clone()),
+            "floating": self.grab.as_ref().is_some_and(|grab| grab.moved && !grab.out && grab.slot.is_none() && grab.onto.is_none()),
+            "removing": self.grab.as_ref().is_some_and(|grab| grab.moved && grab.out),
+            "lanes": self.plan(),
+            "visible": self.lanes.iter().map(|lane| lane.ids.clone()).collect::<Vec<_>>(),
+            "pinned": self.pinned,
+            "running": self.presence.names(),
+            "detected": self.detected,
+            "islands": self.islands(true),
+            "island": { "shown": self.shown(), "rect": island, "status": focus.map(|lane| status(lane.island.status())) },
+            "card": {
+                "open": self.card.open,
+                "rect": card,
+                "question": content.asked.as_ref().map(|asked| asked.key.clone()),
+                "result": self.outcome.as_ref().map(|outcome| outcome.title.clone()),
+                "page": content.pager.as_ref().map(|pager| json!({ "title": pager.title, "detail": pager.detail, "back": pager.back, "forward": pager.forward })),
+                "notice": content.noted.as_ref().map(|noted| json!({ "key": noted.key, "chip": noted.chip, "text": noted.text })),
+                "typing": self.card.typing(),
+                "sending": self.card.sending(),
+            },
+            "menu": self.popup.describe(),
+            "settings": self.sheet.describe(),
+            "current": focus.and_then(|lane| lane.current.clone()),
+            "items": items,
+            "sections": sections,
+            "queue": self.asking,
+        })
+    }
+
+    pub(crate) fn setup(&self) -> Value {
+        let marbles: Map<String, Value> = self
+            .sources
+            .iter()
+            .map(|source| (source.id().to_string(), plain(&source.settings())))
+            .filter(|(_, values)| !values.is_null())
+            .collect();
+        json!({
+            "version": update::VERSION,
+            "channel": update::channel(),
+            "pc": machine::describe(),
+            "bars": self.bars(),
+            "lanes": self.plan(),
+            "visible": self.lanes.iter().map(|lane| lane.ids.clone()).collect::<Vec<_>>(),
+            "islands": self.islands(false),
+            "pinned": self.pinned,
+            "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
+            "packages": self.packages,
+            "settings": marbles,
+            "running": self.presence.names(),
+            "detected": self.detected,
+            "paused": self.paused,
+            "auto_detect": self.auto_detect,
+        })
+    }
+
+    fn bars(&self) -> Vec<Value> {
+        self.rails
             .iter()
             .map(|rail| {
                 let bar = rail.bar.rect().unwrap_or_default();
@@ -176,67 +262,45 @@ impl App {
                     "free": free,
                 })
             })
-            .collect();
-        let card = self.card.open.then(|| {
-            let mut r = RECT::default();
-            unsafe {
-                let _ = GetWindowRect(self.card.hwnd(), &mut r);
-            }
-            rect(r)
-        });
-        let content = self.content(Instant::now());
-        let items: Vec<Value> = content.items().iter().map(item).collect();
-        let sections: Vec<Value> = content.sections.iter().map(section).collect();
-        let focus = self.lanes.get(self.focus);
-        let islands: Vec<Value> = self
-            .lanes
+            .collect()
+    }
+
+    fn islands(&self, told: bool) -> Vec<Value> {
+        self.lanes
             .iter()
             .enumerate()
             .map(|(at, lane)| {
                 let spot = self.spot(lane.key());
                 let seat = self.seat_rect(lane);
                 let full = self.widths(at, lane.island.status()).map_or(0.0, |(_, full)| full);
-                json!({
+                let mut island = json!({
                     "ids": lane.ids,
-                    "status": status(lane.island.status()),
                     "bar": self.rails[lane.rail].bar.id,
                     "rect": seat.map(rect),
                     "round": seat.is_some() && squeezed(lane.seat, full),
                     "placed": spot.is_some(),
-                })
+                });
+                if told {
+                    island["status"] = status(lane.island.status());
+                }
+                island
             })
-            .collect();
-        json!({
-            "source": focus.map(|lane| lane.key()),
-            "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
-            "paused": self.paused,
-            "bars": bars,
-            "held": self.grab.as_ref().filter(|grab| grab.moved).map(|grab| grab.key.clone()),
-            "floating": self.grab.as_ref().is_some_and(|grab| grab.moved && !grab.out && grab.slot.is_none() && grab.onto.is_none()),
-            "removing": self.grab.as_ref().is_some_and(|grab| grab.moved && grab.out),
-            "lanes": self.plan(),
-            "visible": self.lanes.iter().map(|lane| lane.ids.clone()).collect::<Vec<_>>(),
-            "pinned": self.pinned,
-            "running": self.presence.names(),
-            "detected": self.detected,
-            "islands": islands,
-            "island": { "shown": self.shown(), "rect": island, "status": focus.map(|lane| status(lane.island.status())) },
-            "card": {
-                "open": self.card.open,
-                "rect": card,
-                "question": content.asked.as_ref().map(|asked| asked.key.clone()),
-                "result": self.outcome.as_ref().map(|outcome| outcome.title.clone()),
-                "page": content.pager.as_ref().map(|pager| json!({ "title": pager.title, "detail": pager.detail, "back": pager.back, "forward": pager.forward })),
-                "notice": content.noted.as_ref().map(|noted| json!({ "key": noted.key, "chip": noted.chip, "text": noted.text })),
-            },
-            "menu": self.popup.describe(),
-            "settings": self.sheet.describe(),
-            "current": focus.and_then(|lane| lane.current.clone()),
-            "items": items,
-            "sections": sections,
-            "queue": self.asking,
-        })
+            .collect()
     }
+}
+
+fn plain(values: &Value) -> Value {
+    let Some(values) = values.as_object() else {
+        return Value::Null;
+    };
+    let kept: Map<String, Value> = values
+        .iter()
+        .map(|(key, value)| match value {
+            Value::Bool(_) | Value::Number(_) => (key.clone(), value.clone()),
+            _ => (key.clone(), json!("set")),
+        })
+        .collect();
+    Value::Object(kept)
 }
 
 fn rect(r: RECT) -> Value {
@@ -289,6 +353,13 @@ fn section(s: &Section) -> Value {
         Section::Meters(meters) => json!({
             "meters": meters.iter().map(|m| json!({ "label": m.label, "used": m.used, "value": m.value, "note": m.note })).collect::<Vec<_>>()
         }),
+        Section::Compose(c) => json!({
+            "compose": {
+                "key": c.key, "text": c.draft.text, "caret": c.draft.caret, "hint": c.hint,
+                "checks": c.checks.iter().map(|k| json!({ "key": k.key, "label": k.label, "on": k.on })).collect::<Vec<_>>(),
+                "note": c.note, "warn": c.warn, "button": c.button, "delivery": format!("{:?}", c.delivery).to_lowercase(),
+            }
+        }),
         Section::Player(p) => {
             let now = std::time::Instant::now();
             json!({
@@ -318,5 +389,12 @@ mod tests {
         assert!(!squeezed(Some(Seat { along: 0.0, length: 320.0 }), 320.0));
         assert!(!squeezed(Some(Seat { along: 0.0, length: 50.0 }), 50.0), "a glyph alone is round by nature");
         assert!(!squeezed(None, 320.0));
+    }
+
+    #[test]
+    fn a_setup_keeps_switches_and_numbers_but_never_typed_text() {
+        let values = json!({ "show_limits": false, "every": 10, "links": ["https://calendar.example/private.ics"], "name": "Ana" });
+        assert_eq!(plain(&values), json!({ "show_limits": false, "every": 10, "links": "set", "name": "set" }));
+        assert_eq!(plain(&Value::Null), Value::Null);
     }
 }

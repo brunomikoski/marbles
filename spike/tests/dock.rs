@@ -2011,3 +2011,28 @@ fn the_menu_offers_the_getting_started_page() {
     let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
     assert_eq!(entry(&menu, "guide").unwrap()["label"], "How Marbles works");
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn feedback_is_typed_in_its_card_and_an_empty_note_is_not_sent() {
+    let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
+    dock.run(&["pick", "show:feedback"]);
+    let marble =
+        |s: &Value| s["islands"].as_array().and_then(|all| all.iter().find(|island| island["ids"] == json!(["feedback"])).cloned());
+    dock.wait_for("the feedback marble on the taskbar", |s| marble(s).is_some());
+    dock.run(&["card", "open", "feedback"]);
+    let compose = |s: &Value| s["sections"][0]["compose"].clone();
+    dock.run(&["key", "enter"]);
+    let state = dock.wait_for("a warning instead of an empty send", |s| compose(s)["warn"] == true);
+    assert_eq!(compose(&state)["delivery"], "writing", "{state}");
+    dock.run(&["type", "ação marble"]);
+    dock.run(&["key", "back"]);
+    dock.run(&["key", "newline"]);
+    let state = dock.wait_for("the typed note", |s| compose(s)["text"] == "ação marbl\n");
+    assert_eq!(compose(&state)["caret"], 11, "{state}");
+    assert_eq!(compose(&state)["warn"], false, "typing clears the warning: {state}");
+    assert_eq!(state["card"]["typing"], "feedback|note", "{state}");
+    assert_eq!(marble(&state).unwrap()["status"]["texts"], json!(["Feedback", "draft"]), "{state}");
+    dock.run(&["key", "escape"]);
+    dock.wait_for("the card closed by Escape", |s| s["card"]["open"] == false);
+}

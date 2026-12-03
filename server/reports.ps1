@@ -22,7 +22,7 @@ function Invoke-Query([string]$Sql) {
 Push-Location $PSScriptRoot
 try {
     if (-not $Id) {
-        $sql = "select id, kind, email, version, datetime(created_at, 'unixepoch') as sent, answered_at is not null as answered, length(log) as log, length(dump) as dump, substr(message, 1, 60) as message from reports order by created_at desc limit 30;"
+        $sql = "select id, kind, email, version, datetime(created_at, 'unixepoch') as sent, length(log) as log, length(dump) as dump, length(setup) as setup, substr(message, 1, 60) as message from reports order by created_at desc limit 30;"
         Invoke-Query $sql | Format-Table -AutoSize
         return
     }
@@ -38,6 +38,9 @@ try {
     Set-Content -Path (Join-Path $folder 'log.txt') -Value $report.log -NoNewline -Encoding utf8
     if ($report.message) {
         Set-Content -Path (Join-Path $folder 'message.txt') -Value $report.message -NoNewline -Encoding utf8
+    }
+    if ($report.setup) {
+        $report.setup | ConvertFrom-Json | ConvertTo-Json -Depth 12 | Set-Content -Path (Join-Path $folder 'setup.json') -Encoding utf8
     }
     if ($report.dump) {
         $text = $report.dump.Replace('-', '+').Replace('_', '/')

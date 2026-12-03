@@ -6,6 +6,7 @@ pub mod clocks;
 pub mod codex;
 pub mod custom;
 pub mod demo;
+pub mod feedback;
 pub mod markets;
 pub mod media;
 pub mod news;

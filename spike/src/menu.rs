@@ -8,7 +8,7 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, PostMessageW, WM_CLOSE};
 
 use crate::catalog::{self, CatalogEntry};
-use crate::integrations::report::Report;
+use crate::integrations::feedback::Feedback;
 use crate::popup::Key;
 use crate::settings::{Choice, Field, Kind};
 use crate::sheet::{CatalogView, IslandSheet, SheetAction, SheetData, Tab, View};
@@ -594,14 +594,20 @@ impl App {
     }
 
     fn feedback(&mut self) -> Result<()> {
-        if let Some(index) = self.index(Report::ID) {
-            self.sources[index].open("feedback", Instant::now());
-            return self.refresh();
+        if self.lane_of(Feedback::ID).is_none() {
+            if let Err(reason) = self.show(Feedback::ID)? {
+                note!("feedback marble not shown: {reason}");
+                return Ok(());
+            }
         }
-        let before: Vec<String> = self.sources.iter().map(|source| source.id().to_string()).collect();
-        self.sources.push(Box::new(Report::feedback(self.post.clone())));
-        self.adopt(&before)?;
-        self.refresh()
+        self.refresh()?;
+        let Some(lane) = self.lane_of(Feedback::ID) else {
+            return Ok(());
+        };
+        self.point(lane);
+        self.open_card()?;
+        self.focus_field(true)?;
+        Ok(())
     }
 
     fn reload_packages(&mut self) -> Result<usize> {
@@ -766,7 +772,7 @@ pub fn copy(hwnd: HWND, text: &str) -> bool {
     }
 }
 
-fn clipboard(hwnd: HWND) -> Option<String> {
+pub(crate) fn clipboard(hwnd: HWND) -> Option<String> {
     unsafe {
         OpenClipboard(Some(hwnd)).ok()?;
         let text = read_clipboard();

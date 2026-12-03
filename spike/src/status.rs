@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::draft::{Draft, Edit};
 use crate::draw::Rgba;
 use crate::fetch::Fetch;
 use crate::icon::Icon;
@@ -184,6 +185,33 @@ pub struct Player {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Check {
+    pub key: String,
+    pub label: String,
+    pub on: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Delivery {
+    Writing,
+    Sending,
+    Sent,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Compose {
+    pub key: String,
+    pub draft: Draft,
+    pub hint: String,
+    pub checks: Vec<Check>,
+    pub note: String,
+    pub warn: bool,
+    pub button: String,
+    pub delivery: Delivery,
+    pub thanks: (String, String),
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub enum Section {
     Rows(Vec<Item>),
     Agenda(Vec<Slot>),
@@ -191,6 +219,7 @@ pub enum Section {
     Notes(Vec<Note>),
     Meters(Vec<Meter>),
     Player(Box<Player>),
+    Compose(Box<Compose>),
 }
 
 impl Section {
@@ -201,7 +230,7 @@ impl Section {
             Section::Tiles(tiles) => tiles.is_empty(),
             Section::Notes(notes) => notes.is_empty(),
             Section::Meters(meters) => meters.is_empty(),
-            Section::Player(_) => false,
+            Section::Player(_) | Section::Compose(_) => false,
         }
     }
 }
@@ -363,6 +392,8 @@ pub trait Integration {
         (Action::None, None)
     }
     fn press(&mut self, _: &str, _: Option<f32>, _: Instant) {}
+    fn typed(&mut self, _: &str, _: Edit, _: Instant) {}
+    fn submit(&mut self, _: &str, _: Value, _: Instant) {}
     fn apps(&self) -> Vec<&str> {
         Vec::new()
     }

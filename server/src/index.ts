@@ -5,7 +5,7 @@ import { encode, sha256 } from "./jwt";
 import { privacy } from "./pages";
 import { issue } from "./pass";
 import { passwordPage, redeem, setPassword, signInPage, signInWithPassword } from "./password";
-import { answer, Device, file, form } from "./reports";
+import { Device, file } from "./reports";
 import { html, reply } from "./respond";
 import { enterShowcase, showcase } from "./showcase";
 
@@ -17,7 +17,6 @@ export interface Env {
 }
 
 const NAME_LIMIT = 64;
-const FEEDBACK = /^\/feedback\/([0-9a-f-]{36})$/;
 const PASSWORD = /^\/password\/([A-Za-z0-9_-]{43})$/;
 
 export default {
@@ -25,13 +24,6 @@ export default {
 		const now = Math.floor(Date.now() / 1000);
 		const url = new URL(request.url);
 		const path = url.pathname;
-		const feedback = FEEDBACK.exec(path);
-		if (feedback && request.method === "GET") {
-			return form(feedback[1], env.DB, now);
-		}
-		if (feedback && request.method === "POST") {
-			return answer(feedback[1], request, env.DB, now);
-		}
 		const password = PASSWORD.exec(path);
 		if (password && request.method === "GET") {
 			return passwordPage(password[1], env.DB, now);
@@ -47,7 +39,7 @@ export default {
 			case "DELETE /v1/session":
 				return signOut(request, env);
 			case "POST /v1/report":
-				return report(request, env, url.origin, now);
+				return report(request, env, now);
 			case "GET /signin":
 				return signInPage(url);
 			case "POST /signin":
@@ -123,12 +115,12 @@ async function renew(request: Request, env: Env, now: number): Promise<Response>
 	return Response.json({ email: device.email, pass: pass.token, expires_at: pass.expires });
 }
 
-async function report(request: Request, env: Env, origin: string, now: number): Promise<Response> {
+async function report(request: Request, env: Env, now: number): Promise<Response> {
 	const device = await signedIn(request, env);
 	if (!device) {
 		return removed();
 	}
-	return file(await read(request), device, env.DB, origin, now);
+	return file(await read(request), device, env.DB, now);
 }
 
 async function signedIn(request: Request, env: Env): Promise<Device | null> {

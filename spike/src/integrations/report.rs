@@ -18,25 +18,19 @@ use crate::update;
 const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
 const BUBBLE: &str = "M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H10l-5 4v-4H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z";
-static FACE: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(BUBBLE, Rule::NonZero));
+pub static FACE: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(BUBBLE, Rule::NonZero));
 const LOG_LIMIT: u64 = 500 * 1024;
 const DUMP_LIMIT: u64 = 1_000_000;
 const LINGER: Duration = Duration::from_secs(5);
-const UNREACHABLE: &str = "Couldn't reach the Marbles server.";
-const BUSY: &str = "Marbles is already running. Quit the other copy, then try again.";
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
-    Crash,
-    Feedback,
-}
+pub const UNREACHABLE: &str = "Couldn't reach the Marbles server.";
+pub const BUSY: &str = "Marbles is already running. Quit the other copy, then try again.";
 
 #[derive(Clone, Debug, PartialEq)]
 enum Phase {
     Ask,
-    Sending(Kind),
-    Done(Kind, Instant),
-    Failed(Kind, String),
+    Sending,
+    Done(Instant),
+    Failed(String),
     Dismissed,
 }
 
@@ -52,33 +46,33 @@ impl Report {
         Self { phase: Phase::Ask, post }
     }
 
-    pub fn feedback(post: Option<Post>) -> Self {
-        let mut report = Self { phase: Phase::Dismissed, post };
-        report.send(Kind::Feedback);
-        report
-    }
-
-    fn send(&mut self, kind: Kind) {
+    fn send(&mut self) {
         let Some(post) = self.post.clone() else {
-            self.phase = Phase::Failed(kind, BUSY.into());
+            self.phase = Phase::Failed(BUSY.into());
             return;
         };
-        self.phase = Phase::Sending(kind);
+        self.phase = Phase::Sending;
         std::thread::spawn(move || {
-            let letter = match upload(kind) {
-                Ok(()) => ("done", json!({})),
+            let body = match crash::files() {
+                Some((log, dump)) => {
+                    json!({ "kind": "crash", "version": update::VERSION, "log": tail(&log, LOG_LIMIT), "dump": snapshot(&dump) })
+                }
+                None => Value::Null,
+            };
+            let letter = match body.is_null() {
+                true => Err("The crash files are gone.".to_string()),
+                false => upload(&body),
+            };
+            let letter = match letter {
+                Ok(()) => {
+                    crash::discard();
+                    ("done", json!({}))
+                }
                 Err(message) => ("failed", json!({ "message": message })),
             };
-            note!("report {kind:?}: {}", letter.0);
+            note!("crash report: {}", letter.0);
             post.send(Report::ID, letter.0, letter.1.to_string().into_bytes());
         });
-    }
-
-    fn kind(&self) -> Kind {
-        match &self.phase {
-            Phase::Sending(kind) | Phase::Done(kind, _) | Phase::Failed(kind, _) => *kind,
-            Phase::Ask | Phase::Dismissed => Kind::Crash,
-        }
     }
 
     fn glyph(&self) -> Part {
@@ -89,22 +83,16 @@ impl Report {
     }
 
     fn rows(&self) -> Vec<Item> {
-        let skip = match self.kind() {
-            Kind::Crash => "Don't send",
-            Kind::Feedback => "Close",
-        };
         match &self.phase {
             Phase::Ask => vec![
                 self.row("send", "Send report", Some("Sends the log and a snapshot, never your calendar."), false),
                 self.row("skip", "Don't send", None, false),
             ],
-            Phase::Sending(Kind::Crash) => vec![self.row("sending", "Sending report", None, true)],
-            Phase::Sending(Kind::Feedback) => vec![self.row("sending", "Opening feedback", None, true)],
-            Phase::Done(Kind::Crash, _) => vec![self.row("done", "Report sent", Some("Thank you. We read every report."), false)],
-            Phase::Done(Kind::Feedback, _) => {
-                vec![self.row("done", "Feedback opened", Some("Write what happened on the page in your browser."), false)]
+            Phase::Sending => vec![self.row("sending", "Sending report", None, true)],
+            Phase::Done(_) => vec![self.row("done", "Report sent", Some("Thank you. We read every report."), false)],
+            Phase::Failed(message) => {
+                vec![self.row("retry", "Try again", Some(message), false), self.row("skip", "Don't send", None, false)]
             }
-            Phase::Failed(_, message) => vec![self.row("retry", "Try again", Some(message), false), self.row("skip", skip, None, false)],
             Phase::Dismissed => Vec::new(),
         }
     }
@@ -122,43 +110,22 @@ impl Report {
     }
 }
 
-fn upload(kind: Kind) -> Result<(), String> {
+pub fn upload(body: &Value) -> Result<(), String> {
     let Some(auth) = account::device_auth() else {
         return Err("Sign in to Marbles first.".into());
-    };
-    let body = match kind {
-        Kind::Crash => {
-            let Some((log, dump)) = crash::files() else {
-                return Err("The crash files are gone.".into());
-            };
-            json!({ "kind": "crash", "version": update::VERSION, "log": tail(&log, LOG_LIMIT), "dump": snapshot(&dump) })
-        }
-        Kind::Feedback => {
-            let log = crate::data_path(crate::LOG_FILE).map(|log| tail(&log, LOG_LIMIT)).unwrap_or_default();
-            json!({ "kind": "feedback", "version": update::VERSION, "log": log })
-        }
     };
     let headers = [("Authorization", auth.as_str()), ("Content-Type", "application/json")];
     let Ok((code, text)) = fetch::call("POST", &format!("{}/v1/report", account::API), &headers, body.to_string().as_bytes()) else {
         return Err(UNREACHABLE.into());
     };
+    if code == 201 {
+        return Ok(());
+    }
     let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    if code != 201 {
-        return Err(reply["message"].as_str().map_or_else(|| format!("The server answered {code}."), str::to_string));
-    }
-    match kind {
-        Kind::Crash => crash::discard(),
-        Kind::Feedback => {
-            let Some(url) = reply["url"].as_str() else {
-                return Err("The server sent no feedback page.".into());
-            };
-            account::open_browser(url);
-        }
-    }
-    Ok(())
+    Err(reply["message"].as_str().map_or_else(|| format!("The server answered {code}."), str::to_string))
 }
 
-fn tail(path: &Path, limit: u64) -> String {
+pub fn tail(path: &Path, limit: u64) -> String {
     let Ok(mut file) = std::fs::File::open(path) else {
         return String::new();
     };
@@ -180,7 +147,7 @@ fn tail(path: &Path, limit: u64) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn snapshot(path: &Path) -> String {
+pub fn snapshot(path: &Path) -> String {
     let Ok(meta) = std::fs::metadata(path) else {
         return String::new();
     };
@@ -201,16 +168,15 @@ impl Integration for Report {
     }
 
     fn summary(&self) -> &str {
-        "Send a crash report or feedback to the Marbles team"
+        "Send a crash report to the Marbles team"
     }
 
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant) {
         reply.send("{}".into());
-        let kind = self.kind();
         let said: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
         self.phase = match path {
-            "done" => Phase::Done(kind, now),
-            "failed" => Phase::Failed(kind, said["message"].as_str().unwrap_or(UNREACHABLE).to_string()),
+            "done" => Phase::Done(now),
+            "failed" => Phase::Failed(said["message"].as_str().unwrap_or(UNREACHABLE).to_string()),
             _ => return,
         };
     }
@@ -226,12 +192,9 @@ impl Integration for Report {
     fn idle(&self, _: Instant) -> Status {
         let (tone, title, detail) = match &self.phase {
             Phase::Ask => (Tone::Calm, "Marbles crashed", "send report?"),
-            Phase::Sending(Kind::Crash) => (Tone::Calm, "Sending report", ""),
-            Phase::Sending(Kind::Feedback) => (Tone::Calm, "Opening feedback", ""),
-            Phase::Done(Kind::Crash, _) => (Tone::Success, "Report sent", "thank you"),
-            Phase::Done(Kind::Feedback, _) => (Tone::Success, "Feedback opened", "in your browser"),
-            Phase::Failed(Kind::Crash, _) => (Tone::Attention, "Report not sent", "try again"),
-            Phase::Failed(Kind::Feedback, _) => (Tone::Attention, "Feedback not sent", "try again"),
+            Phase::Sending => (Tone::Calm, "Sending report", ""),
+            Phase::Done(_) => (Tone::Success, "Report sent", "thank you"),
+            Phase::Failed(_) => (Tone::Attention, "Report not sent", "try again"),
             Phase::Dismissed => (Tone::Calm, "Report", ""),
         };
         let mut parts = vec![self.glyph(), Part::Title(title.into())];
@@ -243,14 +206,9 @@ impl Integration for Report {
 
     fn open(&mut self, key: &str, _: Instant) -> Action {
         match (key, &self.phase) {
-            ("send", Phase::Ask) => self.send(Kind::Crash),
-            ("retry", Phase::Failed(kind, _)) => self.send(*kind),
-            ("feedback", Phase::Sending(_)) => {}
-            ("feedback", _) => self.send(Kind::Feedback),
+            ("send", Phase::Ask) | ("retry", Phase::Failed(_)) => self.send(),
             ("skip", _) => {
-                if self.kind() == Kind::Crash {
-                    crash::discard();
-                }
+                crash::discard();
                 self.phase = Phase::Dismissed;
             }
             _ => {}
@@ -259,7 +217,7 @@ impl Integration for Report {
     }
 
     fn wake(&self, now: Instant) -> Option<Duration> {
-        let Phase::Done(_, at) = self.phase else {
+        let Phase::Done(at) = self.phase else {
             return None;
         };
         Some(LINGER.saturating_sub(now.duration_since(at)))
@@ -268,7 +226,7 @@ impl Integration for Report {
     fn gone(&self, now: Instant) -> bool {
         match self.phase {
             Phase::Dismissed => true,
-            Phase::Done(_, at) => now.duration_since(at) >= LINGER,
+            Phase::Done(at) => now.duration_since(at) >= LINGER,
             _ => false,
         }
     }
@@ -301,7 +259,7 @@ mod tests {
     fn without_an_inbox_the_report_says_why_it_cannot_send() {
         let mut report = Report::crashed(None);
         report.open("send", Instant::now());
-        assert_eq!(report.phase, Phase::Failed(Kind::Crash, BUSY.into()));
+        assert_eq!(report.phase, Phase::Failed(BUSY.into()));
         assert_eq!(summary(&report), "Attention [Report not sent \u{b7} try again]");
         assert_eq!(report.rows()[1].name, "Don't send");
     }
@@ -309,7 +267,7 @@ mod tests {
     #[test]
     fn a_sent_report_thanks_and_then_leaves() {
         let now = Instant::now();
-        let mut report = Report { phase: Phase::Sending(Kind::Crash), post: None };
+        let mut report = Report { phase: Phase::Sending, post: None };
         said(&mut report, "done", "{}", now);
         assert_eq!(summary(&report), "Success [Report sent \u{b7} thank you]");
         assert_eq!(report.wake(now), Some(LINGER));
@@ -320,19 +278,19 @@ mod tests {
     #[test]
     fn a_failed_upload_shows_the_reason_and_can_be_retried() {
         let now = Instant::now();
-        let mut report = Report { phase: Phase::Sending(Kind::Feedback), post: None };
+        let mut report = Report { phase: Phase::Sending, post: None };
         said(&mut report, "failed", r#"{"message":"This PC is no longer signed in to Marbles. Sign in again."}"#, now);
-        assert_eq!(summary(&report), "Attention [Feedback not sent \u{b7} try again]");
+        assert_eq!(summary(&report), "Attention [Report not sent \u{b7} try again]");
         let rows = report.rows();
         assert_eq!(rows[0].activity.as_deref(), Some("This PC is no longer signed in to Marbles. Sign in again."));
-        assert_eq!(rows[1].name, "Close");
+        assert_eq!(rows[1].name, "Don't send");
         report.open("retry", now);
-        assert_eq!(report.phase, Phase::Failed(Kind::Feedback, BUSY.into()));
+        assert_eq!(report.phase, Phase::Failed(BUSY.into()));
     }
 
     #[test]
     fn skipping_sends_the_marble_away() {
-        let mut report = Report { phase: Phase::Failed(Kind::Feedback, String::new()), post: None };
+        let mut report = Report { phase: Phase::Failed(String::new()), post: None };
         report.open("skip", Instant::now());
         assert!(report.gone(Instant::now()));
     }
