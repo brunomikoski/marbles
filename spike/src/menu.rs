@@ -14,7 +14,7 @@ use crate::settings::{Choice, Field, Kind};
 use crate::sheet::{CatalogView, IslandSheet, SheetAction, SheetData, Tab, View};
 use crate::status::{Integration, Part};
 use crate::taskbar::Edge;
-use crate::{group, perform, App, CLOSE_MS};
+use crate::{group, perform, refresh, App, CLOSE_MS};
 
 const UNICODE_TEXT: u32 = 13;
 const CLIPBOARD_LIMIT: usize = 4096;
@@ -135,6 +135,15 @@ impl App {
     fn own(&self, index: usize) -> Vec<Entry> {
         let source = self.sources[index].as_ref();
         let mut entries = island(source);
+        if let Some((fields, values)) = self.refresh_fields(source.id()) {
+            if !entries.is_empty() {
+                entries.push(Entry::Separator);
+            }
+            for field in &fields {
+                entries.extend(field_entries(source.id(), field, &values[field.key.as_str()]));
+            }
+            entries.push(Entry::command(format!("do:{}:{}", source.id(), refresh::NOW), "Check now", false));
+        }
         let Some((label, _)) = keep(source) else {
             return entries;
         };
@@ -430,15 +439,27 @@ impl App {
                 });
                 let member_list: Vec<(String, String)> =
                     members.iter().filter_map(|mid| self.index(mid).map(|i| (mid.clone(), self.sources[i].title().to_string()))).collect();
-                let commands = source.commands().into_iter().map(|c| (c.key.to_string(), c.label)).collect();
+                let mut commands: Vec<(String, String)> = source.commands().into_iter().map(|c| (c.key.to_string(), c.label)).collect();
+                let mut fields = source.fields();
+                let mut values = source.settings();
+                if let Some((more, set)) = self.refresh_fields(source.id()) {
+                    fields.extend(more);
+                    if !values.is_object() {
+                        values = Value::Object(Default::default());
+                    }
+                    for (key, value) in set {
+                        values[key.as_str()] = value;
+                    }
+                    commands.push((refresh::NOW.to_string(), "Check now".to_string()));
+                }
                 IslandSheet {
                     id: source.id().to_string(),
                     title: source.title().to_string(),
                     glyph,
                     members: member_list,
                     active_member: *active,
-                    fields: source.fields(),
-                    values: source.settings(),
+                    fields,
+                    values,
                     commands,
                     keep: keep(source.as_ref()),
                     pinned: self.pinned.iter().any(|p| p == source.id()),
@@ -614,6 +635,7 @@ impl App {
         let before: Vec<String> = self.sources.iter().map(|s| s.id().to_string()).collect();
         let loaded = catalog::load_packages(&mut self.sources, Instant::now());
         self.packages = loaded.clone();
+        self.learn_refreshes();
         self.recall(&before);
         self.presence.follow(crate::watched(&self.sources));
         self.refresh()?;
@@ -689,6 +711,9 @@ impl App {
     }
 
     fn change(&mut self, island: &str, key: &str, value: Option<&str>) -> std::result::Result<(), String> {
+        if key.starts_with('~') {
+            return self.refresh_setting(island, key, value);
+        }
         let index = self.index(island).ok_or_else(|| format!("there is no island \"{island}\""))?;
         let source = &self.sources[index];
         let fields = source.fields();
@@ -726,6 +751,9 @@ impl App {
     }
 
     fn run(&mut self, island: &str, key: &str) -> std::result::Result<(), String> {
+        if key == refresh::NOW {
+            return self.refresh_setting(island, key, None);
+        }
         let index = self.index(island).ok_or_else(|| format!("there is no island \"{island}\""))?;
         let action = self.sources[index].command(key, Instant::now());
         perform(self.hwnd, &action);

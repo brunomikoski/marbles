@@ -48,6 +48,10 @@ impl Quiet {
     }
 }
 
+pub fn fullscreen() -> bool {
+    matches!(unsafe { SHQueryUserNotificationState() }, Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN))
+}
+
 fn focus() -> Option<bool> {
     if !FocusSessionManager::IsSupported().ok()? {
         return None;

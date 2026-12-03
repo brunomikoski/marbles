@@ -10,8 +10,7 @@ if ($Local) {
 }
 
 $listed = 6
-$slack = 60
-$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$every = 10
 $dot = [char]0x00B7
 $signupIcon = 'M9 3a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM1 21a8 8 0 0 1 16 0zM19 8h2v3h3v2h-3v3h-2v-3h-3v-2h3z'
 $crashIcon = [ordered]@{ path = 'M12 2 23 21H1zM11 9h2v6h-2zM11 17h2v2h-2z'; rule = 'evenodd' }
@@ -22,6 +21,11 @@ if (-not (Test-Path $cli)) {
     $release = Join-Path $PSScriptRoot '..\spike\target\release'
     $cli = Join-Path $release 'marbles-cli.exe'
     $packages = Join-Path $release 'packages'
+}
+
+$checks = @('beta-signups', 'crash-reports')
+if ($env:MARBLES_ISLAND) {
+    $checks = @($env:MARBLES_ISLAND)
 }
 
 function Invoke-Query([string]$Sql) {
@@ -51,46 +55,6 @@ function New-Line([string]$Key, [long]$At, [long]$Since, [string]$Name) {
     return $line
 }
 
-function New-Fields([string]$Label) {
-    $choices = @(
-        [ordered]@{ value = '5'; label = '5 minutes' },
-        [ordered]@{ value = '10'; label = '10 minutes' },
-        [ordered]@{ value = '30'; label = '30 minutes' },
-        [ordered]@{ value = '60'; label = '1 hour' }
-    )
-    return @(
-        [ordered]@{ key = 'check'; label = $Label; description = 'server/watch.ps1 asks the database from a Windows scheduled task'; kind = 'toggle'; default = $true },
-        [ordered]@{ key = 'every'; label = 'Check every'; kind = 'pick'; choices = $choices; default = '10' }
-    )
-}
-
-function Get-Plan([string]$Id) {
-    $ErrorActionPreference = 'Continue'
-    $plan = @{ check = $true; every = 10 }
-    if (-not (Test-Path $cli)) {
-        return $plan
-    }
-    $answer = & $cli settings "island/$Id" 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        return $plan
-    }
-    $values = ($answer | ConvertFrom-Json).values
-    if ($null -ne $values.check) {
-        $plan.check = [bool]$values.check
-    }
-    if ($null -ne $values.every) {
-        $plan.every = [int]$values.every
-    }
-    return $plan
-}
-
-function Test-Due($Plan, [long]$Checked) {
-    if (-not $Plan.check) {
-        return $false
-    }
-    return ($now - $Checked) -ge ($Plan.every * 60 - $slack)
-}
-
 function Write-Package([string]$Id, $Body) {
     New-Item -ItemType Directory -Force $packages | Out-Null
     $file = Join-Path $packages "$Id.json"
@@ -105,6 +69,15 @@ function Test-Package([string]$Id) {
     }
 }
 
+function Test-Declared([string]$Id) {
+    $file = Join-Path $packages "$Id.json"
+    if (-not (Test-Path $file)) {
+        return $false
+    }
+    $package = Get-Content $file -Raw | ConvertFrom-Json
+    return $package.refresh.script -eq $PSCommandPath
+}
+
 function Get-Newest($Rows, [string]$Field) {
     if ($Rows.Count -eq 0) {
         return 0
@@ -112,23 +85,59 @@ function Get-Newest($Rows, [string]$Field) {
     return [long]$Rows[0].$Field
 }
 
+function New-Signups([string]$Title) {
+    $agenda = @()
+    foreach ($row in $signups.rows) {
+        $agenda += New-Line "s$($agenda.Count + 1)" $row.added_at $signups.since $row.email
+    }
+    return [ordered]@{
+        kind     = 'own'
+        title    = 'Beta sign-ups'
+        summary  = 'New emails on the beta waitlist'
+        accent   = '#4f8cff'
+        icon     = $signupIcon
+        show_for = 'seen'
+        parts    = @(@('glyph', 'icon'), @('title', $Title), @('detail', "$($signups.tally.total) total"))
+        agenda   = $agenda
+        refresh  = [ordered]@{ script = $PSCommandPath; every = $every }
+    }
+}
+
+function New-Crashes([string]$Title) {
+    $agenda = @()
+    foreach ($row in $crashes.rows) {
+        $name = $row.email
+        if ($row.version) {
+            $name = "v$($row.version) $dot $($row.email)"
+        }
+        $agenda += New-Line "c$($agenda.Count + 1)" $row.created_at $crashes.since $name
+    }
+    $parts = @(@('glyph', 'icon'), @('title', $Title))
+    if ($crashes.rows.Count -gt 0 -and $crashes.rows[0].version) {
+        $parts += , @('detail', "v$($crashes.rows[0].version)")
+    }
+    return [ordered]@{
+        kind     = 'own'
+        title    = 'Crash reports'
+        summary  = 'New crash reports sent from Marbles; read one with server/reports.ps1'
+        accent   = '#ff5f57'
+        icon     = $crashIcon
+        show_for = 'seen'
+        parts    = $parts
+        agenda   = $agenda
+        refresh  = [ordered]@{ script = $PSCommandPath; every = $every }
+    }
+}
+
 $state = $null
 if (Test-Path $stateFile) {
     $state = Get-Content $stateFile -Raw | ConvertFrom-Json
 }
-$signups = [ordered]@{ since = 0; checked = 0; due = $true }
-$crashes = [ordered]@{ since = 0; checked = 0; due = $true }
+$signups = [ordered]@{ since = 0; due = $checks -contains 'beta-signups' }
+$crashes = [ordered]@{ since = 0; due = $checks -contains 'crash-reports' }
 if ($state) {
     $signups.since = [long]$state.signups
-    $signups.checked = [long]$state.signupsChecked
-    $signups.due = Test-Due (Get-Plan 'beta-signups') $signups.checked
     $crashes.since = [long]$state.crashes
-    $crashes.checked = [long]$state.crashesChecked
-    $crashes.due = Test-Due (Get-Plan 'crash-reports') $crashes.checked
-}
-if (-not $signups.due -and -not $crashes.due) {
-    'Nothing due: each check waits for its "Check every" time, and a check turned off in its gear never runs.'
-    return
 }
 
 $sql = @()
@@ -139,6 +148,10 @@ if ($signups.due) {
 if ($crashes.due) {
     $sql += "select count(*) as fresh from reports where kind = 'crash' and created_at > $($crashes.since)"
     $sql += "select id, email, version, created_at from reports where kind = 'crash' order by created_at desc limit $listed"
+}
+if ($sql.Count -eq 0) {
+    "Nothing to check for $env:MARBLES_ISLAND."
+    return
 }
 Push-Location $PSScriptRoot
 try {
@@ -157,91 +170,47 @@ if ($crashes.due) {
     $crashes.rows = @($results[$at + 1].results)
 }
 
-function Save-State {
-    [ordered]@{
-        signups        = $signups.since
-        signupsChecked = $signups.checked
-        crashes        = $crashes.since
-        crashesChecked = $crashes.checked
-    } | ConvertTo-Json | Set-Content $stateFile -Encoding utf8
-}
-
-if (-not $state) {
-    $signups.since = Get-Newest $signups.rows 'added_at'
-    $signups.checked = $now
-    $crashes.since = Get-Newest $crashes.rows 'created_at'
-    $crashes.checked = $now
-    Save-State
-    'Watching from now on: the next new sign-up or crash report shows as a marble.'
-    return
-}
-
 $written = @()
 if ($signups.due) {
     $fresh = [int]$signups.tally.fresh
-    if ($fresh -gt 0) {
+    if (-not $state) {
+        $fresh = 0
+        $signups.since = Get-Newest $signups.rows 'added_at'
+    }
+    $title = 'Watching sign-ups'
+    if ($fresh -eq 1) {
         $title = 'New sign-up'
-        if ($fresh -gt 1) {
-            $title = "$fresh new sign-ups"
-        }
-        $agenda = @()
-        foreach ($row in $signups.rows) {
-            $agenda += New-Line "s$($agenda.Count + 1)" $row.added_at $signups.since $row.email
-        }
-        Write-Package 'beta-signups' ([ordered]@{
-                kind     = 'own'
-                title    = 'Beta sign-ups'
-                summary  = 'New emails on the beta waitlist'
-                accent   = '#4f8cff'
-                icon     = $signupIcon
-                show_for = 'seen'
-                parts    = @(@('glyph', 'icon'), @('title', $title), @('detail', "$($signups.tally.total) total"))
-                agenda   = $agenda
-                fields   = New-Fields 'Check for new sign-ups'
-            })
+    }
+    if ($fresh -gt 1) {
+        $title = "$fresh new sign-ups"
+    }
+    if ($fresh -gt 0 -or -not (Test-Declared 'beta-signups')) {
+        Write-Package 'beta-signups' (New-Signups $title)
         $written += 'beta-signups'
     }
     $signups.since = Get-Newest $signups.rows 'added_at'
-    $signups.checked = $now
 }
-
 if ($crashes.due) {
     $fresh = [int]$crashes.tally.fresh
-    if ($fresh -gt 0) {
+    if (-not $state) {
+        $fresh = 0
+        $crashes.since = Get-Newest $crashes.rows 'created_at'
+    }
+    $title = 'Watching crashes'
+    if ($fresh -eq 1) {
         $title = 'New crash'
-        if ($fresh -gt 1) {
-            $title = "$fresh new crashes"
-        }
-        $agenda = @()
-        foreach ($row in $crashes.rows) {
-            $name = $row.email
-            if ($row.version) {
-                $name = "v$($row.version) $dot $($row.email)"
-            }
-            $agenda += New-Line "c$($agenda.Count + 1)" $row.created_at $crashes.since $name
-        }
-        $parts = @(@('glyph', 'icon'), @('title', $title))
-        if ($crashes.rows[0].version) {
-            $parts += , @('detail', "v$($crashes.rows[0].version)")
-        }
-        Write-Package 'crash-reports' ([ordered]@{
-                kind     = 'own'
-                title    = 'Crash reports'
-                summary  = 'New crash reports sent from Marbles; read one with server/reports.ps1'
-                accent   = '#ff5f57'
-                icon     = $crashIcon
-                show_for = 'seen'
-                parts    = $parts
-                agenda   = $agenda
-                fields   = New-Fields 'Check for new crash reports'
-            })
+    }
+    if ($fresh -gt 1) {
+        $title = "$fresh new crashes"
+    }
+    if ($fresh -gt 0 -or -not (Test-Declared 'crash-reports')) {
+        Write-Package 'crash-reports' (New-Crashes $title)
         $written += 'crash-reports'
     }
     $crashes.since = Get-Newest $crashes.rows 'created_at'
-    $crashes.checked = $now
 }
 
-Save-State
+[ordered]@{ signups = $signups.since; crashes = $crashes.since } | ConvertTo-Json | Set-Content $stateFile -Encoding utf8
 if ($written.Count -eq 0) {
     'Nothing new.'
     return

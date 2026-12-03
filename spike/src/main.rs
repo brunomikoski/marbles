@@ -37,6 +37,8 @@ mod presence;
 mod process;
 mod quiet;
 mod rail;
+mod refresh;
+mod rest;
 mod secure;
 mod settings;
 mod shade;
@@ -65,6 +67,7 @@ use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_USE_H
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, PtInRect, SetWindowRgn, RGN_OR};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
@@ -80,7 +83,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDC_ARROW, MA_NOACTIVATE, MSG, OBJID_WINDOW, PM_REMOVE, SW_SHOWNORMAL, WA_INACTIVE, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, ContainerVisual};
@@ -124,6 +128,7 @@ const APPBAR_MSG: u32 = WM_APP + 1;
 const INBOX_MSG: u32 = WM_APP + 3;
 const FETCH_MSG: u32 = WM_APP + 4;
 const UPDATE_MSG: u32 = WM_APP + 6;
+const REFRESH_MSG: u32 = WM_APP + 7;
 // windows-rs only exports this from the heavy Win32_UI_Controls feature.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const LAYOUT_TIMER: usize = 2;
@@ -282,6 +287,11 @@ struct App {
     restarting: Option<String>,
     before_typing: Option<HWND>,
     offered: Vec<String>,
+    busy_screen: bool,
+    locked: bool,
+    rest: Option<rest::Rest>,
+    pass_due: bool,
+    refreshers: refresh::Refreshers,
 }
 
 impl App {
@@ -392,6 +402,7 @@ impl App {
             lane.current = choice.key.clone();
         }
         self.sync_rotation();
+        self.plan_refreshes(now);
         if !self.shown() {
             self.stop(WAKE_TIMER);
             self.stop(FETCH_TIMER);
@@ -400,14 +411,7 @@ impl App {
             }
             return self.place(choices.into_iter().map(|choice| choice.status).collect());
         }
-        self.fetch(&shown, now);
-        match wake {
-            Some(after) => {
-                let delay = after.as_millis().min(TIMER_MAX_MS) as u32 + WAKE_SLACK_MS;
-                unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, delay, None) };
-            }
-            None => self.stop(WAKE_TIMER),
-        }
+        self.schedule(&shown, wake, now);
         if self.card.open && self.outcome.is_none() {
             let held = self.card.holds();
             let size = self.card.size();
@@ -550,6 +554,9 @@ impl App {
                     Some(dir) => catalog::sync_package(&dir, &path, &mut self.sources, &mut self.packages, now),
                     None => Err("this dock has no packages folder".into()),
                 };
+                if outcome.is_ok() {
+                    self.learn_refreshes();
+                }
                 match outcome {
                     Ok(()) => reply.send("ok".into()),
                     Err(error) => reply.send(serde_json::json!({ "error": error }).to_string()),
@@ -627,9 +634,24 @@ impl App {
         self.arrange(self.plan())
     }
 
+    fn schedule(&mut self, shown: &[usize], wake: Option<Duration>, now: Instant) {
+        if self.rest.is_some() {
+            self.stop(WAKE_TIMER);
+            self.stop(FETCH_TIMER);
+            return;
+        }
+        self.fetch(shown, now);
+        let Some(after) = wake else {
+            self.stop(WAKE_TIMER);
+            return;
+        };
+        let delay = after.as_millis().min(TIMER_MAX_MS) as u32 + WAKE_SLACK_MS;
+        unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, delay, None) };
+    }
+
     fn sync_rotation(&mut self) {
         let held = self.over_island || self.card.open;
-        self.rotate(self.cycling && self.shown() && !held);
+        self.rotate(self.cycling && self.shown() && !held && self.rest.is_none());
     }
 
     fn rotate(&mut self, on: bool) {
@@ -1137,6 +1159,14 @@ impl App {
                 self.watch()
             }
             TOP_TIMER => self.keep_on_top(),
+            rest::SENSE_TIMER => {
+                self.stop(id);
+                self.sense(false)
+            }
+            refresh::REFRESH_TIMER => {
+                self.stop(id);
+                self.refresh()
+            }
             update::CHECK_TIMER => self.check_updates(),
             update::APPLY_TIMER => self.try_apply(),
             update::FADE_TIMER => self.relaunch(),
@@ -1163,9 +1193,9 @@ impl App {
                 self.rails[rail].fullscreen = on;
                 if !on {
                     self.watch()?;
-                    self.resume_updates()?;
                 }
-                self.follow(rail)
+                self.follow(rail)?;
+                self.sense(true)
             }
             ABN_POSCHANGED | ABN_STATECHANGE => {
                 schedule_layout(self.hwnd);
@@ -1381,6 +1411,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
         with_app(|app| {
             app.check_top(TOP_RISE_MS);
             app.raise()?;
+            app.sense(true)?;
             if app.card.open {
                 note!("{} came to the front: the card closes unless the pointer is on it", process::image(pid).unwrap_or_default());
             }
@@ -1511,6 +1542,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         UPDATE_MSG => {
             with_app(App::update_ready);
+            return LRESULT(0);
+        }
+        REFRESH_MSG => {
+            with_app(App::refreshed);
+            return LRESULT(0);
+        }
+        WM_WTSSESSION_CHANGE => {
+            match wparam.0 as u32 {
+                WTS_SESSION_LOCK => with_app(|app| app.lock(true)),
+                WTS_SESSION_UNLOCK => with_app(|app| app.lock(false)),
+                _ => {}
+            }
             return LRESULT(0);
         }
         PRESENCE_MSG => {
@@ -1954,14 +1997,24 @@ fn run() -> Result<()> {
             restarting: None,
             before_typing: None,
             offered,
+            busy_screen: false,
+            locked: false,
+            rest: None,
+            pass_due: false,
+            refreshers: refresh::Refreshers::new(hwnd, REFRESH_MSG, &saved[settings::DOCK]["refresh"]),
         })
     });
+    if let Err(e) = unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } {
+        note!("lock notices off: {e}");
+    }
     with_app(|app| {
+        app.learn_refreshes();
         app.arrange(plan)?;
         if app.offered.len() != offering {
             app.keep();
         }
         app.place(app.statuses())?;
+        app.sense(false)?;
         app.refresh()
     });
     with_app(App::start_updates);

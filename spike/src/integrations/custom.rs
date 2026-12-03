@@ -92,6 +92,7 @@ pub struct Custom {
     show: Show,
     leaves: Option<Instant>,
     written: Option<Written>,
+    hint: Option<String>,
 }
 
 struct Written {
@@ -233,6 +234,7 @@ impl Custom {
             show: Show::Always,
             leaves: None,
             written: None,
+            hint: None,
         })
     }
 
@@ -387,8 +389,9 @@ impl Integration for Custom {
         let rows = Section::Rows(self.items(now));
         let agenda = Section::Agenda(self.agenda.iter().map(|(slot, _)| slot.clone()).collect());
         let tiles = Section::Tiles(self.tiles.iter().map(|(tile, _)| tile.clone()).collect());
-        let old = Section::Notes(self.written.iter().filter(|_| self.old(now)).map(stale).collect());
-        let shown: Vec<Section> = [rows, agenda, tiles, old].into_iter().filter(|section| !section.is_empty()).collect();
+        let mut notes: Vec<Note> = self.written.iter().filter(|_| self.old(now)).map(stale).collect();
+        notes.extend(self.hint.iter().map(|text| Note { key: String::new(), text: text.clone(), heading: false }));
+        let shown: Vec<Section> = [rows, agenda, tiles, Section::Notes(notes)].into_iter().filter(|section| !section.is_empty()).collect();
         if shown.is_empty() {
             return vec![Section::Rows(Vec::new())];
         }
@@ -449,6 +452,10 @@ impl Integration for Custom {
             return;
         }
         self.written = Some(Written::new(age, now));
+    }
+
+    fn hint(&mut self, hint: Option<String>) {
+        self.hint = hint;
     }
 
     fn rests(&self) -> bool {

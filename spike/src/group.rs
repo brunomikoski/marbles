@@ -527,6 +527,7 @@ impl App {
             "pinned": self.pinned,
             "auto_detect": self.auto_detect,
             "offered": self.offered,
+            "refresh": self.refreshers.store(),
         });
         all.insert(DOCK.to_string(), dock);
         settings::store(&all);

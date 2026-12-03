@@ -55,7 +55,7 @@ Then pick the kind. A `widget` is always calm, so data that can need the user (a
 
    Headlines go in an agenda, one line per story: `{ "key": "s1", "when": "09:12", "name": "<headline>", "note": "<source>", "open": "<article link>" }`.
 4. **Save it as the package** (the guide's "Packages" has the details). Write the whole file in UTF-8 (a byte order mark is fine) under another name, and rename it over the old one, so the dock never reads half a file. The marble changes within a second.
-5. **Check that the dock took it**: `marbles-cli send package/<id> '{}'`. It reads the file again and prints `ok`, or prints the reason and the rule it broke and exits 1. Always pass `'{}'`: with no body, `send` waits for input and a scheduled job hangs. A refused file keeps the last good marble, so fix the file, write it again and check again.
+5. **Check that the dock took it**: `marbles-cli send package/<id> '{}'`. It reads the file again and prints `ok`, or prints the reason and the rule it broke and exits 1. Always pass `'{}'`: with no body, `send` waits for input and a refresher hangs until the dock stops it. A refused file keeps the last good marble, so fix the file, write it again and check again.
 
    ```powershell
    $dir = "$env:LOCALAPPDATA\Marbles\data\packages"
@@ -71,17 +71,16 @@ For a quick one-off marble that needs no file, `marbles-cli send island/<id> '@b
 
 ## Keep it fresh
 
-A refresher repeats step 2 and rewrites the package. The dock never starts anything, so the refresher is a scheduled task. Ask the user before you create one, and tell them when it runs.
+A refresher repeats step 2 and rewrites the package. Ask the user before you set one up, and tell them how often it runs.
 
-- **How often:** as often as the source changes, and never more than once a minute. A daily price: once a day, after it is published. Headlines: every few hours.
-- **A source with an API or a feed (JSON, RSS):** a small PowerShell script that Windows Task Scheduler runs. It costs nothing to run. Keep it in a lasting folder the user agrees to, such as `Documents\Marbles`, never in a Temp folder, which Windows can empty. The script ends with step 5's check and `exit $LASTEXITCODE`, so a refused file shows as a failed run in Task Scheduler. Write ▲ and ▼ in it as `[char]0x25B2` and `[char]0x25BC` (see "Pitfalls").
+- **How often:** as often as the source changes, and never more than every 5 minutes. A daily price: once a day. Headlines: every few hours.
+- **A source with an API or a feed (JSON, RSS):** a small PowerShell script that the dock runs, never a Windows scheduled task. It costs nothing to run, and the dock runs it only while Marbles runs, the marble is on the taskbar and no game or other app is fullscreen. Save it as `<id>.ps1` in the packages folder, beside the package. It fetches, writes the package with step 4's rename and ends with step 5's check and `exit $LASTEXITCODE`, so a refused file shows on the marble's card as a failed check. Write ▲ and ▼ in it as `[char]0x25B2` and `[char]0x25BC` (see "Pitfalls").
+  1. Name the script in the package the script writes, in minutes from 5 to 10080: `"refresh": { "script": "coffee.ps1", "every": 1440 }`.
+  2. Write the package once by hand (or run the script once) and check it as in step 5.
+  3. The dock runs nothing until the user turns on "Keep up to date" in the marble's gear. When the user asked you for the refresher, turn it on for them: `marbles-cli pick set:island/<id>:~refresh`. It is a toggle: a second run turns it off. The first run starts at once.
+  4. After a few seconds, `marbles-cli state` lists the check under `refresh`: `failures` above 0 and `said` mean it failed. What the script printed is in `refresh\<id>.log`, beside the packages folder.
 
-  ```powershell
-  $script = "$env:USERPROFILE\Documents\Marbles\coffee.ps1"
-  $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`""
-  $trigger = New-ScheduledTaskTrigger -Daily -At 18:00
-  Register-ScheduledTask -TaskName "Marbles coffee" -Action $action -Trigger $trigger
-  ```
+  The guide's "Let the dock run your refresher" has the rules: one run at a time, 2 minutes at most, 10% of the processor, and a failed run waits longer before the next.
 - **A messy page, or a pick that needs judgment** (the 5 stories that matter today, a price read off a page with no API): a scheduled AI task that runs on this PC, such as a Claude Desktop scheduled task. Its prompt fetches, decides, rewrites the package and checks it as in step 5. Each run spends some of the user's AI usage: say so. Run it once while the user watches, so they can approve the commands it needs (`marbles-cli`, `powershell.exe`): a run with nobody there may stop at a permission prompt. If it cannot run unattended, use a script instead.
 - **An AI task the user already has** (a Claude task that already gathers this data): add one step to it instead of a second task. Write a small script that turns the task's output into the package and runs step 5's check, and add one line to the task's prompt that runs the script and reports any output other than `ok`. Ask the user before you change their task.
 - Never a cloud routine: it cannot reach this PC.
@@ -104,7 +103,7 @@ Then check the room. A new marble joins the group by the tray when that stretch 
 ## Change or remove
 
 - **Change:** write the package again (steps 3 to 5). Settings the marble declares (the guide's "Settings for your island") keep the user's choices across rewrites.
-- **Remove:** delete `<id>.json` from the packages folder. With the user's yes, remove its refresher too: `Unregister-ScheduledTask -TaskName "Marbles coffee"`, or the AI task.
+- **Remove:** delete `<id>.json` from the packages folder, which also stops its refresher, and its `<id>.ps1`. With the user's yes, remove its AI task too.
 
 ## Pitfalls
 
@@ -112,14 +111,14 @@ Then check the room. A new marble joins the group by the tray when that stretch 
 - The first part is a glyph (`spark`, `star`, `check`, `clock`, `calendar`, `chart`, `music`, `mic`, or `icon` for the marble's own icon) or a meter. One title and one detail per segment. Meters run from 0 to 1, not 0 to 100.
 - Unknown fields are refused, so a typo fails at once. The guide's "Rules the dock enforces" lists every rule.
 - PowerShell: `ConvertTo-Json` needs `-Depth 6`, or deeper lists come out as text, and `@(@("glyph","chart"))` flattens to one list: write `@(,@("glyph","chart"))`, or write the JSON as a here-string. In a list the comma binds before `+`, so `@('title', $a + ' slow')` has three elements and the dock refuses it: write `@('title', "$a slow")`.
-- Windows PowerShell 5.1 (`powershell.exe`, which Task Scheduler runs) reads a `.ps1` saved without a byte order mark as ANSI, so a literal ▲ in the script reaches the marble as "â–²". In a script, spell symbols out (`[char]0x25B2` for ▲, `[char]0x25BC` for ▼, `[char]0x2026` for …), or save the `.ps1` as UTF-8 with a byte order mark. JSON files are safe either way.
+- Windows PowerShell 5.1 (`powershell.exe`, which runs the dock's `.ps1` refreshers) reads a `.ps1` saved without a byte order mark as ANSI, so a literal ▲ in the script reaches the marble as "â–²". In a script, spell symbols out (`[char]0x25B2` for ▲, `[char]0x25BC` for ▼, `[char]0x2026` for …), or save the `.ps1` as UTF-8 with a byte order mark. JSON files are safe either way.
 - Text over the limits is cut with "…" by the dock. Send the full text and put the most useful words first.
 
 ## When the user asks which marbles to make
 
 1. Start from what you already know about them: this conversation, your memory and their instruction files. Never read their browser history, mail or files to find ideas.
 2. Ask at most three short questions, in one message: what they look up several times a day (a price, a rate, a site, a delivery, a build), which places and meetings matter to them, and what they wait on. Skip a question you can already answer.
-3. Suggest up to five marbles, cheapest first, in the order of "Pick the road": settings for a built-in marble, then a script that Task Scheduler runs for free, then an AI task, which spends some of their AI usage on every run. Give each one line: what it shows, where the data comes from, how often it updates and what that costs.
+3. Suggest up to five marbles, cheapest first, in the order of "Pick the road": settings for a built-in marble, then a script the dock runs for free, then an AI task, which spends some of their AI usage on every run. Give each one line: what it shows, where the data comes from, how often it updates and what that costs.
 4. Build only the ones they pick, one at a time.
 
 ## When the user asks how Marbles works

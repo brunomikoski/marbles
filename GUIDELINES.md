@@ -162,6 +162,7 @@ A price going up is not green and a price going down is not red. Market moves, K
 
 - Do Not Disturb, Focus, presentation mode and quiet hours: colour still shows; nothing pulses; nothing rises by itself.
 - Fullscreen apps and games: islands hide.
+- While an app is fullscreen on any screen, or the PC is locked, the dock rests: no fetches, refresh scripts, update checks or rotation, and Windows runs it in efficiency mode at below-normal priority. When that ends it catches up once.
 - The right-click menu's "Pause alerts" counts as quiet.
 
 ## Data
@@ -354,7 +355,8 @@ The reply is `{"island": "island/render", "fields": [...], "values": {"notify": 
 - For news the user should see once (a new sign-up, a new order, a new crash report), use `"show_for": "seen"` and write only when there is something new: the island comes in, stays until the user has hovered it and its card has closed, and leaves until the next write.
 - To post instead, post as the job's last step. For a file another program writes, watch it with Windows' file events (`FileSystemWatcher` in PowerShell or .NET) and post on each change; wait a few hundred milliseconds after an event, since one save can raise several.
 - The inbox and the packages folder are on this PC. A job that runs in the cloud, such as a Claude routine on claude.ai, can do neither: something on this PC has to fetch its result and write the package.
-- The dock never starts your program. A watcher that must run whenever the user is signed in needs the user's own Startup shortcut or a scheduled task at logon; say so to the user rather than adding one unasked.
+- A job that only fetches and rewrites a package on a timer needs no scheduled task: name its script in the package's `refresh` (below), and the dock runs it while the island is on the dock and nothing is fullscreen.
+- Apart from `refresh`, the dock never starts your program. A watcher that must run whenever the user is signed in needs the user's own Startup shortcut; say so to the user rather than adding one unasked.
 - The dock keeps a pushed island only while it runs. After the dock restarts, the island is gone until your next post. A package is loaded again at every start.
 
 ### Packages
@@ -362,7 +364,7 @@ The reply is `{"island": "island/render", "fields": [...], "values": {"notify": 
 A package is an island kept as a file. Write the file and the island shows; write it again and it changes; delete it and the island leaves. It is back after the dock restarts, with no program of yours running.
 
 - The file is `<id>.json` in the dock's `packages` folder: `%LOCALAPPDATA%\Marbles\data\packages\` for an installed Marbles. Marbles Settings, Browse has "Open packages folder". The file name is the island's id, so `visitors.json` is `island/visitors`: `a-z`, `0-9` and `-` only.
-- It holds the body fields above, and optionally `version` and `author`. `kind` is `widget` when left out. An `id` field may be left out; when given it must match the file name.
+- It holds the body fields above, and optionally `version`, `author` and `refresh` (below). `kind` is `widget` when left out. An `id` field may be left out; when given it must match the file name.
 - The dock watches the folder and checks each file as it checks a post. A file it refuses (bad JSON, a broken rule) leaves the island as it was, and the log ("Open log" in the right-click menu) says why.
 - To learn whether the dock took your file, run `marbles-cli send package/<id> '{}'` right after writing it. It reads the file again and prints `ok`, or prints the reason and exits 1, so a scheduled job can report a refusal instead of failing quietly.
 - Write the whole file each time, in UTF-8; a byte order mark at its start is fine. Windows PowerShell 5.1 reads a `.ps1` script saved without a byte order mark as ANSI, so a script for it spells symbols out, as in `[char]0x25B2` for ▲. Writing it under another name, such as `visitors.json.tmp`, and renaming it over the old one means the dock never reads half a file.
@@ -379,6 +381,18 @@ Move-Item "$dir\visitors.json.tmp" "$dir\visitors.json" -Force
 & "$env:LOCALAPPDATA\Marbles\current\marbles-cli.exe" send package/visitors '{}'
 ```
 
+### Let the dock run your refresher
+
+A package can name the script that rewrites it, and the dock runs that script on a timer instead of Windows Task Scheduler. Add `"refresh": { "script": "visitors.ps1", "every": 60 }` to the package file.
+
+- `script` is a `.ps1`, `.cmd`, `.bat` or `.exe` file, in the packages folder or as a full path. `every` is the minutes between runs, a whole number from 5 to 10080 (a week).
+- The dock runs nothing until the user turns on "Keep up to date" in the island's gear. That yes is for that exact file: a package that names another script needs it again. The gear also has "Check every", for another interval, and "Check now". Until then the island's card says how to turn it on.
+- It runs only while the dock runs, the island is on the dock, nothing is fullscreen on any screen and the PC is not locked. Runs missed while the PC slept, a game ran or the dock was closed make up one run when that ends, not one per missed interval. At the dock's start the first run counts from the package file's last write.
+- One script runs at a time, with no window, at below-normal priority, in Windows' efficiency mode and held to 10% of the processor. A run longer than 2 minutes is stopped, along with anything it started. When the dock quits, a running script stops too.
+- A run that fails (an exit code other than 0, or a missing file) waits twice as long before the next try each time, up to a day, and the island's card says what failed.
+- The script starts in its own folder and gets the island's name in `MARBLES_ISLAND` (`visitors` for `island/visitors`), so one script can serve several islands. What it prints goes to `refresh\<name>.log` beside the dock's `packages` folder, replaced at each run.
+- The script writes the package as any job would and ends with `marbles-cli send package/<id> '{}'`. Writing the same `refresh` back keeps the user's yes and interval.
+
 ### Rules the dock enforces
 
 The dock refuses a post that breaks one of these and says which:
@@ -393,6 +407,7 @@ The dock refuses a post that breaks one of these and says which:
 8. An `icon` is SVG path text of at most 8,192 characters that starts with `M` and uses only the path commands `M L H V C S Q T A Z`. `["glyph", "icon"]` needs the island to have an `icon`.
 9. A heads-up is calm: `notice` is one object and takes no `tone`, so it never tints or pulses. Agenda keys are unique; `when` and a notice's `chip` are at most 18 characters; names, notes and the notice's `text` at most 120.
 10. `fresh_for` and `show_for` are numbers of minutes from 0.1 to 10080 (a week). `show_for` may be `"seen"` instead, and then the island needs `items`, `tiles` or `agenda`.
+11. `refresh` belongs in a package file only. Its `script` is a `.ps1`, `.cmd`, `.bat` or `.exe` file and its `every` a whole number of minutes from 5 to 10080; it takes no other field.
 
 ### What the dock does for you
 

@@ -595,6 +595,9 @@ impl App {
         if !self.shown() {
             return;
         }
+        if self.rest.is_some() {
+            return;
+        }
         self.top_after = after;
         unsafe { SetTimer(Some(self.hwnd), TOP_TIMER, after, None) };
     }

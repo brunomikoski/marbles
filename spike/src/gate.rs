@@ -53,6 +53,10 @@ impl App {
 
     pub(crate) fn renew_pass(&mut self) -> windows::core::Result<()> {
         self.stop(PASS_TIMER);
+        if self.rest.is_some() {
+            self.pass_due = true;
+            return Ok(());
+        }
         let Some(post) = self.post.clone() else {
             return Ok(());
         };
