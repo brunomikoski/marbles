@@ -1,70 +1,151 @@
-import skill from "../../skills/marbles/SKILL.md";
-import { page } from "./pages";
+import showcase from "../../showcase/index.html";
+import script from "./install.ps1";
+
+const icon = /<link rel="icon" href="([^"]+)"/.exec(showcase)?.[1] ?? "";
+
+const clock = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75V8l2.25 1.5"/></svg>`;
+const calendar = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2.5"/><path d="M2 6.75h12M5.25 1.5v3M10.75 1.5v3"/></svg>`;
+const check = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>`;
+const chart = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12.5l4-4 3 2.5 5-6"/></svg>`;
 
 const style = `
-code { font: 0.88em ui-monospace, "Cascadia Mono", Consolas, monospace; background: #ececf0; padding: 0.1rem 0.35rem; border-radius: 6px; }
-.command { position: relative; margin: 0.5rem 0 0; }
-.command pre { margin: 0; padding: 0.9rem 6rem 0.9rem 1rem; overflow-x: auto; background: #1d1d1f; color: #f5f5f7; border-radius: 12px; font: 0.82rem/1.55 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.command button { position: absolute; top: 0.55rem; right: 0.55rem; padding: 0.3rem 0.9rem; font-size: 0.85rem; background: #3a3a3c; }
-.command button:hover { background: #48484a; }
-ol, ul { padding-left: 1.3rem; }
-li { margin: 0.35rem 0; }
-.bar { display: flex; align-items: center; gap: 8px; margin: 1.75rem 0 0.5rem; padding: 7px 10px; background: #202022; border-radius: 12px; overflow: hidden; }
-.marble { display: inline-flex; align-items: center; gap: 7px; flex: none; height: 32px; padding: 0 13px; border-radius: 16px; background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); color: rgba(245, 245, 247, 0.72); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.marble b { color: #f5f5f7; font-weight: 600; }
-.marble i { width: 8px; height: 8px; border-radius: 50%; background: #9fd4ff; }
-.marble .claude { background: #d97757; }
-.marble.wait { background: rgba(255, 212, 92, 0.2); box-shadow: inset 0 0 0 1px rgba(255, 212, 92, 0.55); }
-.marble.wait i { background: #ffd45c; }
-.marble .split { width: 1px; height: 14px; border-radius: 0; background: rgba(255, 255, 255, 0.25); }
-.apps { display: flex; justify-content: center; gap: 6px; flex: 1 1 0; min-width: 0; overflow: hidden; }
-.apps span { flex: none; width: 26px; height: 26px; border-radius: 6px; background: rgba(255, 255, 255, 0.13); }
-.caption { margin-top: 0; font-size: 0.9rem; }
-.ask li { font-style: italic; }
+:root{color-scheme:dark;--bg:#070b14;--bg2:#0b111d;--ink:#f3f5fa;--ink2:rgba(226,232,244,.74);--ink3:rgba(226,232,244,.5);--rule:rgba(255,255,255,.1);--acc:#9fd4ff;--wait:#FFD45C;--done:#30D158;--red:#FF6961;--claude:#D97757;--glass:#1b2231;--ui:"Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;--disp:"Segoe UI Variable Display","Segoe UI",Inter,system-ui,sans-serif;--mono:"Cascadia Mono","Cascadia Code",Consolas,ui-monospace,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 var(--ui);overflow-x:clip;-webkit-font-smoothing:antialiased}
+a{color:var(--acc)}
+p{margin:0 0 14px;max-width:62ch}
+.top{position:sticky;top:0;z-index:20;background:rgba(7,11,20,.86);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid var(--rule)}
+.nav{display:flex;align-items:center;gap:24px;height:56px;padding:0 max(5vw,16px)}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font:700 18px var(--disp);flex:none}
+.brand img{width:24px;height:24px;display:block}
+.scroll{display:flex;gap:22px;overflow-x:auto;scrollbar-width:none;margin-left:auto}
+.scroll a{flex:none;color:var(--ink2);text-decoration:none;font-size:15px;padding:16px 0}
+.scroll a:hover{color:var(--ink)}
+.band{padding:clamp(44px,6vw,88px) max(5vw,16px)}
+.band.alt{background:var(--bg2)}
+.wrap{max-width:900px;margin:0 auto}
+h1{margin:0 0 18px;font:700 clamp(52px,8vw,104px)/.92 var(--disp);letter-spacing:-.04em}
+h2{margin:0 0 16px;font:700 clamp(28px,3.4vw,40px)/1.08 var(--disp);letter-spacing:-.02em;text-wrap:balance}
+.lede{font-size:clamp(18px,1.6vw,21px);color:var(--ink2)}
+.say{color:var(--ink2)}
+.note{color:var(--ink3);font-size:14px}
+.facts{margin:20px 0 0;padding:0;list-style:none;border-top:1px solid var(--rule)}
+.facts li{padding:12px 0;border-bottom:1px solid var(--rule);color:var(--ink2)}
+.facts b{color:var(--ink);font-weight:600}
+.steps{counter-reset:step;list-style:none;margin:22px 0 0;padding:0}
+.steps>li{counter-increment:step;position:relative;padding:2px 0 20px 46px;color:var(--ink2)}
+.steps>li::before{content:counter(step);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:15px;display:grid;place-items:center;background:var(--glass);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 0 0 1px rgba(255,255,255,.05);color:var(--ink);font:600 14px var(--disp)}
+.steps b{color:var(--ink);font-weight:600}
+.cmd{position:relative;margin:12px 0 4px;border-radius:12px;background:#0f1522;box-shadow:inset 0 0 0 1px var(--rule)}
+.cmd pre{margin:0;padding:14px 100px 14px 16px;font:14px/1.6 var(--mono);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.cmd button{position:absolute;top:9px;right:9px;font:600 13px var(--ui);color:#0b111d;background:var(--acc);border:0;border-radius:980px;padding:6px 15px;cursor:pointer}
+.cmd button:hover{background:#c4e4ff}
+details{margin-top:18px;color:var(--ink2)}
+summary{cursor:pointer;color:var(--ink);font-weight:600}
+details ol{margin:12px 0 0;padding-left:1.3rem}
+details li{margin:6px 0}
+.ask{margin:10px 0 0;padding:0;list-style:none}
+.ask li{margin:8px 0;padding:12px 16px;border-radius:14px;background:var(--glass);color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+.desk{position:relative;height:clamp(150px,20vw,210px);margin-top:clamp(28px,4vw,44px);border-radius:14px;overflow:hidden;background:radial-gradient(120% 120% at 18% 0%,#33557a 0,#16283e 42%,#0d1626 78%);box-shadow:0 30px 70px -30px rgba(0,0,0,.85),0 0 0 1px rgba(255,255,255,.07)}
+.tb{position:absolute;left:0;right:0;bottom:0;height:48px;display:flex;align-items:center;gap:8px;padding:0 10px;background:rgba(32,32,34,.78);-webkit-backdrop-filter:blur(26px) saturate(1.5);backdrop-filter:blur(26px) saturate(1.5);border-top:1px solid rgba(255,255,255,.08)}
+.apps{display:flex;justify-content:center;gap:4px;flex:1 1 0;min-width:0;overflow:hidden}
+.apps span{flex:none;width:40px;height:40px;display:grid;place-items:center}
+.apps span::after{content:"";width:22px;height:22px;border-radius:6px;background:rgba(255,255,255,.16)}
+.apps span:nth-child(2)::after{background:#3b82c4}
+.apps span:nth-child(4)::after{background:#d4a541}
+.mb{position:relative;display:inline-flex;align-items:center;gap:7px;flex:none;height:32px;padding:0 14px;border-radius:16px;background:var(--glass);color:rgba(255,255,255,.95);font:13px/16px var(--ui);white-space:nowrap;font-variant-numeric:tabular-nums}
+.mb::before{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(rgba(255,255,255,.13),rgba(255,255,255,0) 60%);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 0 0 1px rgba(255,255,255,.05);pointer-events:none}
+.mb b{font-weight:600}
+.mb .lab{color:var(--lab,rgba(235,235,245,.74))}
+.mb.wait{background:var(--wait);color:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72)}
+.mb.done{background:var(--done);color:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72)}
+.mb.red{background:var(--red);color:#fff;--lab:rgba(255,255,255,.88)}
+.g{width:16px;height:16px;flex:none;display:block}
+.sep{width:1px;height:14px;background:currentColor;opacity:.22;margin:0 3px}
+.claude{width:9px;height:9px;border-radius:50%;background:var(--claude)}
+.beacon{width:7px;height:7px;border-radius:50%;background:currentColor}
+@media (prefers-reduced-motion:no-preference){.beacon{animation:pulse 1.5s ease-in-out 4}}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.72)}}
+.legend{margin:22px 0 0;padding:0;list-style:none;border-top:1px solid var(--rule)}
+.legend li{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:20px;align-items:center;padding:14px 0;border-bottom:1px solid var(--rule);color:var(--ink2)}
+.legend b{color:var(--ink);font-weight:600}
+.legend .mb{justify-self:start}
+@media (max-width:640px){.legend li{grid-template-columns:minmax(0,1fr);gap:8px}.cmd pre{padding-right:16px}.cmd button{position:static;margin:0 0 12px 16px}}
+footer{padding:28px max(5vw,16px);border-top:1px solid var(--rule)}
 `;
 
 const copy = `<script>
-for (const button of document.querySelectorAll(".command button")) {
+for (const button of document.querySelectorAll(".cmd button")) {
 	button.addEventListener("click", async () => {
-		await navigator.clipboard.writeText(button.previousElementSibling.textContent);
-		button.textContent = "Copied";
-		setTimeout(() => (button.textContent = "Copy"), 2000);
+		const text = button.previousElementSibling;
+		try {
+			await navigator.clipboard.writeText(text.textContent);
+			button.textContent = "Copied";
+		} catch {
+			getSelection().selectAllChildren(text);
+			button.textContent = "Press Ctrl+C";
+		}
+		setTimeout(() => (button.textContent = "Copy"), 3000);
 	});
 }
 </script>`;
 
+function command(text: string): string {
+	return `<div class="cmd"><pre>${text}</pre><button type="button">Copy</button></div>`;
+}
+
 export function guide(origin: string): string {
-	const install = `$dir = "$HOME/.claude/skills/marbles"; New-Item -ItemType Directory -Force $dir | Out-Null; Invoke-WebRequest ${origin}/skills/marbles/SKILL.md -UseBasicParsing -OutFile "$dir/SKILL.md"`;
-	return page(
-		"Getting started with Marbles",
-		`<h1>Getting started</h1>
-<p class="muted">Marbles puts small glass widgets, called marbles, in the empty space of your Windows 11 taskbar: your next meeting, the time in other cities, prices, what's playing and the AI agents you run.</p>
+	const line = `irm ${origin}/install.ps1 | iex`;
+	const prompt = `Install Marbles on this PC: run "${line}" in Windows PowerShell, then tell me what it printed.`;
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getting started with Marbles</title>
+<link rel="icon" href="${icon}">
+<style>${style}</style>
+</head>
+<body>
+<header class="top"><div class="nav"><a class="brand" href="/"><img src="${icon}" alt="">Marbles</a><nav class="scroll"><a href="#install">Install</a><a href="#use">Use</a><a href="#colours">Colours</a><a href="#claude">Ask Claude</a><a href="#help">Help</a></nav></div></header>
 
-<div class="bar" role="img" aria-label="A Windows taskbar with three marbles beside the app icons">
-<span class="marble"><i></i>Lisbon <b>14:02</b><i class="split"></i>Tokyo <b>22:02</b></span>
-<span class="apps"><span></span><span></span><span></span></span>
-<span class="marble"><i class="claude"></i><b>my-project</b>working 3m</span>
-<span class="marble wait"><i></i><b>Standup</b>in 4m</span>
+<section class="band"><div class="wrap">
+<h1>Getting started</h1>
+<p class="lede">Marbles puts small glass widgets, called marbles, in the empty space of your Windows 11 taskbar: your next meeting, the time in other cities, prices, what's playing and the AI agents you run.</p>
+<div class="desk" role="img" aria-label="A Windows taskbar with three marbles beside the app icons">
+<div class="tb">
+<span class="mb">${clock}<span class="lab">Lisbon</span><b>14:02</b><i class="sep"></i><span class="lab">Tokyo</span><b>22:02</b></span>
+<span class="apps"><span></span><span></span><span></span><span></span><span></span></span>
+<span class="mb"><i class="claude"></i><b>my-project</b><span class="lab">working 3m</span></span>
+<span class="mb wait">${calendar}<b>Standup</b><span class="lab">in 4m</span></span>
 </div>
-<p class="muted caption">Example marbles. The yellow one has something for you.</p>
+</div>
+</div></section>
 
-<h2>Before you install</h2>
-<ul>
-<li><b>Windows 11.</b> Marbles lives in the Windows 11 taskbar.</li>
-<li><b>The email your invite went to.</b> Sign in with Google if it's a Google account, or with the password link in your invite.</li>
-<li><b>Some free room on the taskbar.</b> Marbles uses the empty space beside your app icons and never covers them.</li>
-</ul>
-
+<section class="band alt" id="install"><div class="wrap">
 <h2>Install</h2>
+<p class="say">You need Windows 11, the email your invite went to, and some free room on the taskbar beside your app icons. Marbles never covers them.</p>
+<ol class="steps">
+<li>Open <b>PowerShell</b>: press the Windows key, type PowerShell and press Enter.</li>
+<li>Paste this line and press Enter.${command(line)}It downloads the latest Marbles and installs it. If Claude Code is on your PC, it also connects it to Marbles and teaches Claude how to build marbles, after saving a backup of Claude's settings.</li>
+<li>Click the <b>Sign in to Marbles</b> marble on your taskbar and pick Google or email. With Google, allow calendar access to see your meetings.</li>
+</ol>
+<p class="say">Rather ask Claude? Paste this into Claude Code, or the Code tab of the Claude Desktop app:</p>
+${command(prompt)}
+<details><summary>Install by hand instead</summary>
 <ol>
 <li>Run <b>Marbles-win-Setup.exe</b> from your invite.</li>
 <li>If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>. Marbles isn't signed with a certificate yet during the beta.</li>
-<li>Click the <b>Sign in to Marbles</b> marble on the taskbar and pick Google or email. With Google, allow calendar access to see your meetings on the taskbar.</li>
+<li>To connect Claude Code later, paste the line above into PowerShell. It's safe to run again.</li>
 </ol>
-<p>Marbles starts with Windows from then on, and updates itself in the background. To stop it starting with Windows, open Marbles Settings, General.</p>
+</details>
+<p class="note">Marbles starts with Windows from then on and updates itself in the background. To stop it starting with Windows, open Marbles Settings, General.</p>
+</div></section>
 
+<section class="band" id="use"><div class="wrap">
 <h2>Use your marbles</h2>
-<ul>
+<ul class="facts">
 <li><b>Hover</b> a marble and its card rises with more: every city, the day's meetings, your Claude sessions.</li>
 <li><b>Click</b> to open what it shows: the meeting's link, the Claude session, the price page.</li>
 <li><b>Drag</b> a marble along the taskbar to move it, even to another screen. Drop it on another marble to merge the two; press and hold a merged one for half a second to pull one back out.</li>
@@ -72,45 +153,48 @@ export function guide(origin: string): string {
 <li><b>Right-click</b> a marble for Show (add or hide marbles), Pause alerts, How Marbles works (this page), Send feedback and Quit.</li>
 <li><b>The Marbles icon</b> next to the clock opens Marbles Settings, with every marble Marbles has.</li>
 </ul>
+</div></section>
 
+<section class="band alt" id="colours"><div class="wrap">
 <h2>What the colours mean</h2>
-<ul>
-<li><b>Yellow:</b> something needs you. Claude is waiting for your answer, or a meeting starts in 5 minutes.</li>
-<li><b>Red:</b> something is stuck, like a usage limit reached.</li>
-<li><b>Green:</b> something you started just finished.</li>
+<ul class="legend">
+<li><span class="mb wait"><i class="beacon"></i><b>my-project</b><span class="lab">needs you</span></span><span><b>Yellow:</b> something needs you. Claude is waiting for your answer, or a meeting starts in 5 minutes.</span></li>
+<li><span class="mb red"><b>Limit reached</b><span class="lab">resets 14:15</span></span><span><b>Red:</b> something is stuck until it changes, like a usage limit.</span></li>
+<li><span class="mb done">${check}<b>my-project</b><span class="lab">done in 4m</span></span><span><b>Green:</b> something you started just finished.</span></li>
+<li><span class="mb">${chart}<b>BTC</b><span class="lab">$96,120 ▲</span></span><span><b>Glass:</b> everything else. Prices never turn green or red: a ▲ or ▼ shows the direction.</span></li>
 </ul>
-<p>Everything else stays plain glass. Prices never turn green or red: a ▲ or ▼ shows the direction. While Do Not Disturb or Focus is on, colours still show, but nothing pulses or pops up. Marbles hides while a game or another fullscreen app is open.</p>
+<p class="note">While Do Not Disturb or Focus is on, colours still show, but nothing pulses or pops up. Marbles hides while a game or another fullscreen app is open.</p>
+</div></section>
 
+<section class="band" id="claude"><div class="wrap">
 <h2>Ask Claude for a new marble</h2>
-<p>Want the dollar in reais instead of the euro, a price you follow for work, or the day's top AI stories? Ask Claude in your own words. A small skill teaches Claude how Marbles works.</p>
-<ol>
-<li>Use <b>Claude Code</b>, or the <b>Code</b> tab of the Claude Desktop app: those can run commands on your PC. A chat on claude.ai can't reach your PC.</li>
-<li>Install the skill: open PowerShell, paste this line and press Enter.
-<div class="command"><pre>${install}</pre><button type="button">Copy</button></div></li>
-<li>Start a new Claude session and ask, for example:
+<p class="say">Want the dollar in reais instead of the euro, a price you follow for work, or the day's top AI stories? Ask Claude in your own words, in Claude Code or the Code tab of the Claude Desktop app. A chat on claude.ai can't reach your PC.</p>
 <ul class="ask">
 <li>"Show the dollar in reais on my taskbar instead of the euro."</li>
 <li>"Every evening, show me the price of the arroba do boi and whether it went up or down."</li>
 <li>"Show the top 5 AI and tech stories on my taskbar, updated a few times a day."</li>
-</ul></li>
-</ol>
-<p>Claude first checks whether a marble you already have can do it. It asks you before it sets up anything that runs on a schedule. A marble that Claude itself refreshes uses a little of your Claude usage each time it runs.</p>
+</ul>
+<p class="say" style="margin-top:18px">Claude first checks whether a marble you already have can do it. It asks you before it sets up anything that runs on a schedule. A marble that Claude itself refreshes uses a little of your Claude usage each time it runs.</p>
+<p class="note">Claude learns about Marbles from the install line. Installed Claude Code after Marbles? Paste the install line again.</p>
+</div></section>
 
+<section class="band alt" id="help"><div class="wrap">
 <h2>If something looks wrong</h2>
-<ul>
+<ul class="facts">
 <li><b>No marbles on the taskbar.</b> Close any fullscreen app or game. If they're still missing, Marbles is closed: open it from the Start menu.</li>
 <li><b>The marbles turned into small circles.</b> The taskbar ran out of room. Close a few apps, or drag a marble to the other side of the taskbar.</li>
 <li><b>"isn't on the list yet" when you sign in.</b> That email wasn't invited. Pick Switch account and use the email your invite went to.</li>
-<li><b>The Claude marble stays empty while Claude Code works.</b> Claude Code needs a small setup to talk to Marbles, which Marbles can't do by itself yet. Reply to your invite and we'll help.</li>
+<li><b>The Claude marble stays empty while Claude Code works.</b> Paste the install line again: it connects Claude Code.</li>
 <li><b>Anything else.</b> Right-click a marble and pick Send feedback. It tells us what happened, with the log of this session unless you untick it.</li>
 </ul>
+</div></section>
 
-<p><a href="/">Marbles</a> · <a href="/privacy">Privacy policy</a></p>
-${copy}`,
-		style,
-	);
+<footer><div class="wrap note"><a href="/">Marbles</a> · <a href="/privacy">Privacy policy</a></div></footer>
+${copy}
+</body>
+</html>`;
 }
 
-export function skillFile(): Response {
-	return new Response(skill, { headers: { "content-type": "text/markdown; charset=utf-8" } });
+export function installScript(origin: string): Response {
+	return new Response(script.replaceAll("{{origin}}", origin), { headers: { "content-type": "text/plain; charset=utf-8" } });
 }

@@ -1,3 +1,6 @@
+#[path = "../setup.rs"]
+mod setup;
+
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::process::ExitCode;
@@ -69,6 +72,9 @@ usage:
   marbles-cli quit                   close the dock
   marbles-cli update                 check for a new Marbles and download it; the dock applies it
                                      at the next quiet moment. Says so when Marbles is not installed
+  marbles-cli setup                  connect Claude Code to Marbles (its hooks, after a backup of
+                                     its settings.json) and install the Marbles skill for Claude.
+                                     Needs no running dock; safe to run again
 
 SMART_DOCK_PORT picks another port (default 47821), for a test dock beside the real one.
 exit codes: 0 done, 1 the dock is not running or failed, 2 bad usage
@@ -114,6 +120,7 @@ fn main() -> ExitCode {
         ["shot", file] => shot(file),
         ["quit"] => post("dock/quit", b"").map(|_| String::new()),
         ["update"] => update(),
+        ["setup"] => setup(),
         ["help" | "--help" | "-h"] => {
             print!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -137,8 +144,17 @@ fn main() -> ExitCode {
     }
 }
 
+fn port() -> u16 {
+    std::env::var("SMART_DOCK_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT)
+}
+
+fn setup() -> Result<String, String> {
+    let home = std::env::var_os("USERPROFILE").ok_or("USERPROFILE is not set, so there is no home folder to set up")?;
+    Ok(setup::claude(std::path::Path::new(&home), port()).join("\n"))
+}
+
 fn post(path: &str, body: &[u8]) -> Result<String, String> {
-    let port = std::env::var("SMART_DOCK_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT);
+    let port = port();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut stream =
         TcpStream::connect_timeout(&address, CONNECT).map_err(|_| format!("Smart Dock is not running (nothing on 127.0.0.1:{port})"))?;
@@ -269,8 +285,16 @@ mod tests {
 
     #[test]
     fn the_guide_has_the_sections_the_skill_points_to() {
-        for section in ["Build an island", "Body", "Settings for your island", "Keep it up to date", "Packages", "Rules the dock enforces"]
-        {
+        for section in [
+            "Build an island",
+            "Kinds of island",
+            "One example per kind",
+            "Body",
+            "Settings for your island",
+            "Keep it up to date",
+            "Packages",
+            "Rules the dock enforces",
+        ] {
             assert!(SKILL.contains(&format!("\"{section}\"")), "the skill no longer points to \"{section}\"");
             let heading = GUIDE.lines().any(|line| line.trim_start_matches('#').trim() == section && line.starts_with('#'));
             assert!(heading, "GUIDELINES.md has no \"{section}\" heading, which the skill points to");

@@ -14,22 +14,27 @@ describe("getting started", () => {
 		const page = await response.text();
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toContain("text/html");
-		for (const heading of ["Before you install", "Install", "Use your marbles", "What the colours mean", "Ask Claude for a new marble", "If something looks wrong"]) {
+		for (const heading of ["Install", "Use your marbles", "What the colours mean", "Ask Claude for a new marble", "If something looks wrong"]) {
 			expect(page).toContain(`<h2>${heading}</h2>`);
 		}
 	});
 
-	it("installs the skill from the address it was opened at", async () => {
+	it("installs with one line from the address it was opened at", async () => {
 		const page = await (await get("/guide")).text();
-		expect(page).toContain(`Invoke-WebRequest ${ORIGIN}/skills/marbles/SKILL.md -UseBasicParsing -OutFile "$dir/SKILL.md"`);
-		expect(page).toContain('$dir = "$HOME/.claude/skills/marbles"');
+		expect(page).toContain(`<pre>irm ${ORIGIN}/install.ps1 | iex</pre>`);
+		expect(page).toContain(`run "irm ${ORIGIN}/install.ps1 | iex" in Windows PowerShell`);
 	});
 
-	it("serves the skill it installs", async () => {
-		const response = await get("/skills/marbles/SKILL.md");
+	it("serves the install script, plain ASCII so Windows PowerShell 5.1 reads it right", async () => {
+		const response = await get("/install.ps1");
+		const script = await response.text();
 		expect(response.status).toBe(200);
-		expect(response.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
-		expect(await response.text()).toMatch(/^---\r?\nname: marbles\r?\n/);
+		expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+		expect(script).toContain("releases/latest/download/Marbles-win-Setup.exe");
+		expect(script).toContain("& $cli setup");
+		expect(script).toContain(`Getting started: ${ORIGIN}/guide`);
+		expect(script).not.toContain("{{origin}}");
+		expect(/^[\x09\x0a\x0d\x20-\x7e]*$/.test(script)).toBe(true);
 	});
 
 	it("is linked from the home page", async () => {

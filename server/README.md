@@ -33,7 +33,7 @@ The first lists the 30 latest crash reports and feedback. The second saves one r
 
 ## Getting-started page
 
-`/guide` walks a tester through install, sign-in, using marbles and asking Claude for a new marble. Its one-line install fetches the Marbles skill from `/skills/marbles/SKILL.md`, which serves `skills/marbles/SKILL.md` from the repo root (the `.md` rule in `wrangler.jsonc` bundles it as text). Both ship with the Worker, so a change to either needs `npx wrangler deploy`. In Marbles, "How Marbles works" in the right-click menu opens the page.
+`/guide` walks a tester through install, sign-in, using marbles and asking Claude for a new marble. Its install line, `irm <origin>/install.ps1 | iex`, runs `src/install.ps1` (the `.ps1` rule in `wrangler.jsonc` bundles it as text): it downloads `Marbles-win-Setup.exe` from the latest release in `brunomikoski/marbles-releases`, runs it, then runs `marbles-cli setup`, which connects Claude Code and installs the Marbles skill that ships inside the app. Keep the script plain ASCII, since Windows PowerShell 5.1 misreads anything else; a test checks it. The page and the script ship with the Worker, so a change to either needs `npx wrangler deploy`. In Marbles, "How Marbles works" in the right-click menu opens the page.
 
 ## Routes
 
@@ -48,7 +48,7 @@ The first lists the 30 latest crash reports and feedback. The second saves one r
 | `DELETE /v1/session` | `Authorization: Bearer <device_token>` | 204 |
 | `POST /v1/report` | `Authorization: Bearer <device_token>`, `{"kind": "crash" or "feedback", version, log, dump}` (dump is the minidump in base64url) | 201 `{id}`, for feedback `{id, url}`; 401 `removed`; 400 `bad_request`; 413 `too_large` |
 | `GET /guide` | | The getting-started page |
-| `GET /skills/marbles/SKILL.md` | | The Marbles skill, as `text/markdown` |
+| `GET /install.ps1` | | The install script, as `text/plain` |
 | `GET /showcase` | | The password form, or the showcase once the cookie is set |
 | `POST /showcase` | Form field `password` | 303 to `/showcase` with a 30-day cookie; else the form again, 401 |
 | `GET /feedback/<id>` | | The feedback form, for a day |

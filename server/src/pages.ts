@@ -8,7 +8,7 @@ export interface Loopback {
 	state: string;
 }
 
-export function page(title: string, body: string, style = ""): string {
+function page(title: string, body: string): string {
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -32,7 +32,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .field { display: block; margin: 0 0 1rem; font-weight: 600; }
 .field input { display: block; box-sizing: border-box; width: 100%; margin-top: 0.35rem; padding: 0.7rem 0.9rem; font: inherit; font-weight: 400; color: inherit; background: #fff; border: 1px solid #d2d2d7; border-radius: 12px; }
 .field input:focus { outline: none; border-color: #0a66d8; box-shadow: 0 0 0 3px rgba(10, 102, 216, 0.2); }
-${style}</style>
+</style>
 </head>
 <body>
 ${body}

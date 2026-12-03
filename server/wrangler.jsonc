@@ -9,7 +9,7 @@
 	"rules": [
 		{
 			"type": "Text",
-			"globs": ["**/*.md"],
+			"globs": ["**/*.ps1"],
 			"fallthrough": true
 		}
 	],

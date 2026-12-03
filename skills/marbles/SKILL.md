@@ -36,6 +36,8 @@ Take the first one that fits.
 3. **The data comes from a job on this PC** (a render, an export, a script the user runs): the job writes the package as its last step. For a task with a start and an end, post an `activity` island while it runs instead, with `marbles-cli send island/<id> '<json>'`: it joins the taskbar by itself and leaves when it is done. The guide's "Keep it up to date" says how.
 4. **The data lives only in the cloud** (a claude.ai routine, a web service): it cannot reach this PC. Something on this PC fetches it and writes the package, as in road 2.
 
+Then pick the kind. A `widget` is always calm, so data that can need the user (a site that is down, a failed build) is an `own` island instead: it may turn yellow (`attention`) or red (`alert`), joins the taskbar by itself with no Show tick, and puts its card rows in `items`, `tiles` or `agenda`. The guide's "Kinds of island" and "One example per kind" have both. On an own island, a tile can carry `"tone": "alert"` (something is down or failed) or `"attention"` (the user must act), so the card marks the tile that needs the user; send `"calm"` or leave it out for the rest. A widget's tiles never take a tone, and the dock refuses one.
+
 ## Build a data marble
 
 1. **Pick the id**: `a-z`, `0-9` and `-`, up to 32 characters (`arroba`, `ai-news`). The file `<id>.json` in `%LOCALAPPDATA%\Marbles\data\packages\` is the marble `island/<id>`.
@@ -62,7 +64,7 @@ Take the first one that fits.
    & "$env:LOCALAPPDATA\Marbles\current\marbles-cli.exe" send package/coffee '{}'
    ```
 6. **Show it** (see "Show it" below).
-7. **Look at it**: `marbles-cli card open island/<id>`, then `marbles-cli shot <file.png>` and look at the picture, then `marbles-cli card close`.
+7. **Look at it**: `marbles-cli card open island/<id>`, wait a second for the card to finish rising (a shot taken sooner shows empty glass), then `marbles-cli shot <file.png>` and look at the picture, then `marbles-cli card close`.
 8. **Keep it fresh** (below). Then tell the user in plain words what the marble shows, how often it updates, what that costs and how to remove it.
 
 For a quick one-off marble that needs no file, `marbles-cli send island/<id> '@body.json'` posts it directly (keep the quotes: in PowerShell a bare `@body` is a syntax error). It is gone when Marbles restarts.
@@ -81,6 +83,7 @@ A refresher repeats step 2 and rewrites the package. The dock never starts anyth
   Register-ScheduledTask -TaskName "Marbles coffee" -Action $action -Trigger $trigger
   ```
 - **A messy page, or a pick that needs judgment** (the 5 stories that matter today, a price read off a page with no API): a scheduled AI task that runs on this PC, such as a Claude Desktop scheduled task. Its prompt fetches, decides, rewrites the package and checks it as in step 5. Each run spends some of the user's AI usage: say so. Run it once while the user watches, so they can approve the commands it needs (`marbles-cli`, `powershell.exe`): a run with nobody there may stop at a permission prompt. If it cannot run unattended, use a script instead.
+- **An AI task the user already has** (a Claude task that already gathers this data): add one step to it instead of a second task. Write a small script that turns the task's output into the package and runs step 5's check, and add one line to the task's prompt that runs the script and reports any output other than `ok`. Ask the user before you change their task.
 - Never a cloud routine: it cannot reach this PC.
 - When a fetch fails, write nothing: the marble keeps its last value. Put when the value was updated in a tile or agenda note, so an old value reads as old.
 
@@ -93,7 +96,7 @@ A **widget** you push or package waits until the user ticks it under "Show". `ac
 
 A built-in marble shows the same way: `marbles-cli pick show:markets`.
 
-Then check the room. A new marble joins the group by the tray, and when that stretch of the taskbar has no room for every marble's text, they all go round, the user's own too. Run `marbles-cli state`: if any island in your marble's stretch has `"round": true`, tell the user and offer to move yours to a stretch with room with `marbles-cli move island/<id> <x>`. `bars` lists each taskbar's free stretches in screen pixels, while `x` counts pixels at 100% scale: divide by that bar's `scale`. Never move the user's own marbles.
+Then check the room. A new marble joins the group by the tray, and when that stretch of the taskbar has no room for every marble's text, they all go round, the user's own too. Run `marbles-cli state`: if any island in your marble's stretch has `"round": true`, tell the user and offer to move yours to a stretch with room with `marbles-cli move island/<id> <x>`. `bars` lists each taskbar's free stretches in screen pixels, while `x` counts pixels at 100% scale: divide by that bar's `scale`. Never move the user's own marbles. A marble that joins a group moves its neighbours along, which is expected. Keep your marble's text short, about 12 characters, so it fits on a crowded taskbar.
 
 ## Change or remove
 
@@ -105,7 +108,7 @@ Then check the room. A new marble joins the group by the tray, and when that str
 - A widget has no `items`. Card content goes in `tiles` or `agenda`.
 - The first part is a glyph (`spark`, `star`, `check`, `clock`, `calendar`, `chart`, `music`, `mic`, or `icon` for the marble's own icon) or a meter. One title and one detail per segment. Meters run from 0 to 1, not 0 to 100.
 - Unknown fields are refused, so a typo fails at once. The guide's "Rules the dock enforces" lists every rule.
-- PowerShell: `ConvertTo-Json` needs `-Depth 6`, or deeper lists come out as text, and `@(@("glyph","chart"))` flattens to one list: write `@(,@("glyph","chart"))`, or write the JSON as a here-string.
+- PowerShell: `ConvertTo-Json` needs `-Depth 6`, or deeper lists come out as text, and `@(@("glyph","chart"))` flattens to one list: write `@(,@("glyph","chart"))`, or write the JSON as a here-string. In a list the comma binds before `+`, so `@('title', $a + ' slow')` has three elements and the dock refuses it: write `@('title', "$a slow")`.
 - Windows PowerShell 5.1 (`powershell.exe`, which Task Scheduler runs) reads a `.ps1` saved without a byte order mark as ANSI, so a literal ▲ in the script reaches the marble as "â–²". In a script, spell symbols out (`[char]0x25B2` for ▲, `[char]0x25BC` for ▼, `[char]0x2026` for …), or save the `.ps1` as UTF-8 with a byte order mark. JSON files are safe either way.
 - Text over the limits is cut with "…" by the dock. Send the full text and put the most useful words first.
 
