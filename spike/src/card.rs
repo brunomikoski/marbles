@@ -494,6 +494,7 @@ impl Card {
     pub fn show(&mut self, content: Content) -> Result<()> {
         let slide = self.slide.take();
         if self.content.as_ref() == Some(&content) {
+            self.saw();
             return Ok(());
         }
         let sheet = self.comp.CreateContainerVisual()?;
@@ -514,7 +515,19 @@ impl Card {
         self.install(sheet, spots, buttons, gear, chip, size)?;
         self.clock = clock;
         self.content = Some(content);
+        self.saw();
         Ok(())
+    }
+
+    fn saw(&mut self) {
+        for spot in &self.spots {
+            let Some(Hit::Open(key)) = &spot.hit else {
+                continue;
+            };
+            if !self.seen.contains(key) {
+                self.seen.push(key.clone());
+            }
+        }
     }
 
     pub fn resolve(&mut self, outcome: &Outcome) -> Result<()> {
@@ -554,14 +567,6 @@ impl Card {
         }
         children.InsertAtTop(&sheet)?;
         self.sheet = Some(sheet);
-        for spot in &spots {
-            let Some(Hit::Open(key)) = &spot.hit else {
-                continue;
-            };
-            if !self.seen.contains(key) {
-                self.seen.push(key.clone());
-            }
-        }
         self.spots = spots;
         self.buttons = buttons;
         self.gear = gear;

@@ -18,6 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const PORTS: std::ops::RangeInclusive<u16> = 47831..=47850;
 const IDLE_PORT: &str = "47899";
+const LINGER: Duration = Duration::from_secs(30);
 const DESKTOP: &str = "claude/event?entry=claude-desktop&host=local_test&attended=1&pid=";
 const ASK: &str = "claude/ask?entry=claude-desktop&host=local_test&attended=1&pid=";
 const CLI_ASK: &str = "claude/ask?entry=cli&host=&attended=1&pid=";
@@ -238,7 +239,8 @@ fn an_update_shows_what_s_new_once() {
     assert_eq!(open["source"], "news");
     assert!(open["sections"][0]["notes"].as_array().is_some_and(|notes| !notes.is_empty()), "{open}");
     dock.run(&["card", "close"]);
-    dock.wait_for("the marble to leave once seen", |s| !shown(s, "news"));
+    thread::sleep(Duration::from_secs(3));
+    assert!(shown(&dock.state(), "news"), "seen, it stays a while in case the user looks again");
     drop(dock);
     let again = Dock::again();
     assert!(!shown(&again.state(), "news"), "What's new shows once");
@@ -1241,7 +1243,22 @@ fn a_package_shown_until_seen_rests_once_its_card_has_shown_it_also_after_a_rest
         assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
         thread::sleep(Duration::from_millis(800));
         dock.run(&["card", "close"]);
-        dock.wait_for("the marble to rest once its card has shown it", |s| island(s, "island/signups").is_null());
+        let closed = Instant::now();
+        thread::sleep(Duration::from_secs(3));
+        assert!(!island(&dock.state(), "island/signups").is_null(), "seen, it stays a while in case the user looks again");
+
+        thread::sleep(LINGER - Duration::from_secs(4) - closed.elapsed());
+        assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
+        thread::sleep(LINGER + Duration::from_secs(1) - closed.elapsed());
+        assert!(!island(&dock.state(), "island/signups").is_null(), "it never leaves while its card is open");
+        dock.run(&["card", "close"]);
+        let closed = Instant::now();
+        thread::sleep(Duration::from_secs(3));
+        assert!(!island(&dock.state(), "island/signups").is_null(), "the last look starts the wait over");
+        dock.within("the marble to rest a while after it was last seen", LINGER + Duration::from_secs(10), |s| {
+            island(s, "island/signups").is_null()
+        });
+        assert!(closed.elapsed() >= LINGER - Duration::from_secs(1), "it rested {:?} after its card closed", closed.elapsed());
     }
     let dock = Dock::again();
     dock.wait_for("the dock to start again", |s| !s["islands"].is_null());

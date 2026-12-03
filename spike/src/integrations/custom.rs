@@ -9,7 +9,9 @@ use crate::fetch;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::settings::{Choice, Field, Kind as FieldKind};
-use crate::status::{Action, Glyph, Integration, Item, Note, Notice, Part, Section, Slot, Status, Tile, Tone, MAX_SEGMENTS, TEXT_LIMIT};
+use crate::status::{
+    Action, Glyph, Integration, Item, Note, Notice, Part, Section, Slot, Status, Tile, Tone, LINGER, MAX_SEGMENTS, TEXT_LIMIT,
+};
 
 const PREFIX: &str = "island/";
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
@@ -88,7 +90,7 @@ pub struct Custom {
     values: Map<String, Value>,
     fresh: Option<Duration>,
     show: Show,
-    read: bool,
+    leaves: Option<Instant>,
     written: Option<Written>,
 }
 
@@ -229,7 +231,7 @@ impl Custom {
             values: Map::new(),
             fresh: None,
             show: Show::Always,
-            read: false,
+            leaves: None,
             written: None,
         })
     }
@@ -285,7 +287,7 @@ impl Custom {
         self.fields = spec.fields.into_iter().map(|(field, _)| field).collect();
         self.fresh = spec.fresh;
         self.show = spec.show;
-        self.read = false;
+        self.leaves = None;
         self.written = Some(Written::new(Duration::ZERO, now));
     }
 
@@ -417,10 +419,10 @@ impl Integration for Custom {
         action
     }
 
-    fn seen(&mut self, key: &str, _: Instant) {
-        if self.show == Show::Seen && !self.read {
-            note!("{} read", self.id);
-            self.read = true;
+    fn seen(&mut self, key: &str, now: Instant) {
+        if self.show == Show::Seen {
+            note!("{} seen: it leaves after {} s without a look", self.id, LINGER.as_secs());
+            self.leaves = Some(now + LINGER);
         }
         let Some(index) = self.entries.iter().position(|entry| entry.key == key) else {
             return;
@@ -437,7 +439,7 @@ impl Integration for Custom {
             Show::For(span) => Some(span),
             Show::Always | Show::Seen => None,
         };
-        let promises = [self.after(self.fresh), self.after(shown)].into_iter().flatten();
+        let promises = [self.after(self.fresh), self.after(shown), self.leaves].into_iter().flatten();
         let ahead = promises.filter_map(|until| until.checked_duration_since(now)).filter(|wait| !wait.is_zero());
         self.entries.iter().filter_map(|entry| next(entry, now)).chain(ahead).min()
     }
@@ -457,12 +459,12 @@ impl Integration for Custom {
         match self.show {
             Show::Always => false,
             Show::For(span) => self.after(Some(span)).is_some_and(|until| now >= until),
-            Show::Seen => self.read,
+            Show::Seen => self.leaves.is_some_and(|at| now >= at),
         }
     }
 
     fn save(&self, _: Instant) -> Value {
-        if !self.read {
+        if self.leaves.is_none() {
             return Value::Null;
         }
         let Some(written) = &self.written else {
@@ -471,7 +473,7 @@ impl Integration for Custom {
         json!({ "read": written.stamp })
     }
 
-    fn restore(&mut self, state: &Value, _: Instant) {
+    fn restore(&mut self, state: &Value, now: Instant) {
         let Some(stamp) = state["read"].as_u64() else {
             return;
         };
@@ -482,7 +484,7 @@ impl Integration for Custom {
         if stamp.abs_diff(written.stamp) > 1 {
             return;
         }
-        self.read = true;
+        self.leaves = Some(now);
     }
 
     fn gone(&self, now: Instant) -> bool {
@@ -1547,12 +1549,17 @@ mod tests {
         assert_eq!(island.save(now), Value::Null, "nothing to remember before it is seen");
 
         island.seen("ana", now);
-        assert!(island.away(now), "the card has shown it, so it rests");
-        assert!(!island.gone(now), "it rests, it does not leave for good");
+        assert!(!island.away(now), "seen, it stays a while in case the user looks again");
+        assert_eq!(island.wake(now), Some(LINGER), "the dock wakes to let it go");
+        let again = now + LINGER / 2;
+        island.seen("ana", again);
+        assert!(!island.away(now + LINGER), "another look starts the wait over");
+        assert!(island.away(again + LINGER), "after a while without a look, it rests");
+        assert!(!island.gone(again + LINGER), "it rests, it does not leave for good");
         assert_eq!(island.items(now).len(), 1, "its rows stay for the next time it comes back");
 
         post(&mut island, signups());
-        assert!(!island.away(now), "the next write shows it again");
+        assert!(!island.away(again + LINGER), "the next write shows it again");
     }
 
     #[test]

@@ -602,7 +602,7 @@ impl App {
 
     fn leave(&mut self, now: Instant) -> Result<()> {
         let mut left = false;
-        while let Some(index) = self.sources.iter().position(|source| source.gone(now)) {
+        while let Some(index) = self.sources.iter().position(|source| source.gone(now) && !self.looked_at(source.id())) {
             note!("{} left", self.sources[index].id());
             self.sources.remove(index);
             left = true;
@@ -692,6 +692,7 @@ impl App {
     }
 
     fn forget_seen(&mut self) {
+        unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, HIDE_MS, None) };
         let seen = self.card.take_seen();
         if seen.is_empty() {
             return;
@@ -704,7 +705,6 @@ impl App {
         if !self.gated {
             save(&self.sources);
         }
-        unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, HIDE_MS, None) };
     }
 
     fn rest_pages(&mut self) {

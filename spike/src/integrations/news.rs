@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::draw::Rgba;
 use crate::inbox::Reply;
-use crate::status::{Action, Glyph, Integration, Item, Note, Part, Section, Status, Tone};
+use crate::status::{Action, Glyph, Integration, Item, Note, Part, Section, Status, Tone, LINGER};
 use crate::update;
 
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
@@ -14,14 +14,14 @@ const KEY: &str = "notes";
 pub struct News {
     version: String,
     notes: Vec<Note>,
-    read: bool,
+    leaves: Option<Instant>,
 }
 
 impl News {
     pub const ID: &'static str = "news";
 
     pub fn new(version: &str, changelog: &str) -> Self {
-        Self { version: version.to_string(), notes: shown(update::notes(changelog, version)), read: false }
+        Self { version: version.to_string(), notes: shown(update::notes(changelog, version)), leaves: None }
     }
 }
 
@@ -101,16 +101,16 @@ impl Integration for News {
         Action::Open(format!("{RELEASES}/tag/v{}", self.version))
     }
 
-    fn seen(&mut self, _: &str, _: Instant) {
-        self.read = true;
+    fn seen(&mut self, _: &str, now: Instant) {
+        self.leaves = Some(now + LINGER);
     }
 
-    fn gone(&self, _: Instant) -> bool {
-        self.read
+    fn gone(&self, now: Instant) -> bool {
+        self.leaves.is_some_and(|at| now >= at)
     }
 
-    fn wake(&self, _: Instant) -> Option<Duration> {
-        None
+    fn wake(&self, now: Instant) -> Option<Duration> {
+        self.leaves?.checked_duration_since(now).filter(|wait| !wait.is_zero())
     }
 }
 
@@ -163,12 +163,18 @@ mod tests {
     }
 
     #[test]
-    fn opening_the_card_once_sends_the_marble_away() {
+    fn the_marble_leaves_a_while_after_its_card_was_last_seen() {
         let mut news = News::new("0.2.0", LOG);
         let now = Instant::now();
         assert!(!news.gone(now));
+        assert_eq!(news.wake(now), None);
         news.seen(KEY, now);
-        assert!(news.gone(now));
+        assert!(!news.gone(now), "it stays in case the user looks again");
+        assert_eq!(news.wake(now), Some(LINGER));
+        let again = now + LINGER / 2;
+        news.seen(KEY, again);
+        assert!(!news.gone(now + LINGER), "another look starts the wait over");
+        assert!(news.gone(again + LINGER));
         assert_eq!(news.open(KEY, now), Action::Open(format!("{RELEASES}/tag/v0.2.0")));
     }
 

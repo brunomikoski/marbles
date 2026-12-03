@@ -200,13 +200,17 @@ impl App {
         self.lanes.iter().position(|lane| lane.ids.iter().any(|member| member == id))
     }
 
+    pub(crate) fn looked_at(&self, id: &str) -> bool {
+        self.card.open && self.lane_of(id) == Some(self.focus)
+    }
+
     pub(crate) fn present(&self, id: &str, now: Instant) -> bool {
         let Some(index) = self.index(id) else {
             return false;
         };
         let source = &self.sources[index];
         let apps = source.apps();
-        let away = source.away(now);
+        let away = source.away(now) && !self.looked_at(id);
         let pinned = self.pinned.iter().any(|pin| pin == id);
         let busy = source.items(now).iter().any(|item| item.busy || item.status.tone == Tone::Attention);
         presence::visible(&apps, |app| self.presence.running(app), pinned, busy, away)

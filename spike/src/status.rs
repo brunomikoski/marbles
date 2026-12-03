@@ -14,6 +14,7 @@ const ROOMY_LIMIT: usize = 22;
 const MAX_PARTS: usize = 4;
 const MAX_TEXTS: usize = 2;
 pub const MAX_SEGMENTS: usize = 6;
+pub const LINGER: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
