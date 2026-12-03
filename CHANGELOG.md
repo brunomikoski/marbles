@@ -68,6 +68,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Marbles no longer vanish when you open or close the hidden-icons arrow (^) by the clock. The taskbar slipped above the marbles, and they stayed hidden until another app came to the front. Now they come back within 3 ms, well under one screen refresh.
 - Marbles no longer end up on top of an app icon after you open or close an app. The taskbar's icons slide and bounce into place for up to 0.7 s, and the marbles used to measure the taskbar halfway through that slide and stay there. Now they wait until the icons stop, then move once.
 - A marble that slides under a mouse you are not moving no longer grabs the card or opens its own. Before, when a card handed over to another marble, the marble under a resting pointer could take the card instead. Move the mouse and hover works as before.
 - Text on a marble stays sharp after the marble changes colour, such as when a task finishes or a finished one leaves. Before, it stayed slightly soft until the next update.

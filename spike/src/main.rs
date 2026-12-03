@@ -75,7 +75,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ASFW_ANY,
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW,
     PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SetTimer, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE,
+    SetTimer, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_FOCUS, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_SYSTEM_FOREGROUND, IDC_ARROW, MA_NOACTIVATE, MSG,
     OBJID_WINDOW, PM_REMOVE, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_MOUSEWHEEL, WM_RBUTTONDOWN, SW_SHOWNORMAL,
     WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
@@ -265,7 +265,7 @@ struct App {
     seen: POINT,
     handing: Option<Handoff>,
     inbox: Option<Receiver<Letter>>,
-    hook: HWINEVENTHOOK,
+    hooks: [HWINEVENTHOOK; 2],
     paused: bool,
     drops: u32,
     nudged: Option<Instant>,
@@ -1307,18 +1307,9 @@ fn open_log() {
     }
 }
 
-fn hook_bar(bar: &Taskbar) -> HWINEVENTHOOK {
-    unsafe {
-        SetWinEventHook(
-            EVENT_OBJECT_LOCATIONCHANGE,
-            EVENT_OBJECT_LOCATIONCHANGE,
-            None,
-            Some(on_event),
-            bar.pid(),
-            0,
-            WINEVENT_OUTOFCONTEXT,
-        )
-    }
+fn hook_bar(bar: &Taskbar) -> [HWINEVENTHOOK; 2] {
+    [EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_FOCUS]
+        .map(|event| unsafe { SetWinEventHook(event, event, None, Some(on_event), bar.pid(), 0, WINEVENT_OUTOFCONTEXT) })
 }
 
 fn front_image() -> Option<String> {
@@ -1349,6 +1340,12 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
             note!("an app with an island came to the front: pid {pid}");
             app.refresh()
         });
+        return;
+    }
+    // The taskbar rises a moment after the foreground event, too late for the raise above; it takes focus
+    // only once it has risen.
+    if event == EVENT_OBJECT_FOCUS {
+        with_app(|app| app.lift("taskbar took focus"));
         return;
     }
     if object != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 {
@@ -1807,7 +1804,7 @@ fn run() -> Result<()> {
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
         );
     }
-    let hook = hook_bar(&rails[0].bar);
+    let hooks = hook_bar(&rails[0].bar);
     let presence = Presence::new(hwnd, watched);
     let detected = catalog::detect_installed(|exe| presence.running(exe));
     let first_run = saved[settings::DOCK]["lanes"].is_null() && saved[settings::DOCK]["groups"].is_null();
@@ -1859,7 +1856,7 @@ fn run() -> Result<()> {
             seen: menu::cursor(),
             handing: None,
             inbox,
-            hook,
+            hooks,
             paused: false,
             drops: 0,
             nudged: None,

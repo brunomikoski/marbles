@@ -108,6 +108,18 @@ impl Rail {
         Ok(gap::settle(&mut self.free, &mut self.seen, gaps, last))
     }
 
+    // The stage draws the island and the rail only takes the pointer, so the taskbar can slip between them and
+    // hide the island while the rail still sits on top.
+    fn dropped(&self) -> bool {
+        if !self.shown {
+            return false;
+        }
+        if below(self.stage.hwnd(), self.bar.hwnd) {
+            return true;
+        }
+        below(self.hwnd, self.bar.hwnd)
+    }
+
     pub fn open_spans(&self) -> Vec<(f32, f32)> {
         let margin = crate::margin(&self.bar);
         self.free
@@ -278,10 +290,12 @@ impl App {
         let mut bars = Taskbar::all()?;
         let first = bars.remove(0);
         if first.hwnd != self.rails[0].bar.hwnd {
-            unsafe {
-                let _ = UnhookWinEvent(self.hook);
+            for hook in self.hooks {
+                unsafe {
+                    let _ = UnhookWinEvent(hook);
+                }
             }
-            self.hook = crate::hook_bar(&first);
+            self.hooks = crate::hook_bar(&first);
         }
         let homes: Vec<String> = self.lanes.iter().map(|lane| self.rails[lane.rail].bar.id.clone()).collect();
         let mut rebuilt = vec![self.rails[0].adopt(&self.comp, first)?];
@@ -570,11 +584,15 @@ impl App {
         let after = self.top_after;
         self.stop(TOP_TIMER);
         self.check_top(TOP_FALLBACK_MS);
-        if !self.rails.iter().any(|rail| rail.shown && below(rail)) {
+        self.lift(&format!("{after} ms check"))
+    }
+
+    pub(crate) fn lift(&mut self, check: &str) -> Result<()> {
+        if !self.rails.iter().any(Rail::dropped) {
             return Ok(());
         }
         self.drops += 1;
-        note!("island was below the taskbar: re-raised (drop {}, {after} ms check)", self.drops);
+        note!("island was below the taskbar: re-raised (drop {}, {check})", self.drops);
         self.raise()
     }
 
@@ -587,13 +605,13 @@ impl App {
     }
 }
 
-fn below(rail: &Rail) -> bool {
-    let mut current = rail.hwnd;
+fn below(window: HWND, bar: HWND) -> bool {
+    let mut current = window;
     for _ in 0..1024 {
         let Ok(above) = (unsafe { GetWindow(current, GW_HWNDPREV) }) else {
             return false;
         };
-        if above == rail.bar.hwnd {
+        if above == bar {
             return true;
         }
         current = above;

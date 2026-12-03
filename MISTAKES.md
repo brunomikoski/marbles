@@ -102,6 +102,9 @@ The free space was measured once, 200 ms after the taskbar's last event. Windows
 The taskbar sometimes moves above other topmost windows with no click at all.
 **Rule:** walk the z-order 300 ms after every foreground change and taskbar event, and every 5 s as a fallback, because Windows raises no event when another window moves above ours. Raise the island again and log each drop with the check that caught it.
 
+The check later looked only at the window that takes the pointer. Once the stage started drawing the island in a window of its own, the taskbar could slip between the two: opening or closing the hidden-icons arrow left the pointer window on top and the stage under the taskbar, so the island vanished with no drop logged. The re-raise on the foreground event also lost a race: the taskbar rises about 1 ms after that event fires.
+**Rule:** check the window that draws, not only the one that takes the pointer. Re-check on the taskbar's focus event, which fires about 2.5 ms after it has risen.
+
 ## Marble text stayed soft after every colour change
 
 A marble that pops on a tone change scales from 0.9 back to 1 with a Composition spring. The spring reports 1.0 when it ends, but the text it leaves behind measured 197 at its sharpest edge, against 208 after a plain swap. The founder's soft text was also, in part, a dock built before the earlier sharpness fix: it had run since 12:57 while the fix landed at 13:40.

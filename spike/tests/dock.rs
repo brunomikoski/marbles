@@ -6,6 +6,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, FindWindowW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SetWindowPos, GW_HWNDPREV,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+};
 
 const PORT: &str = "47831";
 const IDLE_PORT: &str = "47899";
@@ -1287,4 +1293,60 @@ fn now_playing_shows_the_song_and_a_player_card() {
         dock.send("media/now", paused.clone());
         texts_of(s, "media") == ["Teardrop", "Paused"]
     });
+}
+
+fn top_window(pid: u32, class: PCWSTR, on: &RECT) -> Option<HWND> {
+    let mut after = None;
+    loop {
+        let hwnd = unsafe { FindWindowExW(None, after, class, PCWSTR::null()) }.ok()?;
+        after = Some(hwnd);
+        let mut owner = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+        let mut rect = RECT::default();
+        let _ = unsafe { GetWindowRect(hwnd, &mut rect) };
+        let meets = rect.left < on.right && on.left < rect.right && rect.top < on.bottom && on.top < rect.bottom;
+        if owner == pid && meets && unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return Some(hwnd);
+        }
+    }
+}
+
+fn under(window: HWND, bar: HWND) -> bool {
+    let mut current = window;
+    while let Ok(above) = unsafe { GetWindow(current, GW_HWNDPREV) } {
+        if above == bar {
+            return true;
+        }
+        current = above;
+    }
+    false
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_island_comes_back_when_the_taskbar_slips_between_its_windows() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    let bar = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.expect("the taskbar");
+    let mut on = RECT::default();
+    unsafe { GetWindowRect(bar, &mut on) }.unwrap();
+    let pid = dock.island.id();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let stage = loop {
+        if let Some(stage) = top_window(pid, w!("IslandSpikeStage"), &on) {
+            break stage;
+        }
+        assert!(Instant::now() < deadline, "the island never showed on the taskbar");
+        thread::sleep(Duration::from_millis(50));
+    };
+    let rail = top_window(pid, w!("IslandSpike"), &on).expect("the window that takes the pointer");
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    unsafe { SetWindowPos(stage, Some(rail), 0, 0, 0, 0, flags) }.unwrap();
+    unsafe { SetWindowPos(bar, Some(rail), 0, 0, 0, 0, flags) }.unwrap();
+    assert!(under(stage, bar) && !under(rail, bar), "the taskbar sits between the two windows, as a tray click leaves it");
+    let deadline = Instant::now() + Duration::from_secs(7);
+    while under(stage, bar) {
+        assert!(Instant::now() < deadline, "the island stayed under the taskbar");
+        thread::sleep(Duration::from_millis(50));
+    }
 }
