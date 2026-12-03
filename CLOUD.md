@@ -1,6 +1,6 @@
 # Cloud bridge
 
-How services in the cloud (claude.ai, Claude Duet, ChatGPT, Claude Code cloud sessions, CI, Zapier) show islands on the user's PC and get answers back. Status on 2026-12-02: a plan. Nothing here is built, it lands with the backend (`DISTRIBUTION.md`, "Accounts"), and every proposal waits for the founder's yes.
+How services in the cloud (claude.ai, Claude Duet, ChatGPT, Grok, Claude Code cloud sessions, CI, Zapier) show islands on the user's PC and get answers back. Status on 2026-12-03: parked by the founder. Marbles is a local app that only needs to react while it runs, and a server relay works against that. Nothing here is built. The plan and the findings below stay for when a real need comes back, and every proposal still waits for the founder's yes.
 
 ## Why the inbox is not enough
 
@@ -113,6 +113,49 @@ For services that only take a URL (IFTTT, some webhooks), the token may go in th
 
 About 2.5 weeks on top of accounts.
 
+## Findings, 2026-12-03
+
+Researched right before the bridge was parked, so a later attempt starts here.
+
+### MCP is the shared door
+
+claude.ai, Claude Duet, ChatGPT and Grok all reach outside tools the same way: a remote MCP server at a public URL, with OAuth sign-in. One server serves them all, with no code per app. A bot that speaks no MCP (Telegram, Discord, CI) uses the webhook.
+
+| App | What it supports | Source |
+|---|---|---|
+| claude.ai, Claude mobile, Cowork | Custom connectors with OAuth. Claude uses a Client ID Metadata Document (CIMD) when the authorization server advertises it, and falls back to Dynamic Client Registration (DCR) otherwise. The `resource` in the protected-resource metadata must match the URL the user pastes exactly, path included. Redirect: `https://claude.ai/api/mcp/auth_callback`. User reports show connections failing at Connect even after registration succeeds, so test early. | [Claude docs](https://www.claude.com/docs/connectors/building/authentication), [user reports](https://github.com/anthropics/claude-ai-mcp/issues) |
+| Claude Duet | Research preview since October 2026. It uses the connectors already set up in Claude. Nothing official says whether that includes custom connectors. | [Help article](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet) |
+| Grok | The xAI API takes remote MCP servers as tools (official). Custom connectors in the Grok app are reported only by third-party sites. | [xAI docs](https://docs.grok.com/developers/tools/remote-mcp), [third party](https://skillsplayground.com/integrations/grok/) |
+| ChatGPT | Developer mode takes a connector URL, as under "Who connects how". Not rechecked. | |
+
+### Endpoints
+
+All on the existing Worker, beside `/v1/session` and `/v1/pass`.
+
+| Endpoint | Job |
+|---|---|
+| `POST /mcp` | The MCP server over Streamable HTTP, with the tools under "MCP tools". |
+| `GET /.well-known/oauth-protected-resource/mcp` | Tells the app where to sign in (RFC 9728). |
+| `GET /.well-known/oauth-authorization-server` | Lists the authorize, token and register endpoints (RFC 8414). |
+| `GET /authorize`, `POST /token`, `POST /register` | The existing `/signin` page, then one consent line: "Let claude.ai show islands on your dock?" Cloudflare's `workers-oauth-provider` library covers the OAuth side and DCR. Its CIMD support was not confirmed; claude.ai falls back to DCR. |
+| `POST /v1/island/<id>`, `POST /v1/island/<id>/clear`, `POST /v1/ask`, `GET /v1/ask/<ask_id>` | The webhook, as under "Webhook", with `/v1/` in front. |
+| `GET /v1/dock` | The dock's WebSocket, signed in with its device token, into the account's Durable Object. |
+
+### A standard other apps can use
+
+1. One body: the island JSON from `GUIDELINES.md`, "Build an island", frozen as island v1. The same JSON on the local inbox, the webhook and MCP.
+2. A JSON Schema of it at `/schema/island-v1.json`, used as `show_island`'s `inputSchema`, so any model sees the field rules before it calls. The rules a schema cannot say (the order of parts, segments) come back as refusals.
+3. One validator: the checks in `spike/src/integrations/custom.rs` (`read` and what it calls) move into a small crate built for the dock and, as WASM, for the Worker. Both refuse with the same words, and there is no second validator in TypeScript to drift. The checks use the dock's `status`, `settings` and `icon` types, which move with them. About 1 day.
+4. Versions: new optional fields stay v1. A breaking change gets `/v2/` routes, and v1 keeps working.
+
+### Before real users connect
+
+Our own domain comes first. Every user's app saves the connector URL, and `resource` must match it exactly, so moving off `workers.dev` later breaks every connection.
+
+### If this is picked up again
+
+Start with a half-day spike on `workers.dev`: OAuth plus a `/mcp` whose `show_island` only logs the call. Add it as a custom connector in claude.ai, Duet and Grok. It answers the two open points: whether claude.ai connects cleanly, and whether Duet calls custom connectors at all. Then follow "Order of work", with the validator crate before the server checks bodies.
+
 ## Open questions
 
 | Question | Notes |
@@ -120,5 +163,5 @@ About 2.5 weeks on top of accounts.
 | Server stack | Cloudflare Workers with one Durable Object per account holding that account's sockets. Decided 2026-12-02 with the rest of the online services (`DISTRIBUTION.md`, "Private beta"). |
 | Sign-in provider | Whatever runs accounts must act as an OAuth authorization server that claude.ai and ChatGPT can register with. The beta's accounts are our own Worker, so the MCP door adds that OAuth server there; check Cloudflare's OAuth provider library for Workers before building it. |
 | Free tier | Proposal: cloud bridge paid, local inbox free. |
-| Local MCP | The same tool list over stdio (`marbles-cli mcp`) would let Claude Desktop's chat drive the dock with no server. About 1 day. Only if someone asks. |
+| Local MCP | The same tool list over stdio (`marbles-cli mcp`) would let Claude Desktop's chat drive the dock with no server. About 1 day. Only if someone asks. Unlike the cloud bridge, it needs no server, so it fits the 2026-12-03 call to stay local. |
 | Phone answers | The dock is the PC. If the PC is off, an `ask` waits. Answering from a phone is a separate product question. |
