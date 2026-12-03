@@ -186,7 +186,7 @@ One account keeps the user's connections and island setups. Each PC picks a prof
 | World clock (built) | Widget | Clock glyph, then city and time for the first two cities, split by a divider. The card lists every city with its offset. | Calm |
 | Calendar (built) | Widget | Calendar glyph, next event, "in 12m", from up to 8 secret iCal links (Google, Outlook, iCloud). From 5 minutes before, the time turns bold. The card is one day's agenda with arrows to the days before and after. A heads-up card rises 2 minutes before a meeting (off, 2, 5 or 10 minutes under the gear); a click on it, or on an event, opens its Meet, Zoom, Teams or Webex link. | Calm |
 | Markets (built): BTC price, euro in reais | Widget | Symbol, value, ▲ or ▼, two at a time | Calm |
-| Now playing (built) | Widget | Music glyph, the title and the artist, or "Paused"; the glyph alone, round, when nothing plays. Follows anything that talks to Windows' media controls (Spotify, a browser tab, Media Player, VLC and the rest) and prefers whatever is playing. The card is a player with the system volume. | Calm |
+| Now playing (built) | Widget | Music glyph, the title and the artist, or "Paused" for 30 seconds after a pause; the glyph alone, round, when nothing plays. Follows anything that talks to Windows' media controls (Spotify, a browser tab, Media Player, VLC and the rest), prefers whatever is playing, and with nothing playing keeps the one paused last in the card so it can be resumed. The card is a player with the system volume. | Calm |
 | Business dashboard cycling through numbers all day | Widget with pages | Metric name, value | Calm |
 
 ## Build an island

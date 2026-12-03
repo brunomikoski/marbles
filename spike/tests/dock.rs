@@ -1314,6 +1314,15 @@ fn now_playing_shows_the_song_and_a_player_card() {
         dock.send("media/now", paused.clone());
         texts_of(s, "media") == ["Teardrop", "Paused"]
     });
+    let mut old = paused.clone();
+    old["title"] = json!("Unfinished Sympathy");
+    old["age"] = json!(900_000);
+    dock.wait_for("a song paused long ago rests on the note", |s| {
+        dock.send("media/now", old.clone());
+        texts_of(s, "media").is_empty()
+    });
+    let opened: Value = serde_json::from_str(&dock.run(&["card", "open", "media"]).out).unwrap();
+    assert_eq!(opened["sections"][0]["player"]["title"], "Unfinished Sympathy");
 }
 
 fn top_window(pid: u32, class: PCWSTR, on: &RECT) -> Option<HWND> {

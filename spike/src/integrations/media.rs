@@ -10,6 +10,7 @@ use crate::status::{Action, Glyph, Integration, Item, Part, Player, Section, Sta
 
 const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 const WHEEL_STEP: f32 = 0.02;
+const LINGER: Duration = Duration::from_secs(30);
 const NOTHING: &str = "Nothing playing";
 const HINT: &str = "Play music or a video in any app";
 const APPS: [(&str, &str); 18] = [
@@ -44,6 +45,13 @@ struct Now {
     forward: bool,
     seek: bool,
     timeline: Option<Timeline>,
+    paused: Option<Instant>,
+}
+
+impl Now {
+    fn rested(&self, at: Instant) -> bool {
+        self.paused.is_some_and(|since| at.saturating_duration_since(since) >= LINGER)
+    }
 }
 
 pub struct Media {
@@ -85,16 +93,28 @@ impl Media {
             _ => None,
         };
         let flag = |key: &str| body[key].as_bool().unwrap_or(false);
+        let (app, title, artist, playing) = (app_name(&app), text(body, "title"), text(body, "artist"), flag("playing"));
+        let before = self.now.as_ref().filter(|now| now.app == app && now.title == title && now.artist == artist);
+        let paused = match (playing, before) {
+            (true, _) => None,
+            (false, Some(before)) if before.playing => Some(at),
+            (false, Some(before)) => before.paused,
+            (false, None) => {
+                let ago = Duration::from_millis(body["age"].as_u64().unwrap_or(0)).min(LINGER);
+                Some(at.checked_sub(ago).unwrap_or(at))
+            }
+        };
         self.now = Some(Now {
-            app: app_name(&app),
-            title: text(body, "title"),
-            artist: text(body, "artist"),
-            playing: flag("playing"),
+            app,
+            title,
+            artist,
+            playing,
             back: flag("back"),
             toggle: flag("toggle"),
             forward: flag("forward"),
             seek: flag("seek"),
             timeline,
+            paused,
         });
     }
 
@@ -132,6 +152,10 @@ impl Media {
                     line.since = at;
                 }
                 now.playing = !now.playing;
+                now.paused = match now.playing {
+                    true => None,
+                    false => Some(at),
+                };
                 self.send(Order::Toggle);
             }
             ("back", _) => {
@@ -256,9 +280,9 @@ impl Integration for Media {
         vec![Section::Player(Box::new(player))]
     }
 
-    fn idle(&self, _: Instant) -> Status {
+    fn idle(&self, at: Instant) -> Status {
         let glyph = Part::Glyph(Glyph::Music, INK);
-        let Some(now) = &self.now else {
+        let Some(now) = self.now.as_ref().filter(|now| !now.rested(at)) else {
             return Status::new(Tone::Calm, vec![glyph]);
         };
         let title = match now.title.is_empty() {
@@ -291,8 +315,9 @@ impl Integration for Media {
         }
     }
 
-    fn wake(&self, _: Instant) -> Option<Duration> {
-        None
+    fn wake(&self, at: Instant) -> Option<Duration> {
+        let since = self.now.as_ref()?.paused?;
+        (since + LINGER).checked_duration_since(at).filter(|left| !left.is_zero())
     }
 
     fn widget(&self) -> bool {
@@ -362,6 +387,53 @@ mod tests {
         assert_eq!(media.idle(at).parts[2], Part::Detail("Paused".into()));
         let line = player(&media, at).timeline.unwrap();
         assert_eq!(line.at(at + Duration::from_secs(9), false), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_pause_shows_for_half_a_minute_then_rests_on_the_note() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        post(&mut media, "now", song(), at);
+        assert_eq!(media.wake(at), None);
+        let mut paused = song();
+        paused["playing"] = json!(false);
+        paused["age"] = json!(900_000);
+        let later = at + Duration::from_secs(5);
+        post(&mut media, "now", paused, later);
+        assert_eq!(media.idle(later).parts[2], Part::Detail("Paused".into()));
+        assert_eq!(media.wake(later), Some(LINGER));
+        let rested = later + LINGER;
+        assert_eq!(media.idle(rested).parts, [Part::Glyph(Glyph::Music, INK)]);
+        assert_eq!(media.wake(rested), None);
+        let player = player(&media, rested);
+        assert_eq!(player.title, "Teardrop");
+        assert!(player.toggle && !player.playing);
+    }
+
+    #[test]
+    fn a_song_paused_long_ago_rests_on_the_note_at_once() {
+        let mut media = Media::new(None);
+        let at = Instant::now() + LINGER;
+        let mut old = song();
+        old["playing"] = json!(false);
+        old["age"] = json!(900_000);
+        post(&mut media, "now", old, at);
+        assert_eq!(media.idle(at).parts, [Part::Glyph(Glyph::Music, INK)]);
+        assert_eq!(player(&media, at).title, "Teardrop");
+    }
+
+    #[test]
+    fn pausing_from_the_card_starts_the_wait_and_the_watcher_keeps_it() {
+        let (remote, _listener) = media::channel();
+        let mut media = Media::new(Some(remote));
+        let at = Instant::now();
+        post(&mut media, "now", song(), at);
+        media.press("toggle", None, at);
+        let mut paused = song();
+        paused["playing"] = json!(false);
+        post(&mut media, "now", paused, at + Duration::from_secs(20));
+        assert_eq!(media.wake(at + Duration::from_secs(20)), Some(Duration::from_secs(10)));
+        assert_eq!(media.idle(at + LINGER).parts, [Part::Glyph(Glyph::Music, INK)]);
     }
 
     #[test]

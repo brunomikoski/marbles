@@ -249,17 +249,14 @@ impl Watcher {
         if current.as_ref().is_some_and(playing) {
             return current;
         }
-        if let Some(other) = self.watched.iter().map(|w| &w.session).find(|session| playing(session)) {
-            return Some(other.clone());
-        }
-        current.or_else(|| self.watched.first().map(|w| w.session.clone()))
+        let marks: Vec<(bool, i64)> = self.watched.iter().map(|w| (playing(&w.session), touched(&w.session))).collect();
+        latest(&marks).map(|index| self.watched[index].session.clone())
     }
 
     fn publish(&mut self, post: &Post, track: bool) {
-        let shown = self.pick();
-        let moved = shown.as_ref().map(source) != self.shown.as_ref().map(source);
-        self.shown = shown;
+        self.shown = self.pick();
         let now = read(self.shown.as_ref(), self.sound.as_ref());
+        let moved = self.posted.as_ref().is_none_or(|before| song(before) != song(&now));
         if track || moved {
             let art = self.shown.as_ref().and_then(art).unwrap_or_default();
             if self.art.as_ref() != Some(&art) {
@@ -315,6 +312,18 @@ fn listen(session: &Session, sender: &Sender<Note>) -> Result<[i64; 3]> {
 
 fn playing(session: &Session) -> bool {
     session.GetPlaybackInfo().and_then(|info| info.PlaybackStatus()).is_ok_and(|status| status == Playback::Playing)
+}
+
+fn touched(session: &Session) -> i64 {
+    session.GetTimelineProperties().and_then(|line| line.LastUpdatedTime()).map(|t| t.UniversalTime).unwrap_or(0)
+}
+
+fn latest(marks: &[(bool, i64)]) -> Option<usize> {
+    (0..marks.len()).max_by_key(|&index| marks[index])
+}
+
+fn song(value: &Value) -> [&Value; 3] {
+    [&value["app"], &value["title"], &value["artist"]]
 }
 
 fn source(session: &Session) -> String {
@@ -474,6 +483,26 @@ mod tests {
         drop(endpoints);
         let again = unsafe { enumerator.UnregisterEndpointNotificationCallback(&client) };
         assert!(again.is_err(), "dropping the listener unregisters it");
+    }
+
+    #[test]
+    fn with_nothing_playing_the_one_paused_last_is_shown() {
+        assert_eq!(latest(&[(false, 50), (false, 90), (false, 70)]), Some(1));
+        assert_eq!(latest(&[]), None);
+    }
+
+    #[test]
+    fn a_playing_session_beats_one_paused_later() {
+        assert_eq!(latest(&[(false, 90), (true, 10), (false, 95)]), Some(1));
+    }
+
+    #[test]
+    fn another_song_or_app_counts_as_a_move() {
+        let before = json!({ "app": "Chrome", "title": "Video", "artist": "Channel", "playing": false });
+        let resumed = json!({ "app": "Chrome", "title": "Video", "artist": "Channel", "playing": true });
+        let other = json!({ "app": "Chrome", "title": "Call", "artist": "Channel" });
+        assert_eq!(song(&before), song(&resumed));
+        assert_ne!(song(&before), song(&other));
     }
 
     #[test]
