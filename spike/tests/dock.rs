@@ -937,6 +937,28 @@ fn a_pushed_widget_shows_its_tiles_and_a_refusal_is_a_bad_request() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn state_says_which_marbles_went_round_for_lack_of_room() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let alone =
+        dock.send("island/wide-0", json!({ "kind": "activity", "title": "Wide", "parts": [["glyph", "spark"], ["title", "Rendering"]] }));
+    assert_eq!(alone.code, 0, "{}", alone.err);
+    let roomy = dock.wait_for("one marble", |s| !island(s, "island/wide-0").is_null());
+    assert_eq!(island(&roomy, "island/wide-0")["round"], false);
+    for n in 1..14 {
+        let body = json!({ "kind": "activity", "title": "Wide",
+            "parts": [["glyph", "spark"], ["title", "Rendering shot twelve"], ["detail", "frame 96 of 240"]] });
+        let run = dock.send(&format!("island/wide-{n}"), body);
+        assert_eq!(run.code, 0, "{}", run.err);
+    }
+    let crowded = dock.wait_for("a crowded stretch", |s| island(s, "island/wide-13")["round"] == true);
+    let rect = &island(&crowded, "island/wide-13")["rect"];
+    let (width, height) = (rect[2].as_i64().unwrap() - rect[0].as_i64().unwrap(), rect[3].as_i64().unwrap() - rect[1].as_i64().unwrap());
+    assert!(width <= height, "a round marble is no wider than it is tall: {rect}");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_package_file_shows_updates_and_leaves_while_the_dock_runs() {
     let folder = std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.packages"));
     std::fs::create_dir_all(&folder).unwrap();
@@ -954,7 +976,15 @@ fn a_package_file_shows_updates_and_leaves_while_the_dock_runs() {
         assert!(Instant::now() < deadline, "the package never reached the dock");
         thread::sleep(Duration::from_millis(100));
     }
-    dock.wait_for("the package's marble", |s| texts_of(s, "island/live").contains(&"37 now".to_string()));
+    let shown = dock.wait_for("the package's marble", |s| texts_of(s, "island/live").contains(&"37 now".to_string()));
+    assert_eq!(island(&shown, "island/live")["round"], false, "a marble with room shows its text");
+    let mut alert = visitors("40 now");
+    alert["tone"] = json!("alert");
+    std::fs::write(&file, alert.to_string()).unwrap();
+    let check = dock.send("package/live", json!({}));
+    assert_eq!(check.code, 1, "a refused package fails the check");
+    assert!(check.err.contains("always calm"), "{}", check.err);
+    assert!(texts_of(&dock.state(), "island/live").contains(&"37 now".to_string()), "a refused file leaves the marble as it was");
     let swap = folder.join("live.json.tmp");
     std::fs::write(&swap, visitors("52 now").to_string()).unwrap();
     std::fs::rename(&swap, &file).unwrap();

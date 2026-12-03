@@ -193,11 +193,13 @@ impl App {
             .iter()
             .map(|lane| {
                 let spot = self.spot(lane.key());
+                let seat = self.seat_rect(lane);
                 json!({
                     "ids": lane.ids,
                     "status": status(lane.island.status()),
                     "bar": self.rails[lane.rail].bar.id,
-                    "rect": self.seat_rect(lane).map(rect),
+                    "rect": seat.map(rect),
+                    "round": seat.is_some_and(round),
                     "placed": spot.is_some(),
                 })
             })
@@ -236,6 +238,10 @@ impl App {
 
 fn rect(r: RECT) -> Value {
     json!([r.left, r.top, r.right, r.bottom])
+}
+
+fn round(r: RECT) -> bool {
+    r.right - r.left < r.bottom - r.top
 }
 
 fn status(s: &Status) -> Value {
@@ -294,4 +300,15 @@ fn section(s: &Section) -> Value {
 
 fn param(query: &str, name: &str) -> Option<String> {
     query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == name).map(|(_, value)| value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_island_narrower_than_it_is_tall_is_round() {
+        assert!(round(RECT { left: 0, top: 2100, right: 50, bottom: 2160 }));
+        assert!(!round(RECT { left: 0, top: 2100, right: 320, bottom: 2160 }));
+    }
 }

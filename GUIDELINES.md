@@ -106,7 +106,7 @@ The user arranges the islands by hand, the dock sizes them, and an integration n
 5. Dropping an island on the middle of another merges them. Pressing and holding a merged island for 450 ms pulls out the member under the pointer, which then follows the pointer.
 6. An island nobody placed joins the group before the tray of the main taskbar, nearest the tray. "Reset position" in the right-click menu sends a placed island back there.
 
-From the command line, `marbles-cli move <island> <x> [bar]` drops an island `x` px from the start of a taskbar into the group there (negative: from its end, `auto`: back to the row), and `marbles-cli pointer down|move <x> <y>`, `marbles-cli pointer up` and `marbles-cli pointer hold` replay a drag. `marbles-cli state` lists every taskbar under `bars` with its free stretches, each island's `bar`, `rect` and `placed`, and while a drag is on, `held` and `floating`.
+From the command line, `marbles-cli move <island> <x> [bar]` drops an island `x` px from the start of a taskbar into the group there (negative: from its end, `auto`: back to the row), and `marbles-cli pointer down|move <x> <y>`, `marbles-cli pointer up` and `marbles-cli pointer hold` replay a drag. `x` counts pixels at 100% display scale: divide a screen position by the taskbar's `scale`. `marbles-cli state` lists every taskbar under `bars` with its `scale` and its free stretches in screen pixels, each island's `bar`, `rect`, `placed` and `round` (true while it shows only its first part, as a circle), and while a drag is on, `held` and `floating`.
 
 An integration never draws a menu or a settings window. It declares **fields**, and the dock draws them, keeps their values and hands them back on the next start:
 
@@ -212,7 +212,9 @@ marbles-cli state
 
 `marbles-cli state` shows what the dock is drawing: `source` is the island on screen, `items` are its rows, and `islands` lists every island on the taskbar.
 
-A pushed activity or own island joins the taskbar by itself. A pushed widget waits until the user ticks it under "Show". When the user asked you for the widget, tick it for them: `marbles-cli pick show:island/<id>`. The pick toggles, as a click on the menu does, so run it only while `marbles-cli state` does not list the island under `islands`; a second run hides it again. The tick stays after the dock restarts.
+A pushed activity or own island joins the taskbar by itself. A pushed widget waits until the user ticks it under "Show". When the user asked you for the widget, tick it for them: `marbles-cli pick show:island/<id>`. The pick toggles, as a click on the menu does, so run it only while `marbles-cli state` does not list the island under `islands`; a second run hides it again. It prints the dock's state, like `marbles-cli state`. The tick stays after the dock restarts.
+
+A new island joins the group before the tray. When that stretch of the taskbar has no room for every island's text, they all go round, the user's own islands too. Check `marbles-cli state` after your island arrives: if any island in its stretch shows `"round": true`, tell the user, and offer to move yours to a stretch with room (`bars` lists the free stretches) with `marbles-cli move island/<id> <x>`. Never move the user's own islands.
 
 ### Body
 
@@ -357,16 +359,18 @@ A package is an island kept as a file. Write the file and the island shows; writ
 - The file is `<id>.json` in the dock's `packages` folder: `%LOCALAPPDATA%\Marbles\data\packages\` for an installed Marbles. Marbles Settings, Browse has "Open packages folder". The file name is the island's id, so `visitors.json` is `island/visitors`: `a-z`, `0-9` and `-` only.
 - It holds the body fields above, and optionally `version` and `author`. `kind` is `widget` when left out. An `id` field may be left out; when given it must match the file name.
 - The dock watches the folder and checks each file as it checks a post. A file it refuses (bad JSON, a broken rule) leaves the island as it was, and the log ("Open log" in the right-click menu) says why.
-- Write the whole file each time. Writing it under another name, such as `visitors.json.tmp`, and renaming it over the old one means the dock never reads half a file.
+- To learn whether the dock took your file, run `marbles-cli send package/<id> '{}'` right after writing it. It reads the file again and prints `ok`, or prints the reason and exits 1, so a scheduled job can report a refusal instead of failing quietly.
+- Write the whole file each time, in UTF-8; a byte order mark at its start is fine. Windows PowerShell 5.1 reads a `.ps1` script saved without a byte order mark as ANSI, so a script for it spells symbols out, as in `[char]0x25B2` for ▲. Writing it under another name, such as `visitors.json.tmp`, and renaming it over the old one means the dock never reads half a file.
 - A widget from a package still waits for the user's "Show" tick, as a pushed one does (see "Route" above).
 - A post to `/island/<id>` replaces what a package shows until the file changes again or the dock restarts.
 
 ```powershell
 $json = @{ title = "Site visitors"; parts = @(@("glyph","chart"), @("detail","shop"), @("title","37 now"))
-           tiles = @(@{ key = "shop"; label = "shop.example.com"; value = "1,284"; note = "today ▲ 12.5%" }) } | ConvertTo-Json -Depth 5
+           tiles = @(@{ key = "shop"; label = "shop.example.com"; value = "1,284"; note = "today $([char]0x25B2) 12.5%" }) } | ConvertTo-Json -Depth 5
 $dir = "$env:LOCALAPPDATA\Marbles\data\packages"
 Set-Content "$dir\visitors.json.tmp" $json -Encoding utf8
 Move-Item "$dir\visitors.json.tmp" "$dir\visitors.json" -Force
+& "$env:LOCALAPPDATA\Marbles\current\marbles-cli.exe" send package/visitors '{}'
 ```
 
 ### Rules the dock enforces

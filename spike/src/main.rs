@@ -535,10 +535,14 @@ impl App {
                 continue;
             }
             if route == catalog::ROUTE {
-                if let Some(dir) = catalog::packages_dir() {
-                    catalog::sync_package(&dir, &path, &mut self.sources, &mut self.packages, now);
+                let outcome = match catalog::packages_dir() {
+                    Some(dir) => catalog::sync_package(&dir, &path, &mut self.sources, &mut self.packages, now),
+                    None => Err("this dock has no packages folder".into()),
+                };
+                match outcome {
+                    Ok(()) => reply.send("ok".into()),
+                    Err(error) => reply.send(serde_json::json!({ "error": error }).to_string()),
                 }
-                reply.send("ok".into());
                 pushed = true;
                 continue;
             }

@@ -135,7 +135,7 @@ pub fn load_packages_from(dir: &Path, sources: &mut Vec<Box<dyn Integration>>, n
     let mut paths: Vec<PathBuf> =
         entries.filter_map(Result::ok).map(|entry| entry.path()).filter(|path| package_id(path).is_some()).collect();
     paths.sort();
-    paths.iter().filter_map(|path| load_package(path, sources, now)).collect()
+    paths.iter().filter_map(|path| load_package(path, sources, now).ok()).collect()
 }
 
 pub fn watch(post: Post) {
@@ -200,29 +200,35 @@ fn follow(dir: &Path, post: &Post) -> windows::core::Result<()> {
     }
 }
 
-pub fn sync_package(dir: &Path, name: &str, sources: &mut Vec<Box<dyn Integration>>, packages: &mut Vec<String>, now: Instant) {
+pub fn sync_package(
+    dir: &Path,
+    name: &str,
+    sources: &mut Vec<Box<dyn Integration>>,
+    packages: &mut Vec<String>,
+    now: Instant,
+) -> Result<(), String> {
     if !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
-        note!("package {name}.json: the file name is the island id, so it may use only a-z, 0-9 and -");
-        return;
+        let reason = format!("package {name}.json: the file name is the island id, so it may use only a-z, 0-9 and -");
+        note!("{reason}");
+        return Err(reason);
     }
     let id = format!("island/{name}");
     let path = dir.join(format!("{name}.json"));
     if path.exists() {
-        let Some(loaded) = load_package(&path, sources, now) else {
-            return;
-        };
+        let loaded = load_package(&path, sources, now)?;
         if !packages.contains(&loaded) {
             packages.push(loaded);
         }
-        return;
+        return Ok(());
     }
     if !packages.contains(&id) {
-        return;
+        return Err(format!("there is no {name}.json in {}", dir.display()));
     }
     packages.retain(|package| package != &id);
     let (reply, _) = inbox::capture();
     custom::deliver(sources, &format!("{name}/clear"), b"", reply, now);
     note!("package removed: {id}");
+    Ok(())
 }
 
 fn package_id(path: &Path) -> Option<String> {
@@ -233,30 +239,28 @@ fn package_id(path: &Path) -> Option<String> {
     path.file_stem().and_then(|stem| stem.to_str()).map(str::to_string)
 }
 
-fn load_package(path: &Path, sources: &mut Vec<Box<dyn Integration>>, now: Instant) -> Option<String> {
-    let id = package_id(path)?;
-    let Ok(text) = std::fs::read_to_string(path) else {
-        note!("package {}: unreadable file", path.display());
-        return None;
+fn load_package(path: &Path, sources: &mut Vec<Box<dyn Integration>>, now: Instant) -> Result<String, String> {
+    let refused = |reason: String| {
+        note!("package {} refused: {reason}", path.display());
+        reason
     };
+    let Some(id) = package_id(path) else {
+        return Err(refused("a package is a .json file".into()));
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| refused(e.to_string()))?;
     let text = text.trim_start_matches('\u{feff}');
-    let body = match serde_json::from_str::<Value>(text).map_err(|e| e.to_string()).and_then(|manifest| package_body(&id, &manifest)) {
-        Ok(body) => body,
-        Err(reason) => {
-            note!("package {} refused: {reason}", path.display());
-            return None;
-        }
-    };
+    let manifest = serde_json::from_str::<Value>(text).map_err(|e| refused(format!("the file is not JSON: {e}")))?;
+    let body = package_body(&id, &manifest).map_err(refused)?;
     let (reply, rx) = inbox::capture();
     custom::deliver(sources, &id, body.to_string().as_bytes(), reply, now);
     let outcome = rx.recv().unwrap_or_default();
     if outcome != "ok" {
-        note!("package {} refused: {outcome}", path.display());
-        return None;
+        let error = serde_json::from_str::<Value>(&outcome).ok().and_then(|reply| reply["error"].as_str().map(str::to_string));
+        return Err(refused(error.unwrap_or(outcome)));
     }
     let loaded = format!("island/{id}");
     note!("package loaded: {loaded}");
-    Some(loaded)
+    Ok(loaded)
 }
 
 fn package_body(id: &str, manifest: &Value) -> Result<Value, String> {
@@ -355,32 +359,39 @@ mod tests {
         let now = Instant::now();
 
         std::fs::write(&file, format!("\u{feff}{}", visitors("37 now"))).unwrap();
-        sync_package(&dir, "visitors", &mut sources, &mut packages, now);
+        assert_eq!(sync_package(&dir, "visitors", &mut sources, &mut packages, now), Ok(()));
         assert_eq!(packages, ["island/visitors"]);
         assert!(shows(&sources, "37 now"));
 
         std::fs::write(&file, visitors("52 now").to_string()).unwrap();
-        sync_package(&dir, "visitors", &mut sources, &mut packages, now);
+        assert_eq!(sync_package(&dir, "visitors", &mut sources, &mut packages, now), Ok(()));
         assert!(shows(&sources, "52 now"));
 
         std::fs::write(&file, "{ \"title\": \"Site vis").unwrap();
-        sync_package(&dir, "visitors", &mut sources, &mut packages, now);
+        let half = sync_package(&dir, "visitors", &mut sources, &mut packages, now).unwrap_err();
+        assert!(half.contains("not JSON"), "{half}");
         let mut renamed = visitors("60 now");
         renamed["id"] = json!("sites");
         std::fs::write(&file, renamed.to_string()).unwrap();
-        sync_package(&dir, "visitors", &mut sources, &mut packages, now);
+        let mismatch = sync_package(&dir, "visitors", &mut sources, &mut packages, now).unwrap_err();
+        assert!(mismatch.contains("does not match the file name"), "{mismatch}");
+        let mut alert = visitors("60 now");
+        alert["tone"] = json!("alert");
+        std::fs::write(&file, alert.to_string()).unwrap();
+        let rule = sync_package(&dir, "visitors", &mut sources, &mut packages, now).unwrap_err();
+        assert!(rule.starts_with("the status: a widget is always calm"), "{rule}");
         assert!(shows(&sources, "52 now"), "a file the dock refuses leaves the island as it was");
 
         let (reply, _) = inbox::capture();
         let mut pushed = visitors("1");
         pushed["kind"] = json!("widget");
         custom::deliver(&mut sources, "pushed", pushed.to_string().as_bytes(), reply, now);
-        sync_package(&dir, "pushed", &mut sources, &mut packages, now);
-        sync_package(&dir, "Bad Name", &mut sources, &mut packages, now);
+        assert!(sync_package(&dir, "pushed", &mut sources, &mut packages, now).unwrap_err().contains("there is no pushed.json"));
+        assert!(sync_package(&dir, "Bad Name", &mut sources, &mut packages, now).unwrap_err().contains("only a-z, 0-9 and -"));
         assert!(!sources[1].gone(now), "only an island that came from a package leaves with a file");
 
         std::fs::remove_file(&file).unwrap();
-        sync_package(&dir, "visitors", &mut sources, &mut packages, now);
+        assert_eq!(sync_package(&dir, "visitors", &mut sources, &mut packages, now), Ok(()));
         assert!(packages.is_empty());
         assert!(sources[0].gone(now));
         let _ = std::fs::remove_dir_all(&dir);
