@@ -97,7 +97,7 @@ A **widget** you push or package waits until the user ticks it under "Show". `ac
 
 A built-in marble shows the same way: `marbles-cli pick show:markets`.
 
-Then check the room. A new marble joins the group by the tray, and when that stretch of the taskbar has no room for every marble's text, they all go round, the user's own too. Run `marbles-cli state`: if any island in your marble's stretch has `"round": true`, tell the user and offer to move yours to a stretch with room with `marbles-cli move island/<id> <x>`. `bars` lists each taskbar's free stretches in screen pixels, while `x` counts pixels at 100% scale: divide by that bar's `scale`. Never move the user's own marbles. A marble that joins a group moves its neighbours along, which is expected. Keep your marble's text short, about 12 characters, so it fits on a crowded taskbar.
+Then check the room. A new marble joins the group by the tray when that stretch has room for every marble's text; the marbles there shift along to make room. Otherwise it lands beside the group in the nearest stretch that has room, without moving that group, and keeps that spot (`placed` turns true). Only when no stretch has room do all marbles go round, the user's own too, and a text that grows later can still crowd a stretch. Run `marbles-cli state`: if any island has `"round": true`, meaning it is drawn smaller than usual for lack of room, tell the user and offer to shorten your marble's text or to move it with `marbles-cli move island/<id> <x>`. `bars` lists each taskbar's free stretches in screen pixels, while `x` counts pixels at 100% scale: divide by that bar's `scale`. Never move the user's own marbles. Keep your marble's text short, about 12 characters, so it fits on a crowded taskbar.
 
 ## Change or remove
 
