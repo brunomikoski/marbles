@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-03T00:55:41Z",
+  "generatedAt": "2026-12-03T00:58:43Z",
   "title": "Design System: Taskbar Islands (working name)",
   "extensions": {
     "colorMeta": {
@@ -494,7 +494,7 @@
       },
       {
         "name": "card-section",
-        "value": "sections 8px apart, split by a 1px hairline of 11% white; rows, then tiles, then meters"
+        "value": "sections 8px apart, split by a 1px rule in hairline; rows, then tiles, then meters"
       },
       {
         "name": "tile",
@@ -502,7 +502,7 @@
       },
       {
         "name": "meter-row",
-        "value": "26px line; 5px track (16% white, fully rounded) at least 96px long; 10px between parts"
+        "value": "26px line; 5px track in raised fill (fully rounded) at least 96px long; 10px between parts"
       },
       {
         "name": "player",
@@ -617,7 +617,7 @@
       "refersTo": "usage-track",
       "description": "Claude detail card: a session row, a hairline, then one meter line per limit at the foot. Fill is white below 80% and limit red at 80% or more.",
       "html": "<div class=\"ds-use\"><div class=\"ds-use-head\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M8 2.2v11.6M2.98 5.1l10.04 5.8M2.98 10.9l10.04-5.8\" stroke=\"#D97757\" stroke-width=\"2.3\" stroke-linecap=\"round\"/></svg><b class=\"ds-use-title\">Claude Code</b><span class=\"ds-use-quiet\">2 sessions</span></div><div class=\"ds-use-row\"><i class=\"ds-use-dot\"></i><b>superlativos</b><span>done in 4m 12s</span></div><i class=\"ds-use-hair\"></i><div class=\"ds-use-meter\"><span class=\"ds-use-lab\">5h</span><span class=\"ds-use-track\"><i style=\"width:62%\"></i></span><b>62%</b><span>resets 14:15</span></div><div class=\"ds-use-meter\"><span class=\"ds-use-lab\">Week</span><span class=\"ds-use-track ds-use-hot\"><i style=\"width:84%\"></i></span><b>84%</b><span>resets Fri</span></div></div>",
-      "css": ".ds-use{width:356px;padding:16px 18px;border-radius:24px;background:rgba(16,22,34,.62);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.24);color:rgba(255,255,255,.95);font:13px/16px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;box-sizing:border-box}.ds-use-head{display:flex;align-items:center;gap:8px}.ds-use-title{font:600 14px/20px 'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif}.ds-use-quiet{margin-left:auto;color:rgba(235,235,245,.74);font-size:12px}.ds-use-row{display:flex;align-items:center;gap:8px;margin-top:8px;color:rgba(235,235,245,.74);font-size:12px;font-variant-numeric:tabular-nums}.ds-use-row b{color:rgba(255,255,255,.95);font-size:13px;font-weight:600}.ds-use-dot{width:7px;height:7px;border-radius:50%;background:#32D74B}.ds-use-hair{display:block;height:1px;margin:8px 0;background:rgba(255,255,255,.11)}.ds-use-meter{display:flex;align-items:center;gap:10px;height:26px;color:rgba(235,235,245,.74);font-size:12px;font-variant-numeric:tabular-nums}.ds-use-meter b{color:rgba(255,255,255,.95);font-size:13px;font-weight:600}.ds-use-lab{min-width:32px}.ds-use-track{flex:1;min-width:96px;height:5px;border-radius:999px;background:rgba(255,255,255,.16);overflow:hidden}.ds-use-track i{display:block;height:100%;border-radius:inherit;background:#fff;transition:background-color .3s}.ds-use-hot i{background:#FF6961}"
+      "css": ".ds-use{width:356px;padding:16px 18px;border-radius:24px;background:rgba(16,22,34,.62);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.24);color:rgba(255,255,255,.95);font:13px/16px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;box-sizing:border-box}.ds-use-head{display:flex;align-items:center;gap:8px}.ds-use-title{font:600 14px/20px 'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif}.ds-use-quiet{margin-left:auto;color:rgba(235,235,245,.74);font-size:12px}.ds-use-row{display:flex;align-items:center;gap:8px;margin-top:8px;color:rgba(235,235,245,.74);font-size:12px;font-variant-numeric:tabular-nums}.ds-use-row b{color:rgba(255,255,255,.95);font-size:13px;font-weight:600}.ds-use-dot{width:7px;height:7px;border-radius:50%;background:#32D74B}.ds-use-hair{display:block;height:1px;margin:8px 0;background:rgba(255,255,255,.1)}.ds-use-meter{display:flex;align-items:center;gap:10px;height:26px;color:rgba(235,235,245,.74);font-size:12px;font-variant-numeric:tabular-nums}.ds-use-meter b{color:rgba(255,255,255,.95);font-size:13px;font-weight:600}.ds-use-lab{min-width:32px}.ds-use-track{flex:1;min-width:96px;height:5px;border-radius:999px;background:rgba(255,255,255,.15);overflow:hidden}.ds-use-track i{display:block;height:100%;border-radius:inherit;background:#fff;transition:background-color .3s}.ds-use-hot i{background:#FF6961}"
     },
     {
       "name": "Result Pill",

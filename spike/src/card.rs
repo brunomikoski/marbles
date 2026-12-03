@@ -139,7 +139,6 @@ struct Palette {
     code_bg: Color,
     code_edge: Color,
     hair: Color,
-    rule: Color,
     bar_track: Color,
     bar_fill: Color,
     glow: Color,
@@ -165,7 +164,6 @@ impl Palette {
                 code_bg: argb(18, 15, 23, 42),
                 code_edge: argb(24, 15, 23, 42),
                 hair: argb(24, 15, 23, 42),
-                rule: argb(22, 15, 23, 42),
                 bar_track: argb(34, 15, 23, 42),
                 bar_fill: argb(232, 17, 24, 39),
                 glow: argb(18, 15, 23, 42),
@@ -188,8 +186,7 @@ impl Palette {
             code_bg: argb(88, 0, 0, 0),
             code_edge: argb(24, 255, 255, 255),
             hair: argb(26, 255, 255, 255),
-            rule: argb(28, 255, 255, 255),
-            bar_track: argb(41, 255, 255, 255),
+            bar_track: argb(38, 255, 255, 255),
             bar_fill: argb(235, 255, 255, 255),
             glow: argb(26, 255, 255, 255),
             chip: argb(82, 0, 0, 0),
@@ -1779,7 +1776,7 @@ impl Card {
     fn rule(&self, sheet: &ContainerVisual, left: f32, top: f32, width: f32) -> Result<()> {
         let hair = self.scale.max(1.0).round();
         let rule = self.comp.CreateSpriteVisual()?;
-        rule.SetBrush(&self.comp.CreateColorBrushWithColor(self.palette.rule)?)?;
+        rule.SetBrush(&self.comp.CreateColorBrushWithColor(self.palette.hair)?)?;
         rule.SetSize(Vector2::new(width, hair))?;
         rule.SetOffset(Vector3::new(left, top, 0.0))?;
         sheet.Children()?.InsertAtTop(&rule)
