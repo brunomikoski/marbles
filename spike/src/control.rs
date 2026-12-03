@@ -8,7 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PostMessageW, WM_CL
 use crate::card::Hit;
 use crate::group::Lane;
 use crate::menu::Answer;
-use crate::spot::Spot;
+use crate::spot::{Seat, Spot};
 use crate::status::{Item, Part, Section, Status};
 use crate::App;
 
@@ -191,15 +191,17 @@ impl App {
         let islands: Vec<Value> = self
             .lanes
             .iter()
-            .map(|lane| {
+            .enumerate()
+            .map(|(at, lane)| {
                 let spot = self.spot(lane.key());
                 let seat = self.seat_rect(lane);
+                let full = self.widths(at, lane.island.status()).map_or(0.0, |(_, full)| full);
                 json!({
                     "ids": lane.ids,
                     "status": status(lane.island.status()),
                     "bar": self.rails[lane.rail].bar.id,
                     "rect": seat.map(rect),
-                    "round": seat.is_some_and(round),
+                    "round": seat.is_some() && squeezed(lane.seat, full),
                     "placed": spot.is_some(),
                 })
             })
@@ -240,8 +242,8 @@ fn rect(r: RECT) -> Value {
     json!([r.left, r.top, r.right, r.bottom])
 }
 
-fn round(r: RECT) -> bool {
-    r.right - r.left < r.bottom - r.top
+fn squeezed(seat: Option<Seat>, full: f32) -> bool {
+    seat.is_some_and(|seat| seat.length + 0.5 < full)
 }
 
 fn status(s: &Status) -> Value {
@@ -310,8 +312,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_island_narrower_than_it_is_tall_is_round() {
-        assert!(round(RECT { left: 0, top: 2100, right: 50, bottom: 2160 }));
-        assert!(!round(RECT { left: 0, top: 2100, right: 320, bottom: 2160 }));
+    fn an_island_is_round_only_when_drawn_smaller_than_its_usual_size() {
+        assert!(squeezed(Some(Seat { along: 0.0, length: 50.0 }), 320.0));
+        assert!(!squeezed(Some(Seat { along: 0.0, length: 320.0 }), 320.0));
+        assert!(!squeezed(Some(Seat { along: 0.0, length: 50.0 }), 50.0), "a glyph alone is round by nature");
+        assert!(!squeezed(None, 320.0));
     }
 }

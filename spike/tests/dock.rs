@@ -1036,6 +1036,42 @@ fn a_group_keeps_its_order_when_a_marble_s_text_grows() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_new_marble_with_no_room_by_the_tray_lands_where_there_is_room() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let state = dock.state();
+    if state["bars"][0]["edge"] == "Left" || state["bars"][0]["edge"] == "Right" {
+        return;
+    }
+    let scale = state["bars"][0]["scale"].as_f64().unwrap();
+    let stretches: Vec<Vec<i64>> = state["bars"][0]["free"].as_array().into_iter().flatten().map(numbers).collect();
+    let Some((tray, before)) = stretches.split_last() else {
+        return;
+    };
+    if !before.iter().any(|free| (free[2] - free[0]) as f64 > 400.0 * scale) {
+        return;
+    }
+    let wide = json!({ "kind": "activity", "title": "Wide",
+        "parts": [["glyph", "spark"], ["title", "Rendering shot twelve"], ["detail", "frame 96 of 240"]] });
+    for n in 0..12 {
+        let id = format!("island/wide-{n}");
+        let run = dock.send(&id, wide.clone());
+        assert_eq!(run.code, 0, "{}", run.err);
+        let state = dock.wait_for("the new marble", |s| !island(s, &id)["rect"].is_null());
+        if rect_of(&state, &id)[0] >= tray[0] {
+            continue;
+        }
+        let islands = state["islands"].as_array().cloned().unwrap_or_default();
+        let round: Vec<&Value> = islands.iter().filter(|island| island["round"] == true).map(|island| &island["ids"]).collect();
+        assert!(round.is_empty(), "with room elsewhere, nobody goes round: {round:?}");
+        assert_eq!(island(&state, &id)["placed"], true, "it keeps the spot it landed in");
+        return;
+    }
+    panic!("twelve wide marbles and none left the stretch by the tray");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_package_file_shows_updates_and_leaves_while_the_dock_runs() {
     let folder = std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.packages"));
     std::fs::create_dir_all(&folder).unwrap();
