@@ -1768,6 +1768,56 @@ fn an_island_let_go_over_the_taskbar_s_buttons_floats_and_goes_back() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_marble_pulled_up_off_the_taskbar_and_let_go_leaves_the_dock_but_the_last_one_stays() {
+    let dock = Dock::start();
+    let state = with_calendar(&dock);
+    assert_eq!(state["lanes"], json!([["claude"], ["calendar"]]));
+    let bar = numbers(&state["bars"][0]["rect"]);
+    let scale = state["bars"][0]["scale"].as_f64().unwrap();
+    let edge = state["bars"][0]["edge"].as_str().unwrap_or_default().to_string();
+    let off = |rect: &[i64], far: i64| {
+        let (x, y) = ((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2);
+        let far = (far as f64 * scale).round() as i64;
+        match edge.as_str() {
+            "Top" => (x, bar[3] + far),
+            "Left" => (bar[2] + far, y),
+            "Right" => (bar[0] - far, y),
+            _ => (x, bar[1] - far),
+        }
+    };
+    let home = rect_of(&state, "calendar");
+    let claude = rect_of(&state, "claude");
+    pointer(&dock, "down", Some(((home[0] + home[2]) / 2, (home[1] + home[3]) / 2)));
+    let state = pointer(&dock, "move", Some(off(&home, 20)));
+    assert_eq!(state["held"], "calendar");
+    assert_eq!(state["removing"], false, "just above the taskbar it is still on the dock");
+    let state = pointer(&dock, "move", Some(off(&home, 120)));
+    assert_eq!(state["removing"], true, "pulled well clear of the taskbar it is about to leave");
+    assert_eq!(state["floating"], false);
+    assert_ne!(rect_of(&state, "claude"), claude, "the others close up as if it were gone");
+    let state = pointer(&dock, "move", Some(off(&home, 20)));
+    assert_eq!(state["removing"], false, "brought back, it stays");
+    pointer(&dock, "move", Some(off(&home, 120)));
+    let state = pointer(&dock, "up", None);
+    assert!(state["held"].is_null());
+    assert_eq!(state["lanes"], json!([["claude"]]), "let go there, it leaves the dock");
+    let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
+    assert_eq!(entry(&menu, "show:calendar").expect("Show lists the calendar")["checked"], false, "Show brings it back");
+
+    let last = rect_of(&state, "claude");
+    pointer(&dock, "down", Some(((last[0] + last[2]) / 2, (last[1] + last[3]) / 2)));
+    let state = pointer(&dock, "move", Some(off(&last, 120)));
+    assert_eq!(state["removing"], false, "the last marble on the dock can't be pulled off");
+    let state = pointer(&dock, "up", None);
+    assert_eq!(state["lanes"], json!([["claude"]]));
+    drop(dock);
+    let dock = Dock::again();
+    let state = dock.wait_for("the claude marble after a restart", |s| !island(s, "claude")["rect"].is_null());
+    assert_eq!(state["lanes"], json!([["claude"]]), "a marble pulled off stays off after a restart");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_others_make_room_while_an_island_is_dragged_among_them() {
     let dock = Dock::start();
     dock.run(&["settings", "clocks", r#"{"cities":["lisbon"]}"#]);

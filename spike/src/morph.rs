@@ -31,6 +31,12 @@ pub const SPACE: f32 = 12.0;
 const LIFT: f32 = 2.0;
 const PULL: f32 = 2.5;
 const FLOAT_GAP: f32 = 6.0;
+const OUT_SIZE: f32 = 0.86;
+const OUT_INK: f32 = 0.5;
+const POP_SIZE: f32 = 1.1;
+const POP_AT: f32 = 1.3;
+const POPPED: f32 = 2.0;
+const INK_GONE: f32 = 1.45;
 
 pub type Tinted = (f32, f32, (Rgba, f32));
 const GLOW: Vector2 = Vector2 { X: 64.0, Y: 18.0 };
@@ -198,6 +204,8 @@ struct Segment {
     width: Spring,
     lift: Spring,
     rise: Spring,
+    hang: Spring,
+    out: Spring,
     tint: Tint,
     gone: bool,
     kin: Option<String>,
@@ -211,6 +219,8 @@ impl Segment {
             width: Spring::new(width, 0.46, 0.8),
             lift: Spring::new(0.0, 0.3, 0.6),
             rise: Spring::new(0.0, 0.34, 0.74),
+            hang: Spring::new(0.0, 0.12, 1.0),
+            out: Spring::new(0.0, 0.3, 1.0),
             tint: Tint::new(),
             gone: false,
             kin: None,
@@ -218,7 +228,7 @@ impl Segment {
     }
 
     fn moving(&self) -> bool {
-        let springs = [&self.x, &self.width, &self.lift, &self.rise, &self.tint.amount, &self.tint.blend];
+        let springs = [&self.x, &self.width, &self.lift, &self.rise, &self.hang, &self.out, &self.tint.amount, &self.tint.blend];
         springs.iter().any(|spring| spring.moving())
     }
 
@@ -227,9 +237,34 @@ impl Segment {
         self.width.step(dt);
         self.lift.step(dt);
         self.rise.step(dt);
+        self.hang.step(dt);
+        self.out.step(dt);
         self.tint.amount.step(dt);
         self.tint.blend.step(dt);
     }
+}
+
+// A marble pulled off the dock shrinks and dims while it is out, from 0 to 1. Let go there, it runs on to 2:
+// it swells a little, then shrinks to nothing.
+fn size_at(out: f32) -> f32 {
+    if out <= 1.0 {
+        return 1.0 + (OUT_SIZE - 1.0) * out;
+    }
+    if out <= POP_AT {
+        return OUT_SIZE + (POP_SIZE - OUT_SIZE) * (out - 1.0) / (POP_AT - 1.0);
+    }
+    (POP_SIZE * (POPPED - out) / (POPPED - POP_AT)).max(0.0)
+}
+
+fn ink_at(out: f32) -> f32 {
+    if out <= 1.0 {
+        return 1.0 + (OUT_INK - 1.0) * out;
+    }
+    (OUT_INK * (INK_GONE - out) / (INK_GONE - 1.0)).max(0.0)
+}
+
+fn round_at(out: f32) -> f32 {
+    ((out - POP_AT) / (POPPED - POP_AT)).clamp(0.0, 1.0)
 }
 
 fn reach(spring: &Spring, target: bool) -> f32 {
@@ -333,9 +368,9 @@ impl Morph {
         for (key, x, width) in list {
             let found = pool.iter().position(|slot| slot.as_ref().is_some_and(|segment| segment.key == *key));
             let mut segment = match found.and_then(|at| pool[at].take()) {
-                Some(segment) => segment,
-                None if first => Segment::new(key, *x, *width),
-                None => Segment::new(key, *x, 0.0),
+                Some(segment) if segment.out.target() < POPPED => segment,
+                _ if first => Segment::new(key, *x, *width),
+                _ => Segment::new(key, *x, 0.0),
             };
             segment.gone = false;
             segment.width.to(*width, 0.46, 0.78);
@@ -349,7 +384,9 @@ impl Morph {
         }
         for mut segment in pool.into_iter().flatten() {
             segment.gone = true;
-            segment.width.to(0.0, 0.4, 0.9);
+            if segment.out.target() < POPPED {
+                segment.width.to(0.0, 0.4, 0.9);
+            }
             let into = segment.kin.as_ref().and_then(|kin| next.iter().find(|other| other.key == *kin));
             if let Some(into) = into {
                 segment.x.to(into.x.target(), 0.4, 0.9);
@@ -375,6 +412,11 @@ impl Morph {
             }
             segment.lift.to(0.0, 0.42, 0.45);
             segment.rise.to(0.0, 0.42, 0.74);
+            if segment.out.target() >= POPPED {
+                continue;
+            }
+            segment.hang.to(0.0, 0.42, 0.74);
+            segment.out.to(0.0, 0.3, 1.0);
         }
         if key.is_none() {
             self.near(None);
@@ -392,15 +434,46 @@ impl Morph {
         }
     }
 
+    pub fn hang(&mut self, off: f32, out: bool) {
+        let top = (self.bar_mid - self.stem).max(0.0);
+        let held = self.held.clone();
+        let Some(segment) = self.segments.iter_mut().find(|segment| segment.key == held && !segment.gone) else {
+            return;
+        };
+        segment.hang.to(off.min(top), 0.12, 1.0);
+        let mut to = 0.0;
+        if out {
+            to = 1.0;
+        }
+        segment.out.to(to, 0.3, 1.0);
+    }
+
+    pub fn poof(&mut self, key: &str) {
+        let Some(segment) = self.segments.iter_mut().find(|segment| segment.key == key && !segment.gone) else {
+            return;
+        };
+        segment.kin = None;
+        segment.hang.snap(segment.hang.x);
+        segment.out.to(POPPED, 0.34, 1.0);
+    }
+
     fn float_height(&self) -> f32 {
         self.bar_mid - self.bar_top + self.stem / 2.0 + FLOAT_GAP
+    }
+
+    fn height(&self, segment: &Segment) -> f32 {
+        (segment.rise.x * self.float_height()).max(segment.hang.x)
     }
 
     pub fn cy(&self, key: &str) -> f32 {
         let Some(at) = self.showing(key) else {
             return self.bar_mid;
         };
-        self.bar_mid - self.segments[at].rise.x * self.float_height()
+        self.bar_mid - self.height(&self.segments[at])
+    }
+
+    pub fn size(&self, key: &str) -> f32 {
+        self.showing(key).map_or(1.0, |at| size_at(self.segments[at].out.x))
     }
 
     pub fn near(&mut self, key: Option<&str>) {
@@ -486,15 +559,20 @@ impl Morph {
             .into_iter()
             .zip(&self.segments)
             .filter(|((_, width), _)| *width > 0.5)
-            .map(|((cx, width), segment)| (cx, width / 2.0, segment.tint.tinted()))
+            .map(|((cx, width), segment)| {
+                let (ink, amount) = segment.tint.tinted();
+                let on = (1.0 - segment.hang.x / self.float_height()).clamp(0.0, 1.0) * ink_at(segment.out.x);
+                (cx, width / 2.0, (ink, amount * on))
+            })
             .collect()
     }
 
     pub fn veil(&self, key: &str) -> f32 {
+        let ink = self.showing(key).map_or(1.0, |at| ink_at(self.segments[at].out.x));
         if key != self.held {
-            return 1.0;
+            return ink;
         }
-        1.0 - self.pull.x.clamp(0.0, 1.0)
+        ink * (1.0 - self.pull.x.clamp(0.0, 1.0))
     }
 
     pub fn segment(&self, key: &str) -> Option<(f32, f32)> {
@@ -707,7 +785,7 @@ impl Morph {
         for segment in &mut self.segments {
             segment.step(dt);
         }
-        self.segments.retain(|segment| !segment.gone || segment.width.moving());
+        self.segments.retain(|segment| !segment.gone || segment.width.moving() || segment.out.moving());
         self.part();
         let to = self.focus_cx(false);
         if self.head.on {
@@ -740,9 +818,12 @@ impl Morph {
             if segment.key == self.hint {
                 swell += self.pull.x * PULL;
             }
-            let half = (self.stem / 2.0).min(width / 2.0) + swell * 0.75;
-            let cy = self.bar_mid - segment.rise.x * self.float_height();
-            out.push(Shape { cx, cy, hw: width / 2.0 + swell * 1.5, hh: half, r: half, group });
+            let size = size_at(segment.out.x);
+            let half = ((self.stem / 2.0).min(width / 2.0) + swell * 0.75) * size;
+            let long = (width / 2.0 + swell * 1.5) * size;
+            let hw = long + (half - long) * round_at(segment.out.x);
+            let cy = self.bar_mid - self.height(segment);
+            out.push(Shape { cx, cy, hw, hh: half, r: half, group });
             if segment.key == self.focus {
                 focus = Some((cx, width, half, group));
             }
@@ -1553,6 +1634,61 @@ mod tests {
         morph.leave(false);
         morph.fit(&row(&[("a", 200.0, 120.0)]));
         assert!(morph.segments.iter().any(|segment| !segment.gone && segment.width.target() == 120.0));
+    }
+
+    #[test]
+    fn a_marble_pulled_off_the_dock_hangs_from_the_pointer_and_shrinks_until_brought_back() {
+        let mut morph = morph();
+        let mid = BAR_TOP + 24.0;
+        morph.lift(Some("a"));
+        morph.hang(120.0, true);
+        settle(&mut morph);
+        let shape = morph.shapes()[0];
+        assert_eq!(shape.cy, mid - 120.0, "it hangs where the pointer holds it");
+        assert!(shape.hw < 60.0, "it shrinks while it is off: {}", shape.hw);
+        assert!((morph.veil("a") - OUT_INK).abs() < 0.01, "its text dims");
+        morph.hang(5000.0, true);
+        settle(&mut morph);
+        let shape = morph.shapes()[0];
+        assert!(shape.cy - shape.hh >= 0.0, "it never leaves the stage: {}", shape.cy);
+        morph.hang(10.0, false);
+        settle(&mut morph);
+        assert_eq!(morph.shapes()[0].cy, mid - 10.0);
+        assert_eq!(morph.veil("a"), 1.0, "back over the dock it is whole again");
+        morph.lift(None);
+        settle(&mut morph);
+        assert_eq!(morph.shapes()[0].cy, mid, "let go, it drops back onto the taskbar");
+    }
+
+    #[test]
+    fn a_marble_let_go_off_the_dock_pops_where_it_hangs_and_is_gone() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 200.0, 120.0), ("b", 400.0, 100.0)]));
+        settle(&mut morph);
+        morph.lift(Some("a"));
+        morph.hang(120.0, true);
+        settle(&mut morph);
+        morph.lift(None);
+        morph.poof("a");
+        morph.fit(&row(&[("b", 300.0, 100.0)]));
+        let mut peak: f32 = 0.0;
+        let mut ink: f32 = 1.0;
+        let popping = |morph: &Morph| morph.shapes().into_iter().find(|shape| shape.cy < BAR_TOP);
+        let mut last = popping(&morph).expect("the marble that was let go");
+        while morph.segment("a").is_some() {
+            assert_eq!(morph.cy("a"), BAR_TOP + 24.0 - 120.0, "it pops where it was let go");
+            peak = peak.max(morph.size("a"));
+            ink = ink.min(morph.veil("a"));
+            last = popping(&morph).unwrap_or(last);
+            morph.step(STEP);
+        }
+        assert!(peak > OUT_SIZE + 0.1, "it swells before it pops: {peak}");
+        assert!(ink < 0.05, "its text fades out: {ink}");
+        assert!(last.hw - last.hh < 1.0, "it rounds into a dot as it goes: {last:?}");
+        settle(&mut morph);
+        assert_eq!(morph.segments.len(), 1);
+        morph.fit(&row(&[("b", 300.0, 100.0), ("a", 450.0, 120.0)]));
+        assert_eq!(morph.size("a"), 1.0, "shown again it comes back whole");
     }
 
     fn row(list: &[(&str, f32, f32)]) -> Vec<(String, f32, f32)> {

@@ -237,6 +237,16 @@ impl Stage {
         self.morph.float(key);
     }
 
+    pub fn hang(&mut self, off: f32, out: bool) {
+        self.wake();
+        self.morph.hang(off, out);
+    }
+
+    pub fn poof(&mut self, key: &str) {
+        self.wake();
+        self.morph.poof(key);
+    }
+
     pub fn bud(&mut self, key: &str, from: &str, along: f32) {
         self.wake();
         self.morph.bud(key, from, along / self.scale);
@@ -351,6 +361,8 @@ impl Stage {
             };
             content.SetIsVisible(true)?;
             content.SetOpacity(self.morph.veil(&held.key))?;
+            let size = self.morph.size(&held.key);
+            content.SetScale(Vector3::new(size, size, 1.0))?;
             let centre = self.frame.point(Vector2::new(cx * s, self.morph.cy(&held.key) * s));
             content.SetOffset(Vector3::new(centre.X.round(), centre.Y.round(), 0.0))?;
             let depth = self.frame.depth;

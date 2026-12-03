@@ -373,14 +373,17 @@ impl App {
             }
             let spans = rail.open_spans();
             let space = morph::SPACE * scale;
-            let away = lifted.filter(|_| held.is_some_and(|grab| grab.home != Some(r)));
+            let away = lifted.filter(|_| held.is_some_and(|grab| grab.out || grab.home != Some(r)));
             let rest = settle_without(&spans, &wants, space, away);
             let mut seats = rest.clone();
             let mut target = None;
             let mut landing = None;
             let mut floating = false;
             let mut left_parent = false;
-            if let (Some(slot), Some(grab)) = (lifted, held) {
+            if let (Some(slot), Some(grab)) = (lifted, held.filter(|grab| grab.out)) {
+                seats[slot] = Some(Seat { along: grab.wish, length: wants[slot].full });
+            }
+            if let (Some(slot), Some(grab)) = (lifted, held.filter(|grab| !grab.out)) {
                 let pointer = grab.aim.unwrap_or(grab.wish);
                 let reach = wants[slot].full / 2.0 + space;
                 let parent = grab.parent.as_deref().and_then(|key| on.iter().position(|&at| self.lanes[at].key() == key));
@@ -454,6 +457,7 @@ impl App {
                 float = Some(grab.key.as_str());
             }
             stage.float(float);
+            stage.hang(grab.off, grab.out);
             if grab.onto == target {
                 continue;
             }

@@ -67,7 +67,8 @@ usage:
                                      from `marbles-cli state` (bars). Marbles size themselves.
   marbles-cli pointer down|move <x> <y>
   marbles-cli pointer up|hold        press, drag and release the pointer at a screen point, or
-                                     hold it still: drags, merges and splits as a mouse would
+                                     hold it still: drags, merges, splits and pulls a marble off
+                                     the dock as a mouse would
   marbles-cli shot <file.png>        save the island, the open card and the open menu as a PNG
   marbles-cli quit                   close the dock
   marbles-cli update                 check for a new Marbles and download it; the dock applies it

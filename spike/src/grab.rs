@@ -9,6 +9,7 @@ use crate::spot::{self, Seat, Spot};
 use crate::{group, morph, App, OPEN_TIMER, SPLIT_MS, SPLIT_TIMER};
 
 const START: f32 = 4.0;
+const THROW: f32 = 56.0;
 
 pub(crate) struct Grab {
     pub key: String,
@@ -21,6 +22,8 @@ pub(crate) struct Grab {
     pub slot: Option<(Seat, bool)>,
     pub parent: Option<String>,
     pub scripted: bool,
+    pub off: f32,
+    pub out: bool,
     from: POINT,
     hook: f32,
 }
@@ -30,6 +33,12 @@ impl App {
         let bar = &self.rails[rail].bar;
         let rect = bar.rect()?;
         Ok(bar.along(&rect, point.x, point.y) as f32)
+    }
+
+    fn off(&self, rail: usize, point: POINT) -> Result<f32> {
+        let bar = &self.rails[rail].bar;
+        let rect = bar.rect()?;
+        Ok((bar.off(&rect, point.x, point.y) as f32 / bar.scale).max(0.0))
     }
 
     fn held(&self) -> Option<usize> {
@@ -62,7 +71,8 @@ impl App {
         }
         let hook = along - seat.along;
         let (wish, moved, aim, onto, slot, parent) = (seat.along, false, None, None, None, None);
-        self.grab = Some(Grab { key, rail, home: Some(rail), wish, moved, aim, onto, slot, parent, scripted, from: point, hook });
+        let (off, out) = (0.0, false);
+        self.grab = Some(Grab { key, rail, home: Some(rail), wish, moved, aim, onto, slot, parent, scripted, off, out, from: point, hook });
         Ok(())
     }
 
@@ -98,11 +108,18 @@ impl App {
             return Ok(());
         };
         let along = self.along(rail, point)?;
+        let off = self.off(rail, point)?;
+        let out = off >= THROW && self.lanes.len() > 1;
         let Some(grab) = self.grab.as_mut() else {
             return Ok(());
         };
         grab.wish = along - grab.hook;
         grab.aim = Some(along);
+        grab.off = off;
+        if out != grab.out {
+            note!("{} pulled {} the dock", grab.key, if out { "off" } else { "back onto" });
+        }
+        grab.out = out;
         self.place(self.statuses())
     }
 
@@ -147,6 +164,9 @@ impl App {
         let Some(at) = self.lanes.iter().position(|lane| lane.key() == grab.key) else {
             return self.place(self.statuses());
         };
+        if grab.out {
+            return self.throw(at);
+        }
         if let Some(onto) = grab.onto {
             return self.absorb(at, &onto);
         }
@@ -232,6 +252,21 @@ impl App {
         }
         note!("{key} dropped on {onto}: merged");
         self.set_spot(&key, None);
+        self.arrange(plan)?;
+        self.keep();
+        self.refresh()
+    }
+
+    fn throw(&mut self, at: usize) -> Result<()> {
+        let key = self.lanes[at].key().to_string();
+        let mut plan = self.plan();
+        let Some(lane) = group::of(&plan, &key) else {
+            return self.place(self.statuses());
+        };
+        let gone = plan.remove(lane);
+        self.pinned.retain(|pin| !gone.contains(pin));
+        self.rails[self.lanes[at].rail].stage.poof(&key);
+        note!("{key} thrown off the dock: {}", gone.join(", "));
         self.arrange(plan)?;
         self.keep();
         self.refresh()

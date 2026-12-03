@@ -103,6 +103,10 @@ impl Taskbar {
         y - rect.top
     }
 
+    pub fn off(&self, rect: &RECT, x: i32, y: i32) -> i32 {
+        away(self.edge, rect, x, y)
+    }
+
     pub fn horizontal(&self) -> bool {
         matches!(self.edge, Edge::Top | Edge::Bottom)
     }
@@ -153,6 +157,15 @@ impl Taskbar {
     }
 }
 
+fn away(edge: Edge, rect: &RECT, x: i32, y: i32) -> i32 {
+    match edge {
+        Edge::Bottom => rect.top - y,
+        Edge::Top => y - rect.bottom,
+        Edge::Left => x - rect.right,
+        Edge::Right => rect.left - x,
+    }
+}
+
 fn edge_of(rect: &RECT, monitor: &RECT) -> Edge {
     let wide = rect.right - rect.left >= rect.bottom - rect.top;
     if wide && (rect.top + rect.bottom) / 2 < (monitor.top + monitor.bottom) / 2 {
@@ -195,5 +208,18 @@ mod tests {
         assert_eq!(edge_of(&RECT { left: -3200, top: 405, right: 0, bottom: 465 }, &monitor), Edge::Top);
         assert_eq!(edge_of(&RECT { left: -3200, top: 405, right: -3140, bottom: 2205 }, &monitor), Edge::Left);
         assert_eq!(edge_of(&RECT { left: -60, top: 405, right: 0, bottom: 2205 }, &monitor), Edge::Right);
+    }
+
+    #[test]
+    fn a_point_s_distance_off_the_taskbar_grows_towards_the_middle_of_the_screen() {
+        let bar = RECT { left: 0, top: 1392, right: 2560, bottom: 1440 };
+        assert_eq!(away(Edge::Bottom, &bar, 900, 1300), 92);
+        assert_eq!(away(Edge::Bottom, &bar, 900, 1410), -18, "on the taskbar itself it is below its edge");
+        let bar = RECT { left: 0, top: 0, right: 2560, bottom: 48 };
+        assert_eq!(away(Edge::Top, &bar, 900, 148), 100);
+        let bar = RECT { left: 0, top: 0, right: 48, bottom: 1440 };
+        assert_eq!(away(Edge::Left, &bar, 120, 700), 72);
+        let bar = RECT { left: 2512, top: 0, right: 2560, bottom: 1440 };
+        assert_eq!(away(Edge::Right, &bar, 2400, 700), 112);
     }
 }

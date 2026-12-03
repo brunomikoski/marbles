@@ -125,7 +125,7 @@ Then check the room. A new marble joins the group by the tray when that stretch 
 ## When the user asks how Marbles works
 
 - Hover a marble: its card rises. Click it: it opens what it shows (a session, a meeting, a link).
-- Drag a marble along the taskbar to move it. Drop it on another to merge them; press and hold a merged one to pull a piece out.
+- Drag a marble along the taskbar to move it. Drop it on another to merge them; press and hold a merged one to pull a piece out. Pull one up off the taskbar and let go to take it off the dock; right-click, Show brings it back.
 - The gear at the card's top right holds that marble's settings. Right-click a marble for Show (add or hide marbles), Merge with, Pause alerts, Open log and Quit.
 - Click the Marbles icon next to the clock for Marbles Settings: turn marbles on or off, browse what is available, start with Windows.
 - Yellow means something needs you, red means something is blocked, green means something just finished. A price never turns green or red.
