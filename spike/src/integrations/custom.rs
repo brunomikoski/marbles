@@ -64,6 +64,13 @@ enum Kind {
     Widget,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Show {
+    Always,
+    For(Duration),
+    Seen,
+}
+
 pub struct Custom {
     id: String,
     name: String,
@@ -80,20 +87,22 @@ pub struct Custom {
     fields: Vec<Field>,
     values: Map<String, Value>,
     fresh: Option<Duration>,
-    show: Option<Duration>,
+    show: Show,
+    read: bool,
     written: Option<Written>,
 }
 
 struct Written {
     at: Instant,
     age: Duration,
+    stamp: u64,
     since: String,
 }
 
 impl Written {
     fn new(age: Duration, now: Instant) -> Written {
-        let since = clock::local_time(clock::epoch().saturating_sub(age.as_secs()));
-        Written { at: now, age, since }
+        let stamp = clock::epoch().saturating_sub(age.as_secs());
+        Written { at: now, age, stamp, since: clock::local_time(stamp) }
     }
 
     fn after(&self, span: Duration) -> Instant {
@@ -138,7 +147,7 @@ struct Spec {
     notice: Option<(Notice, Action)>,
     fields: Vec<(Field, Value)>,
     fresh: Option<Duration>,
-    show: Option<Duration>,
+    show: Show,
 }
 
 #[derive(Default)]
@@ -219,7 +228,8 @@ impl Custom {
             fields: Vec::new(),
             values: Map::new(),
             fresh: None,
-            show: None,
+            show: Show::Always,
+            read: false,
             written: None,
         })
     }
@@ -275,6 +285,7 @@ impl Custom {
         self.fields = spec.fields.into_iter().map(|(field, _)| field).collect();
         self.fresh = spec.fresh;
         self.show = spec.show;
+        self.read = false;
         self.written = Some(Written::new(Duration::ZERO, now));
     }
 
@@ -407,6 +418,10 @@ impl Integration for Custom {
     }
 
     fn seen(&mut self, key: &str, _: Instant) {
+        if self.show == Show::Seen && !self.read {
+            note!("{} read", self.id);
+            self.read = true;
+        }
         let Some(index) = self.entries.iter().position(|entry| entry.key == key) else {
             return;
         };
@@ -418,7 +433,11 @@ impl Integration for Custom {
     }
 
     fn wake(&self, now: Instant) -> Option<Duration> {
-        let promises = [self.after(self.fresh), self.after(self.show)].into_iter().flatten();
+        let shown = match self.show {
+            Show::For(span) => Some(span),
+            Show::Always | Show::Seen => None,
+        };
+        let promises = [self.after(self.fresh), self.after(shown)].into_iter().flatten();
         let ahead = promises.filter_map(|until| until.checked_duration_since(now)).filter(|wait| !wait.is_zero());
         self.entries.iter().filter_map(|entry| next(entry, now)).chain(ahead).min()
     }
@@ -430,8 +449,40 @@ impl Integration for Custom {
         self.written = Some(Written::new(age, now));
     }
 
-    fn shown_until(&self) -> Option<Instant> {
-        self.after(self.show)
+    fn rests(&self) -> bool {
+        self.show != Show::Always
+    }
+
+    fn away(&self, now: Instant) -> bool {
+        match self.show {
+            Show::Always => false,
+            Show::For(span) => self.after(Some(span)).is_some_and(|until| now >= until),
+            Show::Seen => self.read,
+        }
+    }
+
+    fn save(&self, _: Instant) -> Value {
+        if !self.read {
+            return Value::Null;
+        }
+        let Some(written) = &self.written else {
+            return Value::Null;
+        };
+        json!({ "read": written.stamp })
+    }
+
+    fn restore(&mut self, state: &Value, _: Instant) {
+        let Some(stamp) = state["read"].as_u64() else {
+            return;
+        };
+        let Some(written) = &self.written else {
+            return;
+        };
+        // A package's age is counted in whole seconds at each load, so the same write can land a second apart.
+        if stamp.abs_diff(written.stamp) > 1 {
+            return;
+        }
+        self.read = true;
     }
 
     fn gone(&self, now: Instant) -> bool {
@@ -521,7 +572,8 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     };
     let fields = declared(map.get("fields"))?;
     let fresh = minutes(map.get("fresh_for"), "fresh_for is how many minutes the value stays true", 90)?;
-    let show = minutes(map.get("show_for"), "show_for is how many minutes the marble stays on the dock after each update", 10)?;
+    let show = show(map.get("show_for"))?;
+    seen_needs_a_card(show, entries.len() + agenda.len() + tiles.len())?;
     Ok(Spec { kind, title, summary, look, app, resting, entries, agenda, tiles, notice, fields, fresh, show })
 }
 
@@ -538,6 +590,30 @@ fn minutes(value: Option<&Value>, meaning: &str, example: u32) -> Result<Option<
         return Err(problem());
     }
     Ok(Some(Duration::from_secs_f64(minutes * 60.0)))
+}
+
+fn show(value: Option<&Value>) -> Result<Show, String> {
+    let Some(text) = value.and_then(Value::as_str) else {
+        let span = minutes(value, "show_for is how many minutes the marble stays on the dock after each update", 10)?;
+        return Ok(span.map_or(Show::Always, Show::For));
+    };
+    if text != "seen" {
+        return Err(format!(
+            "show_for is a number of minutes, such as 10, or \"seen\" to keep the marble on the dock until its card has been opened; \"{text}\" is neither"
+        ));
+    }
+    Ok(Show::Seen)
+}
+
+fn seen_needs_a_card(show: Show, lines: usize) -> Result<(), String> {
+    if show != Show::Seen {
+        return Ok(());
+    }
+    if lines > 0 {
+        return Ok(());
+    }
+    Err("show_for \"seen\" keeps the marble until its card has been opened, so give the card something to show: items, tiles or agenda"
+        .into())
 }
 
 fn agenda(value: Option<&Value>) -> Result<Vec<(Slot, Action)>, String> {
@@ -1355,8 +1431,16 @@ mod tests {
             (json!({ "kind": "widget", "title": "a", "fresh_for": 20000, "parts": [["glyph", "spark"]] }), "10080 (a week)"),
             (json!({ "kind": "widget", "title": "a", "fresh": 90, "parts": [["glyph", "spark"]] }), "unknown field \"fresh\""),
             (
-                json!({ "kind": "own", "title": "a", "show_for": "10", "parts": [["glyph", "spark"]] }),
+                json!({ "kind": "own", "title": "a", "show_for": true, "parts": [["glyph", "spark"]] }),
                 "show_for is how many minutes the marble stays on the dock after each update, a number from 0.1 to 10080 (a week), such as 10",
+            ),
+            (
+                json!({ "kind": "own", "title": "a", "show_for": "10", "parts": [["glyph", "spark"]] }),
+                "show_for is a number of minutes, such as 10, or \"seen\" to keep the marble on the dock until its card has been opened; \"10\" is neither",
+            ),
+            (
+                json!({ "kind": "own", "title": "a", "show_for": "seen", "parts": [["glyph", "spark"]] }),
+                "so give the card something to show: items, tiles or agenda",
             ),
             (json!({ "kind": "own", "title": "a", "show_for": 0.05, "parts": [["glyph", "spark"]] }), "show_for is how many minutes"),
             (json!({ "kind": "own", "title": "a", "show_for": 10081, "parts": [["glyph", "spark"]] }), "10080 (a week)"),
@@ -1426,21 +1510,69 @@ mod tests {
         let start = Instant::now();
         let span = Duration::from_secs(10 * 60);
         let mut visitors = json!({ "kind": "own", "title": "Visitors", "parts": [["glyph", "chart"], ["title", "37 now"]] });
-        assert_eq!(island(visitors.clone(), start).shown_until(), None, "without show_for a marble never rests");
+        let always = island(visitors.clone(), start);
+        assert!(!always.rests(), "without show_for a marble never rests");
+        assert!(!always.away(start + span * 100));
         visitors["show_for"] = json!(10);
         let mut island = island(visitors.clone(), start);
-        assert_eq!(island.shown_until(), Some(start + span));
+        assert!(island.rests());
+        assert!(!island.away(start + span - Duration::from_secs(1)));
+        assert!(island.away(start + span));
         assert_eq!(island.wake(start), Some(span), "the dock wakes once, when it is time to leave");
         assert_eq!(island.wake(start + span), None, "a resting marble has nothing to wake for");
         assert!(!island.gone(start + span), "it rests, it does not leave for good");
 
         let later = Instant::now();
         post(&mut island, visitors);
-        assert!(island.shown_until().is_some_and(|until| until >= later + span), "the next write shows it again");
+        assert!(!island.away(later + span - Duration::from_secs(1)), "the next write shows it again");
         island.backdate(Duration::from_secs(60 * 60), later);
-        assert_eq!(island.shown_until(), Some(later), "a package file written an hour ago loads resting");
+        assert!(island.away(later), "a package file written an hour ago loads resting");
         island.take("clear", b"", later).unwrap();
-        assert_eq!(island.shown_until(), None);
+        assert!(!island.away(later));
+    }
+
+    fn signups() -> Value {
+        json!({ "kind": "own", "title": "Sign-ups", "show_for": "seen",
+                "parts": [["glyph", "star"], ["title", "New sign-up"]],
+                "items": [{ "key": "ana", "name": "ana@example.com", "parts": [["glyph", "star"], ["title", "ana"]] }] })
+    }
+
+    #[test]
+    fn a_marble_shown_until_seen_rests_once_its_card_has_shown_it_and_each_write_shows_it_again() {
+        let now = Instant::now();
+        let mut island = island(signups(), now);
+        assert!(island.rests(), "it offers \"Keep on the dock between updates\"");
+        assert!(!island.away(now + Duration::from_secs(7 * 24 * 60 * 60)), "unseen, it stays however long it takes");
+        assert_eq!(island.wake(now), None, "nothing to wake for: the user ends it");
+        assert_eq!(island.save(now), Value::Null, "nothing to remember before it is seen");
+
+        island.seen("ana", now);
+        assert!(island.away(now), "the card has shown it, so it rests");
+        assert!(!island.gone(now), "it rests, it does not leave for good");
+        assert_eq!(island.items(now).len(), 1, "its rows stay for the next time it comes back");
+
+        post(&mut island, signups());
+        assert!(!island.away(now), "the next write shows it again");
+    }
+
+    #[test]
+    fn a_seen_package_stays_away_after_a_restart_until_its_next_write() {
+        let now = Instant::now();
+        let hour = Duration::from_secs(60 * 60);
+        let mut before = island(signups(), now);
+        before.backdate(hour, now);
+        before.seen("ana", now);
+        let saved = before.save(now);
+
+        let mut again = island(signups(), now);
+        again.backdate(hour, now);
+        again.restore(&saved, now);
+        assert!(again.away(now), "the write the user saw stays away after a restart");
+
+        let mut newer = island(signups(), now);
+        newer.backdate(Duration::from_secs(60), now);
+        newer.restore(&saved, now);
+        assert!(!newer.away(now), "a newer write shows even though an older one was seen");
     }
 
     #[test]

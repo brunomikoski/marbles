@@ -701,6 +701,9 @@ impl App {
             let (source, inner) = self.route(key);
             self.sources[source].seen(inner, now);
         }
+        if !self.gated {
+            save(&self.sources);
+        }
         unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, HIDE_MS, None) };
     }
 

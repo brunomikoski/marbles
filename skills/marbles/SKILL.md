@@ -88,6 +88,7 @@ A refresher repeats step 2 and rewrites the package. The dock never starts anyth
 - When a fetch fails, write nothing: the marble keeps its last value. Put when the value was updated in a tile or agenda note, so an old value reads as old.
 - **Say how long a value stays true:** put `"fresh_for": <minutes>` in the package, a little above the refresher's interval (`90` for an hourly task, `1500` for a daily one). If the task stops (turned off, the PC slept through it, the script broke), the marble dims and its card says "Not updated since 14:00" instead of showing an old value as current. The next write brings it back. It counts from the file's own write time, also across a Marbles restart. Allowed: 0.1 to 10080 minutes.
 - **Show it only after an update:** for a value worth a glance only when it changes, put `"show_for": <minutes>` in the package (`10` for an hourly visitors check). The marble slides in when the file is written, stays that long, then slides off until the next write, keeping its place. The user can keep it with "Keep on the dock between updates" in its gear. Allowed: 0.1 to 10080 minutes.
+- **Show it until the user has seen it:** for news worth one look (a new sign-up, a new order, a new crash report), put `"show_for": "seen"` in the package and write the file only when there is something new. The marble slides in, stays until the user hovers it and its card closes, then slides off until the next write, also across a Marbles restart. Its card needs `items`, `tiles` or `agenda`, or the dock refuses the file.
 
 ## Show it
 

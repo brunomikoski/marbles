@@ -206,7 +206,7 @@ impl App {
         };
         let source = &self.sources[index];
         let apps = source.apps();
-        let away = source.shown_until().is_some_and(|until| now >= until);
+        let away = source.away(now);
         let pinned = self.pinned.iter().any(|pin| pin == id);
         let busy = source.items(now).iter().any(|item| item.busy || item.status.tone == Tone::Attention);
         presence::visible(&apps, |app| self.presence.running(app), pinned, busy, away)
@@ -388,7 +388,9 @@ impl App {
         for id in fresh {
             plan.push(vec![id]);
         }
-        self.arrange(plan)
+        self.arrange(plan)?;
+        self.keep();
+        Ok(())
     }
 
     pub(crate) fn point(&mut self, lane: usize) {

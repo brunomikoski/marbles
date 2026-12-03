@@ -1218,6 +1218,41 @@ fn a_package_with_show_for_leaves_when_its_time_is_up_and_comes_back_on_its_next
     std::fs::remove_file(&file).unwrap();
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_package_shown_until_seen_rests_once_its_card_has_shown_it_also_after_a_restart() {
+    let beside = |name: &str| std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.{name}"));
+    let folder = beside("packages");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("signups.json");
+    let _ = std::fs::remove_file(&file);
+    let signups = json!({ "kind": "own", "title": "Sign-ups", "show_for": "seen",
+                          "parts": [["glyph", "star"], ["title", "New sign-up"]],
+                          "items": [{ "key": "ana", "name": "ana@example.com", "activity": "joined 14:02",
+                                      "parts": [["glyph", "star"], ["title", "ana@example.com"]] }] });
+    {
+        let dock = Dock::start();
+        dock.send(DESKTOP, hook("SessionEnd", json!({})));
+        std::fs::write(&file, signups.to_string()).unwrap();
+        dock.wait_for("the package's marble", |s| !island(s, "island/signups").is_null());
+        thread::sleep(Duration::from_secs(3));
+        assert!(!island(&dock.state(), "island/signups").is_null(), "unseen, it stays");
+
+        assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
+        thread::sleep(Duration::from_millis(800));
+        dock.run(&["card", "close"]);
+        dock.wait_for("the marble to rest once its card has shown it", |s| island(s, "island/signups").is_null());
+    }
+    let dock = Dock::again();
+    dock.wait_for("the dock to start again", |s| !s["islands"].is_null());
+    thread::sleep(Duration::from_secs(2));
+    assert!(island(&dock.state(), "island/signups").is_null(), "a write already seen stays away after a restart");
+
+    std::fs::write(&file, signups.to_string()).unwrap();
+    dock.wait_for("the next write to bring it back", |s| !island(s, "island/signups").is_null());
+    std::fs::remove_file(&file).unwrap();
+}
+
 fn menu_after(dock: &Dock, key: &str) -> Value {
     let run = dock.run(&["menu", "key", key]);
     assert_eq!(run.code, 0, "{}", run.err);

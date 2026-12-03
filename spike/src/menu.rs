@@ -48,7 +48,7 @@ pub fn keep(source: &dyn Integration) -> Option<(&'static str, &'static str)> {
     if !source.apps().is_empty() {
         return Some(("Keep on the dock when closed", "Pin this marble even when its app is not running"));
     }
-    if source.shown_until().is_some() {
+    if source.rests() {
         return Some(("Keep on the dock between updates", "Show this marble all the time, not only after an update"));
     }
     None
@@ -844,6 +844,8 @@ mod tests {
         assert_eq!(keep(&Clocks::new()), None, "a marble that is always there has nothing to keep");
         assert_eq!(pushed("plain", json!({})), None);
         assert_eq!(pushed("visitors", json!({ "show_for": 10 })), Some("Keep on the dock between updates"));
+        let row = json!([{ "key": "ana", "name": "ana@example.com", "parts": [["glyph", "star"], ["title", "ana"]] }]);
+        assert_eq!(pushed("signups", json!({ "show_for": "seen", "items": row })), Some("Keep on the dock between updates"));
         assert_eq!(pushed("render", json!({ "app": "blender.exe" })), Some("Keep on the dock when closed"));
     }
 }
