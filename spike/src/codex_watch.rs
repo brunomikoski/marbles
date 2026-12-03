@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use windows::core::{Result, HSTRING};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
-    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_SHARE_DELETE,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE,
     FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 
@@ -65,7 +65,8 @@ fn run(home: &Path, post: &Post) -> Result<()> {
                 buffer.as_mut_ptr().cast(),
                 BUFFER as u32,
                 true,
-                FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
+                // Codex keeps its rollout open for the whole session: Windows reports each append as a size change, never as a last-write change.
+                FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_FILE_NAME,
                 Some(&mut bytes),
                 None,
                 None,

@@ -2,6 +2,11 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## The Codex marble never saw a turn while it ran
+
+The Codex watcher asked Windows for last-write and file-name changes in `~/.codex/sessions`. Codex keeps a rollout open for the whole session, and Windows reports its appends only as size changes, so the dock heard the file being created and nothing after, not even when Codex exited. Every unit and parity test passed, because they feed the dock events directly; only running the real `codex exec` against a test dock showed it.
+**Rule:** a watcher on a file another program keeps open asks for `FILE_NOTIFY_CHANGE_SIZE`. A new integration that reads another tool's files gets a real-run check in `tests/dock.rs` before it ships.
+
 ## CI failed on lints the PC never ran
 
 Three pushes in a row failed CI on clippy while `cargo clippy` passed on the PC. CI installs the newest stable Rust on every run (clippy for 1.100), and the PC had 1.93, which lacked two newer lints: `Some(x).filter(|_| ...)` and draining a whole `Vec` into a new one.

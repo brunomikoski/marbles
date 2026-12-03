@@ -69,6 +69,10 @@ fn version_file() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.version"))
 }
 
+fn state_file() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.state.json"))
+}
+
 fn account_file() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.account"))
 }
@@ -95,6 +99,7 @@ impl Dock {
         if clean {
             let _ = std::fs::remove_file(settings_file());
             let _ = std::fs::remove_file(version_file());
+            let _ = std::fs::remove_file(state_file());
         }
         if let Some(from) = from {
             std::fs::write(version_file(), from).expect("write the last version that ran");
@@ -129,7 +134,11 @@ impl Dock {
     }
 
     fn wait_for(&self, what: &str, test: impl Fn(&Value) -> bool) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        self.within(what, Duration::from_secs(5), test)
+    }
+
+    fn within(&self, what: &str, time: Duration, test: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + time;
         loop {
             let state = self.state();
             if test(&state) {
@@ -317,7 +326,7 @@ fn a_finished_session_is_still_there_after_a_restart() {
         dock.send(&live, hook("Stop", json!({})));
         dock.wait_for("the finished session", done);
     }
-    let dock = Dock::start();
+    let dock = Dock::again();
     let state = dock.state();
     assert!(done(&state), "the session is back after a restart: {state}");
     assert_eq!(state["items"][0]["source"], "Desktop");
@@ -1010,6 +1019,148 @@ fn antigravity_events_drive_its_own_island() {
     );
     let state = dock.state();
     assert_eq!(state["items"][0]["status"]["tone"], "Success");
+}
+
+const INBOX: &str = "127.0.0.1:47821/claude/";
+
+struct RealRun {
+    folder: std::path::PathBuf,
+    name: String,
+}
+
+impl RealRun {
+    fn new(tool: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("marbles-{tool}-check"));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("make the run's folder");
+        let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+        RealRun { folder, name }
+    }
+
+    fn row(&self, state: &Value) -> Value {
+        let items = state["items"].as_array().cloned().unwrap_or_default();
+        items.into_iter().find(|item| item["name"] == self.name.as_str()).unwrap_or(Value::Null)
+    }
+
+    fn run(&self, dock: &Dock, mut tool: Command, finished: &str) -> Value {
+        let log = self.folder.join("output.txt");
+        let out = std::fs::File::create(&log).expect("make the run's log");
+        let err = out.try_clone().unwrap();
+        let mut child = tool.current_dir(&self.folder).stdin(Stdio::null()).stdout(out).stderr(err).spawn().expect("start the tool: is it installed?");
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut worked = false;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("the run took over 2 minutes: {}", std::fs::read_to_string(&log).unwrap_or_default());
+            }
+            worked |= self.row(&dock.state())["busy"] == true;
+            thread::sleep(Duration::from_millis(50));
+        }
+        let said = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(child.wait().unwrap().success(), "the run failed: {said}");
+        let done = |s: &Value| self.row(s)["status"]["texts"][1].as_str().is_some_and(|text| text.starts_with(finished));
+        let state = dock.within("the row to show the run finished", Duration::from_secs(15), done);
+        assert!(worked, "the row never showed the run working: {said}");
+        self.row(&state)
+    }
+}
+
+impl Drop for RealRun {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn installed_claude_hooks() -> Value {
+    let home = std::path::PathBuf::from(std::env::var_os("USERPROFILE").expect("USERPROFILE is set"));
+    let text = std::fs::read_to_string(home.join(".claude").join("settings.json")).expect("read ~/.claude/settings.json");
+    let settings: Value = serde_json::from_str(&text).expect("settings.json is JSON");
+    let ours = |hook: &&Value| hook["command"].as_str().is_some_and(|command| command.contains(INBOX));
+    let moved = |hook: &Value| {
+        let mut hook = hook.clone();
+        hook["command"] = json!(hook["command"].as_str().unwrap().replace(INBOX, &format!("127.0.0.1:{PORT}/claude/")));
+        hook
+    };
+    let mut hooks = serde_json::Map::new();
+    for (event, groups) in settings["hooks"].as_object().into_iter().flatten() {
+        let mut kept = Vec::new();
+        for group in groups.as_array().into_iter().flatten() {
+            let commands: Vec<Value> = group["hooks"].as_array().into_iter().flatten().filter(ours).map(moved).collect();
+            if commands.is_empty() {
+                continue;
+            }
+            let mut group = group.clone();
+            group["hooks"] = json!(commands);
+            kept.push(group);
+        }
+        if !kept.is_empty() {
+            hooks.insert(event.clone(), json!(kept));
+        }
+    }
+    assert!(!hooks.is_empty(), "~/.claude/settings.json has no Smart Dock hooks to test");
+    json!(hooks)
+}
+
+fn printed(program: &str, args: &[&str]) -> Vec<String> {
+    let out = Command::new(program).args(args).output();
+    let text = out.map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
+    text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect()
+}
+
+fn on_path(name: &str) -> std::path::PathBuf {
+    let runnable = |line: &&String| line.ends_with(".exe") || line.ends_with(".cmd");
+    let found = printed("where.exe", &[name]).iter().find(runnable).cloned();
+    found.unwrap_or_else(|| name.to_string()).into()
+}
+
+fn codex_cli() -> std::path::PathBuf {
+    let found = printed("powershell", &["-NoProfile", "-Command", "(Get-AppxPackage OpenAI.Codex).InstallLocation"]);
+    let Some(location) = found.first() else {
+        return on_path("codex");
+    };
+    let bundled = std::path::Path::new(location).join("app").join("resources").join("codex.exe");
+    if !bundled.is_file() {
+        return on_path("codex");
+    }
+    bundled
+}
+
+#[test]
+#[ignore = "runs the real Claude Code CLI on this desktop; run with --include-ignored"]
+fn a_real_claude_code_run_goes_from_working_to_done() {
+    let hooks = installed_claude_hooks();
+    let dock = Dock::start();
+    let check = RealRun::new("claude");
+    std::fs::write(check.folder.join("note.txt"), "marbles").unwrap();
+    let settings = check.folder.join("hooks.json");
+    std::fs::write(&settings, json!({ "hooks": hooks }).to_string()).unwrap();
+    let mut claude = Command::new(on_path("claude"));
+    for (key, _) in std::env::vars_os() {
+        let key_text = key.to_string_lossy();
+        if key_text.starts_with("CLAUDE") || key_text.starts_with("ANTHROPIC") {
+            claude.env_remove(key);
+        }
+    }
+    claude.args(["-p", "Read note.txt and reply with its contents only.", "--model", "haiku", "--setting-sources", "project", "--settings"]).arg(&settings);
+    let row = check.run(&dock, claude, "ran ");
+    assert_eq!(row["source"], "Routine", "a headless run is unattended");
+}
+
+#[test]
+#[ignore = "runs the real Codex CLI on this desktop; run with --include-ignored"]
+fn a_real_codex_run_goes_from_working_to_done() {
+    let dock = Dock::start();
+    assert_eq!(dock.run(&["pick", "show:codex"]).code, 0);
+    assert_eq!(dock.run(&["pick", "pin:codex"]).code, 0);
+    assert_eq!(dock.run(&["card", "open", "codex"]).code, 0);
+    assert_eq!(dock.run(&["card", "close"]).code, 0, "a shut card keeps Codex in focus without seeing the finished row away");
+    let check = RealRun::new("codex");
+    let mut codex = Command::new(codex_cli());
+    codex.args(["exec", "--skip-git-repo-check", "Reply with the single word ok. Run no commands."]);
+    let row = check.run(&dock, codex, "done");
+    assert_eq!(row["source"], "CLI");
+    assert_eq!(row["status"]["tone"], "Success");
 }
 
 fn numbers(value: &Value) -> Vec<i64> {
