@@ -31,6 +31,24 @@ From `server/`:
 
 The first lists the 30 latest crash reports and feedback. The second saves one report's `log.txt`, `message.txt` and crash snapshot (`crash.dmp`, open it in WinDbg) to `reports/<id>/`, which git ignores. Reports are deleted after 90 days, and feedback nobody wrote within a day. Add `-Local` for the local test database.
 
+## Marbles for new sign-ups and crash reports
+
+`./watch.ps1` reads the live database and shows a marble on this PC for each kind of news: "New sign-up" when someone joins the waitlist, "New crash" when a crash report arrives. Each stays on the taskbar until you hover it and its card closes, and comes back only when there is something newer. The card lists the latest 8, with the new ones marked. It needs no server change: it asks D1 through wrangler, signed in as you, and writes the marbles as package files for the dock you run (the installed Marbles, else `spike/target/release`).
+
+The first run only notes the newest rows, so old news never shows. It keeps that in `watch-state.json`, which git ignores; `-Local` reads the local test database and keeps `watch-state.local.json`. Each run spends about 4 seconds of wrangler and a few D1 row reads.
+
+To run it every 10 minutes while you are signed in to Windows:
+
+```powershell
+$script = (Resolve-Path ./watch.ps1).Path
+$action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`"" -WorkingDirectory (Split-Path $script)
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 10)
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+Register-ScheduledTask -TaskName "Marbles sign-ups and crashes" -Action $action -Trigger $trigger -Settings $settings
+```
+
+`Unregister-ScheduledTask -TaskName "Marbles sign-ups and crashes"` stops it; delete `beta-signups.json` and `crash-reports.json` from the dock's `packages` folder to take the marbles away.
+
 ## Showcase page
 
 `/showcase` serves `showcase/index.html` from the repo root, behind one shared password, for friends. A right password keeps that browser in for 30 days. To change the password, which also sends everyone back to the form, run `npx wrangler secret put SHOWCASE_PASSWORD` from `server/`. For `npm run dev`, put `SHOWCASE_PASSWORD=<password>` in `server/.dev.vars`, which git ignores. The page ships with the Worker, so edit it and run `npx wrangler deploy`.
