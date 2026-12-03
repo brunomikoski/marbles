@@ -113,14 +113,17 @@ unsafe extern "system" fn exited(context: *mut c_void, _: bool) {
     let _ = PostMessageW(Some(HWND(context)), PRESENCE_MSG, WPARAM(0), LPARAM(0));
 }
 
-pub fn visible(apps: &[&str], running: impl Fn(&str) -> bool, pinned: bool, busy: bool) -> bool {
-    if apps.is_empty() {
-        return true;
-    }
+pub fn visible(apps: &[&str], running: impl Fn(&str) -> bool, pinned: bool, busy: bool, away: bool) -> bool {
     if pinned {
         return true;
     }
     if busy {
+        return true;
+    }
+    if away {
+        return false;
+    }
+    if apps.is_empty() {
         return true;
     }
     apps.iter().any(|app| running(app))
@@ -134,10 +137,19 @@ mod tests {
     fn an_app_island_shows_while_its_app_runs_or_it_is_pinned_or_busy() {
         let off = |_: &str| false;
         let on = |name: &str| name == "claude.exe";
-        assert!(visible(&[], off, false, false), "a widget has no app and always shows");
-        assert!(!visible(&["claude.exe"], off, false, false));
-        assert!(visible(&["claude.exe"], on, false, false));
-        assert!(visible(&["claude.exe"], off, true, false));
-        assert!(visible(&["claude.exe"], off, false, true), "a running session keeps it");
+        assert!(visible(&[], off, false, false, false), "a widget has no app and always shows");
+        assert!(!visible(&["claude.exe"], off, false, false, false));
+        assert!(visible(&["claude.exe"], on, false, false, false));
+        assert!(visible(&["claude.exe"], off, true, false, false));
+        assert!(visible(&["claude.exe"], off, false, true, false), "a running session keeps it");
+    }
+
+    #[test]
+    fn an_island_whose_show_for_has_passed_rests_until_its_next_update() {
+        let on = |_: &str| true;
+        assert!(!visible(&[], on, false, false, true));
+        assert!(!visible(&["blender.exe"], on, false, false, true), "a running app does not hold it past its show_for");
+        assert!(visible(&[], on, true, false, true), "the user kept it on the dock");
+        assert!(visible(&[], on, false, true, true), "a running or waiting item keeps it");
     }
 }

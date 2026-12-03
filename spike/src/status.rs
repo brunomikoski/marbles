@@ -367,6 +367,9 @@ pub trait Integration {
     }
     fn wake(&self, now: Instant) -> Option<Duration>;
     fn backdate(&mut self, _: Duration, _: Instant) {}
+    fn shown_until(&self) -> Option<Instant> {
+        None
+    }
     fn meeting(&self, _: Instant) -> Option<String> {
         None
     }

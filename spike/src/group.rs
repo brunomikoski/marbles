@@ -206,12 +206,10 @@ impl App {
         };
         let source = &self.sources[index];
         let apps = source.apps();
-        if apps.is_empty() {
-            return true;
-        }
+        let away = source.shown_until().is_some_and(|until| now >= until);
         let pinned = self.pinned.iter().any(|pin| pin == id);
         let busy = source.items(now).iter().any(|item| item.busy || item.status.tone == Tone::Attention);
-        presence::visible(&apps, |app| self.presence.running(app), pinned, busy)
+        presence::visible(&apps, |app| self.presence.running(app), pinned, busy, away)
     }
 
     pub(crate) fn arrange(&mut self, plan: Vec<Vec<String>>) -> Result<()> {

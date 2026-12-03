@@ -169,7 +169,7 @@ pub struct IslandSheet {
     pub fields: Vec<Field>,
     pub values: Value,
     pub commands: Vec<(String, String)>,
-    pub has_app: bool,
+    pub keep: Option<(&'static str, &'static str)>,
     pub pinned: bool,
 }
 
@@ -1050,22 +1050,15 @@ impl SettingsSheet {
             y += 6.0;
             drew = true;
         }
-        if island.has_app {
+        if let Some((label, description)) = island.keep {
             if drew {
                 self.rule(&self.body, PAD, y, width - PAD * 2.0)?;
                 y += SECTION_GAP;
             }
-            y = self.draw_toggle_row(
-                "Keep on the dock when closed",
-                "Pin this marble even when its app is not running",
-                island.pinned,
-                HitKind::Pick(format!("pin:{}", island.id)),
-                y,
-                width,
-            )?;
+            y = self.draw_toggle_row(label, description, island.pinned, HitKind::Pick(format!("pin:{}", island.id)), y, width)?;
             y += 10.0;
         }
-        if !drew && !island.has_app {
+        if !drew && island.keep.is_none() {
             let line =
                 self.painter.note("This marble has no configurable settings yet.", self.palette.ink2, (width - PAD * 2.0) * self.scale)?;
             self.put(&self.body, &line, PAD, y)?;

@@ -21,10 +21,25 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 14] =
-    ["kind", "title", "summary", "accent", "icon", "app", "tone", "parts", "items", "agenda", "tiles", "notice", "fields", "fresh_for"];
-const FRESH_LEAST: f64 = 0.1;
-const FRESH_MOST: f64 = 7.0 * 24.0 * 60.0;
+const ISLAND_FIELDS: [&str; 15] = [
+    "kind",
+    "title",
+    "summary",
+    "accent",
+    "icon",
+    "app",
+    "tone",
+    "parts",
+    "items",
+    "agenda",
+    "tiles",
+    "notice",
+    "fields",
+    "fresh_for",
+    "show_for",
+];
+const LEAST_MINUTES: f64 = 0.1;
+const MOST_MINUTES: f64 = 7.0 * 24.0 * 60.0;
 const AGENDA_LIMIT: usize = 32;
 const AGENDA_FIELDS: [&str; 6] = ["key", "when", "name", "note", "hot", "open"];
 const TILE_LIMIT: usize = 6;
@@ -64,19 +79,25 @@ pub struct Custom {
     notice: Option<(Notice, Action)>,
     fields: Vec<Field>,
     values: Map<String, Value>,
-    fresh: Option<Fresh>,
+    fresh: Option<Duration>,
+    show: Option<Duration>,
+    written: Option<Written>,
 }
 
-struct Fresh {
-    span: Duration,
-    until: Instant,
+struct Written {
+    at: Instant,
+    age: Duration,
     since: String,
 }
 
-impl Fresh {
-    fn new(span: Duration, age: Duration, now: Instant) -> Fresh {
+impl Written {
+    fn new(age: Duration, now: Instant) -> Written {
         let since = clock::local_time(clock::epoch().saturating_sub(age.as_secs()));
-        Fresh { span, until: now + span.saturating_sub(age), since }
+        Written { at: now, age, since }
+    }
+
+    fn after(&self, span: Duration) -> Instant {
+        self.at + span.saturating_sub(self.age)
     }
 }
 
@@ -117,6 +138,7 @@ struct Spec {
     notice: Option<(Notice, Action)>,
     fields: Vec<(Field, Value)>,
     fresh: Option<Duration>,
+    show: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -197,6 +219,8 @@ impl Custom {
             fields: Vec::new(),
             values: Map::new(),
             fresh: None,
+            show: None,
+            written: None,
         })
     }
 
@@ -214,7 +238,7 @@ impl Custom {
                 self.agenda.clear();
                 self.tiles.clear();
                 self.notice = None;
-                self.fresh = None;
+                self.written = None;
                 Ok("ok".into())
             }
             _ => Err(format!("unknown route /{}/{path}; post to /{0} or /{0}/clear", self.id)),
@@ -249,11 +273,18 @@ impl Custom {
             })
             .collect();
         self.fields = spec.fields.into_iter().map(|(field, _)| field).collect();
-        self.fresh = spec.fresh.map(|span| Fresh::new(span, Duration::ZERO, now));
+        self.fresh = spec.fresh;
+        self.show = spec.show;
+        self.written = Some(Written::new(Duration::ZERO, now));
+    }
+
+    fn after(&self, span: Option<Duration>) -> Option<Instant> {
+        let written = self.written.as_ref()?;
+        Some(written.after(span?))
     }
 
     fn old(&self, now: Instant) -> bool {
-        self.fresh.as_ref().is_some_and(|fresh| now >= fresh.until)
+        self.after(self.fresh).is_some_and(|until| now >= until)
     }
 
     fn shown(&self, status: Status, now: Instant) -> Status {
@@ -343,7 +374,7 @@ impl Integration for Custom {
         let rows = Section::Rows(self.items(now));
         let agenda = Section::Agenda(self.agenda.iter().map(|(slot, _)| slot.clone()).collect());
         let tiles = Section::Tiles(self.tiles.iter().map(|(tile, _)| tile.clone()).collect());
-        let old = Section::Notes(self.fresh.iter().filter(|_| self.old(now)).map(stale).collect());
+        let old = Section::Notes(self.written.iter().filter(|_| self.old(now)).map(stale).collect());
         let shown: Vec<Section> = [rows, agenda, tiles, old].into_iter().filter(|section| !section.is_empty()).collect();
         if shown.is_empty() {
             return vec![Section::Rows(Vec::new())];
@@ -387,15 +418,20 @@ impl Integration for Custom {
     }
 
     fn wake(&self, now: Instant) -> Option<Duration> {
-        let fresh = self.fresh.as_ref().and_then(|fresh| fresh.until.checked_duration_since(now)).filter(|wait| !wait.is_zero());
-        self.entries.iter().filter_map(|entry| next(entry, now)).chain(fresh).min()
+        let promises = [self.after(self.fresh), self.after(self.show)].into_iter().flatten();
+        let ahead = promises.filter_map(|until| until.checked_duration_since(now)).filter(|wait| !wait.is_zero());
+        self.entries.iter().filter_map(|entry| next(entry, now)).chain(ahead).min()
     }
 
     fn backdate(&mut self, age: Duration, now: Instant) {
-        let Some(fresh) = &self.fresh else {
+        if self.written.is_none() {
             return;
-        };
-        self.fresh = Some(Fresh::new(fresh.span, age, now));
+        }
+        self.written = Some(Written::new(age, now));
+    }
+
+    fn shown_until(&self) -> Option<Instant> {
+        self.after(self.show)
     }
 
     fn gone(&self, now: Instant) -> bool {
@@ -454,8 +490,8 @@ fn next(entry: &Entry, now: Instant) -> Option<Duration> {
     (at + KEEP).checked_duration_since(now).filter(|wait| !wait.is_zero())
 }
 
-fn stale(fresh: &Fresh) -> Note {
-    Note { key: String::new(), text: format!("Not updated since {}", fresh.since), heading: false }
+fn stale(written: &Written) -> Note {
+    Note { key: String::new(), text: format!("Not updated since {}", written.since), heading: false }
 }
 
 fn read(name: &str, value: &Value) -> Result<Spec, String> {
@@ -484,21 +520,21 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
         None => None,
     };
     let fields = declared(map.get("fields"))?;
-    let fresh = fresh(map.get("fresh_for"))?;
-    Ok(Spec { kind, title, summary, look, app, resting, entries, agenda, tiles, notice, fields, fresh })
+    let fresh = minutes(map.get("fresh_for"), "fresh_for is how many minutes the value stays true", 90)?;
+    let show = minutes(map.get("show_for"), "show_for is how many minutes the marble stays on the dock after each update", 10)?;
+    Ok(Spec { kind, title, summary, look, app, resting, entries, agenda, tiles, notice, fields, fresh, show })
 }
 
-fn fresh(value: Option<&Value>) -> Result<Option<Duration>, String> {
+fn minutes(value: Option<&Value>, meaning: &str, example: u32) -> Result<Option<Duration>, String> {
     let Some(value) = value else {
         return Ok(None);
     };
-    let problem =
-        || format!("fresh_for is how many minutes the value stays true, a number from {FRESH_LEAST} to {FRESH_MOST} (a week), such as 90");
+    let problem = || format!("{meaning}, a number from {LEAST_MINUTES} to {MOST_MINUTES} (a week), such as {example}");
     let minutes = value.as_f64().ok_or_else(problem)?;
-    if minutes < FRESH_LEAST {
+    if minutes < LEAST_MINUTES {
         return Err(problem());
     }
-    if minutes > FRESH_MOST {
+    if minutes > MOST_MINUTES {
         return Err(problem());
     }
     Ok(Some(Duration::from_secs_f64(minutes * 60.0)))
@@ -1318,6 +1354,13 @@ mod tests {
             (json!({ "kind": "widget", "title": "a", "fresh_for": -30, "parts": [["glyph", "spark"]] }), "fresh_for is how many minutes"),
             (json!({ "kind": "widget", "title": "a", "fresh_for": 20000, "parts": [["glyph", "spark"]] }), "10080 (a week)"),
             (json!({ "kind": "widget", "title": "a", "fresh": 90, "parts": [["glyph", "spark"]] }), "unknown field \"fresh\""),
+            (
+                json!({ "kind": "own", "title": "a", "show_for": "10", "parts": [["glyph", "spark"]] }),
+                "show_for is how many minutes the marble stays on the dock after each update, a number from 0.1 to 10080 (a week), such as 10",
+            ),
+            (json!({ "kind": "own", "title": "a", "show_for": 0.05, "parts": [["glyph", "spark"]] }), "show_for is how many minutes"),
+            (json!({ "kind": "own", "title": "a", "show_for": 10081, "parts": [["glyph", "spark"]] }), "10080 (a week)"),
+            (json!({ "kind": "own", "title": "a", "show": 10, "parts": [["glyph", "spark"]] }), "unknown field \"show\""),
         ];
         for (value, words) in cases {
             let error = refusal(value);
@@ -1376,6 +1419,28 @@ mod tests {
         assert_eq!(widget.wake(now), Some(Duration::from_secs(30 * 60)));
         widget.backdate(Duration::from_secs(5 * 60 * 60), now);
         assert!(widget.idle(now).is_old(0), "a file older than its promise is old as soon as it loads");
+    }
+
+    #[test]
+    fn a_marble_with_show_for_rests_after_it_and_each_write_shows_it_again() {
+        let start = Instant::now();
+        let span = Duration::from_secs(10 * 60);
+        let mut visitors = json!({ "kind": "own", "title": "Visitors", "parts": [["glyph", "chart"], ["title", "37 now"]] });
+        assert_eq!(island(visitors.clone(), start).shown_until(), None, "without show_for a marble never rests");
+        visitors["show_for"] = json!(10);
+        let mut island = island(visitors.clone(), start);
+        assert_eq!(island.shown_until(), Some(start + span));
+        assert_eq!(island.wake(start), Some(span), "the dock wakes once, when it is time to leave");
+        assert_eq!(island.wake(start + span), None, "a resting marble has nothing to wake for");
+        assert!(!island.gone(start + span), "it rests, it does not leave for good");
+
+        let later = Instant::now();
+        post(&mut island, visitors);
+        assert!(island.shown_until().is_some_and(|until| until >= later + span), "the next write shows it again");
+        island.backdate(Duration::from_secs(60 * 60), later);
+        assert_eq!(island.shown_until(), Some(later), "a package file written an hour ago loads resting");
+        island.take("clear", b"", later).unwrap();
+        assert_eq!(island.shown_until(), None);
     }
 
     #[test]

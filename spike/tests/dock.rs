@@ -1187,6 +1187,37 @@ fn a_package_goes_old_after_its_fresh_for_and_a_rewrite_brings_it_back() {
     dock.wait_for("the package's marble to leave", |s| island(s, "island/aging").is_null());
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_package_with_show_for_leaves_when_its_time_is_up_and_comes_back_on_its_next_write() {
+    let beside = |name: &str| std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.{name}"));
+    let folder = beside("packages");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("visitors.json");
+    let _ = std::fs::remove_file(&file);
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let visitors = json!({ "kind": "own", "title": "Visitors", "show_for": 0.1,
+                           "parts": [["glyph", "chart"], ["detail", "shop"], ["title", "37 now"]] });
+    std::fs::write(&file, visitors.to_string()).unwrap();
+    let shown = dock.wait_for("the package's marble", |s| !island(s, "island/visitors").is_null());
+    let written = Instant::now();
+    let place = island(&shown, "island/visitors")["rect"].clone();
+
+    dock.within("the marble to rest when its show_for is up", Duration::from_secs(15), |s| island(s, "island/visitors").is_null());
+    assert!(written.elapsed() > Duration::from_secs(4), "it stayed its show_for first");
+    std::fs::write(&file, visitors.to_string()).unwrap();
+    let back = dock.wait_for("the next write to bring it back", |s| !island(s, "island/visitors").is_null());
+    assert_eq!(island(&back, "island/visitors")["rect"], place, "it comes back where it was");
+
+    assert_eq!(dock.run(&["pick", "pin:island/visitors"]).code, 0);
+    thread::sleep(Duration::from_secs(8));
+    assert!(!island(&dock.state(), "island/visitors").is_null(), "\"Keep on the dock between updates\" holds it");
+    assert_eq!(dock.run(&["pick", "pin:island/visitors"]).code, 0);
+    dock.wait_for("unkept, it rests again", |s| island(s, "island/visitors").is_null());
+    std::fs::remove_file(&file).unwrap();
+}
+
 fn menu_after(dock: &Dock, key: &str) -> Value {
     let run = dock.run(&["menu", "key", key]);
     assert_eq!(run.code, 0, "{}", run.err);

@@ -44,6 +44,16 @@ impl Entry {
     }
 }
 
+pub fn keep(source: &dyn Integration) -> Option<(&'static str, &'static str)> {
+    if !source.apps().is_empty() {
+        return Some(("Keep on the dock when closed", "Pin this marble even when its app is not running"));
+    }
+    if source.shown_until().is_some() {
+        return Some(("Keep on the dock between updates", "Show this marble all the time, not only after an update"));
+    }
+    None
+}
+
 pub fn island(source: &dyn Integration) -> Vec<Entry> {
     let id = source.id();
     let values = source.settings();
@@ -125,14 +135,14 @@ impl App {
     fn own(&self, index: usize) -> Vec<Entry> {
         let source = self.sources[index].as_ref();
         let mut entries = island(source);
-        if source.apps().is_empty() {
+        let Some((label, _)) = keep(source) else {
             return entries;
-        }
+        };
         if !entries.is_empty() {
             entries.push(Entry::Separator);
         }
         let pinned = self.pinned.iter().any(|pin| pin == source.id());
-        entries.push(Entry::command(format!("pin:{}", source.id()), "Keep on the dock when closed", pinned));
+        entries.push(Entry::command(format!("pin:{}", source.id()), label, pinned));
         entries
     }
 
@@ -430,7 +440,7 @@ impl App {
                     fields: source.fields(),
                     values: source.settings(),
                     commands,
-                    has_app: !source.apps().is_empty(),
+                    keep: keep(source.as_ref()),
                     pinned: self.pinned.iter().any(|p| p == source.id()),
                 }
             }),
@@ -819,5 +829,21 @@ mod tests {
         assert_eq!(all[0], "paste:calendar:links");
         assert_eq!(all[1..5], lead);
         assert_eq!(all[5], "do:calendar:help");
+    }
+
+    #[test]
+    fn a_marble_that_leaves_by_itself_offers_to_stay_on_the_dock() {
+        let pushed = |id: &str, extra: Value| {
+            let mut body = json!({ "kind": "own", "title": "Visitors", "parts": [["glyph", "chart"], ["title", "37 now"]] });
+            body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let mut sources: Vec<Box<dyn Integration>> = Vec::new();
+            let (reply, _) = crate::inbox::reply();
+            crate::integrations::custom::deliver(&mut sources, id, body.to_string().as_bytes(), reply, Instant::now());
+            keep(sources[0].as_ref()).map(|(label, _)| label)
+        };
+        assert_eq!(keep(&Clocks::new()), None, "a marble that is always there has nothing to keep");
+        assert_eq!(pushed("plain", json!({})), None);
+        assert_eq!(pushed("visitors", json!({ "show_for": 10 })), Some("Keep on the dock between updates"));
+        assert_eq!(pushed("render", json!({ "app": "blender.exe" })), Some("Keep on the dock when closed"));
     }
 }

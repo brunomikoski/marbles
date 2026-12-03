@@ -88,7 +88,7 @@ One integration can watch many things together: Claude sessions in four projects
 Every card has a small gear at its top right corner. A click opens the island's unified **Settings Popup** in Liquid Glass over the card; the card stays open under it. Changes apply live while the popup stays open, so the user can flip toggles, search and add several cities or coins, or switch between members of a merged island without reopening it. The popup is built by the dock from what the integration declares, so every built-in and custom island's settings look and feel the same:
 
 1. The island's own fields (switches, segmented controls, searchable multi-select pickers with removable pills and group tabs, link paste/status), then its own commands. A merged island shows a segmented member switcher in the header.
-2. "Keep on the dock when closed", for an island that belongs to an app (see "Islands follow their app").
+2. "Keep on the dock when closed", for an island that belongs to an app (see "Islands follow their app"), or "Keep on the dock between updates", for an island with `show_for`.
 3. An "All settings" pill in the header to jump straight to **Marbles Settings** (`Integrations`, `Browse`, `General`), where users turn integrations on or off, scan the PC to auto-setup detected apps, manage `packages/*.json` manifests, and configure app-wide preferences.
 
 The gear shows only when the island has something to set. Left-clicking the tray icon opens Marbles Settings directly. The right-click menu keeps quick dock actions:
@@ -233,6 +233,7 @@ A new island joins the group before the tray when that stretch has room for ever
 | `notice` | Optional. One heads-up: the card rises by itself once to say something is about to start. It has `key`, `name`, `chip` (up to 18 characters: `"in 2 min"`), `text` (one quiet line) and optionally `open` (an `https://` link). It takes no tone. |
 | `fields` | Optional. Settings the user changes under the island's gear. See "Settings for your island" below. |
 | `fresh_for` | Optional. How many minutes the value stays true, from 0.1 to 10080 (a week): `90` for a job that runs every hour and may run a little late. Once that long has passed since the last post or file write the dock took, the island shows as old: its marble dims to half strength and its card adds "Not updated since 14:00". It stays calm, with no colour and no pulse. The next post or write the dock takes brings it back. Leave it out for a value that never goes old. |
+| `show_for` | Optional. How many minutes the island stays on the dock after each post or file write the dock takes, from 0.1 to 10080 (a week): `10` puts an hourly visitors count on the taskbar for ten minutes after each check. When the time is up the island slides off the taskbar and rests, keeping its place; the next post or write slides it back in. It stays while it has a live item or needs the user, and the user can keep it with "Keep on the dock between updates". Leave it out for an island that stays. |
 
 A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`, `"music"`, `"mic"`, or `"icon"` for the island's own icon), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
 
@@ -349,6 +350,7 @@ The reply is `{"island": "island/render", "fields": [...], "values": {"notify": 
 
 - Change the island when your data changes, not on a timer. The lightest way is a package (below): the job that makes the data (a render, a script, a Claude task on this PC) writes the island's file as its last step, and nothing else has to run.
 - Say how long each value stays true with `fresh_for`. A job can stop without a word (its task was turned off, the PC slept through its run, the script broke), and without `fresh_for` its last value stays on the dock all day as if it were current. Set it a little above the job's interval: `90` for an hourly job.
+- For a value worth a glance only when it changes, add `show_for`: the island comes in when your job writes, stays that many minutes and leaves until the next write. An hourly check with `"show_for": 10` is on the taskbar ten minutes an hour.
 - To post instead, post as the job's last step. For a file another program writes, watch it with Windows' file events (`FileSystemWatcher` in PowerShell or .NET) and post on each change; wait a few hundred milliseconds after an event, since one save can raise several.
 - The inbox and the packages folder are on this PC. A job that runs in the cloud, such as a Claude routine on claude.ai, can do neither: something on this PC has to fetch its result and write the package.
 - The dock never starts your program. A watcher that must run whenever the user is signed in needs the user's own Startup shortcut or a scheduled task at logon; say so to the user rather than adding one unasked.
@@ -363,7 +365,7 @@ A package is an island kept as a file. Write the file and the island shows; writ
 - The dock watches the folder and checks each file as it checks a post. A file it refuses (bad JSON, a broken rule) leaves the island as it was, and the log ("Open log" in the right-click menu) says why.
 - To learn whether the dock took your file, run `marbles-cli send package/<id> '{}'` right after writing it. It reads the file again and prints `ok`, or prints the reason and exits 1, so a scheduled job can report a refusal instead of failing quietly.
 - Write the whole file each time, in UTF-8; a byte order mark at its start is fine. Windows PowerShell 5.1 reads a `.ps1` script saved without a byte order mark as ANSI, so a script for it spells symbols out, as in `[char]0x25B2` for ▲. Writing it under another name, such as `visitors.json.tmp`, and renaming it over the old one means the dock never reads half a file.
-- A package's `fresh_for` counts from the file's last write, also across a dock restart: a file an hourly job last wrote yesterday loads already old.
+- A package's `fresh_for` and `show_for` count from the file's last write, also across a dock restart: a file an hourly job last wrote yesterday loads already old, and with `show_for` it stays off the taskbar until the next write.
 - A widget from a package still waits for the user's "Show" tick, as a pushed one does (see "Route" above).
 - A post to `/island/<id>` replaces what a package shows until the file changes again or the dock restarts.
 
@@ -389,7 +391,7 @@ The dock refuses a post that breaks one of these and says which:
 7. At most 8 settings fields, each a `toggle`, `pick`, `link` or `links` with a unique key and a label of up to 40 characters. A pick has 1 to 40 choices with unique values. A `default` must be a value the field accepts.
 8. An `icon` is SVG path text of at most 8,192 characters that starts with `M` and uses only the path commands `M L H V C S Q T A Z`. `["glyph", "icon"]` needs the island to have an `icon`.
 9. A heads-up is calm: `notice` is one object and takes no `tone`, so it never tints or pulses. Agenda keys are unique; `when` and a notice's `chip` are at most 18 characters; names, notes and the notice's `text` at most 120.
-10. `fresh_for` is a number of minutes from 0.1 to 10080 (a week).
+10. `fresh_for` and `show_for` are numbers of minutes from 0.1 to 10080 (a week).
 
 ### What the dock does for you
 
@@ -397,9 +399,9 @@ The dock refuses a post that breaks one of these and says which:
 - Shows six agenda lines and a "+3 more" line under them, and holds a heads-up for 7 s or while the pointer is on it.
 - Fits your icon to the glyph box and colours it with your accent or the tone's ink.
 - Merges posts that come faster than once a second; the island shows the latest.
-- Watches `fresh_for` for you: it wakes once, when the value goes old, and draws nothing while the dock is hidden. Your job only has to keep writing.
+- Watches `fresh_for` and `show_for` for you: it wakes once, when the value goes old or the island's time is up, and draws nothing while the dock is hidden. Your job only has to keep writing.
 - Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes, and a `success` item also leaves when a card that showed it closes; an activity with nothing left leaves the dock.
 - Layout: every island the user shows sits beside the others in the taskbar gap, in the order they were added. A pushed activity or own island joins the row by itself when it arrives and leaves with it; a pushed widget waits until the user picks it under "Show". When the row is wider than the gap, every island drops to its first part.
-- Merges: every island, pushed ones too, appears under "Merge with", so the user can merge yours with the world clock or with Claude Code. Your `fields` show behind the island's gear, and an island with `app` also gets "Keep on the dock when closed" there.
+- Merges: every island, pushed ones too, appears under "Merge with", so the user can merge yours with the world clock or with Claude Code. Your `fields` show behind the island's gear, an island with `app` also gets "Keep on the dock when closed" there, and one with `show_for` "Keep on the dock between updates".
 - Prompts with answer buttons are not open to pushed islands yet; an attention row opens its link instead.
 - The player section is not open to pushed islands either: the dock never calls your program back, so it could not hand you a press. A player of your own needs nothing from the dock: any app that talks to Windows' media controls already shows in Now playing.
