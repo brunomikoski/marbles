@@ -1,7 +1,10 @@
+use std::fmt;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
+use std::os::windows::fs::OpenOptionsExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,13 +16,47 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
 
-const PORT: &str = "47831";
+const PORTS: std::ops::RangeInclusive<u16> = 47831..=47850;
 const IDLE_PORT: &str = "47899";
 const DESKTOP: &str = "claude/event?entry=claude-desktop&host=local_test&attended=1&pid=";
 const ASK: &str = "claude/ask?entry=claude-desktop&host=local_test&attended=1&pid=";
 const CLI_ASK: &str = "claude/ask?entry=cli&host=&attended=1&pid=";
 
 static ONE_DOCK: Mutex<()> = Mutex::new(());
+static PORT: Port = Port(OnceLock::new());
+
+struct Port(OnceLock<Claimed>);
+
+struct Claimed {
+    port: String,
+    _lock: File,
+}
+
+impl Port {
+    fn as_str(&self) -> &str {
+        &self.0.get_or_init(claim_port).port
+    }
+}
+
+impl fmt::Display for Port {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+fn claim_port() -> Claimed {
+    for port in PORTS {
+        let lock = std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{port}.lock"));
+        let Ok(file) = OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(&lock) else {
+            continue;
+        };
+        if TcpListener::bind(("127.0.0.1", port)).is_err() {
+            continue;
+        }
+        return Claimed { port: port.to_string(), _lock: file };
+    }
+    panic!("every test port from {} to {} is taken by another test run", PORTS.start(), PORTS.end());
+}
 
 struct Run {
     code: i32,
@@ -106,7 +143,7 @@ impl Dock {
         }
         std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
         let mut command = Command::new(env!("CARGO_BIN_EXE_Marbles"));
-        command.env("SMART_DOCK_PORT", PORT).env("APPDATA", app_data());
+        command.env("SMART_DOCK_PORT", PORT.as_str()).env("APPDATA", app_data());
         if gate {
             let _ = std::fs::remove_file(account_file());
             command.env("SMART_DOCK_GATE", "1");
@@ -122,7 +159,7 @@ impl Dock {
     }
 
     fn run(&self, args: &[&str]) -> Run {
-        dock(PORT, args, None)
+        dock(PORT.as_str(), args, None)
     }
 
     fn state(&self) -> Value {
@@ -130,7 +167,7 @@ impl Dock {
     }
 
     fn send(&self, route: &str, body: Value) -> Run {
-        dock(PORT, &["send", route], Some(&body.to_string()))
+        dock(PORT.as_str(), &["send", route], Some(&body.to_string()))
     }
 
     fn wait_for(&self, what: &str, test: impl Fn(&Value) -> bool) -> Value {
@@ -287,7 +324,7 @@ fn a_desktop_permission_shows_its_command_and_can_be_denied() {
 fn a_cli_permission_is_allowed_from_the_island() {
     let dock = Dock::start();
     let permission = hook("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo fmt" } }));
-    let held = thread::spawn(move || crate::dock(PORT, &["send", CLI_ASK], Some(&permission.to_string())).out);
+    let held = thread::spawn(move || crate::dock(PORT.as_str(), &["send", CLI_ASK], Some(&permission.to_string())).out);
     let state = dock.wait_for("the CLI permission", |s| s["items"][0]["ask"]["code"] == "cargo fmt");
     assert_eq!(state["items"][0]["source"], "CLI");
     assert_eq!(state["items"][0]["ask"]["options"], json!(["Allow once", "Deny"]), "a CLI prompt gets the same buttons");
@@ -405,7 +442,7 @@ fn claude_desktop_s_answer_box_puts_its_buttons_on_the_closing_question() {
 }
 
 fn dock_send_blocking(body: Value) -> String {
-    dock(PORT, &["send", ASK], Some(&body.to_string())).out
+    dock(PORT.as_str(), &["send", ASK], Some(&body.to_string())).out
 }
 
 fn hook_for(session: &str, name: &str, extra: Value) -> Value {

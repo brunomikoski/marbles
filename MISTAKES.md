@@ -142,3 +142,8 @@ A marble that pops on a tone change scales from 0.9 back to 1 with a Composition
 
 `VCRUNTIME140.dll` is not on a fresh install.
 **Rule:** link the C runtime statically (`spike/.cargo/config.toml`). Test on Windows Sandbox before calling a build portable.
+
+## Two sessions' end-to-end runs shared one test port
+
+Every test dock listened on 47831, so two sessions running the end-to-end tests at once drove each other's docks: 11 of 46 tests failed in one run, four of them finding no dock answering. On a port of its own, the same build passed.
+**Rule:** each run claims the first port from 47831 to 47850 whose lock file (`marbles.<port>.lock` beside the exe) it can open exclusively and that nothing listens on, and keeps it until it exits. A test that talks to the dock uses `PORT`, never a number.

@@ -38,7 +38,7 @@ Until the first release, all work commits straight to `main`. These branches sta
 | Command | Runs | Where |
 |---|---|---|
 | `cargo test` | Unit tests and the CLI tests that need no dock | CI and anywhere |
-| `cargo test --release -- --include-ignored` | Everything, including end-to-end tests that start test docks on port 47831 and drive them with `marbles-cli` | A Windows desktop session |
+| `cargo test --release -- --include-ignored` | Everything, including end-to-end tests that start test docks on the first free port from 47831 to 47850 and drive them with `marbles-cli` | A Windows desktop session |
 
 Run from `spike/`. The end-to-end tests leave the real dock on port 47821 alone.
 

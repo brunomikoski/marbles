@@ -11,7 +11,7 @@ Run these from `spike/`.
 - Unit tests, as CI runs them: `cargo test`
 - Lint, as CI runs it: `cargo clippy --all-targets -- -D warnings`
 - Format before every commit: `cargo fmt`. CI fails on `cargo fmt --check`; `spike/rustfmt.toml` sets 140 columns.
-- Full check before a release, on a Windows desktop: `cargo test --release -- --include-ignored`. It starts its own test docks on port 47831, so the real dock can keep running. It also runs the real Claude Code CLI (one Haiku turn, with the hooks from `~/.claude/settings.json` moved to the test port) and the Codex app's own CLI (one `codex exec` turn), so both must be installed and signed in; each check spends one short turn of that tool's usage and leaves its session in a `marbles-claude-check` or `marbles-codex-check` folder.
+- Full check before a release, on a Windows desktop: `cargo test --release -- --include-ignored`. It starts its own test docks on the first free port from 47831 to 47850, so the real dock and another session's test run can keep running. It also runs the real Claude Code CLI (one Haiku turn, with the hooks from `~/.claude/settings.json` moved to the test port) and the Codex app's own CLI (one `codex exec` turn), so both must be installed and signed in; each check spends one short turn of that tool's usage and leaves its session in a `marbles-claude-check` or `marbles-codex-check` folder.
 - Drive a running dock: `./target/release/marbles-cli.exe help`. Commands: `state`, `send`, `card open|close`, `press`, `move`, `pointer`, `shot`, `quit`.
 
 The sign-in server (Cloudflare Worker) is in `server/`. From there: `npm test`, `npm run check`, and `./invite.ps1 name@gmail.com` to invite someone. Deploy steps are in `server/README.md`.
