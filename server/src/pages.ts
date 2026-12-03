@@ -146,6 +146,19 @@ export const home = page(
 <p><a href="/privacy">Privacy policy</a></p>`,
 );
 
+export function showcaseGate(error: string): string {
+	return page(
+		"Marbles showcase",
+		`<h1>Marbles showcase</h1>
+<p class="muted">A first look at Marbles, shared with friends. Type the password that came with the link.</p>
+<p class="error" role="alert">${escape(error)}</p>
+<form method="post" action="/showcase">
+<label class="field">Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
+<button type="submit">Show me</button>
+</form>`,
+	);
+}
+
 export function feedback(error: string): string {
 	let said = "";
 	if (error) {

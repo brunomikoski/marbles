@@ -27,6 +27,10 @@ From `server/`:
 
 The first lists the 30 latest crash reports and feedback. The second saves one report's `log.txt`, `message.txt` and crash snapshot (`crash.dmp`, open it in WinDbg) to `reports/<id>/`, which git ignores. Reports are deleted after 90 days, and feedback nobody wrote within a day. Add `-Local` for the local test database.
 
+## Showcase page
+
+`/showcase` serves `showcase/index.html` from the repo root, behind one shared password, for friends. A right password keeps that browser in for 30 days. To change the password, which also sends everyone back to the form, run `npx wrangler secret put SHOWCASE_PASSWORD` from `server/`. For `npm run dev`, put `SHOWCASE_PASSWORD=<password>` in `server/.dev.vars`, which git ignores. The page ships with the Worker, so edit it and run `npx wrangler deploy`.
+
 ## Routes
 
 | Route | Send | Answer |
@@ -39,6 +43,8 @@ The first lists the 30 latest crash reports and feedback. The second saves one r
 | `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` |
 | `DELETE /v1/session` | `Authorization: Bearer <device_token>` | 204 |
 | `POST /v1/report` | `Authorization: Bearer <device_token>`, `{"kind": "crash" or "feedback", version, log, dump}` (dump is the minidump in base64url) | 201 `{id}`, for feedback `{id, url}`; 401 `removed`; 400 `bad_request`; 413 `too_large` |
+| `GET /showcase` | | The password form, or the showcase once the cookie is set |
+| `POST /showcase` | Form field `password` | 303 to `/showcase` with a 30-day cookie; else the form again, 401 |
 | `GET /feedback/<id>` | | The feedback form, for a day |
 | `POST /feedback/<id>` | Form fields `message`, and `log=on` to keep the log | The thank-you page; 404 once answered or a day old |
 

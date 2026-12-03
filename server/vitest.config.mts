@@ -16,6 +16,7 @@ export default defineConfig(async () => {
 						TEST_PASS_PUBLIC: pair.publicKey.export({ format: "jwk" }).x ?? "",
 						GOOGLE_CLIENT_IDS: "web.apps.googleusercontent.com, desktop.apps.googleusercontent.com",
 						PASS_KEY: pair.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
+						SHOWCASE_PASSWORD: "m4rbl3s",
 					},
 				},
 			}),

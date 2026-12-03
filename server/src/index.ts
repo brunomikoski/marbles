@@ -5,11 +5,13 @@ import { issue } from "./pass";
 import { passwordPage, redeem, setPassword, signInPage, signInWithPassword } from "./password";
 import { answer, Device, file, form } from "./reports";
 import { html, reply } from "./respond";
+import { enterShowcase, showcase } from "./showcase";
 
 export interface Env {
 	DB: D1Database;
 	GOOGLE_CLIENT_IDS: string;
 	PASS_KEY: string;
+	SHOWCASE_PASSWORD?: string;
 }
 
 const NAME_LIMIT = 64;
@@ -52,6 +54,10 @@ export default {
 				return html(home);
 			case "GET /privacy":
 				return html(privacy);
+			case "GET /showcase":
+				return showcase(request, env.SHOWCASE_PASSWORD ?? "");
+			case "POST /showcase":
+				return enterShowcase(request, env.SHOWCASE_PASSWORD ?? "");
 			default:
 				return reply(404, "not_found", "Nothing here.");
 		}
