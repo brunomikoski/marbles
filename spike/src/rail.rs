@@ -473,8 +473,14 @@ impl App {
             crate::schedule_layout(self.hwnd);
         }
         let seats: Vec<Seat> = self.lanes.iter().filter(|lane| lane.rail == r).filter_map(|lane| lane.seat).collect();
-        if seats.is_empty() || rail.fullscreen || !rail.bar.visible(&rect) {
-            return self.hide(r, &rect);
+        let away = rail.fullscreen || !rail.bar.visible(&rect);
+        if away {
+            self.hide(r, &rect)?;
+            return self.rails[r].stage.hide();
+        }
+        if seats.is_empty() {
+            self.hide(r, &rect)?;
+            return self.rails[r].stage.retire();
         }
         unsafe {
             SetWindowPos(
@@ -522,7 +528,6 @@ impl App {
         if self.card_rail == r {
             self.close_card()?;
         }
-        self.rails[r].stage.hide();
         if self.shown() {
             return Ok(());
         }

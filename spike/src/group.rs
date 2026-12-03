@@ -269,7 +269,8 @@ impl App {
             rail.stage.clear()?;
         }
         for (at, rail) in self.rails.iter_mut().enumerate() {
-            let islands: Vec<&Island> = self.lanes.iter().filter(|lane| lane.rail == at).map(|lane| &lane.island).collect();
+            let islands: Vec<(&str, &Island)> =
+                self.lanes.iter().filter(|lane| lane.rail == at).map(|lane| (lane.key(), &lane.island)).collect();
             let mut card = None;
             if at == self.card_rail {
                 card = Some(&self.card);

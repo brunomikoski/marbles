@@ -397,10 +397,10 @@ impl Morph {
     }
 
     pub fn cy(&self, key: &str) -> f32 {
-        let Some(segment) = self.segments.iter().find(|segment| segment.key == key && !segment.gone) else {
+        let Some(at) = self.showing(key) else {
             return self.bar_mid;
         };
-        self.bar_mid - segment.rise.x * self.float_height()
+        self.bar_mid - self.segments[at].rise.x * self.float_height()
     }
 
     pub fn near(&mut self, key: Option<&str>) {
@@ -498,8 +498,13 @@ impl Morph {
     }
 
     pub fn segment(&self, key: &str) -> Option<(f32, f32)> {
-        let at = self.segments.iter().position(|segment| segment.key == key && !segment.gone)?;
+        let at = self.showing(key)?;
         self.layout(false).get(at).copied()
+    }
+
+    fn showing(&self, key: &str) -> Option<usize> {
+        let staying = self.segments.iter().position(|segment| segment.key == key && !segment.gone);
+        staying.or_else(|| self.segments.iter().position(|segment| segment.key == key && segment.kin.is_none()))
     }
 
     fn layout(&self, target: bool) -> Vec<(f32, f32)> {
@@ -1368,8 +1373,9 @@ impl Shell {
         let loops: Vec<Vec<Vector2>> =
             trace(shapes, scale).into_iter().map(|points| points.into_iter().map(|p| frame.point(p)).collect()).collect();
         let Some(first) = loops.first().and_then(|points| points.first()) else {
-            return Ok(());
+            return self.root.SetIsVisible(false);
         };
+        self.root.SetIsVisible(true)?;
         let (mut low, mut high) = (*first, *first);
         for p in loops.iter().flatten() {
             low = Vector2::new(low.X.min(p.X), low.Y.min(p.Y));
@@ -1688,9 +1694,10 @@ mod tests {
         assert_eq!(morph.segment("b").unwrap(), (220.0, 0.0));
         settle(&mut morph);
         morph.fit(&row(&[("b", 220.0, 80.0)]));
-        assert!(morph.segment("a").is_none());
+        assert_eq!(morph.segment("a").unwrap(), (108.0, 120.0), "its text stays in its glass while the glass shrinks");
         assert_eq!(morph.shapes().len(), 2);
         settle(&mut morph);
+        assert!(morph.segment("a").is_none());
         assert_eq!(morph.shapes().len(), 1);
         assert_eq!(morph.segment("b").unwrap().0, 220.0);
     }
@@ -1813,6 +1820,7 @@ mod tests {
         morph.melt("b", "a");
         morph.lift(None);
         morph.fit(&row(&[("a", 180.0, 200.0)]));
+        assert!(morph.segment("b").is_none(), "its text does not ride into the other island's glass");
         let mut steps = 0;
         while morph.shapes().len() > 1 {
             morph.step(STEP);

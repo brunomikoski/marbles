@@ -83,6 +83,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- A marble leaves as smoothly as it arrives. Its text stays inside its glass as the glass shrinks to a dot, instead of vanishing first; the last marble on a taskbar shrinks away too, instead of disappearing at once; and a taskbar that gets a marble again no longer flashes an empty capsule first. This covers a marble resting after its `show_for`, an app marble whose app closed and a finished activity.
 - Your own marble's card opens when a tile has no note. A tile with only a label and a value left the card closed, with nothing on screen to say why.
 - Marbles in a group keep their order when one's text grows or shrinks. A marble whose value got longer could jump past its neighbour and push your own marble aside. A refused pushed part now says what is wrong with it ("title" takes one value, and this part has 2: join the text into one string) instead of mentioning the glyph colour.
 - Marbles no longer vanish when you open or close the hidden-icons arrow (^) by the clock. The taskbar slipped above the marbles, and they stayed hidden until another app came to the front. Now they come back within 3 ms, well under one screen refresh.

@@ -6,7 +6,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionEffectBrush, Compositor, ContainerVisual, InsetClip, LayerVisual};
+use windows::UI::Composition::{CompositionEffectBrush, CompositionRectangleGeometry, Compositor, ContainerVisual, InsetClip, LayerVisual};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::card::Card;
@@ -28,6 +28,20 @@ pub struct Look {
     pub light: bool,
 }
 
+struct Held {
+    key: String,
+    content: ContainerVisual,
+    edge: CompositionRectangleGeometry,
+}
+
+impl Held {
+    fn new(comp: &Compositor, key: &str, content: &ContainerVisual) -> Result<Self> {
+        let edge = comp.CreateRectangleGeometry()?;
+        content.SetClip(&comp.CreateGeometricClipWithGeometry(&edge)?)?;
+        Ok(Self { key: key.to_string(), content: content.clone(), edge })
+    }
+}
+
 // A click-through window over the taskbar and the space above it. It draws the island and its
 // card as one glass shape; the island and card windows above it only take the pointer.
 pub struct Stage {
@@ -43,8 +57,11 @@ pub struct Stage {
     rect: RECT,
     scale: f32,
     shown: bool,
+    retiring: bool,
     dirty: bool,
     last: Instant,
+    held: Vec<Held>,
+    ghosts: Vec<Held>,
     _target: DesktopWindowTarget,
 }
 
@@ -65,8 +82,11 @@ impl Stage {
             rect: RECT::default(),
             scale: look.scale,
             shown: false,
+            retiring: false,
             dirty: true,
             last: Instant::now(),
+            held: Vec::new(),
+            ghosts: Vec::new(),
             _target: target,
         })
     }
@@ -92,12 +112,25 @@ impl Stage {
         self.card.Children()?.RemoveAll()
     }
 
-    pub fn hold(&mut self, islands: &[&Island], card: Option<&Card>) -> Result<()> {
+    pub fn hold(&mut self, islands: &[(&str, &Island)], card: Option<&Card>) -> Result<()> {
         self.wake();
         let children = self.shell.content.Children()?;
-        for island in islands {
-            children.InsertAtTop(island.content())?;
+        let mut ghosts = std::mem::take(&mut self.ghosts);
+        ghosts.append(&mut self.held);
+        for (key, island) in islands {
+            let content = island.content();
+            let kept = ghosts.iter().position(|old| old.key == *key && old.content == *content);
+            let held = match kept {
+                Some(at) => ghosts.remove(at),
+                None => Held::new(&self.comp, key, content)?,
+            };
+            self.held.push(held);
         }
+        ghosts.retain(|old| !islands.iter().any(|(key, _)| old.key == *key) && self.morph.segment(&old.key).is_some());
+        for held in ghosts.iter().chain(&self.held) {
+            children.InsertAtTop(&held.content)?;
+        }
+        self.ghosts = ghosts;
         if let Some(card) = card {
             self.card.Children()?.InsertAtTop(card.holder())?;
         }
@@ -125,6 +158,7 @@ impl Stage {
         self.morph.lane(start as f32 / s + LANE_MARGIN, end as f32 / s - LANE_MARGIN);
         self.frame = Frame { edge: bar.edge, depth };
         self.dirty = true;
+        self.retiring = false;
         if self.shown && stage == self.rect {
             return Ok(());
         }
@@ -143,14 +177,25 @@ impl Stage {
         }
     }
 
-    pub fn hide(&mut self) {
+    pub fn hide(&mut self) -> Result<()> {
+        self.retiring = false;
         if !self.shown {
-            return;
+            return Ok(());
         }
         self.shown = false;
+        self.shell.root.SetIsVisible(false)?;
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+        Ok(())
+    }
+
+    pub fn retire(&mut self) -> Result<()> {
+        if !self.morph.moving() {
+            return self.hide();
+        }
+        self.retiring = true;
+        Ok(())
     }
 
     pub fn raise(&self) -> Result<()> {
@@ -256,7 +301,7 @@ impl Stage {
         self.dirty || self.morph.moving()
     }
 
-    pub fn tick(&mut self, islands: &[(&str, &Island)], card: &Card) -> Result<()> {
+    pub fn tick(&mut self, card: &Card) -> Result<()> {
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f32().min(LONGEST_FRAME);
         self.last = now;
@@ -271,7 +316,14 @@ impl Stage {
         if !full {
             return Ok(());
         }
-        self.draw(islands, card)
+        self.draw(card)?;
+        if !self.retiring {
+            return Ok(());
+        }
+        if self.morph.moving() {
+            return Ok(());
+        }
+        self.hide()
     }
 
     fn wake(&mut self) {
@@ -281,20 +333,29 @@ impl Stage {
         self.dirty = true;
     }
 
-    fn draw(&mut self, islands: &[(&str, &Island)], card: &Card) -> Result<()> {
+    fn draw(&mut self, card: &Card) -> Result<()> {
         let s = self.scale;
         self.shell.draw(&self.morph, self.frame, s)?;
 
-        for (key, island) in islands {
-            let content = island.content();
-            let Some((cx, _)) = self.morph.segment(key) else {
+        let (ghosts, faded): (Vec<Held>, Vec<Held>) =
+            std::mem::take(&mut self.ghosts).into_iter().partition(|held| self.morph.segment(&held.key).is_some());
+        self.ghosts = ghosts;
+        for held in faded {
+            self.shell.content.Children()?.Remove(&held.content)?;
+        }
+        for held in self.held.iter().chain(&self.ghosts) {
+            let content = &held.content;
+            let Some((cx, width)) = self.morph.segment(&held.key) else {
                 content.SetIsVisible(false)?;
                 continue;
             };
             content.SetIsVisible(true)?;
-            content.SetOpacity(self.morph.veil(key))?;
-            let centre = self.frame.point(Vector2::new(cx * s, self.morph.cy(key) * s));
+            content.SetOpacity(self.morph.veil(&held.key))?;
+            let centre = self.frame.point(Vector2::new(cx * s, self.morph.cy(&held.key) * s));
             content.SetOffset(Vector3::new(centre.X.round(), centre.Y.round(), 0.0))?;
+            let room = self.frame.size(Vector2::new(width * s, self.frame.depth * 2.0));
+            held.edge.SetOffset(Vector2::new(-room.X / 2.0, -room.Y / 2.0))?;
+            held.edge.SetSize(room)?;
         }
 
         let layer = &self.card;

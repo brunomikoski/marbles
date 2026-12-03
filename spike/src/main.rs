@@ -104,7 +104,6 @@ use integrations::news::News;
 use integrations::report::Report;
 use integrations::signin::SignIn;
 use integrations::sim::Sim;
-use island::Island;
 use menu::Answer;
 use popup::{Key, Popup};
 use presence::{Presence, PRESENCE_MSG};
@@ -279,10 +278,8 @@ struct App {
 
 impl App {
     fn tick(&mut self) -> Result<()> {
-        for (at, rail) in self.rails.iter_mut().enumerate() {
-            let islands: Vec<(&str, &Island)> =
-                self.lanes.iter().filter(|lane| lane.rail == at).map(|lane| (lane.key(), &lane.island)).collect();
-            rail.stage.tick(&islands, &self.card)?;
+        for rail in &mut self.rails {
+            rail.stage.tick(&self.card)?;
         }
         self.popup.tick()?;
         self.sheet.tick()
