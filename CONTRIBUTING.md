@@ -27,7 +27,7 @@ Until the first release, all work commits straight to `main`. These branches sta
 ## Pull requests
 
 - Target `develop` (or `main` for a release or hotfix branch).
-- CI must pass: release build, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+- CI must pass: `cargo fmt --check`, release build, `cargo clippy --all-targets -- -D warnings`, `cargo test`. Run `cargo fmt` in `spike/` before you commit. The one commit that formatted the whole codebase is listed in `.git-blame-ignore-revs`, so GitHub's blame skips it.
 - Rust is pinned in `spike/rust-toolchain.toml`, so the PC and CI build with the same compiler and lints. To move to a newer Rust, change the version there, fix what the new clippy flags, and commit both together.
 - Say what changed and how you checked it. For anything visible, attach a `marbles-cli shot` capture.
 - Say which pillar (`PRODUCT.md`: UX first, eye candy, expandable, blazing fast) the change serves and what it costs the others: new polling, new memory, a new call per minute.

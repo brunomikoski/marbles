@@ -49,6 +49,7 @@ jobs:
             exit 1
           fi
           rustup toolchain install
+          cargo fmt --check
           cargo build --release --locked
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
