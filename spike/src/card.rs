@@ -57,6 +57,8 @@ const TILE_GAP: f32 = 6.0;
 const TILE_PAD: f32 = 9.0;
 const TILE_SMALL: f32 = 16.0;
 const TILE_BIG: f32 = 30.0;
+const TILE_TINT: f32 = 0.14;
+const TILE_TINT_EDGE: f32 = 0.28;
 const METER_ROW: f32 = 26.0;
 const METER_BAR: f32 = 5.0;
 const METER_GAP: f32 = 10.0;
@@ -309,6 +311,7 @@ struct PlannedTile {
     label: draw::Line,
     value: draw::Line,
     note: draw::Line,
+    dot: Option<(Rgba, bool)>,
 }
 
 struct PlannedMeter {
@@ -1273,16 +1276,19 @@ impl Card {
                 y += height + gap;
             }
             let left = inset + (column + gap) * col as f32;
-            self.plate(
-                sheet,
-                Vector2::new(left, y),
-                Vector2::new(column, height),
-                (TILE_RADIUS * s).round(),
-                self.palette.well,
-                Some(self.palette.well_edge),
-            )?;
+            let (well, edge) = match tile.dot {
+                Some((tone, _)) => (tinted(tone, TILE_TINT), tinted(tone, TILE_TINT_EDGE)),
+                None => (self.palette.well, self.palette.well_edge),
+            };
+            self.plate(sheet, Vector2::new(left, y), Vector2::new(column, height), (TILE_RADIUS * s).round(), well, Some(edge))?;
             let x = left + tile_pad;
             self.put(sheet, &tile.label, x, y + tile_pad)?;
+            if let Some((tone, breathe)) = tile.dot {
+                let slot = DOT_SLOT * s;
+                let dot = (DOT * s / 2.0).round() * 2.0;
+                let at = left + column - tile_pad - dot - (slot - dot) / 2.0;
+                self.dot(sheet, at, y + tile_pad + tile.label.height / 2.0, tone, breathe)?;
+            }
             self.put(sheet, &tile.value, x, y + tile_pad + small)?;
             self.put(sheet, &tile.note, x, y + tile_pad + small + big)?;
             spots.push(Spot { left, top: y, width: column, height, hit: Some(Hit::Open(tile.key)) });
@@ -1700,11 +1706,17 @@ impl Card {
         let big = (TILE_BIG * s).ceil();
         let mut planned = Vec::new();
         for tile in tiles {
+            let dot = tone_dot(tile.tone, &p);
+            let mut label = vec![draw::Item::Small(clip(&tile.label, TILE_TEXT_LIMIT), p.ink2)];
+            if dot.is_some() {
+                label.push(draw::Item::Slot(DOT_SLOT));
+            }
             planned.push(PlannedTile {
                 key: tile.key.clone(),
-                label: self.painter.line(&[draw::Item::Small(clip(&tile.label, TILE_TEXT_LIMIT), p.ink2)], small)?,
+                label: self.painter.line(&label, small)?,
                 value: self.painter.line(&[draw::Item::Big(clip(&tile.value, TILE_TEXT_LIMIT), p.ink)], big)?,
                 note: self.painter.line(&[draw::Item::Small(clip(&tile.note, TILE_TEXT_LIMIT), p.ink2)], small)?,
+                dot,
             });
         }
         Ok(planned)
@@ -1995,20 +2007,30 @@ fn badge_tint(item: &Item, tone: Rgba, ink: Rgba) -> Rgba {
 }
 
 fn state(item: &Item, p: &Palette) -> (Rgba, bool) {
-    match item.status.tone {
-        Tone::Attention => (p.amber, true),
-        Tone::Alert => (LIMIT_RED, false),
-        Tone::Success => (GREEN, false),
-        Tone::Calm if item.busy => (p.busy_dot, true),
-        Tone::Calm => {
-            let done = item.status.parts.iter().any(|part| matches!(part, Part::Glyph(Glyph::Check, _)));
-            if done {
-                (GREEN, false)
-            } else {
-                (p.idle_dot, false)
-            }
-        }
+    if let Some(dot) = tone_dot(item.status.tone, p) {
+        return dot;
     }
+    if item.busy {
+        return (p.busy_dot, true);
+    }
+    let done = item.status.parts.iter().any(|part| matches!(part, Part::Glyph(Glyph::Check, _)));
+    if done {
+        return (GREEN, false);
+    }
+    (p.idle_dot, false)
+}
+
+fn tone_dot(tone: Tone, p: &Palette) -> Option<(Rgba, bool)> {
+    match tone {
+        Tone::Attention => Some((p.amber, true)),
+        Tone::Alert => Some((LIMIT_RED, false)),
+        Tone::Success => Some((GREEN, false)),
+        Tone::Calm => None,
+    }
+}
+
+fn tinted(tone: Rgba, alpha: f32) -> Color {
+    color(Rgba(tone.0, tone.1, tone.2, tone.3 * alpha))
 }
 
 fn dress(comp: &Compositor, scale: f32, tint: Color) -> Result<(ContainerVisual, ShapeVisual, CompositionRoundedRectangleGeometry)> {
@@ -2062,7 +2084,7 @@ mod tests {
             activity: None,
             ask: None,
         };
-        let tile = Tile { key: "t".into(), label: "a".into(), value: "b".into(), note: "c".into() };
+        let tile = Tile { key: "t".into(), label: "a".into(), value: "b".into(), note: "c".into(), tone: Tone::Calm };
         let content = Content {
             head: Vec::new(),
             logos: Vec::new(),

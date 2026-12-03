@@ -194,7 +194,13 @@ impl Integration for Clocks {
             .picked()
             .filter_map(|city| {
                 let there = zone::wall(Some(city.zone), at)?;
-                Some(Tile { key: city.id.into(), label: city.name.into(), value: self.time(&there), note: relative(&there, &here) })
+                Some(Tile {
+                    key: city.id.into(),
+                    label: city.name.into(),
+                    value: self.time(&there),
+                    note: relative(&there, &here),
+                    tone: Tone::Calm,
+                })
             })
             .collect();
         if tiles.is_empty() {

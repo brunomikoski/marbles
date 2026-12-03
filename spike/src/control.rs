@@ -275,7 +275,10 @@ fn section(s: &Section) -> Value {
             "agenda": slots.iter().map(|s| json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot })).collect::<Vec<_>>()
         }),
         Section::Tiles(tiles) => json!({
-            "tiles": tiles.iter().map(|t| json!({ "key": t.key, "label": t.label, "value": t.value, "note": t.note })).collect::<Vec<_>>()
+            "tiles": tiles
+                .iter()
+                .map(|t| json!({ "key": t.key, "label": t.label, "value": t.value, "note": t.note, "tone": format!("{:?}", t.tone) }))
+                .collect::<Vec<_>>()
         }),
         Section::Notes(notes) => json!({
             "notes": notes.iter().map(|n| json!({ "key": n.key, "text": n.text, "heading": n.heading })).collect::<Vec<_>>()

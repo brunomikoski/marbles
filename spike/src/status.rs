@@ -104,6 +104,7 @@ pub struct Tile {
     pub label: String,
     pub value: String,
     pub note: String,
+    pub tone: Tone,
 }
 
 #[derive(Clone, PartialEq, Debug)]

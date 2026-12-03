@@ -229,7 +229,7 @@ A new island joins the group before the tray. When that stretch of the taskbar h
 | `tone`, `parts` | The island's status. `tone` is `calm` (the default), `attention`, `success` or `alert`. |
 | `items` | Several things at once, for an `own` or `activity` island. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
 | `agenda` | Optional. Lines at a time of day, shown on the card as an agenda under any rows. Each line has `key` (unique), `when` (the time column, up to 18 characters: `"14:00"`, `"all day"`), `name`, and optionally `note` (the right column: `"Room 4"`, `"in 12m"`), `hot` (`true` turns the note bold, for something about to start) and `open` (an `https://` link). |
-| `tiles` | Optional, for any kind. Values shown on the card as tiles, three to a line, after any rows or agenda. Each tile has `key` (unique), `label` (the small line on top: `"shop.example.com"`), `value` (the large one: `"1,284"`), and optionally `note` (the small line under it: `"today ▲ 12.5%"`) and `open` (an `https://` link a click opens). |
+| `tiles` | Optional, for any kind. Values shown on the card as tiles, three to a line, after any rows or agenda. Each tile has `key` (unique), `label` (the small line on top: `"shop.example.com"`), `value` (the large one: `"1,284"`), and optionally `note` (the small line under it: `"today ▲ 12.5%"`), `tone` and `open` (an `https://` link a click opens). On an `own` island, `tone` marks the tile that needs the user: `attention` (the user must act) or `alert` (something is down or failed) puts that tone's dot in the tile's corner and tints the tile, so the card shows which one it is. Leave it out, or send `calm`, for the rest. |
 | `notice` | Optional. One heads-up: the card rises by itself once to say something is about to start. It has `key`, `name`, `chip` (up to 18 characters: `"in 2 min"`), `text` (one quiet line) and optionally `open` (an `https://` link). It takes no tone. |
 | `fields` | Optional. Settings the user changes under the island's gear. See "Settings for your island" below. |
 
@@ -379,7 +379,7 @@ The dock refuses a post that breaks one of these and says which:
 
 1. At most four parts, or four between each divider, and at most five dividers with parts on both sides. The first part is a glyph, usage or progress; a glyph only comes first; one meter, one title and one detail per segment.
 2. Meters are fractions from 0 to 1: 0.4 for 40%.
-3. Tones by kind: a widget is always calm; an activity is calm, success or alert; an own island may use all four. A beacon only with attention.
+3. Tones by kind: a widget is always calm; an activity is calm, success or alert; an own island may use all four. A beacon only with attention. A tile's `tone` is `calm`, `attention` or `alert`, and only an own island's tiles may be anything but calm.
 4. A widget shows its value in `parts` and has no `items`; put more on its card with `tiles` or `agenda`. An activity sends `parts` or `items`, not both.
 5. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both. Agenda lines, tiles and the notice take `open` only.
 6. Unknown fields are refused, so a typo shows up at once. At most 32 items, 32 agenda lines and 6 tiles per island, and 16 pushed islands. Tile keys are unique; a tile's label, value and note are at most 120 characters.

@@ -624,7 +624,7 @@ mod tests {
         let rows = Section::Rows((0..5).map(|n| row(&n.to_string(), Calm)).collect());
         assert_eq!(keys(&tidy(rows.clone(), "x", &[], true)).len(), ROWS_EACH);
         assert_eq!(keys(&tidy(rows, "x", &[], false)).len(), 5);
-        let tile = crate::status::Tile { key: "btc".into(), label: String::new(), value: String::new(), note: String::new() };
+        let tile = crate::status::Tile { key: "btc".into(), label: String::new(), value: String::new(), note: String::new(), tone: Calm };
         let Section::Tiles(tiles) = tidy(Section::Tiles(vec![tile]), "markets", &[], true) else {
             panic!("tiles stay tiles");
         };

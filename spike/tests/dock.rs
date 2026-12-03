@@ -937,6 +937,42 @@ fn a_pushed_widget_shows_its_tiles_and_a_refusal_is_a_bad_request() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn an_own_island_s_alert_tile_carries_its_tone_and_a_widget_s_is_refused() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let uptime = json!({
+        "kind": "own", "title": "Uptime", "tone": "alert",
+        "parts": [["glyph", "chart"], ["title", "blog is down"]],
+        "tiles": [
+            { "key": "shop", "label": "shop.example.com", "value": "Up", "note": "212 ms", "tone": "calm" },
+            { "key": "blog", "label": "blog.example.com", "value": "Down", "note": "since 10:42", "tone": "alert",
+              "open": "https://blog.example.com" },
+            { "key": "docs", "label": "docs.example.com", "value": "Up", "note": "180 ms" },
+        ],
+    });
+    let run = dock.send("island/uptime", uptime);
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.wait_for("the uptime marble", |s| !island(s, "island/uptime").is_null());
+    let card: Value = serde_json::from_str(&dock.run(&["card", "open", "island/uptime"]).out).unwrap();
+    let tiles = card["sections"][0]["tiles"].as_array().cloned().unwrap_or_default();
+    let tones: Vec<&str> = tiles.iter().filter_map(|tile| tile["tone"].as_str()).collect();
+    assert_eq!(tones, ["Calm", "Alert", "Calm"], "{card}");
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-tile-tone-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", &file.to_string_lossy()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    let _ = std::fs::remove_file(&file);
+    dock.run(&["card", "close"]);
+    let price = json!({
+        "kind": "widget", "title": "Price", "parts": [["glyph", "chart"], ["title", "R$ 312"]],
+        "tiles": [{ "key": "boi", "label": "Arroba do boi", "value": "R$ 312", "tone": "alert" }],
+    });
+    let refused = dock.send("island/price", price);
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("tile 1 (boi): a widget is always calm"), "{}", refused.err);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn state_says_which_marbles_went_round_for_lack_of_room() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));

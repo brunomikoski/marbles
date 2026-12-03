@@ -25,7 +25,7 @@ const ISLAND_FIELDS: [&str; 13] =
 const AGENDA_LIMIT: usize = 32;
 const AGENDA_FIELDS: [&str; 6] = ["key", "when", "name", "note", "hot", "open"];
 const TILE_LIMIT: usize = 6;
-const TILE_FIELDS: [&str; 5] = ["key", "label", "value", "note", "open"];
+const TILE_FIELDS: [&str; 6] = ["key", "label", "value", "note", "tone", "open"];
 const NOTICE_FIELDS: [&str; 5] = ["key", "name", "chip", "text", "open"];
 const ICON_FIELDS: [&str; 2] = ["path", "rule"];
 const APP_LIMIT: usize = 64;
@@ -432,7 +432,7 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     let items = entries(map.get("items"), kind, &look)?;
     let (resting, entries) = shape(name, kind, &title, status, items)?;
     let agenda = agenda(map.get("agenda"))?;
-    let tiles = tiles(map.get("tiles"))?;
+    let tiles = tiles(map.get("tiles"), kind)?;
     let notice = match map.get("notice") {
         Some(value) => Some(notice(value)?),
         None => None,
@@ -481,7 +481,7 @@ fn slot(index: usize, value: &Value) -> Result<(Slot, Action), String> {
     Ok((Slot { key, when, name, note, hot }, action))
 }
 
-fn tiles(value: Option<&Value>) -> Result<Vec<(Tile, Action)>, String> {
+fn tiles(value: Option<&Value>, kind: Kind) -> Result<Vec<(Tile, Action)>, String> {
     let Some(value) = value else {
         return Ok(Vec::new());
     };
@@ -493,7 +493,7 @@ fn tiles(value: Option<&Value>) -> Result<Vec<(Tile, Action)>, String> {
     }
     let mut out: Vec<(Tile, Action)> = Vec::new();
     for (index, value) in list.iter().enumerate() {
-        let tile = tile(index, value)?;
+        let tile = tile(index, value, kind)?;
         if out.iter().any(|(other, _)| other.key == tile.0.key) {
             return Err(format!("tile {}: key \"{}\" is used twice; keys must be unique", index + 1, tile.0.key));
         }
@@ -502,7 +502,7 @@ fn tiles(value: Option<&Value>) -> Result<Vec<(Tile, Action)>, String> {
     Ok(out)
 }
 
-fn tile(index: usize, value: &Value) -> Result<(Tile, Action), String> {
+fn tile(index: usize, value: &Value, kind: Kind) -> Result<(Tile, Action), String> {
     let place = format!("tile {}", index + 1);
     let Some(map) = value.as_object() else {
         return Err(format!("{place} must be an object with key, label and value"));
@@ -513,8 +513,29 @@ fn tile(index: usize, value: &Value) -> Result<(Tile, Action), String> {
     let label = words(map.get("label"), &place, "label", "Visitors today", DESC_LIMIT)?;
     let value = words(map.get("value"), &place, "value", "1,284", DESC_LIMIT)?;
     let note = optional_text(map.get("note"), &place, "note", DESC_LIMIT)?;
+    let tone = tile_tone(map.get("tone"), kind).map_err(|error| format!("{place}: {error}"))?;
     let action = action(map, &place)?;
-    Ok((Tile { key, label, value, note }, action))
+    Ok((Tile { key, label, value, note, tone }, action))
+}
+
+fn tile_tone(value: Option<&Value>, kind: Kind) -> Result<Tone, String> {
+    let Some(value) = value else {
+        return Ok(Tone::Calm);
+    };
+    let tone = match value.as_str() {
+        Some("calm") => Tone::Calm,
+        Some("attention") => Tone::Attention,
+        Some("alert") => Tone::Alert,
+        _ => return Err("tone must be \"attention\" (it needs the user), \"alert\" (something is wrong) or \"calm\" (the default)".into()),
+    };
+    match (kind, tone) {
+        (_, Tone::Calm) => Ok(tone),
+        (Kind::Own, _) => Ok(tone),
+        (Kind::Widget, _) => {
+            Err("a widget is always calm, so its tiles take no tone; use kind \"own\" for a tile that needs the user".into())
+        }
+        (Kind::Activity, _) => Err("only an own island's tiles take a tone; use kind \"own\" for a tile that needs the user".into()),
+    }
 }
 
 fn notice(value: &Value) -> Result<(Notice, Action), String> {
@@ -1429,7 +1450,10 @@ mod tests {
         let [Section::Agenda(_), Section::Tiles(tiles)] = &sections[..] else {
             panic!("the card shows the agenda, then the tiles: {sections:?}");
         };
-        let shop = Tile { key: "shop".into(), label: "shop.example.com".into(), value: "1,284".into(), note: "▲ 12.5%".into() };
+        let shop =
+            Tile {
+                key: "shop".into(), label: "shop.example.com".into(), value: "1,284".into(), note: "▲ 12.5%".into(), tone: Tone::Calm
+            };
         assert_eq!(tiles[0], shop);
         assert_eq!(tiles[1].note, "");
         assert_eq!(island.open("shop", now), Action::Open("https://shop.example.com/stats".into()));
@@ -1452,7 +1476,11 @@ mod tests {
             (day(json!({ "tiles": crowd })), "at most 6"),
             (day(json!({ "tiles": twice })), "used twice"),
             (tile(json!({ "value": "" })), "tile 1 (a): value must be text"),
-            (tile(json!({ "tone": "alert" })), "tile 1 (a): unknown field \"tone\""),
+            (tile(json!({ "tone": "alert" })), "tile 1 (a): a widget is always calm"),
+            (tile(json!({ "tone": "attention" })), "its tiles take no tone"),
+            (tile(json!({ "tone": "success" })), "tile 1 (a): tone must be \"attention\""),
+            (tile(json!({ "tone": true })), "tone must be"),
+            (tile(json!({ "beacon": true })), "unknown field \"beacon\"; fields are key, label, value, note, tone, open"),
             (tile(json!({ "focus": 4 })), "unknown field \"focus\""),
             (tile(json!({ "open": "file:///C:/x" })), "never opens a file"),
         ];
@@ -1460,6 +1488,27 @@ mod tests {
             let error = refusal(value);
             assert!(error.contains(words), "expected \"{words}\" in: {error}");
         }
+    }
+
+    #[test]
+    fn an_own_island_s_tile_carries_its_tone() {
+        let now = Instant::now();
+        let tiles = json!([
+            { "key": "shop", "label": "shop.example.com", "value": "Up", "tone": "calm" },
+            { "key": "blog", "label": "blog.example.com", "value": "Down", "tone": "alert" },
+            { "key": "docs", "label": "docs.example.com", "value": "Up" },
+        ]);
+        let uptime = json!({ "kind": "own", "title": "Uptime", "tone": "alert", "parts": [["glyph", "spark"], ["title", "1 down"]], "tiles": tiles });
+        let sections = island(uptime, now).sections(now);
+        let [Section::Tiles(tiles)] = &sections[..] else {
+            panic!("the card shows the tiles alone: {sections:?}");
+        };
+        let tones: Vec<Tone> = tiles.iter().map(|tile| tile.tone).collect();
+        assert_eq!(tones, [Tone::Calm, Tone::Alert, Tone::Calm]);
+        let tile = json!([{ "key": "a", "label": "A", "value": "1", "tone": "alert" }]);
+        let deploy = json!({ "kind": "activity", "title": "Deploy", "parts": [["glyph", "spark"]], "tiles": tile });
+        let error = refusal(deploy);
+        assert!(error.contains("tile 1 (a): only an own island's tiles take a tone"), "{error}");
     }
 
     #[test]
