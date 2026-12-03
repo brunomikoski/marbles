@@ -2,6 +2,11 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## A commit took another session's staged files
+
+Two sessions staged at the same time in the shared checkout. One ran `git commit`, which takes the whole index, so it pushed the other's half-staged work under its own message. The other's staged copies of shared files were built on an older `main`, so the same commit undid lines from two commits pushed in between, and they took a second session to restore.
+**Rule:** in this checkout, commit from a private index: `GIT_INDEX_FILE=<temp> git read-tree HEAD`, stage your own blobs into it, then `git commit-tree` and `git update-ref refs/heads/main <new> <old>`, which refuses if `main` moved. Build each shared file from the current `HEAD` plus your own edits, never from a copy taken earlier.
+
 ## A marble jumped past its neighbour when its text grew
 
 The solver ordered each group by the centre of every saved spot, and the centre was worked out at each marble's current width. A spot only saves the edge the marble hugs, so a marble whose text grew moved its centre inward, past the next marble's, and the two swapped. An AI that moved its new marble beside the user's saw the user's marble pushed 184 px aside once its own text changed. The drag tests never caught it, because they never change a text after a drop.
