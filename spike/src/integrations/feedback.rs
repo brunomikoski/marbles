@@ -164,8 +164,7 @@ impl Integration for Feedback {
     fn idle(&self, now: Instant) -> Status {
         let face = Part::Glyph(Glyph::Icon(FACE.clone()), INK);
         let (tone, parts) = match self.now_phase(now) {
-            Phase::Writing if self.draft.is_empty() => (Tone::Calm, vec![face, Part::Title("Feedback".into())]),
-            Phase::Writing => (Tone::Calm, vec![face, Part::Title("Feedback".into()), Part::Detail("draft".into())]),
+            Phase::Writing => (Tone::Calm, vec![face]),
             Phase::Sending => (Tone::Calm, vec![face, Part::Title("Sending".into())]),
             Phase::Sent(_) => {
                 (Tone::Success, vec![Part::Glyph(Glyph::Check, GREEN), Part::Title("Sent".into()), Part::Detail("thank you".into())])
@@ -256,7 +255,7 @@ mod tests {
     fn the_card_is_an_empty_text_box_that_says_what_else_goes_with_it() {
         let now = Instant::now();
         let feedback = Feedback::new(None);
-        assert_eq!(summary(&feedback, now), "Calm [Feedback]");
+        assert_eq!(summary(&feedback, now), "Calm []");
         let compose = compose(&feedback, now);
         assert_eq!(compose.draft, Draft::default());
         assert_eq!(compose.hint, HINT);
@@ -267,11 +266,11 @@ mod tests {
     }
 
     #[test]
-    fn typing_fills_the_box_and_the_marble_says_there_is_a_draft() {
+    fn typing_fills_the_box_and_the_marble_stays_its_icon() {
         let now = Instant::now();
         let feedback = written("The clock marble flickers");
         assert_eq!(compose(&feedback, now).draft.text, "The clock marble flickers");
-        assert_eq!(summary(&feedback, now), "Calm [Feedback \u{b7} draft]");
+        assert_eq!(summary(&feedback, now), "Calm []");
     }
 
     #[test]
@@ -340,7 +339,7 @@ mod tests {
         assert_eq!(compose(&feedback, now).delivery, Delivery::Sent);
         assert_eq!(feedback.wake(now), Some(THANKS));
         let later = now + THANKS;
-        assert_eq!(summary(&feedback, later), "Calm [Feedback]");
+        assert_eq!(summary(&feedback, later), "Calm []");
         let fresh = compose(&feedback, later);
         assert_eq!((fresh.draft.text.as_str(), fresh.delivery, fresh.checks[0].on), ("", Delivery::Writing, true));
     }

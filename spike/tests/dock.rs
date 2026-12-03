@@ -2032,7 +2032,7 @@ fn feedback_is_typed_in_its_card_and_an_empty_note_is_not_sent() {
     assert_eq!(compose(&state)["caret"], 11, "{state}");
     assert_eq!(compose(&state)["warn"], false, "typing clears the warning: {state}");
     assert_eq!(state["card"]["typing"], "feedback|note", "{state}");
-    assert_eq!(marble(&state).unwrap()["status"]["texts"], json!(["Feedback", "draft"]), "{state}");
+    assert_eq!(marble(&state).unwrap()["status"]["texts"], json!([]), "the marble stays its icon: {state}");
     dock.run(&["key", "escape"]);
     dock.wait_for("the card closed by Escape", |s| s["card"]["open"] == false);
 }
