@@ -1,0 +1,949 @@
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+
+use crate::clock;
+use crate::draw::Rgba;
+use crate::icon::{Icon, Rule};
+use crate::inbox::Reply;
+use crate::process;
+use crate::settings::{self, Field, Kind as FieldKind};
+use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone};
+
+pub(crate) static ROUTINE_ICON: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(ROUTINE_PATH, Rule::NonZero));
+const ROUTINE_PATH: &str = "M18.364 5.636A9 9 0 1 1 12 3L12 1L15.5 4L12 7L12 5A7 7 0 1 0 16.95 7.05ZM11.1 7.5H12.9V11.1H15.5V12.9H11.1Z";
+pub const ROUTINE: &str = "Routine";
+pub(crate) const ROUTINES_KEY: &str = "routines";
+const ROUTINE_STAYS: [(&str, &str, Option<u64>); 3] = [("60", "1 hour", Some(3600)), ("240", "4 hours", Some(4 * 3600)), ("click", "Until I click it", None)];
+const ROUTINE_STAY: Option<Duration> = Some(Duration::from_secs(3600));
+const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
+pub(crate) const LIT: Duration = Duration::from_secs(8);
+pub(crate) const KEPT: Duration = Duration::from_secs(30 * 60);
+const MINUTE: u64 = 60;
+const LIVENESS: Duration = Duration::from_secs(30);
+const LIMIT_KEY: &str = "limit";
+const ASK_LIMIT: usize = 160;
+const COMMAND_LIMIT: usize = 80;
+const QUESTION_MARKS: [char; 2] = ['?', '\u{ff1f}'];
+const MARKUP: [char; 5] = ['*', '_', '>', '#', '-'];
+pub(crate) const WAITING: &str = "waiting for you";
+const COPY_HINT: &str = "Copies your answer and opens the session to paste it.";
+const PASTE_HINT: &str = "Opens the session and sends your answer.";
+
+pub trait Data: Default {
+    fn save(&self) -> Value {
+        Value::Null
+    }
+
+    fn restore(_: &Value) -> Self {
+        Self::default()
+    }
+}
+
+impl Data for () {}
+
+pub trait Tool: Sized {
+    type Data: Data;
+    const ID: &'static str;
+    const TITLE: &'static str;
+    const SUMMARY: &'static str;
+    const APPS: &'static [&'static str];
+    const SOURCES: &'static [&'static str];
+    const INK: Rgba;
+    const SHOW_STEP: bool = false;
+    const NEEDS_PID: bool = false;
+    const ROUTINES: bool = false;
+
+    fn logo() -> Arc<Icon>;
+    fn hear(agents: &mut Agents<Self>, route: &str, query: &str, input: &Value, reply: Reply, now: Instant);
+    fn open(key: &str, session: &Session<Self>) -> Action;
+
+    fn sends(_: &Session<Self>) -> bool {
+        false
+    }
+
+    fn decide(_: &Prompt, _: usize) -> Option<(Value, Outcome)> {
+        None
+    }
+
+    fn turned(_: &str, _: u64) -> bool {
+        false
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mark {
+    Waiting,
+    Active,
+    Done,
+}
+
+impl Mark {
+    pub fn named(status: &str) -> Mark {
+        match status {
+            "in_progress" => Mark::Active,
+            "completed" | "done" | "skipped" => Mark::Done,
+            _ => Mark::Waiting,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Mark::Waiting => "pending",
+            Mark::Active => "in_progress",
+            Mark::Done => "completed",
+        }
+    }
+}
+
+pub struct Step {
+    pub text: String,
+    pub mark: Mark,
+}
+
+#[derive(Clone, Copy)]
+pub struct Finished {
+    pub at: Instant,
+    pub took: Option<Duration>,
+}
+
+#[derive(Clone, Copy)]
+struct Resume {
+    since: Instant,
+    seen: u64,
+}
+
+pub struct Choice {
+    pub label: String,
+    pub says: String,
+}
+
+pub struct Prompt {
+    pub agent: String,
+    pub tool: String,
+    pub text: String,
+    pub code: Option<String>,
+    pub options: Vec<String>,
+    pub input: Value,
+    pub extra: Value,
+    pub reply: Option<Reply>,
+}
+
+impl Prompt {
+    pub fn shown(agent: &str, tool: &str, text: &str) -> Prompt {
+        Prompt {
+            agent: agent.to_string(),
+            tool: tool.to_string(),
+            text: text.to_string(),
+            code: None,
+            options: Vec::new(),
+            input: Value::Null,
+            extra: Value::Null,
+            reply: None,
+        }
+    }
+
+    fn ask(&self) -> Ask {
+        let held = self.reply.is_some();
+        let code = self.code.as_deref().map(|code| cut(code, ASK_LIMIT)).filter(|code| !code.is_empty());
+        let options = match held {
+            true => self.options.clone(),
+            false => Vec::new(),
+        };
+        Ask { text: cut(&self.text, ASK_LIMIT), code, options, held, hint: None }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Window {
+    pub minutes: u64,
+    pub used: f32,
+    pub resets: u64,
+}
+
+impl Window {
+    pub fn read(minutes: u64, value: &Value) -> Option<Window> {
+        let used = ["used_percentage", "usedPercentage", "used_percent"].iter().find_map(|key| value[*key].as_f64())?;
+        if !used.is_finite() {
+            return None;
+        }
+        let resets = ["resets_at", "resetsAt"].iter().find_map(|key| value[*key].as_f64())?;
+        Some(Window { minutes, used: used.clamp(0.0, 100.0) as f32, resets: resets as u64 })
+    }
+
+    fn live(&self, epoch: u64) -> bool {
+        self.resets > epoch
+    }
+
+    fn label(&self) -> String {
+        match self.minutes {
+            300 => "5-hour".into(),
+            10080 => "Weekly".into(),
+            n if n > 0 && n % 1440 == 0 => format!("{}-day", n / 1440),
+            n if n > 0 && n % 60 == 0 => format!("{}-hour", n / 60),
+            n => format!("{n}-minute"),
+        }
+    }
+
+    fn short(&self) -> String {
+        match self.minutes {
+            n if n > 0 && n % 1440 == 0 => format!("{}d", n / 1440),
+            n if n > 0 && n % 60 == 0 => format!("{}h", n / 60),
+            n => format!("{n}m"),
+        }
+    }
+
+    fn save(&self) -> Value {
+        json!({ "minutes": self.minutes, "used_percentage": self.used, "resets_at": self.resets })
+    }
+}
+
+pub struct Session<T: Tool> {
+    pub project: String,
+    pub title: String,
+    pub transcript: String,
+    pub source: &'static str,
+    pub pid: u32,
+    pub plan: Vec<Step>,
+    pub focus: Option<String>,
+    pub doing: Option<String>,
+    pub prompted: Option<Instant>,
+    resume: Option<Resume>,
+    pub asking: HashSet<String>,
+    pub pending: Option<Prompt>,
+    pub question: Option<String>,
+    pub choices: Vec<Choice>,
+    pub finished: Option<Finished>,
+    pub failed: Option<String>,
+    pub data: T::Data,
+}
+
+impl<T: Tool> Default for Session<T> {
+    fn default() -> Self {
+        Session {
+            project: String::new(),
+            title: String::new(),
+            transcript: String::new(),
+            source: "",
+            pid: 0,
+            plan: Vec::new(),
+            focus: None,
+            doing: None,
+            prompted: None,
+            resume: None,
+            asking: HashSet::new(),
+            pending: None,
+            question: None,
+            choices: Vec::new(),
+            finished: None,
+            failed: None,
+            data: T::Data::default(),
+        }
+    }
+}
+
+impl<T: Tool> Session<T> {
+    pub fn folder(&mut self, path: &str) {
+        if !self.project.is_empty() {
+            return;
+        }
+        self.project = folder(path);
+    }
+
+    pub fn routine(&self) -> bool {
+        self.source == ROUTINE
+    }
+
+    pub fn ran(&self) -> bool {
+        self.routine() && self.finished.is_some()
+    }
+
+    fn live(&self) -> bool {
+        self.pid == 0 || process::alive(self.pid)
+    }
+
+    fn shown(&self) -> bool {
+        if self.ran() {
+            return true;
+        }
+        self.live()
+    }
+
+    fn stays(&self, routines: Option<Duration>) -> Option<Duration> {
+        match self.routine() {
+            true => routines,
+            false => Some(KEPT),
+        }
+    }
+
+    fn kept(&self, now: Instant, routines: Option<Duration>) -> Option<Finished> {
+        let finished = self.finished?;
+        let Some(stays) = self.stays(routines) else {
+            return Some(finished);
+        };
+        Some(finished).filter(|f| now < f.at + stays)
+    }
+
+    fn icon(&self, ink: Rgba) -> Part {
+        match self.routine() {
+            true => Part::Glyph(Glyph::Icon(ROUTINE_ICON.clone()), ink),
+            false => logo::<T>(),
+        }
+    }
+
+    pub fn name(&self) -> String {
+        if !self.title.is_empty() {
+            return self.title.clone();
+        }
+        if !self.project.is_empty() {
+            return self.project.clone();
+        }
+        T::TITLE.to_string()
+    }
+
+    pub fn turn(&mut self, now: Instant) {
+        self.nudge();
+        self.prompted = Some(now);
+        self.resume = None;
+        self.plan.clear();
+        self.focus = None;
+        self.doing = None;
+    }
+
+    pub fn nudge(&mut self) {
+        self.unasked();
+        self.ask_over();
+        self.finished = None;
+        self.failed = None;
+    }
+
+    pub fn busy(&mut self, now: Instant) {
+        if self.prompted.is_some() {
+            return;
+        }
+        self.prompted = Some(self.carried().unwrap_or(now));
+        self.finished = None;
+        self.failed = None;
+        self.ask_over();
+    }
+
+    pub fn finish(&mut self, now: Instant, said: Option<&str>) {
+        self.unasked();
+        self.doing = None;
+        self.focus = None;
+        let took = self.prompted.take().or_else(|| self.carried()).map(|at| now - at);
+        self.finished = Some(Finished { at: now, took });
+        if self.question.is_none() {
+            self.question = said.and_then(asked);
+        }
+    }
+
+    pub fn stop(&mut self, failed: Option<&str>) {
+        self.unasked();
+        self.ask_over();
+        self.doing = None;
+        self.focus = None;
+        self.prompted = None;
+        self.resume = None;
+        self.failed = failed.map(str::to_string);
+    }
+
+    pub fn prompt(&mut self, prompt: Prompt) {
+        self.asking.insert(prompt.agent.clone());
+        self.pending = Some(prompt);
+    }
+
+    pub fn answered(&mut self, agent: &str, tool: &str) {
+        self.asking.remove(agent);
+        if self.pending.as_ref().is_some_and(|p| p.agent == agent && p.tool == tool) {
+            self.pending = None;
+        }
+    }
+
+    pub fn unasked(&mut self) {
+        self.asking.clear();
+        self.pending = None;
+    }
+
+    pub fn ask_over(&mut self) {
+        self.question = None;
+        self.choices.clear();
+    }
+
+    pub fn wrap(&mut self, question: Option<String>, choices: Vec<Choice>) {
+        self.question = question;
+        self.choices = choices;
+    }
+
+    pub fn set_plan(&mut self, steps: Vec<Step>) {
+        let before = self.active().map(|(i, text)| (i, text.to_string()));
+        self.plan = steps;
+        let after = self.active().map(|(i, text)| (i, text.to_string()));
+        if after != before {
+            self.focus = None;
+        }
+    }
+
+    fn active(&self) -> Option<(usize, &str)> {
+        let index = self.plan.iter().position(|step| step.mark == Mark::Active)?;
+        Some((index, self.plan[index].text.as_str()))
+    }
+
+    pub fn activity(&self) -> Option<String> {
+        if self.ran() && self.prompted.is_none() && self.asking.is_empty() {
+            let took = self.finished.and_then(|f| f.took).map(|took| format!("Took {}. ", span(took))).unwrap_or_default();
+            return Some(format!("{took}Click to open the run."));
+        }
+        if !self.asking.is_empty() || self.prompted.is_none() {
+            return None;
+        }
+        if let Some((i, step)) = self.active() {
+            let label = self.focus.as_deref().unwrap_or(step);
+            return Some(format!("{}/{} \u{b7} {label}", i + 1, self.plan.len()));
+        }
+        if let Some(focus) = &self.focus {
+            return Some(focus.clone());
+        }
+        self.doing.clone()
+    }
+
+    fn status(&self, now: Instant, routines: Option<Duration>, show_step: bool) -> Option<Status> {
+        let title = Part::Title(self.name());
+        if !self.asking.is_empty() {
+            return Some(Status::new(Tone::Attention, vec![self.icon(T::INK), title, Part::Detail("needs you".into()), Part::Beacon]));
+        }
+        if let Some(reason) = &self.failed {
+            return Some(Status::new(Tone::Alert, vec![self.icon(T::INK), title, Part::Detail(reason.clone())]));
+        }
+        if let Some(at) = self.prompted {
+            let step = match show_step {
+                true => self.activity(),
+                false => None,
+            };
+            let detail = step.unwrap_or_else(|| working(now - at));
+            return Some(Status::new(Tone::Calm, vec![self.icon(T::INK), title, Part::Detail(detail)]));
+        }
+        if self.question.is_some() {
+            return Some(Status::new(Tone::Attention, vec![self.icon(T::INK), title, Part::Detail(WAITING.into()), Part::Beacon]));
+        }
+        let finished = self.kept(now, routines)?;
+        let tone = if now < finished.at + LIT { Tone::Success } else { Tone::Calm };
+        if self.routine() {
+            let at = clock::epoch().saturating_sub(now.saturating_duration_since(finished.at).as_secs());
+            let detail = format!("ran {}", clock::local_time(at));
+            return Some(Status::new(tone, vec![self.icon(GREEN), title, Part::Detail(detail)]));
+        }
+        let detail = match finished.took {
+            Some(took) => format!("done in {}", span(took)),
+            None => "done".to_string(),
+        };
+        Some(Status::new(tone, vec![Part::Glyph(Glyph::Check, GREEN), title, Part::Detail(detail)]))
+    }
+
+    fn ask(&self, key: &str) -> Option<Ask> {
+        if let Some(pending) = self.pending.as_ref().filter(|_| !self.asking.is_empty()) {
+            return Some(pending.ask());
+        }
+        if self.prompted.is_some() {
+            return None;
+        }
+        let question = self.question.as_deref().filter(|q| !q.is_empty())?;
+        let mut options = Vec::new();
+        if T::open(key, self) != Action::None {
+            options = self.choices.iter().map(|c| c.label.clone()).collect();
+        }
+        let hint = match T::sends(self) {
+            true => PASTE_HINT,
+            false => COPY_HINT,
+        };
+        let hint = (!options.is_empty()).then(|| hint.to_string());
+        Some(Ask { text: cut(question, ASK_LIMIT), code: None, options, held: false, hint })
+    }
+
+    fn reply(&self, key: &str, index: usize) -> Action {
+        if self.prompted.is_some() {
+            return Action::None;
+        }
+        if self.question.is_none() {
+            return Action::None;
+        }
+        let Some(choice) = self.choices.get(index) else {
+            return Action::None;
+        };
+        match T::open(key, self) {
+            Action::None => Action::None,
+            then => Action::Copy(choice.says.clone(), Box::new(then)),
+        }
+    }
+
+    fn replied(&self, index: usize) -> Outcome {
+        let label = self.choices.get(index).map_or("", |choice| choice.label.as_str());
+        match T::sends(self) {
+            true => Outcome::new(true, label, "Sending it to the session"),
+            false => Outcome::new(true, label, "Copied, ready to paste in the session"),
+        }
+    }
+
+    fn carried(&mut self) -> Option<Instant> {
+        let resume = self.resume.take()?;
+        if T::turned(&self.transcript, resume.seen) {
+            return None;
+        }
+        Some(resume.since)
+    }
+
+    fn save(&self, stamp: &impl Fn(Instant) -> u64) -> Value {
+        let plan: Vec<Value> = self.plan.iter().map(|s| json!({ "content": s.text, "status": s.mark.name() })).collect();
+        let finished = self.finished.map(|f| json!({ "at": stamp(f.at), "took": f.took.map(|t| t.as_secs()) }));
+        let seen = std::fs::metadata(&self.transcript).map_or(0, |data| data.len());
+        let working = self.prompted.map(|since| Resume { since, seen }).or(self.resume);
+        let working = working.map(|resume| json!({ "since": stamp(resume.since), "seen": resume.seen }));
+        json!({
+            "project": self.project,
+            "title": self.title,
+            "transcript": self.transcript,
+            "plan": plan,
+            "source": self.source,
+            "pid": self.pid,
+            "asking": self.asking,
+            "waiting": self.question.is_some(),
+            "working": working,
+            "finished": finished,
+            "failed": self.failed,
+            "data": self.data.save(),
+        })
+    }
+
+    fn restore(saved: &Value, back: &impl Fn(&Value) -> Option<Instant>) -> Session<T> {
+        let finished = &saved["finished"];
+        let working = &saved["working"];
+        let plan = saved["plan"].as_array().into_iter().flatten();
+        Session {
+            project: text(saved, "project").to_string(),
+            title: text(saved, "title").to_string(),
+            transcript: text(saved, "transcript").to_string(),
+            source: source::<T>(text(saved, "source")),
+            pid: saved["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).unwrap_or(0),
+            plan: plan.map(|s| Step { text: text(s, "content").to_string(), mark: Mark::named(text(s, "status")) }).collect(),
+            asking: saved["asking"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
+            resume: back(&working["since"]).map(|since| Resume { since, seen: working["seen"].as_u64().unwrap_or(0) }),
+            question: saved["waiting"].as_bool().unwrap_or(false).then(String::new),
+            finished: back(&finished["at"]).map(|at| Finished { at, took: finished["took"].as_u64().map(Duration::from_secs) }),
+            failed: saved["failed"].as_str().map(str::to_string),
+            data: T::Data::restore(&saved["data"]),
+            ..Session::default()
+        }
+    }
+}
+
+pub struct Agents<T: Tool> {
+    pub sessions: BTreeMap<String, Session<T>>,
+    pub windows: Vec<Window>,
+    limits_at: String,
+    pub limited: bool,
+    idle_limits: bool,
+    show_step: bool,
+    routines: Option<Duration>,
+}
+
+impl<T: Tool> Default for Agents<T> {
+    fn default() -> Self {
+        Agents {
+            sessions: BTreeMap::new(),
+            windows: Vec::new(),
+            limits_at: String::new(),
+            limited: false,
+            idle_limits: true,
+            show_step: T::SHOW_STEP,
+            routines: ROUTINE_STAY,
+        }
+    }
+}
+
+impl<T: Tool> Agents<T> {
+    pub fn session(&mut self, id: &str) -> &mut Session<T> {
+        self.sessions.entry(id.to_string()).or_default()
+    }
+
+    pub fn limits(&mut self, windows: impl IntoIterator<Item = Window>) {
+        for window in windows {
+            self.windows.retain(|w| w.minutes != window.minutes);
+            self.windows.push(window);
+        }
+        self.windows.sort_by_key(|w| w.minutes);
+    }
+
+    pub fn limits_at(&mut self, stamp: &str, windows: impl IntoIterator<Item = Window>) {
+        if stamp.is_empty() {
+            return;
+        }
+        if stamp < self.limits_at.as_str() {
+            return;
+        }
+        self.limits_at = stamp.to_string();
+        self.limits(windows);
+    }
+
+    pub fn window(&self, minutes: u64) -> Option<Window> {
+        self.windows.iter().copied().find(|w| w.minutes == minutes)
+    }
+
+    fn live_windows(&self) -> impl Iterator<Item = Window> + '_ {
+        let epoch = clock::epoch();
+        self.windows.iter().copied().filter(move |w| w.live(epoch))
+    }
+
+    fn blocked_until(&self) -> Option<Option<u64>> {
+        let now = clock::epoch();
+        let full = self.windows.iter().filter(|w| w.used >= 100.0 && w.resets > now).map(|w| w.resets).max();
+        if full.is_some() {
+            return Some(full);
+        }
+        if !self.limited {
+            return None;
+        }
+        let resets = self.windows.first().map(|w| w.resets);
+        if resets.is_some_and(|at| at <= now) {
+            return None;
+        }
+        Some(resets)
+    }
+
+    fn prune(&mut self, now: Instant) {
+        let routines = self.routines;
+        self.sessions.retain(|_, session| !session.ran() || session.kept(now, routines).is_some());
+    }
+
+    fn status(&self, session: &Session<T>, now: Instant) -> Option<Status> {
+        if !session.shown() {
+            return None;
+        }
+        session.status(now, self.routines, self.show_step)
+    }
+}
+
+impl<T: Tool> Integration for Agents<T> {
+    fn id(&self) -> &'static str {
+        T::ID
+    }
+
+    fn title(&self) -> &'static str {
+        T::TITLE
+    }
+
+    fn summary(&self) -> &str {
+        T::SUMMARY
+    }
+
+    fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant) {
+        let (route, query) = path.split_once('?').unwrap_or((path, ""));
+        let Ok(input) = serde_json::from_slice::<Value>(body) else {
+            note!("{}: unreadable {route} body ({} bytes)", T::ID, body.len());
+            return;
+        };
+        self.prune(now);
+        T::hear(self, route, query, &input, reply, now);
+    }
+
+    fn items(&self, now: Instant) -> Vec<Item> {
+        let mut items = Vec::new();
+        if let Some(resets) = self.blocked_until() {
+            let mut parts = vec![Part::Usage(1.0), Part::Title("Limit reached".into())];
+            if let Some(at) = resets {
+                parts.push(Part::Detail(format!("resets {}", clock::local_time(at))));
+            }
+            items.push(Item {
+                key: LIMIT_KEY.into(),
+                status: Status::new(Tone::Alert, parts),
+                busy: false,
+                source: "",
+                name: String::new(),
+                activity: None,
+                ask: None,
+            });
+        }
+        for (id, session) in &self.sessions {
+            let Some(status) = self.status(session, now) else {
+                continue;
+            };
+            items.push(Item {
+                key: id.clone(),
+                status,
+                busy: session.prompted.is_some(),
+                source: session.source,
+                name: session.name(),
+                activity: session.activity(),
+                ask: session.ask(id),
+            });
+        }
+        items
+    }
+
+    fn idle(&self, _: Instant) -> Status {
+        if !self.idle_limits {
+            return Status::new(Tone::Calm, vec![logo::<T>()]);
+        }
+        let epoch = clock::epoch();
+        match self.windows.first().filter(|w| w.live(epoch)) {
+            Some(w) => Status::new(
+                Tone::Calm,
+                vec![logo::<T>(), Part::Detail(w.short()), Part::Title(format!("{:.0}%", w.used)), Part::Usage(w.used / 100.0)],
+            ),
+            None => Status::new(Tone::Calm, vec![logo::<T>()]),
+        }
+    }
+
+    fn header(&self, now: Instant) -> Vec<Part> {
+        let live = self.sessions.values().filter(|s| self.status(s, now).is_some()).count();
+        match live {
+            0 => Vec::new(),
+            1 => vec![Part::Detail("1 session".into())],
+            n => vec![Part::Detail(format!("{n} sessions"))],
+        }
+    }
+
+    fn sections(&self, now: Instant) -> Vec<Section> {
+        let mut sections = vec![Section::Rows(self.items(now))];
+        let meters: Vec<Meter> = self
+            .live_windows()
+            .map(|w| Meter {
+                label: w.label(),
+                used: w.used / 100.0,
+                value: format!("{:.0}%", w.used),
+                note: format!("resets {}", clock::local_time(w.resets)),
+            })
+            .collect();
+        if !meters.is_empty() {
+            sections.push(Section::Meters(meters));
+        }
+        sections
+    }
+
+    fn apps(&self) -> Vec<&str> {
+        T::APPS.to_vec()
+    }
+
+    fn open(&mut self, key: &str, _: Instant) -> Action {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return Action::None;
+        };
+        session.finished = None;
+        session.failed = None;
+        T::open(key, session)
+    }
+
+    fn seen(&mut self, key: &str, _: Instant) {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return;
+        };
+        if session.routine() {
+            return;
+        }
+        session.finished = None;
+    }
+
+    fn answer(&mut self, key: &str, index: usize, _: Instant) -> (Action, Option<Outcome>) {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return (Action::None, None);
+        };
+        if session.asking.is_empty() {
+            let reply = session.reply(key, index);
+            note!("{} closing answer {} #{index}: {}", T::ID, short(key), reply != Action::None);
+            if reply == Action::None {
+                return (reply, None);
+            }
+            let outcome = session.replied(index);
+            session.ask_over();
+            return (reply, Some(outcome));
+        }
+        let Some(mut pending) = session.pending.take() else {
+            return (Action::None, None);
+        };
+        let Some((decision, outcome)) = T::decide(&pending, index) else {
+            session.pending = Some(pending);
+            return (Action::None, None);
+        };
+        let Some(reply) = pending.reply.take() else {
+            return (Action::None, None);
+        };
+        reply.send(decision.to_string());
+        session.asking.remove(&pending.agent);
+        note!("{} answered {} {} with {}", T::ID, short(key), pending.tool, outcome.title);
+        (Action::None, Some(outcome))
+    }
+
+    fn wake(&self, now: Instant) -> Option<Duration> {
+        let mut waits = Vec::new();
+        for session in self.sessions.values() {
+            if let Some(f) = session.finished {
+                waits.extend((f.at + LIT).checked_duration_since(now));
+                if let Some(stays) = session.stays(self.routines) {
+                    waits.extend((f.at + stays).checked_duration_since(now));
+                }
+            }
+            if let Some(at) = session.prompted {
+                let stepping = self.show_step && session.activity().is_some();
+                if !stepping {
+                    let elapsed = now - at;
+                    let next = Duration::from_secs((elapsed.as_secs() / MINUTE + 1) * MINUTE);
+                    waits.push(next - elapsed);
+                }
+            }
+            let watched = session.prompted.is_some() || !session.asking.is_empty() || session.question.is_some();
+            if watched && session.pid != 0 {
+                waits.push(LIVENESS);
+            }
+        }
+        let epoch = clock::epoch();
+        let resets = self.live_windows().map(|w| Duration::from_secs(w.resets - epoch + 1));
+        waits.into_iter().chain(resets).min()
+    }
+
+    fn save(&self, now: Instant) -> Value {
+        let epoch = clock::epoch();
+        let stamp = |at: Instant| epoch.saturating_sub(now.saturating_duration_since(at).as_secs());
+        let sessions: Map<String, Value> = self.sessions.iter().map(|(id, s)| (id.clone(), s.save(&stamp))).collect();
+        let windows: Vec<Value> = self.live_windows().map(|w| w.save()).collect();
+        json!({ "sessions": sessions, "windows": windows, "limits_at": self.limits_at })
+    }
+
+    fn restore(&mut self, state: &Value, now: Instant) {
+        let epoch = clock::epoch();
+        let back = |at: &Value| at.as_u64().and_then(|at| now.checked_sub(Duration::from_secs(epoch.saturating_sub(at))));
+        let windows = state["windows"].as_array().into_iter().flatten();
+        self.windows = windows.filter_map(|w| Window::read(w["minutes"].as_u64()?, w)).filter(|w| w.live(epoch)).collect();
+        self.windows.sort_by_key(|w| w.minutes);
+        self.limits_at = text(state, "limits_at").to_string();
+        for (id, saved) in state["sessions"].as_object().into_iter().flatten() {
+            let session = Session::<T>::restore(saved, &back);
+            if T::NEEDS_PID && session.pid == 0 && !session.ran() {
+                continue;
+            }
+            if !session.shown() {
+                continue;
+            }
+            if self.status(&session, now).is_none() && session.resume.is_none() {
+                continue;
+            }
+            self.sessions.insert(id.clone(), session);
+        }
+        note!("{} restored {} sessions", T::ID, self.sessions.len());
+    }
+
+    fn fields(&self) -> Vec<Field> {
+        let mut fields = vec![
+            Field::new("idle_limits", "Show limits when idle", FieldKind::Toggle)
+                .with_description("Keep the usage ring visible when no session is working"),
+            Field::new("show_step", "Show the current step", FieldKind::Toggle)
+                .with_description("Show the plan step or the running tool in place of how long it has been working"),
+        ];
+        if T::ROUTINES {
+            let stays = ROUTINE_STAYS.iter().map(|(value, label, _)| settings::Choice::new(value, label, "")).collect();
+            fields.push(
+                Field::new(ROUTINES_KEY, "Finished routines stay", FieldKind::Pick { choices: stays, many: false })
+                    .with_description("How long a routine that ran stays in this marble. Clicking it opens the run."),
+            );
+        }
+        fields
+    }
+
+    fn settings(&self) -> Value {
+        let mut values = json!({ "idle_limits": self.idle_limits, "show_step": self.show_step });
+        if T::ROUTINES {
+            let stays = ROUTINE_STAYS.iter().find(|(_, _, secs)| secs.map(Duration::from_secs) == self.routines);
+            values[ROUTINES_KEY] = json!(stays.map_or("60", |(value, _, _)| *value));
+        }
+        values
+    }
+
+    fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        match key {
+            "idle_limits" => self.idle_limits = settings::toggle(value)?,
+            "show_step" => self.show_step = settings::toggle(value)?,
+            ROUTINES_KEY if T::ROUTINES => {
+                let allowed: Vec<&str> = ROUTINE_STAYS.iter().map(|(value, _, _)| *value).collect();
+                let picked = settings::one(&allowed, value)?;
+                self.routines = ROUTINE_STAYS.iter().find(|(value, _, _)| *value == picked).and_then(|(_, _, secs)| secs.map(Duration::from_secs));
+            }
+            _ => return Err(format!("{} has no setting \"{key}\"", T::TITLE)),
+        }
+        Ok(())
+    }
+}
+
+fn logo<T: Tool>() -> Part {
+    Part::Glyph(Glyph::Icon(T::logo()), T::INK)
+}
+
+fn source<T: Tool>(tag: &str) -> &'static str {
+    if tag == ROUTINE {
+        return ROUTINE;
+    }
+    T::SOURCES.iter().copied().find(|s| *s == tag).unwrap_or("")
+}
+
+pub fn folder(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let base = path.split("/.claude/worktrees/").next().unwrap_or(&path);
+    base.trim_end_matches('/').rsplit('/').next().unwrap_or(base).to_string()
+}
+
+pub fn asked(message: &str) -> Option<String> {
+    let line = message.lines().rev().map(str::trim).find(|line| !line.is_empty())?;
+    let bare = line.trim_matches(|c: char| MARKUP.contains(&c) || c.is_whitespace());
+    if !bare.ends_with(QUESTION_MARKS) {
+        return None;
+    }
+    Some(bare.to_string())
+}
+
+pub fn running(command: &str) -> Option<String> {
+    let line = command.lines().map(str::trim).find(|line| !line.is_empty())?;
+    Some(format!("Running {}", cut(line, COMMAND_LIMIT)))
+}
+
+pub fn cut(text: &str, limit: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= limit {
+        return flat;
+    }
+    let mut short: String = flat.chars().take(limit - 1).collect();
+    short.push('\u{2026}');
+    short
+}
+
+pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or("")
+}
+
+pub fn short(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
+fn working(elapsed: Duration) -> String {
+    if elapsed.as_secs() < MINUTE {
+        return "working".to_string();
+    }
+    format!("working {}", minutes(elapsed))
+}
+
+fn minutes(took: Duration) -> String {
+    let secs = took.as_secs();
+    if secs < 3600 {
+        return format!("{}m", secs / 60);
+    }
+    format!("{}h {}m", secs / 3600, secs % 3600 / 60)
+}
+
+fn span(took: Duration) -> String {
+    let secs = took.as_secs();
+    if secs < 60 {
+        return format!("{secs}s");
+    }
+    if secs < 3600 {
+        return format!("{}m {}s", secs / 60, secs % 60);
+    }
+    format!("{}h {}m", secs / 3600, secs % 3600 / 60)
+}

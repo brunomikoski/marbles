@@ -1,0 +1,429 @@
+use std::sync::mpsc::Receiver;
+use std::time::Instant;
+
+use serde_json::{json, Value};
+
+use crate::inbox;
+use crate::integrations::agent::{Agents, Tool, WAITING};
+use crate::integrations::{antigravity, claude, codex};
+use crate::status::{Action, Integration, Item, Part, Section, Tone};
+
+const QUESTION: &str = "Ship tonight?";
+const TITLE: &str = "Tower balance pass";
+const RESETS: u64 = 4102444800;
+
+enum Move {
+    Begin,
+    Run,
+    Plan,
+    Ask,
+    Hold,
+    Permit,
+    Finish,
+    Close,
+    Fail,
+    Cancel,
+    Title,
+    Limits(f64, f64),
+}
+
+trait Script {
+    type T: Tool;
+    const KEY: &'static str;
+    fn play(step: &Move) -> Option<Vec<(String, Value)>>;
+}
+
+type Scenario = fn() -> Option<()>;
+
+struct Run<S: Script> {
+    island: Agents<S::T>,
+    held: Option<Receiver<String>>,
+    now: Instant,
+}
+
+impl<S: Script> Run<S> {
+    fn new() -> Self {
+        Run { island: Agents::default(), held: None, now: Instant::now() }
+    }
+
+    fn go(&mut self, step: Move) -> Option<()> {
+        for (path, body) in S::play(&step)? {
+            let (reply, answer) = inbox::reply();
+            self.island.receive(&path, body.to_string().as_bytes(), reply, self.now);
+            self.held = Some(answer);
+        }
+        Some(())
+    }
+
+    fn item(&self) -> Option<Item> {
+        self.island.items(self.now).into_iter().find(|item| item.key == S::KEY)
+    }
+
+    fn shown(&self) -> Item {
+        self.item().unwrap_or_else(|| panic!("{}: the session shows", S::T::TITLE))
+    }
+
+    fn restarted(&self) -> Agents<S::T> {
+        let mut fresh = Agents::default();
+        fresh.restore(&self.island.save(self.now), self.now);
+        fresh
+    }
+}
+
+fn texts(item: &Item) -> Vec<String> {
+    let texts = item.status.parts.iter().filter_map(|part| match part {
+        Part::Title(text) | Part::Detail(text) => Some(text.clone()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+fn works_then_finishes<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    let item = run.shown();
+    assert!(item.busy, "{}: a turn works", S::T::TITLE);
+    assert!(texts(&item)[1].starts_with("working"), "{}: {:?}", S::T::TITLE, texts(&item));
+    run.go(Move::Finish)?;
+    let item = run.shown();
+    assert_eq!(item.status.tone, Tone::Success, "{}", S::T::TITLE);
+    assert!(texts(&item)[1].starts_with("done"), "{}: {:?}", S::T::TITLE, texts(&item));
+    Some(())
+}
+
+fn shows_the_running_command<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Run)?;
+    assert_eq!(run.shown().activity.as_deref(), Some("Running cargo build"), "{}", S::T::TITLE);
+    Some(())
+}
+
+fn follows_the_plan<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Plan)?;
+    assert_eq!(run.shown().activity.as_deref(), Some("2/3 \u{b7} Write the fix"), "{}", S::T::TITLE);
+    Some(())
+}
+
+fn a_question_needs_you<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Ask)?;
+    let item = run.shown();
+    assert_eq!(item.status.tone, Tone::Attention, "{}", S::T::TITLE);
+    assert_eq!(item.ask.map(|ask| ask.text).as_deref(), Some(QUESTION), "{}", S::T::TITLE);
+    Some(())
+}
+
+fn a_question_is_answered_from_the_island<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Hold)?;
+    let ask = run.shown().ask.unwrap_or_else(|| panic!("{}: the question shows", S::T::TITLE));
+    assert_eq!(ask.options, ["Ship it", "Wait"], "{}", S::T::TITLE);
+    assert!(ask.held, "{}: the tool waits on the dock", S::T::TITLE);
+    let (_, outcome) = run.island.answer(S::KEY, 1, run.now);
+    assert_eq!(outcome.map(|o| o.title).as_deref(), Some("Wait"), "{}", S::T::TITLE);
+    let sent = run.held.take().and_then(|answer| answer.recv().ok()).unwrap_or_default();
+    assert!(sent.contains("Wait"), "{}: the pick reaches the tool: {sent}", S::T::TITLE);
+    assert_ne!(run.shown().status.tone, Tone::Attention, "{}", S::T::TITLE);
+    Some(())
+}
+
+fn a_permission_is_answered_from_the_island<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Permit)?;
+    let ask = run.shown().ask.unwrap_or_else(|| panic!("{}: the permission shows", S::T::TITLE));
+    assert_eq!(ask.code.as_deref(), Some("cargo build"), "{}", S::T::TITLE);
+    assert!(ask.options.len() >= 2, "{}: allow and deny at least: {:?}", S::T::TITLE, ask.options);
+    let (_, outcome) = run.island.answer(S::KEY, 0, run.now);
+    assert!(outcome.is_some_and(|o| o.good), "{}", S::T::TITLE);
+    let sent = run.held.take().and_then(|answer| answer.recv().ok()).unwrap_or_default();
+    assert!(!sent.is_empty(), "{}: the decision reaches the tool", S::T::TITLE);
+    Some(())
+}
+
+fn a_closing_question_waits_for_you<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Close)?;
+    let item = run.shown();
+    assert_eq!(item.status.tone, Tone::Attention, "{}", S::T::TITLE);
+    assert_eq!(texts(&item)[1], WAITING, "{}", S::T::TITLE);
+    assert_eq!(item.ask.map(|ask| ask.text).as_deref(), Some("Commit both fixes?"), "{}", S::T::TITLE);
+    Some(())
+}
+
+fn a_failure_shows_red<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Fail)?;
+    let item = run.shown();
+    assert_eq!(item.status.tone, Tone::Alert, "{}", S::T::TITLE);
+    assert!(!item.busy, "{}", S::T::TITLE);
+    Some(())
+}
+
+fn a_cancel_clears_quietly<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Cancel)?;
+    assert!(run.item().is_none(), "{}: a cancelled turn leaves no row", S::T::TITLE);
+    Some(())
+}
+
+fn a_title_names_the_session<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Title)?;
+    assert_eq!(run.shown().name, TITLE, "{}", S::T::TITLE);
+    Some(())
+}
+
+fn a_finished_session_survives_a_restart<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Finish)?;
+    let back = run.restarted();
+    let item = back.items(run.now).into_iter().find(|item| item.key == S::KEY);
+    let item = item.unwrap_or_else(|| panic!("{}: the finished session comes back", S::T::TITLE));
+    assert!(texts(&item)[1].starts_with("done"), "{}: {:?}", S::T::TITLE, texts(&item));
+    Some(())
+}
+
+fn a_finished_session_leaves_once_seen<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Finish)?;
+    run.island.seen(S::KEY, run.now);
+    assert!(run.item().is_none(), "{}", S::T::TITLE);
+    Some(())
+}
+
+fn usage_shows_as_meters<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Limits(62.0, 84.0))?;
+    let sections = run.island.sections(run.now);
+    let Some(Section::Meters(meters)) = sections.get(1) else {
+        panic!("{}: usage comes second, as meters", S::T::TITLE);
+    };
+    let shown: Vec<(&str, &str)> = meters.iter().map(|m| (m.label.as_str(), m.value.as_str())).collect();
+    assert_eq!(shown, [("5-hour", "62%"), ("Weekly", "84%")], "{}", S::T::TITLE);
+    Some(())
+}
+
+fn a_full_window_says_the_limit_is_reached<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Limits(100.0, 40.0))?;
+    let items = run.island.items(run.now);
+    assert!(items.iter().any(|item| item.status.tone == Tone::Alert && texts(item).contains(&"Limit reached".to_string())), "{}", S::T::TITLE);
+    Some(())
+}
+
+fn a_click_opens_the_session<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    assert_ne!(run.island.open(S::KEY, run.now), Action::None, "{}", S::T::TITLE);
+    Some(())
+}
+
+fn gaps<S: Script>() -> Vec<&'static str> {
+    let scenarios: [(&str, Scenario); 15] = [
+        ("works then finishes", works_then_finishes::<S>),
+        ("shows the running command", shows_the_running_command::<S>),
+        ("follows the plan", follows_the_plan::<S>),
+        ("a question needs you", a_question_needs_you::<S>),
+        ("a question is answered from the island", a_question_is_answered_from_the_island::<S>),
+        ("a permission is answered from the island", a_permission_is_answered_from_the_island::<S>),
+        ("a closing question waits for you", a_closing_question_waits_for_you::<S>),
+        ("a failure shows red", a_failure_shows_red::<S>),
+        ("a cancel clears quietly", a_cancel_clears_quietly::<S>),
+        ("a title names the session", a_title_names_the_session::<S>),
+        ("a finished session survives a restart", a_finished_session_survives_a_restart::<S>),
+        ("a finished session leaves once seen", a_finished_session_leaves_once_seen::<S>),
+        ("usage shows as meters", usage_shows_as_meters::<S>),
+        ("a full window says the limit is reached", a_full_window_says_the_limit_is_reached::<S>),
+        ("a click opens the session", a_click_opens_the_session::<S>),
+    ];
+    scenarios.into_iter().filter(|(_, scenario)| scenario().is_none()).map(|(name, _)| name).collect()
+}
+
+fn with(name: &str, extra: Value) -> Value {
+    let mut body = extra;
+    body["hook_event_name"] = json!(name);
+    body
+}
+
+struct ClaudeScript;
+
+impl ClaudeScript {
+    fn path(route: &str) -> String {
+        format!("{route}?entry=claude-desktop&host=local_test&attended=1&pid={}", std::process::id())
+    }
+
+    fn event(name: &str, extra: Value) -> Vec<(String, Value)> {
+        let mut body = with(name, extra);
+        body["session_id"] = json!(Self::KEY);
+        body["cwd"] = json!("D:/Projects/Personal/match-defense");
+        vec![(Self::path("event"), body)]
+    }
+
+    fn ask(extra: Value) -> Vec<(String, Value)> {
+        let mut body = with("PermissionRequest", extra);
+        body["session_id"] = json!(Self::KEY);
+        vec![(Self::path("ask"), body)]
+    }
+
+    fn question() -> Value {
+        json!({ "questions": [{ "question": QUESTION, "multiSelect": false, "options": [{ "label": "Ship it" }, { "label": "Wait" }] }] })
+    }
+}
+
+impl Script for ClaudeScript {
+    type T = claude::Hooks;
+    const KEY: &'static str = "parity-claude";
+
+    fn play(step: &Move) -> Option<Vec<(String, Value)>> {
+        let plan = json!([
+            { "content": "Read the code", "status": "completed" },
+            { "content": "Write the fix", "status": "in_progress" },
+            { "content": "Test it", "status": "pending" }
+        ]);
+        let played = match step {
+            Move::Begin => Self::event("UserPromptSubmit", json!({})),
+            Move::Run => Self::event("PreToolUse", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build" } })),
+            Move::Plan => Self::event("PostToolUse", json!({ "tool_name": "mcp__ccd_turn__update_plan", "tool_input": { "items": plan } })),
+            Move::Ask => Self::event("PreToolUse", json!({ "tool_name": "AskUserQuestion", "tool_input": Self::question() })),
+            Move::Hold => Self::ask(json!({ "tool_name": "AskUserQuestion", "tool_input": Self::question() })),
+            Move::Permit => Self::ask(json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build" } })),
+            Move::Finish => Self::event("Stop", json!({ "last_assistant_message": "All done." })),
+            Move::Close => Self::event("Stop", json!({ "last_assistant_message": "Both fixes work.\n\n**Commit both fixes?**" })),
+            Move::Fail => Self::event("StopFailure", json!({ "error": "server_error" })),
+            Move::Cancel => return None,
+            Move::Title => {
+                let path = std::env::temp_dir().join(format!("marbles-parity-title-{}.jsonl", std::process::id()));
+                std::fs::write(&path, format!("{}\n", json!({ "type": "custom-title", "customTitle": TITLE }))).ok()?;
+                Self::event("UserPromptSubmit", json!({ "transcript_path": path.to_string_lossy() }))
+            }
+            Move::Limits(five, week) => {
+                let limits = json!({ "five_hour": { "used_percentage": five, "resets_at": RESETS }, "seven_day": { "used_percentage": week, "resets_at": RESETS } });
+                vec![(Self::path("status"), json!({ "session_id": Self::KEY, "rate_limits": limits }))]
+            }
+        };
+        Some(played)
+    }
+}
+
+struct AntigravityScript;
+
+impl AntigravityScript {
+    fn event(name: &str, extra: Value) -> Vec<(String, Value)> {
+        let mut body = extra;
+        body["hookEventName"] = json!(name);
+        body["conversationId"] = json!(Self::KEY);
+        body["workspacePaths"] = json!(["D:\\Projects\\Personal\\match-defense"]);
+        body["transcriptPath"] = json!(format!("C:/Users/test/.gemini/antigravity/brain/{}/transcript.jsonl", Self::KEY));
+        vec![(format!("event?pid={}", std::process::id()), body)]
+    }
+
+    fn tool(name: &str, args: Value) -> Vec<(String, Value)> {
+        Self::event("PreToolUse", json!({ "toolCall": { "name": name, "args": args } }))
+    }
+}
+
+impl Script for AntigravityScript {
+    type T = antigravity::Hooks;
+    const KEY: &'static str = "parity-antigravity";
+
+    fn play(step: &Move) -> Option<Vec<(String, Value)>> {
+        let steps = json!([
+            { "title": "Read the code", "status": "done" },
+            { "title": "Write the fix", "status": "in_progress" },
+            { "title": "Test it", "status": "pending" }
+        ]);
+        let played = match step {
+            Move::Begin => Self::event("PreInvocation", json!({})),
+            Move::Run => Self::tool("run_command", json!({ "CommandLine": "cargo build" })),
+            Move::Plan => Self::tool("update_steps", json!({ "steps": steps })),
+            Move::Ask => Self::tool("default_api:ask_question", json!({ "questions": [{ "question": QUESTION }] })),
+            Move::Hold | Move::Permit | Move::Close => return None,
+            Move::Finish => Self::event("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })),
+            Move::Fail => Self::event("Stop", json!({ "terminationReason": "ERROR", "error": "boom" })),
+            Move::Cancel => Self::event("Stop", json!({ "terminationReason": "USER_CANCELED" })),
+            Move::Title => Self::event("PreInvocation", json!({ "title": TITLE })),
+            Move::Limits(five, week) => {
+                let limits = json!({ "five_hour": { "used_percentage": five, "resets_at": RESETS }, "seven_day": { "used_percentage": week, "resets_at": RESETS } });
+                vec![("status".to_string(), json!({ "rate_limits": limits }))]
+            }
+        };
+        Some(played)
+    }
+}
+
+struct CodexScript;
+
+impl CodexScript {
+    fn event(kind: &str, extra: Value) -> Vec<(String, Value)> {
+        let mut body = extra;
+        body["event"] = json!(kind);
+        body["id"] = json!(Self::KEY);
+        body["cwd"] = json!("D:\\Projects\\Personal\\match-defense");
+        body["desktop"] = json!(true);
+        vec![("event".to_string(), body)]
+    }
+}
+
+impl Script for CodexScript {
+    type T = codex::Rollouts;
+    const KEY: &'static str = "01a2371f-79a6-7f50-9a95-525f10d5df6a";
+
+    fn play(step: &Move) -> Option<Vec<(String, Value)>> {
+        let played = match step {
+            Move::Begin => Self::event("task_started", json!({ "msg": { "type": "task_started" } })),
+            Move::Run => {
+                let item = json!({ "type": "CommandExecution", "parsed_cmd": [{ "type": "unknown", "cmd": "cargo build" }], "status": "completed" });
+                Self::event("item", json!({ "msg": item }))
+            }
+            Move::Plan | Move::Ask | Move::Hold | Move::Permit | Move::Fail => return None,
+            Move::Finish => Self::event("task_complete", json!({ "msg": { "last_agent_message": "All done." } })),
+            Move::Close => Self::event("task_complete", json!({ "msg": { "last_agent_message": "Both fixes work.\n\n**Commit both fixes?**" } })),
+            Move::Cancel => Self::event("turn_aborted", json!({ "msg": { "reason": "interrupted" } })),
+            Move::Title => Self::event("task_started", json!({ "title": TITLE })),
+            Move::Limits(five, week) => {
+                let window = |used: &f64, minutes: u64| json!({ "used_percent": used, "window_minutes": minutes, "resets_at": RESETS });
+                let limits = json!({ "limit_id": "codex", "primary": window(five, 300), "secondary": window(week, 10080) });
+                vec![("event".to_string(), json!({ "event": "limits", "timestamp": "2026-12-03T12:00:00Z", "limits": limits }))]
+            }
+        };
+        Some(played)
+    }
+}
+
+#[test]
+fn claude_code_is_the_reference() {
+    assert_eq!(gaps::<ClaudeScript>(), ["a cancel clears quietly"]);
+}
+
+#[test]
+fn antigravity_matches_claude_code_but_for_its_gaps() {
+    assert_eq!(
+        gaps::<AntigravityScript>(),
+        ["a question is answered from the island", "a permission is answered from the island", "a closing question waits for you"]
+    );
+}
+
+#[test]
+fn codex_matches_claude_code_but_for_its_gaps() {
+    assert_eq!(
+        gaps::<CodexScript>(),
+        [
+            "follows the plan",
+            "a question needs you",
+            "a question is answered from the island",
+            "a permission is answered from the island",
+            "a failure shows red"
+        ]
+    );
+}

@@ -12,6 +12,10 @@ use windows::Win32::Storage::FileSystem::{
 
 const BUFFER: usize = 64 << 10;
 const TAIL: u64 = 1024 * 1024;
+const INDEX_TAIL: u64 = 64 << 10;
+const TURNS: [&str; 3] = ["task_started", "task_complete", "turn_aborted"];
+const ITEMS: [&str; 5] = ["CommandExecution", "FileChange", "McpToolCall", "WebSearch", "ImageView"];
+const HEAVY: [&str; 5] = ["aggregated_output", "result", "stdout", "stderr", "content"];
 
 #[derive(Default)]
 struct FileState {
@@ -27,17 +31,19 @@ pub fn watch(post: Post) {
     let home = std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".codex")));
-    let Some(root) = home.map(|p| p.join("sessions")) else {
+    let Some(home) = home else {
         return;
     };
     std::thread::spawn(move || {
-        if let Err(e) = run(&root, &post) {
+        if let Err(e) = run(&home, &post) {
             note!("codex activity watch off: {e:?}");
         }
     });
 }
 
-fn run(root: &Path, post: &Post) -> Result<()> {
+fn run(home: &Path, post: &Post) -> Result<()> {
+    let root = home.join("sessions");
+    let index = home.join("session_index.jsonl");
     let dir = unsafe {
         CreateFileW(
             &HSTRING::from(root.as_os_str()),
@@ -71,7 +77,7 @@ fn run(root: &Path, post: &Post) -> Result<()> {
                 continue;
             }
             let state = files.entry(path.clone()).or_insert_with(|| initial(&path));
-            for event in read_new(&path, state) {
+            for event in read_new(&path, &index, state) {
                 post.send("codex", "event", event.to_string().into_bytes());
             }
         }
@@ -99,7 +105,7 @@ fn initial(path: &Path) -> FileState {
     state
 }
 
-fn read_new(path: &Path, state: &mut FileState) -> Vec<Value> {
+fn read_new(path: &Path, index: &Path, state: &mut FileState) -> Vec<Value> {
     if state.id.is_empty() {
         *state = initial(path);
     }
@@ -133,39 +139,76 @@ fn read_new(path: &Path, state: &mut FileState) -> Vec<Value> {
         return Vec::new();
     };
     let complete: Vec<u8> = state.pending.drain(..=end).collect();
-    let events: Vec<Value> = complete
-        .split(|b| *b == b'\n')
-        .filter_map(|line| {
-            let v: Value = serde_json::from_slice(line).ok()?;
-            if v["type"] != "event_msg" {
-                return None;
-            }
-            let kind = v["payload"]["type"].as_str()?;
-            if kind == "token_count" {
-                let limits = &v["payload"]["rate_limits"];
-                if limits["limit_id"] != "codex" {
-                    return None;
-                }
-                return Some(
-                    json!({"event":"limits", "timestamp":v["timestamp"], "limits":limits}),
-                );
-            }
-            if !matches!(kind, "task_started" | "task_complete" | "turn_aborted") {
-                return None;
-            }
-            Some(json!({"id":state.id, "cwd":state.cwd, "desktop":state.desktop, "event":kind}))
-        })
-        .collect();
-    let mut turn = None;
+    let mut events: Vec<Value> = Vec::new();
     let mut limits = None;
-    for event in events {
-        if event["event"] == "limits" {
-            limits = Some(event);
-        } else {
-            turn = Some(event);
+    for line in complete.split(|b| *b == b'\n') {
+        let Ok(row) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        if row["type"] != "event_msg" {
+            continue;
+        }
+        let payload = &row["payload"];
+        let kind = payload["type"].as_str().unwrap_or("");
+        if kind == "token_count" && payload["rate_limits"]["limit_id"] == "codex" {
+            limits = Some(json!({"event":"limits", "timestamp":row["timestamp"], "limits":payload["rate_limits"]}));
+            continue;
+        }
+        if TURNS.contains(&kind) {
+            events.push(turn(state, kind, payload.clone()));
+            continue;
+        }
+        if kind != "item_completed" {
+            continue;
+        }
+        if !ITEMS.contains(&payload["item"]["type"].as_str().unwrap_or("")) {
+            continue;
+        }
+        if events.last().is_some_and(|event| event["event"] == "item") {
+            events.pop();
+        }
+        events.push(turn(state, "item", slim(&payload["item"])));
+    }
+    if events.iter().any(|event| event["event"] != "item") {
+        if let Some(title) = title(index, &state.id) {
+            for event in &mut events {
+                event["title"] = json!(title);
+            }
         }
     }
-    [turn, limits].into_iter().flatten().collect()
+    events.extend(limits);
+    events
+}
+
+fn turn(state: &FileState, kind: &str, msg: Value) -> Value {
+    json!({"id":state.id, "cwd":state.cwd, "desktop":state.desktop, "event":kind, "msg":msg})
+}
+
+fn slim(item: &Value) -> Value {
+    let mut item = item.clone();
+    let Some(fields) = item.as_object_mut() else {
+        return item;
+    };
+    for key in HEAVY {
+        fields.remove(key);
+    }
+    if let Some(changes) = fields.get_mut("changes").and_then(Value::as_object_mut) {
+        for change in changes.values_mut() {
+            *change = Value::Null;
+        }
+    }
+    item
+}
+
+fn title(index: &Path, id: &str) -> Option<String> {
+    let mut file = std::fs::File::open(index).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(INDEX_TAIL))).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let rows = bytes.split(|b| *b == b'\n').rev();
+    let row = rows.filter_map(|line| serde_json::from_slice::<Value>(line).ok()).find(|row| row["id"] == id)?;
+    row["thread_name"].as_str().map(str::trim).filter(|name| !name.is_empty()).map(str::to_string)
 }
 
 #[cfg(test)]
@@ -176,30 +219,40 @@ mod tests {
     #[test]
     fn follows_appends_and_ignores_partial_lines_and_subagents() {
         let path = std::env::temp_dir().join(format!("marbles-codex-{}.jsonl", std::process::id()));
+        let index = std::env::temp_dir().join(format!("marbles-codex-index-{}.jsonl", std::process::id()));
+        std::fs::write(&index, "{\"id\":\"abc\",\"thread_name\":\"Old name\"}\n{\"id\":\"abc\",\"thread_name\":\"Fix the dock\"}\n").unwrap();
         let mut file = std::fs::File::create(&path).unwrap();
         writeln!(file, "{}", json!({"type":"session_meta", "payload":{"id":"abc", "cwd":"D:/project", "originator":"codex_work_desktop", "source":"vscode"}})).unwrap();
-        write!(
-            file,
-            "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_"
-        )
-        .unwrap();
+        write!(file, "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_").unwrap();
         let mut state = initial(&path);
-        assert!(read_new(&path, &mut state).is_empty());
+        assert!(read_new(&path, &index, &mut state).is_empty());
         writeln!(file, "started\"}}}}").unwrap();
-        assert_eq!(read_new(&path, &mut state)[0]["event"], "task_started");
-        writeln!(
-            file,
-            "{}",
-            json!({"type":"event_msg", "payload":{"type":"task_complete"}})
-        )
-        .unwrap();
-        assert_eq!(read_new(&path, &mut state)[0]["event"], "task_complete");
-        assert!(read_new(&path, &mut state).is_empty());
+        let started = read_new(&path, &index, &mut state);
+        assert_eq!(started[0]["event"], "task_started");
+        assert_eq!(started[0]["title"], "Fix the dock", "the newest name in the index wins");
+        let command = json!({"type":"event_msg", "payload":{"type":"item_completed", "item":{"type":"CommandExecution", "parsed_cmd":[{"type":"unknown","cmd":"cargo build"}], "aggregated_output":"a lot of output"}}});
+        let thinking = json!({"type":"event_msg", "payload":{"type":"item_completed", "item":{"type":"Reasoning"}}});
+        let edit = json!({"type":"event_msg", "payload":{"type":"item_completed", "item":{"type":"FileChange", "changes":{"D:/project/src/main.rs":{"type":"update","content":"fn main() {}"}}}}});
+        writeln!(file, "{command}\n{thinking}\n{edit}").unwrap();
+        let items = read_new(&path, &index, &mut state);
+        assert_eq!(items.len(), 1, "only the newest step of a burst is sent");
+        assert_eq!(items[0]["event"], "item");
+        assert_eq!(items[0]["msg"]["changes"]["D:/project/src/main.rs"], Value::Null, "file contents never leave the watcher");
+        assert!(items[0].get("title").is_none(), "a step alone does not read the index");
+        writeln!(file, "{command}").unwrap();
+        assert_eq!(read_new(&path, &index, &mut state)[0]["msg"].get("aggregated_output"), None, "nor does command output");
+        writeln!(file, "{}", json!({"type":"event_msg", "payload":{"type":"task_complete", "last_agent_message":"Ship it?"}})).unwrap();
+        let complete = read_new(&path, &index, &mut state);
+        assert_eq!(complete[0]["event"], "task_complete");
+        assert_eq!(complete[0]["msg"]["last_agent_message"], "Ship it?");
+        assert!(read_new(&path, &index, &mut state).is_empty());
         writeln!(file, "{}", json!({"timestamp":"2026-12-02T12:00:00Z", "type":"event_msg", "payload":{"type":"token_count", "rate_limits":{"limit_id":"codex", "primary":{"used_percent":42,"window_minutes":300,"resets_at":2000000000}}}})).unwrap();
-        let limits = read_new(&path, &mut state);
+        let limits = read_new(&path, &index, &mut state);
         assert_eq!(limits[0]["event"], "limits");
         assert_eq!(limits[0]["limits"]["primary"]["used_percent"], 42);
         drop(file);
         std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(index).unwrap();
     }
 }
+

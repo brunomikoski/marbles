@@ -44,7 +44,7 @@ Say in the pull request which pillar the change serves and what it costs the oth
 - No code comments, except where code would otherwise look like a bug (a workaround, an engine gotcha).
 - Guard clauses and early returns. One check per guard.
 - Integrations never touch windows. They turn what they hear into `Item`s and `Status`es; the dock draws, clips and ranks.
-- Claude Code is the reference AI island. A feature added to it also lands in Codex and Antigravity in the same change wherever their events carry what it needs. Where they do not, name the gap in the pull request and the commit.
+- Claude Code is the reference AI island. Claude Code, Codex and Antigravity share one core, `spike/src/integrations/agent.rs`: build an AI-island feature there, and keep each tool's file to turning its own events into the core's. `spike/src/integrations/parity.rs` runs the same scenarios against all three and lists each tool's gaps. A new feature adds its scenario there; a tool whose events cannot feed it adds the gap, named in the pull request and the commit.
 - New logic gets a unit test. New visible behaviour gets an end-to-end test in `spike/tests/dock.rs`, or at least a `marbles-cli shot` you have looked at.
 - A visual change is not done until you have seen it. If you could not look, say "not seen".
 - A task is not done until it is pushed. When you finish, commit your own files and push, without asking. Until the first release, that is straight to `main`.
