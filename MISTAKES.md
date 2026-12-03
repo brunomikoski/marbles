@@ -5,7 +5,7 @@ Mistakes this project has already made once, each with the rule that keeps it fr
 ## A commit took another session's staged files
 
 Two sessions staged at the same time in the shared checkout. One ran `git commit`, which takes the whole index, so it pushed the other's half-staged work under its own message. The other's staged copies of shared files were built on an older `main`, so the same commit undid lines from two commits pushed in between, and they took a second session to restore.
-**Rule:** in this checkout, commit from a private index: `GIT_INDEX_FILE=<temp> git read-tree HEAD`, stage your own blobs into it, then `git commit-tree` and `git update-ref refs/heads/main <new> <old>`, which refuses if `main` moved. Build each shared file from the current `HEAD` plus your own edits, never from a copy taken earlier.
+**Rule:** in this checkout, commit from a private index: `GIT_INDEX_FILE=<temp> git read-tree HEAD`, stage your own blobs into it, then `git commit-tree` and `git update-ref refs/heads/main <new> <old>`, which refuses if `main` moved. Build each shared file from the current `HEAD` plus your own edits, never from a copy taken earlier. Then run `git reset -q HEAD -- <your paths>`: `update-ref` leaves the shared index holding the old blobs for your paths, which read as staged reversals of your commit, and the next whole-index commit would undo it.
 
 ## A marble jumped past its neighbour when its text grew
 
