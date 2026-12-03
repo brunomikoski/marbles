@@ -935,6 +935,37 @@ fn a_pushed_widget_shows_its_tiles_and_a_refusal_is_a_bad_request() {
     assert!(response.contains("always calm"), "{response}");
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_package_file_shows_updates_and_leaves_while_the_dock_runs() {
+    let folder = std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.packages"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("live.json");
+    let _ = std::fs::remove_file(&file);
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let visitors = |count: &str| {
+        json!({ "title": "Site visitors", "parts": [["glyph", "chart"], ["detail", "shop"], ["title", count]],
+                "tiles": [{ "key": "shop", "label": "shop.example.com", "value": "1,284" }] })
+    };
+    std::fs::write(&file, visitors("37 now").to_string()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while dock.run(&["pick", "show:island/live"]).code != 0 {
+        assert!(Instant::now() < deadline, "the package never reached the dock");
+        thread::sleep(Duration::from_millis(100));
+    }
+    dock.wait_for("the package's marble", |s| texts_of(s, "island/live").contains(&"37 now".to_string()));
+    let swap = folder.join("live.json.tmp");
+    std::fs::write(&swap, visitors("52 now").to_string()).unwrap();
+    std::fs::rename(&swap, &file).unwrap();
+    dock.wait_for("the rewritten package", |s| texts_of(s, "island/live").contains(&"52 now".to_string()));
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, visitors("61 now").to_string()).unwrap();
+    dock.wait_for("the package replaced in two steps", |s| texts_of(s, "island/live").contains(&"61 now".to_string()));
+    std::fs::remove_file(&file).unwrap();
+    dock.wait_for("the package's marble to leave", |s| island(s, "island/live").is_null());
+}
+
 fn menu_after(dock: &Dock, key: &str) -> Value {
     let run = dock.run(&["menu", "key", key]);
     assert_eq!(run.code, 0, "{}", run.err);

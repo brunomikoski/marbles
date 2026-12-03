@@ -522,7 +522,7 @@ impl App {
         let mut other = false;
         let before: Vec<String> = self.sources.iter().map(|source| source.id().to_string()).collect();
         for Letter { route, path, body, reply } in letters {
-            if self.gated && (route == "island" || route == "settings") {
+            if self.gated && (route == "island" || route == "settings" || route == catalog::ROUTE) {
                 reply.send(serde_json::json!({ "error": "Sign in to Marbles first." }).to_string());
                 continue;
             }
@@ -531,6 +531,14 @@ impl App {
             }
             if route == "island" {
                 custom::deliver(&mut self.sources, &path, &body, reply, now);
+                pushed = true;
+                continue;
+            }
+            if route == catalog::ROUTE {
+                if let Some(dir) = catalog::packages_dir() {
+                    catalog::sync_package(&dir, &path, &mut self.sources, &mut self.packages, now);
+                }
+                reply.send("ok".into());
                 pushed = true;
                 continue;
             }
@@ -1743,6 +1751,7 @@ fn run() -> Result<()> {
                 desktop::watch(post.clone());
                 media::watch(listener, post.clone());
                 codex_watch::watch(post.clone());
+                catalog::watch(post.clone());
             }
             let updated = update::updated_from();
             if let Some(from) = &updated {

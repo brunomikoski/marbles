@@ -1,11 +1,20 @@
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use windows::core::HSTRING;
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
 
-use crate::inbox;
+use crate::inbox::{self, Post};
 use crate::integrations::custom;
 use crate::status::Integration;
+
+pub const ROUTE: &str = "package";
+const BUFFER: usize = 16 << 10;
+const SETTLE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Origin {
@@ -123,44 +132,142 @@ pub fn load_packages_from(dir: &Path, sources: &mut Vec<Box<dyn Integration>>, n
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut loaded = Vec::new();
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json")))
-        .collect();
+    let mut paths: Vec<PathBuf> =
+        entries.filter_map(Result::ok).map(|entry| entry.path()).filter(|path| package_id(path).is_some()).collect();
     paths.sort();
-    for path in paths {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(manifest) = serde_json::from_str::<Value>(&text) else {
-            note!("package {}: unreadable JSON", path.display());
-            continue;
-        };
-        let Some((id, body)) = manifest_payload(&manifest) else {
-            note!("package {}: missing id or body", path.display());
-            continue;
-        };
-        let (reply, rx) = inbox::capture();
-        custom::deliver(sources, &id, body.to_string().as_bytes(), reply, now);
-        let outcome = rx.recv().unwrap_or_default();
-        if outcome == "ok" {
-            let full_id = format!("island/{id}");
-            note!("package loaded: {full_id}");
-            loaded.push(full_id);
-        } else {
-            note!("package {} refused: {outcome}", path.display());
-        }
-    }
-    loaded
+    paths.iter().filter_map(|path| load_package(path, sources, now)).collect()
 }
 
-fn manifest_payload(manifest: &Value) -> Option<(String, Value)> {
-    let map = manifest.as_object()?;
-    let id = map.get("id")?.as_str()?.trim().to_string();
-    if id.is_empty() {
+pub fn watch(post: Post) {
+    let Some(dir) = packages_dir() else {
+        return;
+    };
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        note!("packages watch off: {e}");
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Err(e) = follow(&dir, &post) {
+            note!("packages watch off: {e:?}");
+        }
+    });
+}
+
+fn follow(dir: &Path, post: &Post) -> windows::core::Result<()> {
+    let folder = unsafe {
+        CreateFileW(
+            &HSTRING::from(dir.as_os_str()),
+            FILE_LIST_DIRECTORY.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )?
+    };
+    let mut buffer = vec![0u32; BUFFER / 4];
+    loop {
+        let mut bytes = 0;
+        unsafe {
+            ReadDirectoryChangesW(
+                folder,
+                buffer.as_mut_ptr().cast(),
+                BUFFER as u32,
+                false,
+                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE,
+                Some(&mut bytes),
+                None,
+                None,
+            )?
+        };
+        let mut changed: Vec<String> = Vec::new();
+        for name in crate::desktop::names(&buffer, bytes as usize) {
+            let Some(id) = package_id(Path::new(&name)) else {
+                continue;
+            };
+            if !changed.contains(&id) {
+                changed.push(id);
+            }
+        }
+        if changed.is_empty() {
+            continue;
+        }
+        // Move-Item -Force deletes the old file before it moves the new one in: let a replace finish before reading the folder.
+        std::thread::sleep(SETTLE);
+        for id in changed {
+            post.send(ROUTE, &id, Vec::new());
+        }
+    }
+}
+
+pub fn sync_package(dir: &Path, name: &str, sources: &mut Vec<Box<dyn Integration>>, packages: &mut Vec<String>, now: Instant) {
+    if !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        note!("package {name}.json: the file name is the island id, so it may use only a-z, 0-9 and -");
+        return;
+    }
+    let id = format!("island/{name}");
+    let path = dir.join(format!("{name}.json"));
+    if path.exists() {
+        let Some(loaded) = load_package(&path, sources, now) else {
+            return;
+        };
+        if !packages.contains(&loaded) {
+            packages.push(loaded);
+        }
+        return;
+    }
+    if !packages.contains(&id) {
+        return;
+    }
+    packages.retain(|package| package != &id);
+    let (reply, _) = inbox::capture();
+    custom::deliver(sources, &format!("{name}/clear"), b"", reply, now);
+    note!("package removed: {id}");
+}
+
+fn package_id(path: &Path) -> Option<String> {
+    let json = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    if !json {
         return None;
+    }
+    path.file_stem().and_then(|stem| stem.to_str()).map(str::to_string)
+}
+
+fn load_package(path: &Path, sources: &mut Vec<Box<dyn Integration>>, now: Instant) -> Option<String> {
+    let id = package_id(path)?;
+    let Ok(text) = std::fs::read_to_string(path) else {
+        note!("package {}: unreadable file", path.display());
+        return None;
+    };
+    let text = text.trim_start_matches('\u{feff}');
+    let body = match serde_json::from_str::<Value>(text).map_err(|e| e.to_string()).and_then(|manifest| package_body(&id, &manifest)) {
+        Ok(body) => body,
+        Err(reason) => {
+            note!("package {} refused: {reason}", path.display());
+            return None;
+        }
+    };
+    let (reply, rx) = inbox::capture();
+    custom::deliver(sources, &id, body.to_string().as_bytes(), reply, now);
+    let outcome = rx.recv().unwrap_or_default();
+    if outcome != "ok" {
+        note!("package {} refused: {outcome}", path.display());
+        return None;
+    }
+    let loaded = format!("island/{id}");
+    note!("package loaded: {loaded}");
+    Some(loaded)
+}
+
+fn package_body(id: &str, manifest: &Value) -> Result<Value, String> {
+    let Some(map) = manifest.as_object() else {
+        return Err("a package is one JSON object, such as {\"title\": \"Site visitors\", \"parts\": [...]}".into());
+    };
+    if let Some(named) = map.get("id") {
+        let named = named.as_str().unwrap_or_default();
+        if named != id {
+            return Err(format!("id \"{named}\" does not match the file name; name the file {named}.json, or leave id out"));
+        }
     }
     let mut body = map.clone();
     for key in PACKAGE_ONLY {
@@ -169,12 +276,13 @@ fn manifest_payload(manifest: &Value) -> Option<(String, Value)> {
     if !body.contains_key("kind") {
         body.insert("kind".to_string(), json!("widget"));
     }
-    Some((id, Value::Object(body)))
+    Ok(Value::Object(body))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::Part;
 
     #[test]
     fn detect_finds_installed_and_running_known_apps() {
@@ -230,6 +338,51 @@ mod tests {
         assert_eq!(sources[0].fields().len(), 1);
         let sections = sources[0].sections(now);
         assert!(matches!(&sections[..], [crate::status::Section::Tiles(tiles)] if tiles[0].value == "4 rounds"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_package_file_shows_updates_and_leaves_with_its_file() {
+        let dir = std::env::temp_dir().join(format!("smart-dock-pkg-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("visitors.json");
+        let visitors = |count: &str| json!({ "title": "Site visitors", "parts": [["glyph", "chart"], ["title", count]] });
+        let shows =
+            |sources: &[Box<dyn Integration>], count: &str| sources[0].idle(Instant::now()).parts.contains(&Part::Title(count.into()));
+        let mut sources: Vec<Box<dyn Integration>> = Vec::new();
+        let mut packages = Vec::new();
+        let now = Instant::now();
+
+        std::fs::write(&file, format!("\u{feff}{}", visitors("37 now"))).unwrap();
+        sync_package(&dir, "visitors", &mut sources, &mut packages, now);
+        assert_eq!(packages, ["island/visitors"]);
+        assert!(shows(&sources, "37 now"));
+
+        std::fs::write(&file, visitors("52 now").to_string()).unwrap();
+        sync_package(&dir, "visitors", &mut sources, &mut packages, now);
+        assert!(shows(&sources, "52 now"));
+
+        std::fs::write(&file, "{ \"title\": \"Site vis").unwrap();
+        sync_package(&dir, "visitors", &mut sources, &mut packages, now);
+        let mut renamed = visitors("60 now");
+        renamed["id"] = json!("sites");
+        std::fs::write(&file, renamed.to_string()).unwrap();
+        sync_package(&dir, "visitors", &mut sources, &mut packages, now);
+        assert!(shows(&sources, "52 now"), "a file the dock refuses leaves the island as it was");
+
+        let (reply, _) = inbox::capture();
+        let mut pushed = visitors("1");
+        pushed["kind"] = json!("widget");
+        custom::deliver(&mut sources, "pushed", pushed.to_string().as_bytes(), reply, now);
+        sync_package(&dir, "pushed", &mut sources, &mut packages, now);
+        sync_package(&dir, "Bad Name", &mut sources, &mut packages, now);
+        assert!(!sources[1].gone(now), "only an island that came from a package leaves with a file");
+
+        std::fs::remove_file(&file).unwrap();
+        sync_package(&dir, "visitors", &mut sources, &mut packages, now);
+        assert!(packages.is_empty());
+        assert!(sources[0].gone(now));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

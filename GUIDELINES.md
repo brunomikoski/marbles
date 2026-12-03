@@ -212,7 +212,7 @@ marbles-cli state
 
 `marbles-cli state` shows what the dock is drawing: `source` is the island on screen, `items` are its rows, and `islands` lists every island on the taskbar.
 
-A pushed activity or own island joins the taskbar by itself. A pushed widget waits until the user ticks it under "Show". When the user asked you for the widget, tick it for them once: `marbles-cli pick show:island/<id>`.
+A pushed activity or own island joins the taskbar by itself. A pushed widget waits until the user ticks it under "Show". When the user asked you for the widget, tick it for them: `marbles-cli pick show:island/<id>`. The pick toggles, as a click on the menu does, so run it only while `marbles-cli state` does not list the island under `islands`; a second run hides it again. The tick stays after the dock restarts.
 
 ### Body
 
@@ -344,19 +344,30 @@ The reply is `{"island": "island/render", "fields": [...], "values": {"notify": 
 
 ### Keep it up to date
 
-- Post when your data changes, not on a timer. A job that makes the data (a render, a script, a Claude task on this PC) posts as its last step. For a file that another program writes, watch it with Windows' file events (`FileSystemWatcher` in PowerShell or .NET) and post on each change; wait a few hundred milliseconds after an event, since one save can raise several.
-- The inbox takes requests only from this PC. A job that runs in the cloud, such as a Claude routine on claude.ai, cannot post: something on this PC has to read its result and post it.
+- Change the island when your data changes, not on a timer. The lightest way is a package (below): the job that makes the data (a render, a script, a Claude task on this PC) writes the island's file as its last step, and nothing else has to run.
+- To post instead, post as the job's last step. For a file another program writes, watch it with Windows' file events (`FileSystemWatcher` in PowerShell or .NET) and post on each change; wait a few hundred milliseconds after an event, since one save can raise several.
+- The inbox and the packages folder are on this PC. A job that runs in the cloud, such as a Claude routine on claude.ai, can do neither: something on this PC has to fetch its result and write the package.
 - The dock never starts your program. A watcher that must run whenever the user is signed in needs the user's own Startup shortcut or a scheduled task at logon; say so to the user rather than adding one unasked.
-- The dock keeps a pushed island only while it runs. After the dock restarts, the island is gone until your next post. A package (below) is loaded at every start.
+- The dock keeps a pushed island only while it runs. After the dock restarts, the island is gone until your next post. A package is loaded again at every start.
 
 ### Packages
 
-A package is an island kept as a file, so it is on the dock from the moment the dock starts, with no program running.
+A package is an island kept as a file. Write the file and the island shows; write it again and it changes; delete it and the island leaves. It is back after the dock restarts, with no program of yours running.
 
-- Put `<id>.json` in the dock's `packages` folder: `%LOCALAPPDATA%\Marbles\data\packages\` for an installed Marbles. Marbles Settings, Browse has "Open packages folder" and "Reload packages".
-- The file holds `"id"` (the `<id>` of the route) and the body fields above, and optionally `version` and `author`. `kind` is `widget` when left out.
-- The dock loads every package when it starts and on "Reload packages", and checks each one as it checks a post: a package that breaks a rule is skipped, and the log ("Open log" in the right-click menu) says why.
-- A package is fixed: the dock does not watch the file. To show data that changes, also post to `/island/<id>` with the same id; a post replaces what the package showed until the dock restarts.
+- The file is `<id>.json` in the dock's `packages` folder: `%LOCALAPPDATA%\Marbles\data\packages\` for an installed Marbles. Marbles Settings, Browse has "Open packages folder". The file name is the island's id, so `visitors.json` is `island/visitors`: `a-z`, `0-9` and `-` only.
+- It holds the body fields above, and optionally `version` and `author`. `kind` is `widget` when left out. An `id` field may be left out; when given it must match the file name.
+- The dock watches the folder and checks each file as it checks a post. A file it refuses (bad JSON, a broken rule) leaves the island as it was, and the log ("Open log" in the right-click menu) says why.
+- Write the whole file each time. Writing it under another name, such as `visitors.json.tmp`, and renaming it over the old one means the dock never reads half a file.
+- A widget from a package still waits for the user's "Show" tick, as a pushed one does (see "Route" above).
+- A post to `/island/<id>` replaces what a package shows until the file changes again or the dock restarts.
+
+```powershell
+$json = @{ title = "Site visitors"; parts = @(@("glyph","chart"), @("detail","shop"), @("title","37 now"))
+           tiles = @(@{ key = "shop"; label = "shop.example.com"; value = "1,284"; note = "today ▲ 12.5%" }) } | ConvertTo-Json -Depth 5
+$dir = "$env:LOCALAPPDATA\Marbles\data\packages"
+Set-Content "$dir\visitors.json.tmp" $json -Encoding utf8
+Move-Item "$dir\visitors.json.tmp" "$dir\visitors.json" -Force
+```
 
 ### Rules the dock enforces
 

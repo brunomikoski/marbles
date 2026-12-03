@@ -2,6 +2,11 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## A package marble left when its file was replaced
+
+The packages watcher read the folder as soon as Windows reported a change. Windows PowerShell's `Move-Item -Force` deletes the old file before it moves the new one in, so the dock sometimes saw `visitors.json` missing, removed the marble and moved the others into its place. The end-to-end test, which renames with Rust, never hit it; one run of a real PowerShell script did.
+**Rule:** a folder watcher waits a moment after a change before it reads the folder (`SETTLE` in `catalog.rs`), and a watcher for files that users' scripts write is checked with Windows PowerShell, not only from Rust.
+
 ## The Codex marble never saw a turn while it ran
 
 The Codex watcher asked Windows for last-write and file-name changes in `~/.codex/sessions`. Codex keeps a rollout open for the whole session, and Windows reports its appends only as size changes, so the dock heard the file being created and nothing after, not even when Codex exited. Every unit and parity test passed, because they feed the dock events directly; only running the real `codex exec` against a test dock showed it.
