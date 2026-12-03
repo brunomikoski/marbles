@@ -33,16 +33,18 @@ The first lists the 30 latest crash reports and feedback. The second saves one r
 
 ## Marbles for new sign-ups and crash reports
 
-`./watch.ps1` reads the live database and shows a marble on this PC for each kind of news: "New sign-up" when someone joins the waitlist, "New crash" when a crash report arrives. Each stays on the taskbar until you hover it and its card closes, and comes back only when there is something newer. The card lists the latest 8, with the new ones marked. It needs no server change: it asks D1 through wrangler, signed in as you, and writes the marbles as package files for the dock you run (the installed Marbles, else `spike/target/release`).
+`./watch.ps1` reads the live database and shows a marble on this PC for each kind of news: "New sign-up" when someone joins the waitlist, "New crash" when a crash report arrives. Each stays on the taskbar until you hover it and its card closes, and comes back only when there is something newer. The card lists the latest 6, with the new ones marked. It needs no server change: it asks D1 through wrangler, signed in as you, and writes the marbles as package files for the dock you run (the installed Marbles, else `spike/target/release`).
 
-The first run only notes the newest rows, so old news never shows. It keeps that in `watch-state.json`, which git ignores; `-Local` reads the local test database and keeps `watch-state.local.json`. Each run spends about 4 seconds of wrangler and a few D1 row reads.
+Each marble's gear has "Check for new sign-ups" (or "crash reports") to turn that check off, and "Check every" for 5, 10, 30 minutes or 1 hour (10 by default). The script reads both with `marbles-cli settings` at each run and asks the database only for a check that is on and due, so a run with nothing due costs no wrangler call. The gear shows once that marble has appeared; until then a check is on, every 10 minutes. A hidden marble's gear is in Marbles Settings, Integrations.
 
-To run it every 10 minutes while you are signed in to Windows:
+The first run only notes the newest rows, so old news never shows. It keeps that, and when each check last ran, in `watch-state.json`, which git ignores; `-Local` reads the local test database and keeps `watch-state.local.json`. A check that runs spends about 4 seconds of wrangler and a few D1 row reads.
+
+To run it every 5 minutes while you are signed in to Windows (the gear then picks how often each check really runs):
 
 ```powershell
 $script = (Resolve-Path ./watch.ps1).Path
 $action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`"" -WorkingDirectory (Split-Path $script)
-$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 10)
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 Register-ScheduledTask -TaskName "Marbles sign-ups and crashes" -Action $action -Trigger $trigger -Settings $settings
 ```
