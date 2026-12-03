@@ -14,6 +14,7 @@ const LINGER: Duration = Duration::from_secs(30);
 const NOTHING: &str = "Nothing playing";
 const HINT: &str = "Play music or a video in any app";
 const CALL: &str = "On a call";
+const MIC_ON: &str = "Your microphone is on";
 const APPS: [(&str, &str); 25] = [
     ("spotify", "Spotify"),
     ("msedge", "Edge"),
@@ -270,7 +271,16 @@ impl Integration for Media {
             timeline: None,
             volume: self.volume,
             muted: self.muted,
+            call: false,
         };
+        if self.call.is_some() {
+            (player.title, player.artist) = match &self.meeting {
+                Some(meeting) => (meeting.clone(), CALL.into()),
+                None => (CALL.into(), MIC_ON.into()),
+            };
+            player.call = true;
+            return vec![Section::Player(Box::new(player))];
+        }
         if let Some(now) = &self.now {
             player.title = match now.title.is_empty() {
                 true => now.app.clone(),
@@ -316,6 +326,9 @@ impl Integration for Media {
     }
 
     fn header(&self, _: Instant) -> Vec<Part> {
+        if let Some(call) = &self.call {
+            return vec![Part::Detail(call.clone())];
+        }
         match &self.now {
             Some(now) => vec![Part::Detail(now.app.clone())],
             None => Vec::new(),
@@ -468,9 +481,15 @@ mod tests {
         let parts = media.idle(at).parts;
         assert_eq!(parts[0], Part::Glyph(Glyph::Mic, INK));
         assert_eq!(parts[1..], [Part::Title(CALL.into()), Part::Detail("Chrome".into())]);
-        assert_eq!(player(&media, at).title, "Teardrop", "the card stays the player");
+        let card = player(&media, at);
+        assert!(card.call);
+        assert_eq!((card.title.as_str(), card.artist.as_str()), (CALL, MIC_ON));
+        assert!(!card.toggle && !card.back && !card.forward && card.art.is_none() && card.timeline.is_none());
+        assert_eq!(card.volume, Some(0.62), "the speaker volume stays in reach");
+        assert_eq!(media.header(at), [Part::Detail("Chrome".into())]);
         post(&mut media, "now", song(), at);
         assert_eq!(media.idle(at).parts[1], Part::Title("Teardrop".into()), "the song comes back when the call ends");
+        assert_eq!(player(&media, at).title, "Teardrop");
     }
 
     #[test]
@@ -480,6 +499,8 @@ mod tests {
         post(&mut media, "now", json!({ "call": "ms-teams.exe" }), at);
         media.hear_meeting(Some("Standup"));
         assert_eq!(media.idle(at).parts[1..], [Part::Title("Standup".into()), Part::Detail(CALL.into())]);
+        let card = player(&media, at);
+        assert_eq!((card.title.as_str(), card.artist.as_str()), ("Standup", CALL));
         media.hear_meeting(None);
         assert_eq!(media.idle(at).parts[2], Part::Detail("Teams".into()));
     }

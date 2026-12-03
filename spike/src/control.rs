@@ -283,7 +283,7 @@ fn section(s: &Section) -> Value {
                     "back": p.back, "toggle": p.toggle, "forward": p.forward, "seek": p.seek,
                     "position": p.timeline.map(|t| t.at(now, p.playing).as_millis() as u64),
                     "length": p.timeline.map(|t| t.length.as_millis() as u64),
-                    "volume": p.volume, "muted": p.muted,
+                    "volume": p.volume, "muted": p.muted, "call": p.call,
                 }
             })
         }

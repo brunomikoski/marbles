@@ -1330,6 +1330,10 @@ fn now_playing_shows_the_song_and_a_player_card() {
         dock.send("media/now", calling.clone());
         texts_of(s, "media") == ["On a call", "Zoom"]
     });
+    let opened: Value = serde_json::from_str(&dock.run(&["card", "open", "media"]).out).unwrap();
+    let player = &opened["sections"][0]["player"];
+    assert_eq!((player["call"].clone(), player["title"].clone()), (json!(true), json!("On a call")));
+    assert_eq!(player["toggle"], false, "a call card has no play button");
 }
 
 fn top_window(pid: u32, class: PCWSTR, on: &RECT) -> Option<HWND> {

@@ -178,6 +178,7 @@ pub struct Player {
     pub timeline: Option<Timeline>,
     pub volume: Option<f32>,
     pub muted: bool,
+    pub call: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]

@@ -1058,7 +1058,11 @@ impl Card {
             Some(line) => self.put(sheet, line, pad, y)?,
             None => {
                 self.plate(sheet, Vector2::new(pad, y), Vector2::new(art, art), (ART_RADIUS * s).round(), p.well, Some(p.well_edge))?;
-                let glyph = self.painter.symbol(Symbol::Music, (ART_GLYPH * s).round(), p.ink3)?;
+                let symbol = match player.call {
+                    true => Symbol::Mic,
+                    false => Symbol::Music,
+                };
+                let glyph = self.painter.symbol(symbol, (ART_GLYPH * s).round(), p.ink3)?;
                 self.put(sheet, &glyph, pad + ((art - glyph.width) / 2.0).round(), y + ((art - glyph.height) / 2.0).round())?;
             }
         }
@@ -1088,6 +1092,9 @@ impl Card {
             y += (TIME_H * s).ceil();
         }
 
+        if player.call {
+            return self.volume_row(sheet, &planned, y, width, spots);
+        }
         y += (KEYS_GAP * s).round();
         let key_size = (KEY * s).round();
         let play_size = (PLAY * s).round();
@@ -1121,7 +1128,17 @@ impl Card {
             });
         }
         y += play_size;
+        self.volume_row(sheet, &planned, y, width, spots)
+    }
 
+    fn volume_row(&self, sheet: &ContainerVisual, planned: &PlannedPlayer, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let pad = (PAD * s).round();
+        let player = &planned.player;
+        let key = |action: &str| format!("{}|{action}", player.owner);
+        let bar = (BAR * s).round().max(2.0);
+        let mut y = top;
         let Some(volume) = player.volume else {
             return Ok(y);
         };
