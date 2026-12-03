@@ -72,7 +72,7 @@ For a quick one-off marble that needs no file, `marbles-cli send island/<id> '@b
 A refresher repeats step 2 and rewrites the package. The dock never starts anything, so the refresher is a scheduled task. Ask the user before you create one, and tell them when it runs.
 
 - **How often:** as often as the source changes, and never more than once a minute. A daily price: once a day, after it is published. Headlines: every few hours.
-- **A source with an API or a feed (JSON, RSS):** a small PowerShell script that Windows Task Scheduler runs. It costs nothing to run. Keep it in a lasting folder the user agrees to, such as `Documents\Marbles`, never in a Temp folder, which Windows can empty. The script ends with step 5's check and `exit $LASTEXITCODE`, so a refused file shows as a failed run in Task Scheduler.
+- **A source with an API or a feed (JSON, RSS):** a small PowerShell script that Windows Task Scheduler runs. It costs nothing to run. Keep it in a lasting folder the user agrees to, such as `Documents\Marbles`, never in a Temp folder, which Windows can empty. The script ends with step 5's check and `exit $LASTEXITCODE`, so a refused file shows as a failed run in Task Scheduler. Write ▲ and ▼ in it as `[char]0x25B2` and `[char]0x25BC` (see "Pitfalls").
 
   ```powershell
   $script = "$env:USERPROFILE\Documents\Marbles\coffee.ps1"
@@ -106,6 +106,7 @@ Then check the room. A new marble joins the group by the tray, and when that str
 - The first part is a glyph (`spark`, `star`, `check`, `clock`, `calendar`, `chart`, `music`, `mic`, or `icon` for the marble's own icon) or a meter. One title and one detail per segment. Meters run from 0 to 1, not 0 to 100.
 - Unknown fields are refused, so a typo fails at once. The guide's "Rules the dock enforces" lists every rule.
 - PowerShell: `ConvertTo-Json` needs `-Depth 6`, or deeper lists come out as text, and `@(@("glyph","chart"))` flattens to one list: write `@(,@("glyph","chart"))`, or write the JSON as a here-string.
+- Windows PowerShell 5.1 (`powershell.exe`, which Task Scheduler runs) reads a `.ps1` saved without a byte order mark as ANSI, so a literal ▲ in the script reaches the marble as "â–²". In a script, spell symbols out (`[char]0x25B2` for ▲, `[char]0x25BC` for ▼, `[char]0x2026` for …), or save the `.ps1` as UTF-8 with a byte order mark. JSON files are safe either way.
 - Text over the limits is cut with "…" by the dock. Send the full text and put the most useful words first.
 
 ## When the user asks how Marbles works
