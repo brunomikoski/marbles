@@ -92,7 +92,7 @@ One time, about 15 minutes, after the Google Desktop OAuth client exists:
 2. `npx wrangler d1 create marbles`, and paste the printed `database_id` into `wrangler.jsonc`.
 3. `npx wrangler d1 migrations apply marbles --remote`.
 4. Put the Google Desktop client ID in `GOOGLE_CLIENT_IDS` in `wrangler.jsonc` (comma-separated for more than one).
-5. `npx wrangler deploy`. It prints the address, `https://marbles-api.<account>.workers.dev`; move to `api.<domain>` once the domain exists.
+5. `npx wrangler deploy`. It prints the addresses: `https://marbles-api.<account>.workers.dev`, kept on for builds from before the domain, and `marbles.bar`, the custom domain in `routes`.
 6. `node scripts/keys.mjs` saves the private key as `PASS_KEY` in the repo's `.env.local` (ignored by git) and writes `pass-public-key.txt`. Then send it to the Worker with `(Select-String '^PASS_KEY=(.+)$' ../.env.local).Matches.Groups[1].Value | npx wrangler secret put PASS_KEY`, and commit `pass-public-key.txt`.
 
 Account details and secrets live in `.env.local` at the repo root; `.env.example` lists what goes there.

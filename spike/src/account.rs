@@ -15,7 +15,7 @@ use crate::fetch;
 use crate::inbox::Post;
 use crate::secure;
 
-pub const API: &str = "https://marbles-api.badawe.workers.dev";
+pub const API: &str = "https://marbles.bar";
 pub const ROUTE: &str = "account";
 pub const RENEW_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const CLIENT_ID: &str = "1010951469254-rdhvpiggaosugacqbnduiu79ugjm06qk.apps.googleusercontent.com";

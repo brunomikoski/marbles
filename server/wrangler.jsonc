@@ -3,6 +3,8 @@
 	"name": "marbles-api",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-11-29",
+	"workers_dev": true,
+	"routes": [{ "pattern": "marbles.bar", "custom_domain": true }],
 	"observability": {
 		"enabled": true
 	},

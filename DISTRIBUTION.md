@@ -182,7 +182,7 @@ Pieces the backend will need: sign-in, entitlement signing, the device list, pro
 
 ## Private beta: sign-in, invites and Google Calendar
 
-Proposed 2026-12-02; Cloudflare decided the same day, and the Worker in `server/` is live at `https://marbles-api.badawe.workers.dev` and accepts the Marbles desktop Google client. The founder sends the installer to a few named people. They sign in with Google, see their own Google calendars on the taskbar, and get every new version with no clicks. Nobody else can use the app. This is the first part of "Accounts": sign-in, the 24-hour pass and its renewal. The device limit, payments and profile sync come later.
+Proposed 2026-12-02; Cloudflare decided the same day, and the Worker in `server/` is live at `https://marbles.bar` (and at `https://marbles-api.badawe.workers.dev`, for builds from before the domain) and accepts the Marbles desktop Google client. The founder sends the installer to a few named people. They sign in with Google, see their own Google calendars on the taskbar, and get every new version with no clicks. Nobody else can use the app. This is the first part of "Accounts": sign-in, the 24-hour pass and its renewal. The device limit, payments and profile sync come later.
 
 ### One place: Cloudflare
 
@@ -190,9 +190,9 @@ Everything Marbles runs online lives in one Cloudflare account, with one dashboa
 
 | Piece | Cloudflare product |
 |---|---|
-| API: sign-in, invite check, 24-hour pass | A Worker (TypeScript) at `api.<domain>` |
+| API: sign-in, invite check, 24-hour pass | A Worker (TypeScript) at `marbles.bar` |
 | Invites and devices | D1 (SQLite) |
-| Website, privacy policy, later the account page | The same Worker's static assets at `<domain>` |
+| Website, privacy policy, later the account page | The same Worker, at the same address |
 | Cloud bridge sockets (`CLOUD.md`) | Durable Objects, one per account |
 | Domain and DNS | Cloudflare Registrar |
 | Admin pages, later | Cloudflare Access in front of `/admin`, free up to 50 users |
@@ -270,7 +270,7 @@ Every step can be skipped, and "Set up Marbles" in the tray menu opens the card 
 2. `release.yml`, the changelog check and the public releases repo. Written 2026-12-01; first dry run passed 2026-12-02, results under "Releases". A tagged release needs nothing more.
 3. Velopack spike. Done 2026-12-01; results under "Updates".
 4. Velopack in the dock with the quiet-moment apply, "What's new" and start with Windows. Done 2026-12-02; details under "Updates".
-5. Founder setup. Done 2026-12-02: Google Cloud project `marbles-app-516520` with the Calendar API on, a Desktop OAuth client, and the consent screen "In production" and unverified (100-user cap), with the homepage and privacy policy served by the Worker; Cloudflare account with `wrangler` logged in. `RELEASES_TOKEN` was set 2026-12-01. Left: the domain, before Google verification.
+5. Founder setup. Done 2026-12-02: Google Cloud project `marbles-app-516520` with the Calendar API on, a Desktop OAuth client, and the consent screen "In production" and unverified (100-user cap), with the homepage and privacy policy served by the Worker; Cloudflare account with `wrangler` logged in. `RELEASES_TOKEN` was set 2026-12-01. The domain, `marbles.bar`, bought 2026-12-03. Left: point the consent screen's homepage and privacy links at it, then Google verification.
 6. Worker, D1 tables and `invite.ps1` in `server/`. Done and deployed 2026-12-02 at `https://marbles-api.badawe.workers.dev`, with tests, the Google client ID set, `/` and `/privacy` pages.
 7. Sign-in in the dock: browser sign-in, POST and headers in `fetch.rs`, DPAPI storage, the 6-hour pass, the gate, Sign out in the right-click menu. Built 2026-12-02 (`account.rs`, `gate.rs`, `secure.rs`, `integrations/signin.rs`), with unit tests and a signed-out end-to-end test. A test dock (`SMART_DOCK_PORT`) skips the gate unless `SMART_DOCK_GATE` is set; the gate is a door, not a lock, and the server-backed features are what a copied build cannot use. Left: the founder's first real sign-in, and the `GOOGLE_DESKTOP_CLIENT_SECRET` repository secret before the first tagged release (the release workflow stops without it).
 8. Google as a Calendar source, with calendar picking. Built 2026-12-02: the calendar list every 30 minutes, events every 5, the calendars ticked in Google Calendar shown first, a "Google calendars" picker under the gear, duplicates with an iCal link merged, and "Connect calendar" when the calendar boxes were left unticked. Left: checking it against the founder's real calendars.
@@ -293,7 +293,7 @@ Steps 4 and 6 can run side by side. Step 7 needs 5 and 6; steps 8 and 9 need 7. 
 | Online services | One Cloudflare account for the API, database, website, sockets and domain, decided 2026-12-02 because the founder wants a single place (see "Private beta"). |
 | Sign-in methods | Proposed: Google only for the beta. An email code and Microsoft later. |
 | Server language | Proposed: TypeScript on Workers, the best-supported path there. |
-| Domain | Open. Needed for the API address, the website and Google verification. |
+| Domain | `marbles.bar`, bought 2026-12-03 at Cloudflare Registrar for $50.20 a year. The website and the API share it, with no `api.` name: the app opens pages (sign-in, the guide, feedback) from the same address it calls. A later split is one Cloudflare route. |
 | Release channels | Proposed 2026-12-02: Stable and Develop, starting with the first stable release (see "Channels"). |
 | Develop feed | Proposed: its own public releases repo, `marbles-develop`, because the client reads only the 10 newest releases of a repo. |
 | Stable cadence | Proposed: a weekly reminder issue, or on demand. The founder decides when develop is stable enough. |

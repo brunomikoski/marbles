@@ -14,7 +14,7 @@ function ConvertTo-Base64Url([byte[]]$Bytes) {
 }
 
 $target = '--remote'
-$api = 'https://marbles-api.badawe.workers.dev'
+$api = 'https://marbles.bar'
 if ($Local) {
     $target = '--local'
     $api = 'http://127.0.0.1:8787'
