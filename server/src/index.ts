@@ -1,4 +1,5 @@
 import { verify } from "./google";
+import { guide, skillFile } from "./guide";
 import { encode, sha256 } from "./jwt";
 import { home, privacy } from "./pages";
 import { issue } from "./pass";
@@ -54,6 +55,10 @@ export default {
 				return html(home);
 			case "GET /privacy":
 				return html(privacy);
+			case "GET /guide":
+				return html(guide(url.origin));
+			case "GET /skills/marbles/SKILL.md":
+				return skillFile();
 			case "GET /showcase":
 				return showcase(request, env.SHOWCASE_PASSWORD ?? "");
 			case "POST /showcase":

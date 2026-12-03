@@ -1660,3 +1660,11 @@ fn the_island_comes_back_when_the_taskbar_slips_between_its_windows() {
         thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_menu_offers_the_getting_started_page() {
+    let dock = Dock::start();
+    let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
+    assert_eq!(entry(&menu, "guide").unwrap()["label"], "How Marbles works");
+}

@@ -185,6 +185,7 @@ impl App {
             .collect();
         entries.push(Entry::Sub("Show".into(), show));
         entries.push(Entry::command("pause".into(), "Pause alerts", self.paused));
+        entries.push(Entry::command("guide".into(), "How Marbles works", false));
         entries.push(Entry::command("log".into(), "Open log", false));
         if let Some(account) = crate::account::load().filter(|_| !self.gated) {
             entries.push(Entry::command("feedback".into(), "Send feedback", false));
@@ -227,6 +228,10 @@ impl App {
             }
             ["log"] => {
                 crate::open_log();
+                Ok(())
+            }
+            ["guide"] => {
+                crate::account::open_browser(&format!("{}/guide", crate::account::API));
                 Ok(())
             }
             ["login"] => {
@@ -721,7 +726,7 @@ pub fn cursor() -> POINT {
 }
 
 fn hands_off(id: &str) -> bool {
-    id == "log" || id.starts_with("do:")
+    id == "log" || id == "guide" || id.starts_with("do:")
 }
 
 pub fn copy(hwnd: HWND, text: &str) -> bool {

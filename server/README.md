@@ -12,7 +12,7 @@ From `server/`:
 ./invite.ps1 -List
 ```
 
-Inviting prints a link that sets a password for email sign-in. It works once, for 7 days; send it with the installer. Someone who signs in with Google can ignore it. For a forgotten password or a lapsed link, run the same invite again: it prints a fresh link and keeps everything else.
+Inviting prints a link that sets a password for email sign-in. It works once, for 7 days; send it with the installer. Someone who signs in with Google can ignore it. It also prints the getting-started page, `/guide`, to send along. For a forgotten password or a lapsed link, run the same invite again: it prints a fresh link and keeps everything else.
 
 Removing an invite also forgets that email's PCs; each one signs out at its next check, within 6 hours. Add `-Local` to work on the local test database.
 
@@ -31,6 +31,10 @@ The first lists the 30 latest crash reports and feedback. The second saves one r
 
 `/showcase` serves `showcase/index.html` from the repo root, behind one shared password, for friends. A right password keeps that browser in for 30 days. To change the password, which also sends everyone back to the form, run `npx wrangler secret put SHOWCASE_PASSWORD` from `server/`. For `npm run dev`, put `SHOWCASE_PASSWORD=<password>` in `server/.dev.vars`, which git ignores. The page ships with the Worker, so edit it and run `npx wrangler deploy`.
 
+## Getting-started page
+
+`/guide` walks a tester through install, sign-in, using marbles and asking Claude for a new marble. Its one-line install fetches the Marbles skill from `/skills/marbles/SKILL.md`, which serves `skills/marbles/SKILL.md` from the repo root (the `.md` rule in `wrangler.jsonc` bundles it as text). Both ship with the Worker, so a change to either needs `npx wrangler deploy`. In Marbles, "How Marbles works" in the right-click menu opens the page.
+
 ## Routes
 
 | Route | Send | Answer |
@@ -43,6 +47,8 @@ The first lists the 30 latest crash reports and feedback. The second saves one r
 | `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` |
 | `DELETE /v1/session` | `Authorization: Bearer <device_token>` | 204 |
 | `POST /v1/report` | `Authorization: Bearer <device_token>`, `{"kind": "crash" or "feedback", version, log, dump}` (dump is the minidump in base64url) | 201 `{id}`, for feedback `{id, url}`; 401 `removed`; 400 `bad_request`; 413 `too_large` |
+| `GET /guide` | | The getting-started page |
+| `GET /skills/marbles/SKILL.md` | | The Marbles skill, as `text/markdown` |
 | `GET /showcase` | | The password form, or the showcase once the cookie is set |
 | `POST /showcase` | Form field `password` | 303 to `/showcase` with a 30-day cookie; else the form again, 401 |
 | `GET /feedback/<id>` | | The feedback form, for a day |

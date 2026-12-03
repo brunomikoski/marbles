@@ -54,4 +54,7 @@ if ($link) {
     Write-Host ''
     Write-Host "Invited $address. Send them this link to set a password for email sign-in. It works once, for 7 days:"
     Write-Host $link
+    Write-Host ''
+    Write-Host 'And the getting-started page, which walks through install, sign-in and asking Claude for a marble:'
+    Write-Host "$api/guide"
 }

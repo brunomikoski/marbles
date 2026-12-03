@@ -8,7 +8,7 @@ export interface Loopback {
 	state: string;
 }
 
-function page(title: string, body: string): string {
+export function page(title: string, body: string, style = ""): string {
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -32,7 +32,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .field { display: block; margin: 0 0 1rem; font-weight: 600; }
 .field input { display: block; box-sizing: border-box; width: 100%; margin-top: 0.35rem; padding: 0.7rem 0.9rem; font: inherit; font-weight: 400; color: inherit; background: #fff; border: 1px solid #d2d2d7; border-radius: 12px; }
 .field input:focus { outline: none; border-color: #0a66d8; box-shadow: 0 0 0 3px rgba(10, 102, 216, 0.2); }
-</style>
+${style}</style>
 </head>
 <body>
 ${body}
@@ -143,7 +143,7 @@ export const home = page(
 	`<h1>Marbles</h1>
 <p>Small live widgets for the empty space in the Windows 11 taskbar: your calendar, what's playing, timers and the AI agents you run.</p>
 <p>Marbles is in a private, invite-only beta.</p>
-<p><a href="/privacy">Privacy policy</a></p>`,
+<p><a href="/guide">Getting started</a> · <a href="/privacy">Privacy policy</a></p>`,
 );
 
 export function showcaseGate(error: string): string {
