@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "inter",
+        "createdAt": "2026-12-03T11:27:59.373Z",
+        "reason": "Claude: Inter is only the web fallback for viewers without Segoe UI Variable (Mac, phones) on the showcase page"
+      }
+    ]
+  }
+}
