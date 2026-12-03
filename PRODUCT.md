@@ -23,7 +23,24 @@ A widget system that lives in the empty space of the Windows 11 taskbar. Users a
 
 ## Positioning
 
-The beautiful one: the design-first taskbar widget bar for Windows, with motion that feels good. Two facts back it that no rival has together: it is agent-native (a command line any agent or script can drive, Claude Code hooks) and it is built to be featherweight (Rust; memory target under 20 MB, not yet measured). Free rivals (WidBar, Taskbar Widgets, Pulsar, QiDock, lumabar, Panels) look like stock Fluent, gamer neon or Task Manager graphs.
+Headline: "Everything that needs you, in the taskbar. Nothing that doesn't."
+
+With several agents and tasks running at once, it is hard to know what needs you and when. Marbles shows it in the taskbar without pulling you out of your work, so async work never sits waiting on you unseen. Selling points, in this order (set 2026-12-03):
+
+1. **Know what needs you, without leaving what you're doing.** The agent waiting on you shows in the taskbar. Nothing takes focus, and the dock goes quiet in Do Not Disturb, presentation mode and full-screen apps. Works with Claude Code, Codex and Antigravity.
+2. **Shaped by your own agent.** Ask your AI client for what you want ("show my shop's sales today") and it builds the marble through `GUIDELINES.md` and `marbles-cli`. No store full of widgets that do not fit your workflow.
+3. **Your tools, your subscriptions, your machine.** Not an AI app: no API key, no extra plan, no tokens spent to watch. It shows the tools you already pay for, and your prompts, code and agents' replies never leave your PC.
+4. **Light enough to forget.** Native Rust, no browser engine. Nobody closes it to play a game or render a video. Keep the spike's figures (7.5 to 8.6 MB, under 0.001% idle CPU) off public copy until the full app is measured.
+5. **The last 20%.** The answer to "Why pay when I could build it?", in the FAQ, not a headline. Anyone can get most of this from an agent; the rest is keeping up with tools that change every week (parity tests against all three agents), motion that feels right, and a UX that needs no manual. Built by a game developer with 30+ shipped titles. Never call the alternative "AI slop": the buyer builds with AI every day.
+
+Against the free widget bars (WidBar, Taskbar Widgets, Pulsar, QiDock, lumabar, Panels), which look like stock Fluent, gamer neon or Task Manager graphs, the wins are point 1 and the motion: the design-first bar that moves well.
+
+Never write "nothing leaves your machine". What does leave it:
+
+- Sign-in: the Google account goes to our server (`marbles.bar`), renewed every 6 hours.
+- Calendar: from the PC straight to Google, never through our server.
+- Prices: CoinGecko and AwesomeAPI.
+- Feedback, only when the user presses Send: the message, the setup and, with "Attach Marbles' log" on (the default), the log. The log names projects, session titles, routines and tools, never prompt text, code or replies.
 
 ## Operating Context
 
