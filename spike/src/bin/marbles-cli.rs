@@ -21,12 +21,15 @@ const CONNECT: Duration = Duration::from_secs(2);
 const HOLD: Duration = Duration::from_secs(620);
 const MARGIN: i32 = 24;
 const FEED: &str = "https://github.com/brunomikoski/marbles-releases";
+const GUIDE: &str = include_str!("../../../GUIDELINES.md");
 
 const USAGE: &str = "\
 marbles-cli: drive a running Marbles from the command line
 
 usage:
   marbles-cli state                  print what the dock shows, as JSON
+  marbles-cli guide                  print the island guidelines of this version: how to build
+                                     your own marble (read \"Build an island\" first)
   marbles-cli send <route> [body]    post to the dock's inbox and print the reply
                                      body: JSON text, @file, or stdin when left out
                                      route: island/<id> for your own island (GUIDELINES.md,
@@ -76,6 +79,7 @@ fn main() -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match words.as_slice() {
         ["state"] => post("dock/state", b""),
+        ["guide"] => Ok(GUIDE.trim_end().to_string()),
         ["card", "open"] => post("dock/card/open", b""),
         ["card", "open", island] => post(&format!("dock/card/open?island={island}"), b""),
         ["card", "close"] => post("dock/card/close", b""),
@@ -237,5 +241,39 @@ fn capture(x: i32, y: i32, width: i32, height: i32, file: &str) -> windows::core
         let _ = DeleteDC(memory);
         ReleaseDC(None, screen);
         saved
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SKILL: &str = include_str!("../../../skills/marbles/SKILL.md");
+
+    #[test]
+    fn every_command_the_skill_names_is_in_the_usage() {
+        let commands: Vec<&str> = SKILL
+            .split("marbles-cli ")
+            .skip(1)
+            .filter_map(|rest| rest.split(|c: char| !c.is_ascii_lowercase()).next())
+            .filter(|word| !word.is_empty())
+            .collect();
+        assert!(commands.contains(&"guide"));
+        for command in commands {
+            assert!(
+                USAGE.contains(&format!("marbles-cli {command}")),
+                "the skill names `marbles-cli {command}`, which the usage does not list"
+            );
+        }
+    }
+
+    #[test]
+    fn the_guide_has_the_sections_the_skill_points_to() {
+        for section in ["Build an island", "Body", "Settings for your island", "Keep it up to date", "Packages", "Rules the dock enforces"]
+        {
+            assert!(SKILL.contains(&format!("\"{section}\"")), "the skill no longer points to \"{section}\"");
+            let heading = GUIDE.lines().any(|line| line.trim_start_matches('#').trim() == section && line.starts_with('#'));
+            assert!(heading, "GUIDELINES.md has no \"{section}\" heading, which the skill points to");
+        }
     }
 }
