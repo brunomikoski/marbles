@@ -1,14 +1,16 @@
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 use windows::core::Result;
 
 use crate::card::{Asked, Content, Noted};
+use crate::icon::Icon;
 use crate::island::Island;
 use crate::presence;
 use crate::settings::{self, DOCK};
 use crate::spot::{self, Seat};
-use crate::status::{Ask, Item, Part, Section, Tone};
+use crate::status::{Ask, Glyph, Item, Part, Section, Tone};
 use crate::App;
 
 const ROWS_EACH: usize = 3;
@@ -448,12 +450,22 @@ impl App {
         if merged {
             let titles: Vec<&str> = members.iter().map(|&index| self.sources[index].title()).collect();
             let head = vec![Part::Title(titles.join(" \u{00b7} "))];
-            return Content { head, tail: Vec::new(), sections, gear, asked, pager: None, noted };
+            return Content { head, logos: self.logos(&members, now), tail: Vec::new(), sections, gear, asked, pager: None, noted };
         }
         let source = &self.sources[first];
         let mut head = self.glyph(first, now);
         head.push(Part::Title(source.title().to_string()));
-        Content { head, tail: source.header(now), sections, gear, asked, pager: source.pager(now), noted }
+        Content { head, logos: self.logos(&members, now), tail: source.header(now), sections, gear, asked, pager: source.pager(now), noted }
+    }
+
+    fn logos(&self, members: &[usize], now: Instant) -> Vec<Arc<Icon>> {
+        let glyphs = members.iter().flat_map(|&index| self.glyph(index, now));
+        glyphs
+            .filter_map(|part| match part {
+                Part::Glyph(Glyph::Icon(icon), _) => Some(icon),
+                _ => None,
+            })
+            .collect()
     }
 
     fn glyph(&self, index: usize, now: Instant) -> Vec<Part> {

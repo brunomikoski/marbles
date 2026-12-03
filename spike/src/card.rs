@@ -17,6 +17,7 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::{self, Painter, Rgba, Symbol};
 use crate::glass::{argb, color, ms, Motion};
+use crate::icon::Icon;
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{Ask, Glyph, Item, Meter, Note, Outcome, Pager, Part, Player, Section, Slot, Tile, Timeline, Tone};
 
@@ -199,6 +200,7 @@ impl Palette {
 #[derive(Clone, PartialEq)]
 pub struct Content {
     pub head: Vec<Part>,
+    pub logos: Vec<Arc<Icon>>,
     pub tail: Vec<Part>,
     pub sections: Vec<Section>,
     pub gear: bool,
@@ -226,7 +228,7 @@ pub struct Asked {
 
 impl Content {
     pub fn empty() -> Self {
-        Self { head: Vec::new(), tail: Vec::new(), sections: Vec::new(), gear: false, asked: None, pager: None, noted: None }
+        Self { head: Vec::new(), logos: Vec::new(), tail: Vec::new(), sections: Vec::new(), gear: false, asked: None, pager: None, noted: None }
     }
 
     pub fn items(&self) -> Vec<Item> {
@@ -290,6 +292,7 @@ struct Planned {
     right: Option<draw::Line>,
     sub: Option<draw::Line>,
     dot: Option<(Rgba, bool)>,
+    badge: Option<draw::Line>,
     key: Option<String>,
     ask: Option<Ask>,
 }
@@ -624,7 +627,7 @@ impl Card {
             true => Some(self.painter.line(&[draw::Item::Gear(self.palette.ink2)], line_h)?),
             false => None,
         };
-        let blocks = self.plan(&content.sections, line_h)?;
+        let blocks = self.plan(&content.sections, &content.logos, line_h)?;
         let nav = match &content.pager {
             Some(pager) => Some(self.plan_nav(pager, line_h)?),
             None => None,
@@ -1199,8 +1202,10 @@ impl Card {
             if let Some(right) = &row.right {
                 self.put(sheet, right, width - pad - right.width, line_y)?;
             }
-            if let Some((tone, breathe)) = row.dot {
-                self.dot(sheet, pad + row.left.slot_x, line_y + line_h / 2.0, tone, breathe)?;
+            match (row.dot, &row.badge) {
+                (Some((_, breathe)), Some(badge)) => self.badge(sheet, badge, pad + row.left.slot_x, line_y, breathe)?,
+                (Some((tone, breathe)), None) => self.dot(sheet, pad + row.left.slot_x, line_y + line_h / 2.0, tone, breathe)?,
+                _ => {}
             }
             let mut height = row_h;
             if let Some(sub) = &row.sub {
@@ -1522,7 +1527,7 @@ impl Card {
         Ok(Some(self.painter.line(&list, self.painter.line_height())?))
     }
 
-    fn plan(&self, sections: &[Section], line_h: f32) -> Result<Vec<Block>> {
+    fn plan(&self, sections: &[Section], logos: &[Arc<Icon>], line_h: f32) -> Result<Vec<Block>> {
         let mut blocks = Vec::new();
         let mut expanded = false;
         let asks = sections
@@ -1534,7 +1539,7 @@ impl Card {
             .sum::<usize>();
         for section in sections {
             let block = match section {
-                Section::Rows(items) => Block::Rows(self.plan_rows(items, line_h, asks, &mut expanded)?),
+                Section::Rows(items) => Block::Rows(self.plan_rows(items, logos, line_h, asks, &mut expanded)?),
                 Section::Agenda(slots) => self.plan_agenda(slots, line_h)?,
                 Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
                 Section::Notes(notes) => self.plan_notes(notes, line_h)?,
@@ -1544,17 +1549,17 @@ impl Card {
             blocks.push(block);
         }
         if blocks.is_empty() {
-            blocks.push(Block::Rows(self.plan_rows(&[], line_h, 0, &mut expanded)?));
+            blocks.push(Block::Rows(self.plan_rows(&[], logos, line_h, 0, &mut expanded)?));
         }
         Ok(blocks)
     }
 
-    fn plan_rows(&self, items: &[Item], line_h: f32, asks: usize, expanded: &mut bool) -> Result<Vec<Planned>> {
+    fn plan_rows(&self, items: &[Item], logos: &[Arc<Icon>], line_h: f32, asks: usize, expanded: &mut bool) -> Result<Vec<Planned>> {
         let p = self.palette;
         let quiet = |text: String| draw::Item::Text { text, bold: false, color: p.ink3 };
         if items.is_empty() {
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet("Nothing running".into())], line_h)?;
-            return Ok(vec![Planned { left, right: None, sub: None, dot: None, key: None, ask: None }]);
+            return Ok(vec![Planned { left, right: None, sub: None, dot: None, badge: None, key: None, ask: None }]);
         }
         let mut planned = Vec::new();
         for item in items.iter().take(ROWS) {
@@ -1599,11 +1604,17 @@ impl Card {
                 (Some(text), false) => Some(self.painter.line(&[quiet(clip(text, ACTIVITY_LIMIT))], line_h)?),
                 _ => None,
             };
+            let dot = state(item, &p);
+            let badge = match own_badge(item, logos) {
+                Some((icon, ink)) => Some(self.painter.line(&[draw::Item::Icon(icon, badge_tint(item, dot.0, ink))], line_h)?),
+                None => None,
+            };
             planned.push(Planned {
                 left: self.painter.line(&list, line_h)?,
                 right,
                 sub,
-                dot: Some(state(item, &p)),
+                dot: Some(dot),
+                badge,
                 key: Some(item.key.clone()),
                 ask,
             });
@@ -1611,7 +1622,7 @@ impl Card {
         if items.len() > ROWS {
             let more = format!("+{} more", items.len() - ROWS);
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet(more)], line_h)?;
-            planned.push(Planned { left, right: None, sub: None, dot: None, key: None, ask: None });
+            planned.push(Planned { left, right: None, sub: None, dot: None, badge: None, key: None, ask: None });
         }
         Ok(planned)
     }
@@ -1846,13 +1857,30 @@ impl Card {
         if !breathe {
             return Ok(());
         }
+        self.breathe(&v.cast()?)
+    }
+
+    fn badge(&self, sheet: &ContainerVisual, line: &draw::Line, x: f32, y: f32, breathe: bool) -> Result<()> {
+        let sprite = self.comp.CreateSpriteVisual()?;
+        sprite.SetBrush(&self.comp.CreateSurfaceBrushWithSurface(&line.surface)?)?;
+        sprite.SetSize(Vector2::new(line.width, line.height))?;
+        let left = x + (DOT_SLOT * self.scale - line.width) / 2.0;
+        sprite.SetOffset(Vector3::new(left.round(), y.round(), 0.0))?;
+        sheet.Children()?.InsertAtTop(&sprite)?;
+        if !breathe {
+            return Ok(());
+        }
+        self.breathe(&sprite.cast()?)
+    }
+
+    fn breathe(&self, target: &CompositionObject) -> Result<()> {
         let beat = self.comp.CreateScalarKeyFrameAnimation()?;
         beat.InsertKeyFrame(0.0, 1.0)?;
         beat.InsertKeyFrame(0.5, 0.35)?;
         beat.InsertKeyFrame(1.0, 1.0)?;
         beat.SetDuration(ms(1600))?;
         beat.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
-        v.StartAnimation(h!("Opacity"), &beat)
+        target.StartAnimation(h!("Opacity"), &beat)
     }
 }
 
@@ -1921,6 +1949,24 @@ pub fn clip(text: &str, limit: usize) -> String {
     let mut cut: String = flat.chars().take(limit - 1).collect();
     cut.push('\u{2026}');
     cut
+}
+
+fn own_badge(item: &Item, logos: &[Arc<Icon>]) -> Option<(Arc<Icon>, Rgba)> {
+    let (icon, ink) = item.status.parts.iter().find_map(|part| match part {
+        Part::Glyph(Glyph::Icon(icon), ink) => Some((icon.clone(), *ink)),
+        _ => None,
+    })?;
+    if logos.iter().any(|logo| Arc::ptr_eq(logo, &icon)) {
+        return None;
+    }
+    Some((icon, ink))
+}
+
+fn badge_tint(item: &Item, tone: Rgba, ink: Rgba) -> Rgba {
+    match (item.status.tone, item.busy) {
+        (Tone::Calm, false) => ink,
+        _ => tone,
+    }
 }
 
 fn state(item: &Item, p: &Palette) -> (Rgba, bool) {
@@ -1994,6 +2040,7 @@ mod tests {
         let tile = Tile { key: "t".into(), label: "a".into(), value: "b".into(), note: "c".into() };
         let content = Content {
             head: Vec::new(),
+            logos: Vec::new(),
             tail: Vec::new(),
             sections: vec![Section::Rows(vec![item("a")]), Section::Tiles(vec![tile]), Section::Rows(vec![item("b")])],
             gear: false,
@@ -2003,6 +2050,36 @@ mod tests {
         };
         let keys: Vec<String> = content.items().into_iter().map(|i| i.key).collect();
         assert_eq!(keys, ["a", "b"]);
+    }
+
+    #[test]
+    fn a_row_with_its_own_icon_shows_it_in_place_of_the_dot() {
+        let logo = Icon::built("M0 0H10V10Z", crate::icon::Rule::NonZero);
+        let own = Icon::built("M0 0H10V10H0Z", crate::icon::Rule::NonZero);
+        let orange = Rgba(1.0, 0.5, 0.0, 1.0);
+        let row = |icon: &Arc<Icon>, tone: Tone, busy: bool| Item {
+            key: "r".into(),
+            status: crate::status::Status::new(tone, vec![Part::Glyph(Glyph::Icon(icon.clone()), orange), Part::Title("Routine".into())]),
+            busy,
+            source: "",
+            name: String::new(),
+            activity: None,
+            ask: None,
+        };
+        let logos = [logo.clone()];
+        assert!(own_badge(&row(&logo, Tone::Calm, false), &logos).is_none());
+        let Some((shown, ink)) = own_badge(&row(&own, Tone::Calm, false), &logos) else {
+            panic!("the row's own icon is not shown");
+        };
+        assert!(Arc::ptr_eq(&shown, &own));
+        assert_eq!(ink, orange);
+        let p = Palette::new(false);
+        let ran = row(&own, Tone::Success, false);
+        assert_eq!(badge_tint(&ran, state(&ran, &p).0, orange), GREEN);
+        let running = row(&own, Tone::Calm, true);
+        assert_eq!(badge_tint(&running, state(&running, &p).0, orange), p.busy_dot);
+        let idle = row(&own, Tone::Calm, false);
+        assert_eq!(badge_tint(&idle, state(&idle, &p).0, orange), orange);
     }
 
     #[test]
