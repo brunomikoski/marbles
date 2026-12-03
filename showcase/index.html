@@ -86,7 +86,7 @@ h2{margin:0 0 16px;font:700 clamp(30px,3.6vw,46px)/1.05 var(--disp);letter-spaci
 .mb::before,.cd::before{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(rgba(255,255,255,.13),rgba(255,255,255,0) 60%);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 0 0 1px rgba(255,255,255,.05);pointer-events:none}
 .mb[data-t=wait]{background-color:var(--wait);color:rgba(0,0,0,.86);--claude:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72);--trk:rgba(0,0,0,.2)}
 .mb[data-t=done]{background-color:var(--done);color:rgba(0,0,0,.86);--claude:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72);--trk:rgba(0,0,0,.2)}
-.mb.gone{display:none}
+.mb.gone{visibility:hidden;opacity:0;pointer-events:none}
 .mb.lift{z-index:3;transition:transform .07s linear,width .5s var(--spring),background-color .35s,opacity .3s,scale .3s var(--spring)}
 .mb.drop{scale:1.12}
 .snap,.snap .v{transition:none!important}
@@ -671,11 +671,12 @@ const AP={o:{w:640,h:300,apps:['claude','render','files','web'],pal:PAL.appears}
     const g=sc.groups[0],Y=sc.H-24;
     curFrom(sc,{x:icX(sc,'claude'),y:Y});await w(1050);tap(sc);icon(sc,'claude','run act');win(sc,'claude');
     await w(500);const c=mk(sc,V.idle(12),{prio:0});g.list.push(c);grow(sc,c);
-    await w(1800);view(sc,c,V.work('1m','smart-dock'));
+    await w(1800);view(sc,c,V.work('1m'));
     await w(1300);
-    if(icX(sc,'render')!=null){
+    const r=mk(sc,RENDER(100),{prio:1}),[a,b]=sc.L.st[sc.L.st.length-1];
+    if(icX(sc,'render')!=null&&c.w+12+r.w<=b-a){
       curTo(sc,icX(sc,'render'),Y,900);await w(950);tap(sc);icon(sc,'claude','run');icon(sc,'render','run act');win(sc,'render');
-      await w(500);const r=mk(sc,RENDER(10),{prio:1});g.list.push(r);grow(sc,r);
+      await w(500);view(sc,r,RENDER(10),{snap:1});g.list.push(r);grow(sc,r);
       for(const p of [35,62,88,100]){
         await w(650);const v=$('.v.on',r.el);if(!v)continue;
         $('.pb i',v).style.width=p+'%';$('.pct',v).textContent=p+'%';$('.vp',sc.win)?.style.setProperty('--p',p+'%');
@@ -685,7 +686,7 @@ const AP={o:{w:640,h:300,apps:['claude','render','files','web'],pal:PAL.appears}
       await w(2000);await closeWin(sc,w);icon(sc,'render','');
       await w(400);shrink(sc,r);
       await w(1400);icon(sc,'claude','run act');win(sc,'claude');
-    }
+    }else{r.el.remove();sc.ms=sc.ms.filter(x=>x!==r);}
     await w(1700);await closeWin(sc,w);icon(sc,'claude','');
     await w(450);shrink(sc,c);await w(700);hideCur(sc);await w(1600);
   }};
