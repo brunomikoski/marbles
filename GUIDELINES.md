@@ -206,7 +206,7 @@ For an AI client (Claude Code, Codex) or a script asked to "show my render progr
 
 ```powershell
 marbles-cli send island/render '{"kind":"activity","title":"Blender","parts":[["glyph","spark"],["progress",0.4],["title","Shot 12"],["detail","40%"]]}'
-marbles-cli send island/render @render.json
+marbles-cli send island/render '@render.json'
 marbles-cli state
 ```
 
