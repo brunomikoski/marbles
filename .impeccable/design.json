@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-01T20:00:00Z",
+  "generatedAt": "2026-12-03T00:55:41Z",
   "title": "Design System: Taskbar Islands (working name)",
   "extensions": {
     "colorMeta": {
@@ -173,7 +173,7 @@
     "typographyMeta": {
       "strip": {
         "displayName": "Strip",
-        "purpose": "Labels in the compact island, in secondary ink."
+        "purpose": "Labels in the compact island, in secondary ink. Menu rows use it in ink."
       },
       "strip-value": {
         "displayName": "Strip Value",
@@ -181,7 +181,7 @@
       },
       "headline": {
         "displayName": "Headline",
-        "purpose": "World-clock times in the day card."
+        "purpose": "World-clock times in the day card. Tile values use the same face, size and weight on a 30 px line."
       },
       "title-large": {
         "displayName": "Title Large",
@@ -193,7 +193,7 @@
       },
       "label": {
         "displayName": "Label",
-        "purpose": "Muted card text, chips (at 600), list metadata."
+        "purpose": "Muted card text, chips (at 600), list metadata, tile labels and notes, meter labels and notes, queue position (\"1 of 3\")."
       },
       "mono": {
         "displayName": "Mono",
@@ -204,12 +204,12 @@
       {
         "name": "glass-frost",
         "value": "backdrop blurred 8px on desk, 12px on bar (mip level + centre tap at 2/6 and four diagonal taps at +-blur/2); wallpaper mapped as CSS cover above the bar, taskbar capture inside it",
-        "purpose": "Liquid Glass base. Native build samples the live desktop."
+        "purpose": "Liquid Glass base in the mock. The native build uses Windows' own blurred host backdrop instead (native-* entries)."
       },
       {
         "name": "glass-lens",
         "value": "within 9px of the edge, sample offset along the normal by 14*(1-depth/9)^2 px; red x1.12, blue x0.88",
-        "purpose": "Refraction and faint chromatic fringe at the rim."
+        "purpose": "Refraction and faint chromatic fringe at the rim. Mock only: the native glass has no bend."
       },
       {
         "name": "glass-saturation",
@@ -219,7 +219,7 @@
       {
         "name": "glass-dim",
         "value": "darken only, below linear luminance 0.065 on desk and 0.05 on bar; rim band ceiling 0.14 desk / 0.075 bar; on desk the ceiling is compressed for darker backdrop pixels (x0.55 at black to x1 from luminance 0.45) so backdrop structure survives",
-        "purpose": "Text contrast independent of wallpaper (The Legible Glass Rule)."
+        "purpose": "Text contrast independent of wallpaper (The Legible Glass Rule). Mock only: the native build tones instead (native-tone)."
       },
       {
         "name": "glass-inner-shade",
@@ -242,6 +242,31 @@
         "purpose": "Lift without restyling the taskbar (The Soft Bar Shadow Rule)."
       },
       {
+        "name": "native-tone",
+        "value": "desk: gamma curve amplitude 0.30, exponent 0.4, saturation x1.9 (a white backdrop gives 76,76,76); bar: x0.78, saturation x1.35; the two blend from 2px above the bar top to 8px below it",
+        "purpose": "Native stand-in for the luminance ceiling. Keeps the wallpaper's hue and its light and dark structure. Worst-case bare desk contrast: ink 7.2:1, secondary ink 5.0:1."
+      },
+      {
+        "name": "native-lens-band",
+        "value": "band 4px wide inside the edge, softened 3px, the same backdrop toned brighter (amplitude 0.55); no text inside it",
+        "purpose": "Stands in for the bend: the rim reads as thicker glass catching more light. Composition cannot move or scale a backdrop brush; the screen-capture tier that bent it was removed on 2026-12-02 for lag and per-frame cost."
+      },
+      {
+        "name": "native-inner-shade",
+        "value": "soft band 4px wide, softened 2.5px; +8% white along top-facing edges, +12% black along bottom-facing edges",
+        "purpose": "Thickness cue in the native build."
+      },
+      {
+        "name": "native-specular",
+        "value": "crisp lines clipped to the shape: 0.5px at 6% white on every edge, 0.3px at 38% white facing the top left, 0.3px at 17% white facing the bottom right",
+        "purpose": "Rim catching a light from the top left in the native build."
+      },
+      {
+        "name": "native-sheen",
+        "value": "white 10% at the top, fading out over about half the shape's height (at most 40px), over the toned glass; state tint and glow as in the mock",
+        "purpose": "Top light on native glass."
+      },
+      {
         "name": "glass-fallback",
         "value": "rgba(16,22,34,.62); backdrop-filter blur(14px) saturate(1.4); inset 0 1px 0 rgba(255,255,255,.22)",
         "purpose": "No WebGL2: flat glass, no lens, no fillet."
@@ -250,7 +275,7 @@
     "motion": [
       {
         "name": "tempo",
-        "value": "TEMPO = 0.72; multiplies every spring response and every scheduled rise/swap/sink/swell/pill delay. CSS durations and wall-clock holds (alert hold, pulse, hover, limit flash) are not scaled.",
+        "value": "TEMPO = 0.72; multiplies every spring response and every scheduled rise/swap/sink/swell/pill/menu delay. CSS durations and wall-clock values (alert hold, pulse, hover, finished glow, blocked hold, the hand-over gap) are not scaled.",
         "purpose": "One constant retunes the whole system's speed."
       },
       {
@@ -340,13 +365,13 @@
       },
       {
         "name": "button-press",
-        "value": "scale 0.93 in 80 ms; release 240 ms ease-spring-css; action fires 110 ms after press",
-        "purpose": "Allow / Deny press feedback."
+        "value": "scale 0.93 in 80 ms; release 240 ms ease-spring-css; action fires 110 ms after press. Native: presses in on mouse down, the answer goes on mouse up",
+        "purpose": "Deny / Always allow / Allow once press feedback."
       },
       {
         "name": "amber-pulse",
         "value": "1500 ms ease-in-out x4; opacity 1 -> 0.4, scale 1 -> 0.72; then solid",
-        "purpose": "Restarts on each permission rise and fold. Solid under reduced motion."
+        "purpose": "Restarts on each rise and fold. Solid under reduced motion and in quiet mode."
       },
       {
         "name": "colour-threshold",
@@ -382,6 +407,36 @@
         "name": "blocked-hold",
         "value": "until the 5-hour window resets (mock demo: 6000 ms)",
         "purpose": "How long Blocked Glass holds."
+      },
+      {
+        "name": "spring-hand-over",
+        "value": "fade out r 0.1 d 1 while size springs to the 28 x 20 droplet and the head drops into its stem, all r 0.18 d 1.0; 170 ms later (wall clock) the new island does a full rise from rest; nothing rises if the pointer has left it",
+        "purpose": "Pointer moves to another island while a card is open. The card never slides sideways between islands."
+      },
+      {
+        "name": "auto-rise",
+        "value": "holds 12 s when the card carries a prompt, 6 s otherwise; a prompt the source is holding keeps it risen until answered",
+        "purpose": "An island that turns Attention rises its card by itself, outside quiet mode."
+      },
+      {
+        "name": "menu-rise",
+        "value": "each panel grows from a 28 x 20 droplet at the pointer or its row: w r 0.5 d 0.76, h r 0.52 d 0.78; +60 ms content fades in r 0.3 d 1, scale 0.94 -> 1, blur 7px -> 0; panels join by smooth union so a submenu buds from its parent",
+        "purpose": "Right-click menu and gear panel, every level."
+      },
+      {
+        "name": "menu-close",
+        "value": "content fades out r 0.15 d 1; +60 ms the panel shrinks to nothing r 0.34 d 0.92",
+        "purpose": "Menu and gear panel close."
+      },
+      {
+        "name": "menu-hover-pad",
+        "value": "10% white pad, radius 10px: fades in 120 ms, glides row to row r 0.32 d 0.86, fades out 140 ms; a submenu opens after 220 ms of hover",
+        "purpose": "Menu row hover. The gear's 28px hover disc uses the same 120 ms fade."
+      },
+      {
+        "name": "player-progress",
+        "value": "fill clipped from the right, run on by the compositor in a straight line while playing",
+        "purpose": "Now playing progress track; no per-frame redraw from the dock."
       }
     ],
     "geometry": [
@@ -432,6 +487,46 @@
       {
         "name": "card-meeting",
         "value": "300 x 84"
+      },
+      {
+        "name": "result-pill",
+        "value": "64px tall; width = text block + 88 (30px glyph, 14px gap, 22px padding each side)"
+      },
+      {
+        "name": "card-section",
+        "value": "sections 8px apart, split by a 1px hairline of 11% white; rows, then tiles, then meters"
+      },
+      {
+        "name": "tile",
+        "value": "up to three per line, 4px between, 8px inner padding; 12px label, 22px/30px value at 600, 12px note"
+      },
+      {
+        "name": "meter-row",
+        "value": "26px line; 5px track (16% white, fully rounded) at least 96px long; 10px between parts"
+      },
+      {
+        "name": "player",
+        "value": "at least 320px wide; 64px art at radius 10px, 14px before the text; 4px progress track 16px below; 38px ghost discs and a 48px solid disc, 24px apart; 32px volume row with a 12px knob"
+      },
+      {
+        "name": "gear",
+        "value": "16px outline gear (ring 4.6, hub 1.9, eight teeth, 1.4px stroke) centred in a 28px square at the header's right end"
+      },
+      {
+        "name": "menu-panel",
+        "value": "radius 16px, padding 6px, at least 180px wide; kept 4px clear of the taskbar and screen edges"
+      },
+      {
+        "name": "menu-row",
+        "value": "32px tall, 16px check slot, labels clipped at 40 characters; separators 9px tall with a 10% white hairline inset 12px"
+      },
+      {
+        "name": "submenu-offset",
+        "value": "10px beside its row, on the side the parent opened to; flips at the screen edge"
+      },
+      {
+        "name": "refusal-note",
+        "value": "248px wide, padding 14px / 11px, beside the refused item"
       }
     ]
   },
@@ -443,6 +538,14 @@
       "description": "Compact Liquid Glass island in the taskbar gap; one line of state, width fitted to content. CSS shows the flat fallback; the build renders the shader glass.",
       "html": "<div class=\"ds-stem\" tabindex=\"0\" role=\"button\"><span class=\"ds-lab\">London</span><b>13:40</b><i class=\"ds-sep\"></i><span class=\"ds-lab\">SF</span><b>05:40</b><i class=\"ds-sep\"></i><b>Standup</b><span class=\"ds-lab\">13m</span></div>",
       "css": ".ds-stem{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:16px;background:rgba(16,22,34,.62);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.24);color:rgba(255,255,255,.95);font:13px/16px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}.ds-stem b{font-weight:600}.ds-lab{color:rgba(235,235,245,.74)}.ds-sep{width:1px;height:14px;background:rgba(255,255,255,.15);margin:0 3px}.ds-stem:focus-visible{outline:2px solid #fff;outline-offset:3px}"
+    },
+    {
+      "name": "Island Idle",
+      "kind": "custom",
+      "refersTo": "island-stem",
+      "description": "Claude at rest on neutral glass: terracotta mark, 5-hour usage and its ring, red at 80% or more.",
+      "html": "<div class=\"ds-idle\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M8 2.2v11.6M2.98 5.1l10.04 5.8M2.98 10.9l10.04-5.8\" stroke=\"#D97757\" stroke-width=\"2.3\" stroke-linecap=\"round\"/></svg><span class=\"ds-idle-lab\">5h</span><b>86%</b><svg width=\"16\" height=\"16\" viewBox=\"0 0 18 18\"><circle cx=\"9\" cy=\"9\" r=\"6.8\" fill=\"none\" stroke=\"rgba(255,255,255,.2)\" stroke-width=\"2.4\"/><circle cx=\"9\" cy=\"9\" r=\"6.8\" fill=\"none\" stroke=\"#FF6961\" stroke-width=\"2.4\" stroke-linecap=\"round\" pathLength=\"100\" stroke-dasharray=\"86 100\" transform=\"rotate(-90 9 9)\"/></svg></div>",
+      "css": ".ds-idle{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:16px;background:rgba(16,22,34,.62);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.24);color:rgba(255,255,255,.95);font:13px/16px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}.ds-idle b{font-weight:600}.ds-idle-lab{color:rgba(235,235,245,.74)}"
     },
     {
       "name": "Island Waiting",
@@ -472,8 +575,8 @@
       "name": "Permission Card",
       "kind": "card",
       "refersTo": "island-head",
-      "description": "The one actionable card: command, waiting chip, Deny and Allow once.",
-      "html": "<div class=\"ds-card\"><div class=\"ds-row\"><b class=\"ds-title\">smart-dock</b><span class=\"ds-grow\"></span><span class=\"ds-chip\">Waiting 0:03</span></div><p class=\"ds-ask\">Claude wants to run</p><code class=\"ds-cmd\">cargo build --release</code><div class=\"ds-actions\"><button class=\"ds-btn ds-ghost\">Deny</button><button class=\"ds-btn ds-solid\">Allow once</button></div></div>",
+      "description": "The one actionable card: command, waiting chip, and its answers right-aligned with the solid one at the right end: Deny, Always allow (when Claude offers a rule), Allow once.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-row\"><b class=\"ds-title\">smart-dock</b><span class=\"ds-grow\"></span><span class=\"ds-chip\">Waiting 0:03</span></div><p class=\"ds-ask\">Claude wants to run</p><code class=\"ds-cmd\">cargo build --release</code><div class=\"ds-actions\"><button class=\"ds-btn ds-ghost\">Deny</button><button class=\"ds-btn ds-ghost\">Always allow</button><button class=\"ds-btn ds-solid\">Allow once</button></div></div>",
       "css": ".ds-card{width:376px;height:156px;padding:16px 18px;border-radius:24px;background:rgba(16,22,34,.62);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.24);color:rgba(255,255,255,.95);display:flex;flex-direction:column;font:13px/1.3 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;box-sizing:border-box}.ds-row{display:flex;align-items:center;gap:8px}.ds-grow{flex:1}.ds-title{font:600 14px/20px 'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif}.ds-chip{display:inline-flex;align-items:center;height:24px;padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.28);color:#FF9F0A;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;box-sizing:border-box}.ds-ask{margin:10px 0 0;color:rgba(235,235,245,.74);font-size:12px;line-height:16px}.ds-cmd{align-self:flex-start;margin-top:6px;padding:6px 10px;border-radius:9px;background:rgba(255,255,255,.09);font:12.5px/18px 'Cascadia Mono',Consolas,monospace}.ds-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:auto}.ds-btn{height:30px;padding:0 15px;border:0;border-radius:15px;font:600 13px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;cursor:pointer;transition:transform .24s cubic-bezier(.3,1.32,.4,1),background-color .15s}.ds-solid{background:#fff;color:#000}.ds-solid:hover{background:#E6E6EB}.ds-ghost{background:rgba(0,0,0,.24);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);color:rgba(255,255,255,.95)}.ds-ghost:hover{background:rgba(0,0,0,.34)}.ds-btn:active{transform:scale(.93);transition-duration:.08s}.ds-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}"
     },
     {
@@ -488,7 +591,7 @@
       "name": "Ghost Button",
       "kind": "button",
       "refersTo": "button-ghost",
-      "description": "Deny. Dark platter with a hairline ring on glass.",
+      "description": "Deny, and Always allow when Claude offers a rule. Dark platter with a hairline ring on glass.",
       "html": "<button class=\"ds-btn-ghost\">Deny</button>",
       "css": ".ds-btn-ghost{height:30px;padding:0 15px;border:0;border-radius:15px;background:rgba(0,0,0,.24);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);color:rgba(255,255,255,.95);font:600 13px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;cursor:pointer;transition:transform .24s cubic-bezier(.3,1.32,.4,1),background-color .15s}.ds-btn-ghost:hover{background:rgba(0,0,0,.34)}.ds-btn-ghost:active{transform:scale(.93);transition-duration:.08s}.ds-btn-ghost:focus-visible{outline:2px solid #fff;outline-offset:2px}"
     },
@@ -501,12 +604,20 @@
       "css": ".ds-chip-n{display:inline-flex;align-items:center;height:24px;padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.28);color:rgba(255,255,255,.95);font:600 12px/16px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;box-sizing:border-box}"
     },
     {
-      "name": "Usage Ring and Track",
-      "kind": "custom",
+      "name": "Day Card Tiles",
+      "kind": "card",
+      "refersTo": "island-head",
+      "description": "A detail card with the shared header (title, quiet count, gear) over a line of up to three tiles. Tiles sit straight on the glass, no platter.",
+      "html": "<div class=\"ds-day\"><div class=\"ds-day-head\"><b class=\"ds-day-title\">World clock</b><span class=\"ds-day-quiet\">3 cities</span><button class=\"ds-day-gear\" aria-label=\"Settings\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"rgba(235,235,245,.74)\" stroke-width=\"1.4\" stroke-linecap=\"round\"><circle cx=\"8\" cy=\"8\" r=\"4.6\"/><circle cx=\"8\" cy=\"8\" r=\"1.9\"/><path d=\"M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.47 3.47l1.28 1.28M11.25 11.25l1.28 1.28M3.47 12.53l1.28-1.28M12.53 3.47l-1.28 1.28\"/></svg></button></div><div class=\"ds-day-tiles\"><div class=\"ds-day-tile\"><span>London</span><b>13:40</b><span>+3h</span></div><div class=\"ds-day-tile\"><span>San Francisco</span><b>05:40</b><span>−5h</span></div><div class=\"ds-day-tile\"><span>Tokyo</span><b>22:40</b><span>+12h</span></div></div></div>",
+      "css": ".ds-day{width:380px;padding:16px 18px;border-radius:24px;background:rgba(16,22,34,.62);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.24);color:rgba(255,255,255,.95);font:13px/16px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;box-sizing:border-box}.ds-day-head{display:flex;align-items:center;gap:8px}.ds-day-title{font:600 14px/20px 'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif}.ds-day-quiet{margin-left:auto;color:rgba(235,235,245,.74);font-size:12px}.ds-day-gear{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:transparent;cursor:pointer;transition:background-color .12s}.ds-day-gear:hover{background:rgba(255,255,255,.1)}.ds-day-gear:focus-visible{outline:2px solid #fff;outline-offset:2px}.ds-day-tiles{display:flex;gap:4px;margin-top:8px}.ds-day-tile{flex:1;display:flex;flex-direction:column;padding:8px;font-size:12px;line-height:16px;color:rgba(235,235,245,.74);font-variant-numeric:tabular-nums}.ds-day-tile b{font:600 22px/30px 'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif;color:rgba(255,255,255,.95);font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Usage Meters",
+      "kind": "card",
       "refersTo": "usage-track",
-      "description": "5-hour usage: white below 80%, red at 80% or more.",
-      "html": "<div class=\"ds-usage\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 18 18\"><circle cx=\"9\" cy=\"9\" r=\"6.8\" fill=\"none\" stroke=\"rgba(255,255,255,.2)\" stroke-width=\"2.4\"/><circle cx=\"9\" cy=\"9\" r=\"6.8\" fill=\"none\" stroke=\"#FF6961\" stroke-width=\"2.4\" stroke-linecap=\"round\" pathLength=\"100\" stroke-dasharray=\"86 100\" transform=\"rotate(-90 9 9)\"/></svg><span class=\"ds-track\"><i style=\"width:62%\"></i></span></div>",
-      "css": ".ds-usage{display:flex;align-items:center;gap:10px;padding:12px;background:rgba(16,22,34,.62);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.24);border-radius:16px;width:200px}.ds-track{flex:1;height:5px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden}.ds-track i{display:block;height:100%;border-radius:3px;background:#fff;transition:background-color .3s}"
+      "description": "Claude detail card: a session row, a hairline, then one meter line per limit at the foot. Fill is white below 80% and limit red at 80% or more.",
+      "html": "<div class=\"ds-use\"><div class=\"ds-use-head\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M8 2.2v11.6M2.98 5.1l10.04 5.8M2.98 10.9l10.04-5.8\" stroke=\"#D97757\" stroke-width=\"2.3\" stroke-linecap=\"round\"/></svg><b class=\"ds-use-title\">Claude Code</b><span class=\"ds-use-quiet\">2 sessions</span></div><div class=\"ds-use-row\"><i class=\"ds-use-dot\"></i><b>superlativos</b><span>done in 4m 12s</span></div><i class=\"ds-use-hair\"></i><div class=\"ds-use-meter\"><span class=\"ds-use-lab\">5h</span><span class=\"ds-use-track\"><i style=\"width:62%\"></i></span><b>62%</b><span>resets 14:15</span></div><div class=\"ds-use-meter\"><span class=\"ds-use-lab\">Week</span><span class=\"ds-use-track ds-use-hot\"><i style=\"width:84%\"></i></span><b>84%</b><span>resets Fri</span></div></div>",
+      "css": ".ds-use{width:356px;padding:16px 18px;border-radius:24px;background:rgba(16,22,34,.62);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.24);color:rgba(255,255,255,.95);font:13px/16px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;box-sizing:border-box}.ds-use-head{display:flex;align-items:center;gap:8px}.ds-use-title{font:600 14px/20px 'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif}.ds-use-quiet{margin-left:auto;color:rgba(235,235,245,.74);font-size:12px}.ds-use-row{display:flex;align-items:center;gap:8px;margin-top:8px;color:rgba(235,235,245,.74);font-size:12px;font-variant-numeric:tabular-nums}.ds-use-row b{color:rgba(255,255,255,.95);font-size:13px;font-weight:600}.ds-use-dot{width:7px;height:7px;border-radius:50%;background:#32D74B}.ds-use-hair{display:block;height:1px;margin:8px 0;background:rgba(255,255,255,.11)}.ds-use-meter{display:flex;align-items:center;gap:10px;height:26px;color:rgba(235,235,245,.74);font-size:12px;font-variant-numeric:tabular-nums}.ds-use-meter b{color:rgba(255,255,255,.95);font-size:13px;font-weight:600}.ds-use-lab{min-width:32px}.ds-use-track{flex:1;min-width:96px;height:5px;border-radius:999px;background:rgba(255,255,255,.16);overflow:hidden}.ds-use-track i{display:block;height:100%;border-radius:inherit;background:#fff;transition:background-color .3s}.ds-use-hot i{background:#FF6961}"
     },
     {
       "name": "Result Pill",
@@ -515,13 +626,20 @@
       "description": "What the permission card becomes on answer; 64px tall, width fitted to text, sinks after 1080 ms at tempo.",
       "html": "<div class=\"ds-pill\"><svg width=\"30\" height=\"30\" viewBox=\"0 0 30 30\"><circle cx=\"15\" cy=\"15\" r=\"14\" fill=\"rgba(50,215,75,.16)\"/><path d=\"M9.5 15.5l4 4 7-8.5\" fill=\"none\" stroke=\"#32D74B\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><div><div class=\"ds-big\">Allowed</div><div class=\"ds-sub\">cargo build --release is running</div></div></div>",
       "css": ".ds-pill{display:inline-flex;align-items:center;gap:14px;height:64px;padding:0 22px;border-radius:24px;background:rgba(16,22,34,.62);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.24);color:rgba(255,255,255,.95);font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif}.ds-big{font:600 16px/22px 'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif}.ds-sub{color:rgba(235,235,245,.74);font-size:12px;line-height:16px}"
+    },
+    {
+      "name": "Right-click Menu",
+      "kind": "custom",
+      "description": "What belongs to the dock, in one Liquid Glass panel per level. A row with a submenu ends in a chevron; the hover pad fades in under the pointer and glides between rows.",
+      "html": "<div class=\"ds-menu\" role=\"menu\"><button class=\"ds-menu-row\" role=\"menuitem\"><span class=\"ds-menu-check\"></span>Settings</button><button class=\"ds-menu-row\" role=\"menuitem\"><span class=\"ds-menu-check\"></span>Merge with<svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\"><path d=\"M4.5 2.5L8 6l-3.5 3.5\" fill=\"none\" stroke=\"rgba(235,235,245,.74)\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button><button class=\"ds-menu-row\" role=\"menuitem\"><span class=\"ds-menu-check\"></span>Split apart</button><button class=\"ds-menu-row\" role=\"menuitem\"><span class=\"ds-menu-check\"></span>Show</button><button class=\"ds-menu-row\" role=\"menuitem\"><span class=\"ds-menu-check\"></span>Pause alerts</button><div class=\"ds-menu-sep\" role=\"separator\"></div><button class=\"ds-menu-row\" role=\"menuitem\"><span class=\"ds-menu-check\"></span>Open log</button><button class=\"ds-menu-row\" role=\"menuitem\"><span class=\"ds-menu-check\"></span>Quit</button></div>",
+      "css": ".ds-menu{display:inline-flex;flex-direction:column;min-width:180px;padding:6px;border-radius:16px;background:rgba(16,22,34,.62);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 6px 18px rgba(0,0,0,.24);color:rgba(255,255,255,.95);font:13px/16px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;box-sizing:border-box}.ds-menu-row{display:flex;align-items:center;height:32px;padding:0 10px 0 6px;border:0;border-radius:10px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:default;transition:background-color .14s}.ds-menu-row:hover{background:rgba(255,255,255,.1);transition-duration:.12s}.ds-menu-row:focus-visible{outline:2px solid #fff;outline-offset:-2px}.ds-menu-row svg{margin-left:auto;padding-left:16px}.ds-menu-check{flex:none;width:16px;margin-right:8px}.ds-menu-sep{display:flex;align-items:center;height:9px;margin:0 12px}.ds-menu-sep::before{content:\"\";flex:1;height:1px;background:rgba(255,255,255,.1)}"
     }
   ],
   "narrative": {
     "northStar": "The Island in the Gap",
-    "overview": "Islands are Liquid Glass capsules sitting in the empty space of the stock Windows 11 taskbar, right-aligned before the tray. They are glanced at, not operated: each one shows a single line of state in a 32 px capsule. When something needs the user, the island's head rises out of the capsule as one continuous shape (a signed-distance smooth union), opens into a card, and sinks back into the capsule when answered or when its time is up. Nothing around the islands is restyled: the taskbar, its icons, the tray and the desktop stay exactly as Windows draws them.\n\nAt rest the glass takes its colour from what sits behind it: a dimmed, slightly saturated version of the wallpaper and, inside the taskbar, a translucent version of the bar's accent. Its edges bend the backdrop like a lens and catch a light from the top left. The interior is held under a luminance ceiling, so white text stays legible on any wallpaper.\n\nWhen the Claude island has something to say, its glass takes a state colour: light yellow while Claude waits on you, green for 8 seconds when a session finishes, red while Claude is blocked by the usage limit. The colour fills the capsule, climbs the neck and fades into the bottom edge of a risen card; the card itself stays neutral glass.\n\nThe world is quiet by default. White text at two strengths on glass, Segoe UI Variable with tabular figures, and colour only when it carries state. Every change of size or position is a spring on one shared tempo (0.72); every content swap is a blur-and-fade crossfade. Motion explains state changes and never decorates a resting state: an idle island does not move.\n\nThe stage seen in the captures (the beach wallpaper, the blue taskbar fill `#1F528C`, the `mock/assets/taskbar.png` screenshot of the founder's taskbar, the tray clock imitation, the \"Sample data\" tag and the mock control panel) is the founder's personal desktop used to judge the islands at 1:1. None of it is product art or a shippable asset.",
+    "overview": "Islands are Liquid Glass capsules sitting in the empty space of the stock Windows 11 taskbar, right-aligned before the tray. They are glanced at, not operated: each one shows a single line of state in a 32 px capsule. When something needs the user, the island's head rises out of the capsule as one continuous shape (a signed-distance smooth union), opens into a card, and sinks back into the capsule when answered or when its time is up. Nothing around the islands is restyled: the taskbar, its icons, the tray and the desktop stay exactly as Windows draws them.\n\nAt rest the glass takes its colour from what sits behind it: a dimmed, slightly saturated version of the wallpaper (over the founder's shallow water it reads as dark olive) and, inside the taskbar, a translucent version of the bar's accent. Its edges bend the backdrop like a lens and catch a light from the top left. The interior is dimmed to a luminance ceiling, so white text stays legible on any wallpaper.\n\nWhen the Claude island has something to say, its glass takes a state colour instead: light yellow while Claude waits on you, green for 8 seconds when a session finishes, red while Claude is blocked by the usage limit. The colour fills the capsule, climbs the neck and fades into the bottom edge of a risen card; the card itself stays neutral glass.\n\nThe world is quiet by default. White text at two strengths on glass, Segoe UI Variable with tabular figures, and colour only when it carries state. Every change of size or position is a spring; every content swap is a blur-and-fade crossfade. Motion explains state changes and never decorates a resting state: an idle island does not move.\n\nThe stage seen in the captures (the beach wallpaper, the blue taskbar fill `#1F528C`, the `mock/assets/taskbar.png` screenshot of the founder's taskbar, the tray clock imitation, the \"Sample data\" tag and the mock control panel) is the founder's personal desktop used to judge the islands at 1:1. None of it is product art or a shippable asset.",
     "keyCharacteristics": [
-      "Liquid Glass islands: blurred, refracted, saturated backdrop, dimmed to a luminance target, with a specular rim lit from the top left.",
+      "Liquid Glass islands: blurred, refracted, saturated backdrop, dimmed to a luminance ceiling, with a specular rim lit from the top left.",
       "State glass: the Claude capsule turns yellow (waiting), green (finished, 8 s) or red (blocked); neutral otherwise.",
       "One shape per island: capsule, neck and head are a single smooth-union field, rendered in one shader pass.",
       "Colour carries state only; everything else is white at 95% / 74% / 34%.",
@@ -530,13 +648,13 @@
     ],
     "rules": [
       {
-        "name": "The One Meaning Rule",
-        "body": "Amber and yellow mean \"Claude is waiting on you\", red means \"usage at 80% or more, or blocked by the limit\", green means \"the work goes ahead\" (a session finished, or a permission was allowed), terracotta means \"this is Claude\". A denied permission is neutral: a white cross on a translucent white tint. Text selection is a 28% white tint. A colour never appears for any other reason.",
+        "name": "The State Glass Rule",
+        "body": "Only the Claude island's capsule changes colour, only for the three states above, and the colour always means the same thing as the matching state colour. Ink follows the surface: dark ink on yellow and green glass, white ink on red and neutral glass. On tinted glass the Claude mark is drawn in the ink colour, not terracotta.",
         "section": "colors"
       },
       {
-        "name": "The State Glass Rule",
-        "body": "Only the Claude island's capsule changes colour, only for waiting (yellow), finished (green, 8 s) and blocked (red), and the colour means the same as the matching state colour. Ink follows the surface: dark ink on yellow and green glass, white ink on red and neutral glass. On tinted glass the Claude mark is drawn in the ink colour.",
+        "name": "The One Meaning Rule",
+        "body": "Amber and yellow mean \"Claude is waiting on you\", red means \"usage at 80% or more, or blocked by the limit\", green means \"the work goes ahead\" (a session finished, or a permission was allowed), terracotta means \"this is Claude\". A denied permission is neutral: a white cross on a translucent white tint. Text selection is a 28% white tint, never terracotta. A colour never appears for any other reason.",
         "section": "colors"
       },
       {
@@ -546,7 +664,7 @@
       },
       {
         "name": "The Platter Rule",
-        "body": "Coloured text and secondary controls inside a card never sit on bare glass. They get a dark platter (28% or 24% black), because glass over a bright desktop is at its lightest and a colour that passes on the bar can fail there.",
+        "body": "Coloured text and secondary controls inside a card never sit on bare glass. They get a dark platter (28% or 24% black), because the glass over a bright desktop is at its lightest and a colour that passes on the bar can fail there.",
         "section": "colors"
       },
       {
@@ -561,7 +679,7 @@
       },
       {
         "name": "The Legible Glass Rule",
-        "body": "Neutral glass is held under a luminance ceiling (0.065 desk, 0.05 bar), not tinted by a fixed alpha, so contrast holds on any wallpaper. Never raise the ceilings or lower a tint's strength without rerunning both contrast tables.",
+        "body": "Neutral glass is held under a luminance ceiling, not tinted by a fixed alpha, so contrast holds on any wallpaper. Never raise the ceilings or lower a tint's strength without rerunning both contrast tables.",
         "section": "elevation"
       },
       {
@@ -594,7 +712,7 @@
       "**Don't** use amber, red, green or terracotta for anything except their one meaning (The One Meaning Rule).",
       "**Don't** colour an upcoming meeting; use full ink at weight 600.",
       "**Don't** put actions anywhere except the Claude permission card; the meeting card shows information only.",
-      "**Don't** tint neutral glass with a fixed colour or alpha. Only the three state colours may tint, and only the Claude capsule.",
+      "**Don't** tint neutral glass with a fixed colour or alpha; it takes its hue from the backdrop and its darkness from the ceiling. Only the three state colours may tint, and only the Claude capsule.",
       "**Don't** restyle, recolour or cover the stock Windows taskbar, or shadow it above 0.08.",
       "**Don't** let two islands melt together; smooth union stays within one island.",
       "**Don't** animate an idle island.",
