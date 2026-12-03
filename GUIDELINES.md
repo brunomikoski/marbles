@@ -140,7 +140,7 @@ A tone is the only way an integration asks for colour. Each has one meaning, and
 | Tone | Glass | Meaning | Held |
 |---|---|---|---|
 | Calm | Neutral | Everything else. All widgets, except the calendar when a meeting is close. | Always. |
-| Attention | Yellow | The user must act before work can go on (a permission prompt, a question), or a meeting is about to start. Never for "new data". | Until answered. A meeting: from 5 minutes before its start; an online one asks to be joined at the start and stays until joined or waved off; any other settles 5 minutes in. |
+| Attention | Yellow | The user must act before work can go on (a permission prompt, a question), or a meeting is about to start. Never for "new data". | Until answered. A meeting: from 5 minutes before its start; an online one asks to be joined at the start and stays until joined or dismissed; any other settles 5 minutes in. |
 | Success | Green | A task the user started has finished. | 8 s, then Calm with the result still shown. |
 | Alert | Red | Work is blocked or failed and cannot go on without a change (usage limit reached, compile errors, render failed). | Until it clears. |
 

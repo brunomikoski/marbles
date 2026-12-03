@@ -32,7 +32,7 @@ const GOOGLE_WEB: &str = "https://calendar.google.com/calendar/r";
 const CONNECT: &str = "connect";
 const LIST: &str = "https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&fields=items(id,summary,summaryOverride,primary,selected)";
 const EVENTS: &str = "https://www.googleapis.com/calendar/v3/calendars/";
-const EVENT_FIELDS: &str = "items(status,summary,location,description,start,end,hangoutLink,attendees(email),conferenceData(entryPoints(entryPointType,uri)))";
+const EVENT_FIELDS: &str = "items(status,summary,location,description,start,end,hangoutLink,attendees(email,self,responseStatus),conferenceData(entryPoints(entryPointType,uri)))";
 const LIST_EVERY: Duration = Duration::from_secs(30 * 60);
 const GOOGLE_EVERY: Duration = Duration::from_secs(5 * 60);
 const LEADS: [(&str, &str, i64); 4] = [("off", "Off", 0), ("2", "2 min", 120), ("5", "5 min", 300), ("10", "10 min", 600)];
@@ -393,7 +393,7 @@ impl Calendar {
             place => format!("{started} on {place}"),
         };
         let parts = vec![Part::Glyph(Glyph::Calendar, INK), Part::Title(event.name.clone()), Part::Detail("join now".into()), Part::Beacon];
-        let ask = Ask { text, code: None, options: vec!["Join".into(), "Not now".into()], held: true, hint: None };
+        let ask = Ask { text, code: None, options: vec!["Join".into(), "Dismiss".into()], held: true, hint: None };
         Some(Item {
             key: format!("meet-{}", event.start),
             status: Status::new(Tone::Attention, parts),
@@ -411,7 +411,7 @@ impl Calendar {
         };
         self.settle(event.start, now);
         if index != 0 {
-            return (Action::None, Some(Outcome::new(false, &event.name, "Not joining")));
+            return (Action::None, None);
         }
         let Some(link) = event.link else {
             return (self.web(), None);
@@ -1002,6 +1002,11 @@ fn google_raws(body: &str) -> Option<Vec<Raw>> {
 }
 
 fn google_raw(item: &Value) -> Option<Raw> {
+    let attendees = item["attendees"].as_array();
+    let declined = attendees.is_some_and(|people| people.iter().any(|person| person["self"] == true && person["responseStatus"] == "declined"));
+    if declined {
+        return None;
+    }
     let start = google_stamp(&item["start"])?;
     let end = google_stamp(&item["end"]);
     let place = item["location"].as_str().unwrap_or("").to_string();
@@ -1018,7 +1023,7 @@ fn google_raw(item: &Value) -> Option<Raw> {
         cancelled: item["status"] == "cancelled",
         place,
         link,
-        people: item["attendees"].as_array().map_or(0, Vec::len),
+        people: attendees.map_or(0, Vec::len),
         ..Raw::default()
     })
 }
@@ -1493,11 +1498,17 @@ mod tests {
             {"summary":"Standup","start":{"dateTime":"2026-12-01T09:30:00-03:00"},"end":{"dateTime":"2026-12-01T10:00:00-03:00"},"hangoutLink":"https://meet.google.com/abc-defg-hij","attendees":[{"email":"a@x.example"},{"email":"b@x.example"}]},
             {"summary":"Holiday","start":{"date":"2026-12-02"},"end":{"date":"2026-12-03"}},
             {"summary":"Moved","status":"cancelled","start":{"dateTime":"2026-12-01T11:00:00Z"},"end":{"dateTime":"2026-12-01T12:00:00Z"}},
+            {"summary":"Declined","start":{"dateTime":"2026-12-01T16:00:00Z"},"end":{"dateTime":"2026-12-01T17:00:00Z"},"attendees":[{"email":"me@x.example","self":true,"responseStatus":"declined"},{"email":"b@x.example","responseStatus":"accepted"}]},
+            {"summary":"Maybe","start":{"dateTime":"2026-12-01T18:00:00Z"},"end":{"dateTime":"2026-12-01T19:00:00Z"},"attendees":[{"email":"me@x.example","self":true,"responseStatus":"needsAction"},{"email":"b@x.example","responseStatus":"declined"}]},
             {"summary":"Client","location":"https://evil.example/x","start":{"dateTime":"2026-12-01T14:00:00.000Z"},"end":{"dateTime":"2026-12-01T15:00:00.000Z"},"conferenceData":{"entryPoints":[{"entryPointType":"phone","uri":"tel:+1"},{"entryPointType":"video","uri":"https://us02web.zoom.us/j/123"}]}}
         ]}"#;
         let raws = google_raws(body).unwrap();
         let events = expand(&raws, at(2026, 11, 30, 0, 0), at(2026, 12, 5, 0, 0));
-        assert_eq!(events.len(), 3, "the cancelled event is dropped");
+        let names: Vec<&str> = events.iter().map(|event| event.name.as_str()).collect();
+        assert!(!names.contains(&"Moved"), "the cancelled event is dropped");
+        assert!(!names.contains(&"Declined"), "a meeting you declined is dropped");
+        assert!(names.contains(&"Maybe"), "someone else declining leaves it in");
+        assert_eq!(events.len(), 4);
         let standup = events.iter().find(|event| event.name == "Standup").unwrap();
         assert_eq!((standup.start, standup.end), (at(2026, 12, 1, 12, 30), at(2026, 12, 1, 13, 0)));
         assert_eq!(standup.link.as_deref(), Some("https://meet.google.com/abc-defg-hij"));
@@ -1638,7 +1649,7 @@ mod tests {
         assert_eq!(item.status.tone, Tone::Attention);
         let ask = item.ask.clone().unwrap();
         assert_eq!(ask.text, format!("Started at {} on Google Meet", joined.time(start)));
-        assert_eq!(ask.options, ["Join", "Not now"]);
+        assert_eq!(ask.options, ["Join", "Dismiss"]);
         assert!(ask.held, "a hover brings the prompt back until it is answered");
         let late = start + 20 * MINUTE;
         assert_eq!(joined.status(late).tone, Tone::Attention, "unanswered, it stays yellow past the first five minutes");
@@ -1652,11 +1663,10 @@ mod tests {
         fresh.connect(vec!["https://calendar.google.com/a.ics".into()], now);
         fresh.take("https://calendar.google.com/a.ics", Some(&ics(&events)), now);
         assert!(fresh.join(late).is_none(), "an answer outlives a restart");
-        let mut waved = calendar(now, &events);
-        let (action, outcome) = waved.reply(&item.key, 1, start);
-        assert_eq!(action, Action::None);
-        assert!(!outcome.unwrap().good);
-        assert_eq!(waved.status(start).tone, Tone::Calm, "waved off, it stops asking");
+        let mut dismissed = calendar(now, &events);
+        assert_eq!(dismissed.reply(&item.key, 1, start), (Action::None, None), "dismissed, the card just closes");
+        assert!(dismissed.join(start).is_none());
+        assert_eq!(dismissed.status(start).tone, Tone::Calm, "dismissed, it stops asking");
     }
 
     #[test]

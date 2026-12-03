@@ -834,9 +834,9 @@ fn an_online_meeting_that_started_asks_to_be_joined() {
     let state = dock.wait_for("the join prompt", |s| s["card"]["question"] == key.as_str() && s["card"]["open"] == true);
     assert_eq!(island(&state, "calendar")["status"]["tone"], "Attention");
     assert_eq!(texts_of(&state, "calendar"), ["Standup", "now"]);
-    assert_eq!(state["items"][0]["ask"]["options"], json!(["Join", "Not now"]));
+    assert_eq!(state["items"][0]["ask"]["options"], json!(["Join", "Dismiss"]));
     let answered: Value = serde_json::from_str(&dock.run(&["press", &key, "1"]).out).unwrap();
-    assert_eq!(answered["card"]["result"], "Standup");
+    assert_eq!(answered["card"]["question"], Value::Null, "dismissed, the prompt is gone");
     dock.wait_for("the calm island", |s| island(s, "calendar")["status"]["tone"] == "Calm");
 }
 
