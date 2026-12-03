@@ -3,26 +3,39 @@ mod setup;
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::Path;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use windows::core::HSTRING;
-use windows::Win32::Foundation::GENERIC_WRITE;
-use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject, CAPTUREBLT, HPALETTE,
-    SRCCOPY,
+use windows::core::{factory, Error, Interface, HSTRING};
+use windows::Graphics::Capture::{Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem};
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Win32::Foundation::{E_FAIL, GENERIC_WRITE, HMODULE, RECT};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatPng, IWICImagingFactory, WICBitmapEncoderNoCache, WICBitmapIgnoreAlpha,
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGR, IWICImagingFactory, WICBitmapEncoderNoCache,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
+use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
 const PORT: u16 = 47821;
 const CONNECT: Duration = Duration::from_secs(2);
 const HOLD: Duration = Duration::from_secs(620);
 const MARGIN: i32 = 24;
+const MOST_FRAMES: usize = 100;
+const FIRST_FRAME: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_millis(2);
 const FEED: &str = "https://github.com/brunomikoski/marbles-releases";
 const GUIDE: &str = include_str!("../../../GUIDELINES.md");
 
@@ -72,7 +85,10 @@ usage:
   marbles-cli pointer up|hold        press, drag and release the pointer at a screen point, or
                                      hold it still: drags, merges, splits and pulls a marble off
                                      the dock as a mouse would
-  marbles-cli shot <file.png>        save the island, the open card and the open menu as a PNG
+  marbles-cli shot <file.png> [frames] [ms]
+                                     save the island, the open card and the open menu as a PNG,
+                                     as the screen shows them, motion included; with frames,
+                                     take that many, ms apart (default 100), as file-01.png, ...
   marbles-cli quit                   close the dock
   marbles-cli update                 check for a new Marbles and download it; the dock applies it
                                      at the next quiet moment. Says so when Marbles is not installed
@@ -123,7 +139,9 @@ fn main() -> ExitCode {
         ["pointer", action @ ("up" | "hold")] => post(&format!("dock/pointer?do={action}"), b""),
         ["send", route] => stdin().and_then(|body| post(route, &body)),
         ["send", route, body] => load(body).and_then(|body| post(route, &body)),
-        ["shot", file] => shot(file),
+        ["shot", file] => shot(file, "1", "0"),
+        ["shot", file, frames] => shot(file, frames, "100"),
+        ["shot", file, frames, ms] => shot(file, frames, ms),
         ["quit"] => post("dock/quit", b"").map(|_| String::new()),
         ["update"] => update(),
         ["setup"] => setup(),
@@ -211,7 +229,13 @@ fn load(body: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-fn shot(file: &str) -> Result<String, String> {
+fn shot(file: &str, frames: &str, every: &str) -> Result<String, String> {
+    let Some(frames) = frames.parse::<usize>().ok().filter(|n| (1..=MOST_FRAMES).contains(n)) else {
+        return Err(format!("frames must be a whole number from 1 to {MOST_FRAMES}"));
+    };
+    let Ok(every) = every.parse::<u64>() else {
+        return Err("ms must be a whole number of milliseconds".into());
+    };
     let state: Value = serde_json::from_str(&post("dock/state", b"")?).map_err(|e| e.to_string())?;
     let mut rects: Vec<[i32; 4]> =
         [&state["island"]["rect"], &state["card"]["rect"], &state["settings"]["rect"]].into_iter().filter_map(rect).collect();
@@ -220,9 +244,20 @@ fn shot(file: &str) -> Result<String, String> {
     let Some(area) = rects.into_iter().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {
         return Err("the island is hidden".into());
     };
-    let [left, top, right, bottom] = [area[0] - MARGIN, area[1] - MARGIN, area[2] + MARGIN, area[3] + MARGIN];
-    capture(left, top, right - left, bottom - top, file).map_err(|e| e.message())?;
-    Ok(format!("{file} {}x{}", right - left, bottom - top))
+    let wanted = RECT { left: area[0] - MARGIN, top: area[1] - MARGIN, right: area[2] + MARGIN, bottom: area[3] + MARGIN };
+    let files = numbered(file, frames);
+    let [width, height] = capture(wanted, &files, Duration::from_millis(every)).map_err(|e| e.message())?;
+    Ok(files.iter().map(|file| format!("{file} {width}x{height}")).collect::<Vec<_>>().join("\n"))
+}
+
+fn numbered(file: &str, frames: usize) -> Vec<String> {
+    if frames == 1 {
+        return vec![file.to_string()];
+    }
+    let path = Path::new(file);
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("png");
+    let stem = path.with_extension("");
+    (1..=frames).map(|n| format!("{}-{n:02}.{extension}", stem.display())).collect()
 }
 
 fn rect(value: &Value) -> Option<[i32; 4]> {
@@ -234,35 +269,139 @@ fn rect(value: &Value) -> Option<[i32; 4]> {
     Some(out)
 }
 
-fn capture(x: i32, y: i32, width: i32, height: i32, file: &str) -> windows::core::Result<()> {
+fn capture(wanted: RECT, files: &[String], every: Duration) -> windows::core::Result<[u32; 2]> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let screen = GetDC(None);
-        let memory = CreateCompatibleDC(Some(screen));
-        let bitmap = CreateCompatibleBitmap(screen, width, height);
-        let old = SelectObject(memory, bitmap.into());
-        let copied = BitBlt(memory, 0, 0, width, height, Some(screen), x, y, SRCCOPY | CAPTUREBLT);
-        SelectObject(memory, old);
-        let saved = copied.and_then(|_| {
-            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-            let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-            let source = factory.CreateBitmapFromHBITMAP(bitmap, HPALETTE::default(), WICBitmapIgnoreAlpha)?;
-            let stream = factory.CreateStream()?;
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        let monitor = MonitorFromRect(&wanted, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(monitor, &mut info).ok()?;
+        let screen = info.rcMonitor;
+        let [left, top] = [wanted.left.max(screen.left) - screen.left, wanted.top.max(screen.top) - screen.top];
+        let [right, bottom] = [wanted.right.min(screen.right) - screen.left, wanted.bottom.min(screen.bottom) - screen.top];
+        if right <= left {
+            return Err(Error::new(E_FAIL, "the island is off every screen"));
+        }
+        if bottom <= top {
+            return Err(Error::new(E_FAIL, "the island is off every screen"));
+        }
+        let crop = D3D11_BOX { left: left as u32, top: top as u32, front: 0, right: right as u32, bottom: bottom as u32, back: 1 };
+        let size = [crop.right - crop.left, crop.bottom - crop.top];
+
+        let mut device = None;
+        let mut context = None;
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )?;
+        let device = device.ok_or_else(Error::empty)?;
+        let context = context.ok_or_else(Error::empty)?;
+        let direct3d: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)?.cast()?;
+        let item: GraphicsCaptureItem = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(monitor)?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&direct3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, item.Size()?)?;
+        let session = pool.CreateCaptureSession(&item)?;
+        let _ = session.SetIsCursorCaptureEnabled(false);
+        let _ = session.SetIsBorderRequired(false);
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: size[0],
+            Height: size[1],
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+        };
+        let mut staging = None;
+        device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+        let staging = staging.ok_or_else(Error::empty)?;
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        session.StartCapture()?;
+        let saved = record(&pool, &Readback { context, staging, crop, wic }, files, every);
+        let _ = session.Close();
+        let _ = pool.Close();
+        saved.map(|_| size)
+    }
+}
+
+struct Readback {
+    context: ID3D11DeviceContext,
+    staging: ID3D11Texture2D,
+    crop: D3D11_BOX,
+    wic: IWICImagingFactory,
+}
+
+fn record(pool: &Direct3D11CaptureFramePool, readback: &Readback, files: &[String], every: Duration) -> windows::core::Result<()> {
+    let mut frame = first_frame(pool)?;
+    let started = Instant::now();
+    for (index, file) in files.iter().enumerate() {
+        let due = started + every * index as u32;
+        while Instant::now() < due {
+            std::thread::sleep(POLL);
+            newest(pool, &mut frame);
+        }
+        newest(pool, &mut frame);
+        readback.save(&frame, file)?;
+    }
+    frame.Close()
+}
+
+fn first_frame(pool: &Direct3D11CaptureFramePool) -> windows::core::Result<Direct3D11CaptureFrame> {
+    let opened = Instant::now();
+    loop {
+        if let Ok(frame) = pool.TryGetNextFrame() {
+            return Ok(frame);
+        }
+        if opened.elapsed() > FIRST_FRAME {
+            return Err(Error::new(E_FAIL, "Windows.Graphics.Capture sent no frame of the screen"));
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+fn newest(pool: &Direct3D11CaptureFramePool, frame: &mut Direct3D11CaptureFrame) {
+    while let Ok(next) = pool.TryGetNextFrame() {
+        let _ = std::mem::replace(frame, next).Close();
+    }
+}
+
+impl Readback {
+    fn save(&self, frame: &Direct3D11CaptureFrame, file: &str) -> windows::core::Result<()> {
+        let [width, height] = [(self.crop.right - self.crop.left) as usize, (self.crop.bottom - self.crop.top) as usize];
+        let mut pixels = Vec::with_capacity(width * height * 4);
+        unsafe {
+            let texture: ID3D11Texture2D = frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
+            self.context.CopySubresourceRegion(&self.staging, 0, 0, 0, 0, &texture, 0, Some(&self.crop));
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context.Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            for row in 0..height {
+                let start = (mapped.pData as *const u8).add(row * mapped.RowPitch as usize);
+                pixels.extend_from_slice(std::slice::from_raw_parts(start, width * 4));
+            }
+            self.context.Unmap(&self.staging, 0);
+            let source =
+                self.wic.CreateBitmapFromMemory(width as u32, height as u32, &GUID_WICPixelFormat32bppBGR, width as u32 * 4, &pixels)?;
+            let stream = self.wic.CreateStream()?;
             stream.InitializeFromFilename(&HSTRING::from(file), GENERIC_WRITE.0)?;
-            let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+            let encoder = self.wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
             encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
-            let mut frame = None;
-            encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
-            let frame = frame.ok_or_else(windows::core::Error::empty)?;
-            frame.Initialize(None)?;
-            frame.WriteSource(&source, std::ptr::null())?;
-            frame.Commit()?;
+            let mut png = None;
+            encoder.CreateNewFrame(&mut png, std::ptr::null_mut())?;
+            let png = png.ok_or_else(Error::empty)?;
+            png.Initialize(None)?;
+            png.WriteSource(&source, std::ptr::null())?;
+            png.Commit()?;
             encoder.Commit()
-        });
-        let _ = DeleteObject(bitmap.into());
-        let _ = DeleteDC(memory);
-        ReleaseDC(None, screen);
-        saved
+        }
     }
 }
 
@@ -271,6 +410,13 @@ mod tests {
     use super::*;
 
     const SKILL: &str = include_str!("../../../skills/marbles/SKILL.md");
+
+    #[test]
+    fn several_frames_are_numbered_beside_the_file_named() {
+        assert_eq!(numbered("out/card.png", 1), ["out/card.png"]);
+        assert_eq!(numbered("out/card.png", 3), ["out/card-01.png", "out/card-02.png", "out/card-03.png"]);
+        assert_eq!(numbered("card", 2), ["card-01.png", "card-02.png"]);
+    }
 
     #[test]
     fn every_command_the_skill_names_is_in_the_usage() {
