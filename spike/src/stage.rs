@@ -345,7 +345,7 @@ impl Stage {
         }
         for held in self.held.iter().chain(&self.ghosts) {
             let content = &held.content;
-            let Some((cx, width)) = self.morph.segment(&held.key) else {
+            let (Some((cx, _)), Some((low, high))) = (self.morph.segment(&held.key), self.morph.room(&held.key)) else {
                 content.SetIsVisible(false)?;
                 continue;
             };
@@ -353,9 +353,9 @@ impl Stage {
             content.SetOpacity(self.morph.veil(&held.key))?;
             let centre = self.frame.point(Vector2::new(cx * s, self.morph.cy(&held.key) * s));
             content.SetOffset(Vector3::new(centre.X.round(), centre.Y.round(), 0.0))?;
-            let room = self.frame.size(Vector2::new(width * s, self.frame.depth * 2.0));
-            held.edge.SetOffset(Vector2::new(-room.X / 2.0, -room.Y / 2.0))?;
-            held.edge.SetSize(room)?;
+            let depth = self.frame.depth;
+            held.edge.SetOffset(self.frame.size(Vector2::new((low - cx) * s, -depth)))?;
+            held.edge.SetSize(self.frame.size(Vector2::new((high - low) * s, depth * 2.0)))?;
         }
 
         let layer = &self.card;

@@ -502,6 +502,27 @@ impl Morph {
         self.layout(false).get(at).copied()
     }
 
+    pub fn room(&self, key: &str) -> Option<(f32, f32)> {
+        let at = self.showing(key)?;
+        let placed = self.layout(false);
+        let (cx, width) = placed[at];
+        let (mut low, mut high) = (cx - width / 2.0, cx + width / 2.0);
+        if !self.segments[at].width.moving() {
+            return Some((low, high));
+        }
+        for (&(x, other), segment) in placed.iter().zip(&self.segments) {
+            if segment.width.moving() {
+                continue;
+            }
+            if x < cx {
+                low = low.max(x + other / 2.0);
+                continue;
+            }
+            high = high.min(x - other / 2.0);
+        }
+        Some((low, high.max(low)))
+    }
+
     fn showing(&self, key: &str) -> Option<usize> {
         let staying = self.segments.iter().position(|segment| segment.key == key && !segment.gone);
         staying.or_else(|| self.segments.iter().position(|segment| segment.key == key && segment.kin.is_none()))
@@ -1700,6 +1721,38 @@ mod tests {
         assert!(morph.segment("a").is_none());
         assert_eq!(morph.shapes().len(), 1);
         assert_eq!(morph.segment("b").unwrap().0, 220.0);
+    }
+
+    #[test]
+    fn a_marble_coming_or_going_keeps_its_text_out_of_a_neighbour_sliding_past() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 200.0, 120.0), ("b", 330.0, 80.0)]));
+        settle(&mut morph);
+        assert_eq!(morph.room("a"), Some((140.0, 260.0)));
+        morph.fit(&row(&[("b", 200.0, 80.0)]));
+        let mut steps = 0;
+        let mut met = false;
+        while morph.segment("a").is_some() {
+            let (low, high) = morph.room("a").unwrap();
+            let (x, width) = morph.segment("b").unwrap();
+            let (left, right) = (x - width / 2.0, x + width / 2.0);
+            assert_eq!(morph.room("b"), Some((left, right)), "the marble sliding past keeps all its text");
+            assert!(high <= left || low >= right || high <= low, "a's text {low}..{high} shows inside b at {left}..{right}");
+            met |= morph.segment("a").unwrap().0 + morph.segment("a").unwrap().1 / 2.0 > left;
+            morph.step(STEP);
+            steps += 1;
+            assert!(steps < 600, "a never left");
+        }
+        assert!(met, "b reached a's glass while a was still there");
+        settle(&mut morph);
+        morph.fit(&row(&[("a", 200.0, 120.0), ("b", 330.0, 80.0)]));
+        while morph.moving() {
+            let (low, high) = morph.room("a").unwrap();
+            let (x, width) = morph.segment("b").unwrap();
+            assert!(high <= x - width / 2.0 || low >= x + width / 2.0 || high <= low, "a coming back keeps its text out of b too");
+            morph.step(STEP);
+        }
+        assert_eq!(morph.room("a"), Some((140.0, 260.0)));
     }
 
     #[test]
