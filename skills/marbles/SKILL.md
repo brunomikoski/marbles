@@ -52,24 +52,27 @@ Take the first one that fits.
    ```
 
    Headlines go in an agenda, one line per story: `{ "key": "s1", "when": "09:12", "name": "<headline>", "note": "<source>", "open": "<article link>" }`.
-4. **Check it before you save it**: `marbles-cli send island/<id> '@body.json'` (keep the quotes: in PowerShell a bare `@body` is a syntax error). The reply is `ok`, or the reason the dock refused it and the rule it broke; fix it and send again. Leave `id`, `version` and `author` out of a body you send: only a package file takes them.
-5. **Save it as the package** (the guide's "Packages" has the details). Write the file under another name and rename it over the old one, so the dock never reads half a file. The marble changes within a second. A file the dock refuses keeps the last good marble, and the reason goes to the log (right-click a marble, "Open log").
+4. **Save it as the package** (the guide's "Packages" has the details). Write the whole file in UTF-8 (a byte order mark is fine) under another name, and rename it over the old one, so the dock never reads half a file. The marble changes within a second.
+5. **Check that the dock took it**: `marbles-cli send package/<id> '{}'`. It reads the file again and prints `ok`, or prints the reason and the rule it broke and exits 1. Always pass `'{}'`: with no body, `send` waits for input and a scheduled job hangs. A refused file keeps the last good marble, so fix the file, write it again and check again.
 
    ```powershell
    $dir = "$env:LOCALAPPDATA\Marbles\data\packages"
    Copy-Item body.json "$dir\coffee.json.tmp"
    Move-Item "$dir\coffee.json.tmp" "$dir\coffee.json" -Force
+   & "$env:LOCALAPPDATA\Marbles\current\marbles-cli.exe" send package/coffee '{}'
    ```
 6. **Show it** (see "Show it" below).
 7. **Look at it**: `marbles-cli card open island/<id>`, then `marbles-cli shot <file.png>` and look at the picture, then `marbles-cli card close`.
 8. **Keep it fresh** (below). Then tell the user in plain words what the marble shows, how often it updates, what that costs and how to remove it.
+
+For a quick one-off marble that needs no file, `marbles-cli send island/<id> '@body.json'` posts it directly (keep the quotes: in PowerShell a bare `@body` is a syntax error). It is gone when Marbles restarts.
 
 ## Keep it fresh
 
 A refresher repeats step 2 and rewrites the package. The dock never starts anything, so the refresher is a scheduled task. Ask the user before you create one, and tell them when it runs.
 
 - **How often:** as often as the source changes, and never more than once a minute. A daily price: once a day, after it is published. Headlines: every few hours.
-- **A source with an API or a feed (JSON, RSS):** a small PowerShell script that Windows Task Scheduler runs. It costs nothing to run. Keep it in a folder the user agrees to, such as `Documents\Marbles`.
+- **A source with an API or a feed (JSON, RSS):** a small PowerShell script that Windows Task Scheduler runs. It costs nothing to run. Keep it in a lasting folder the user agrees to, such as `Documents\Marbles`, never in a Temp folder, which Windows can empty. The script ends with step 5's check and `exit $LASTEXITCODE`, so a refused file shows as a failed run in Task Scheduler.
 
   ```powershell
   $script = "$env:USERPROFILE\Documents\Marbles\coffee.ps1"
@@ -77,7 +80,7 @@ A refresher repeats step 2 and rewrites the package. The dock never starts anyth
   $trigger = New-ScheduledTaskTrigger -Daily -At 18:00
   Register-ScheduledTask -TaskName "Marbles coffee" -Action $action -Trigger $trigger
   ```
-- **A messy page, or a pick that needs judgment** (the 5 stories that matter today, a price read off a page with no API): a scheduled AI task that runs on this PC, such as a Claude Desktop scheduled task. Its prompt fetches, decides, checks the body with `marbles-cli send` and rewrites the package. Each run spends some of the user's AI usage: say so.
+- **A messy page, or a pick that needs judgment** (the 5 stories that matter today, a price read off a page with no API): a scheduled AI task that runs on this PC, such as a Claude Desktop scheduled task. Its prompt fetches, decides, rewrites the package and checks it as in step 5. Each run spends some of the user's AI usage: say so. Run it once while the user watches, so they can approve the commands it needs (`marbles-cli`, `powershell.exe`): a run with nobody there may stop at a permission prompt. If it cannot run unattended, use a script instead.
 - Never a cloud routine: it cannot reach this PC.
 - When a fetch fails, write nothing: the marble keeps its last value. Put when the value was updated in a tile or agenda note, so an old value reads as old.
 
@@ -86,9 +89,11 @@ A refresher repeats step 2 and rewrites the package. The dock never starts anyth
 A **widget** you push or package waits until the user ticks it under "Show". `activity` and `own` islands join the taskbar by themselves. When the user asked you for the widget, tick it for them once:
 
 1. Run `marbles-cli state` and look for `"island/<id>"` in the `ids` of the entries under `islands`.
-2. Only if it is missing, run `marbles-cli pick show:island/<id>`. It is a toggle: a second run hides the marble again.
+2. Only if it is missing, run `marbles-cli pick show:island/<id>`. It is a toggle: a second run hides the marble again. It prints the dock's state, not `ok`.
 
 A built-in marble shows the same way: `marbles-cli pick show:markets`.
+
+Then check the room. A new marble joins the group by the tray, and when that stretch of the taskbar has no room for every marble's text, they all go round, the user's own too. Run `marbles-cli state`: if any island in your marble's stretch has `"round": true`, tell the user and offer to move yours to a stretch with room with `marbles-cli move island/<id> <x>`. `bars` lists each taskbar's free stretches in screen pixels, while `x` counts pixels at 100% scale: divide by that bar's `scale`. Never move the user's own marbles.
 
 ## Change or remove
 
