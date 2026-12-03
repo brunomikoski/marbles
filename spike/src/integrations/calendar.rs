@@ -9,7 +9,7 @@ use crate::fetch::{self, Fetch};
 use crate::inbox::Reply;
 use crate::secure;
 use crate::settings::{self, Choice, Field, Kind};
-use crate::status::{Action, Command, Glyph, Integration, Item, Notice, Pager, Part, Section, Slot, Status, Tone};
+use crate::status::{Action, Ask, Command, Glyph, Integration, Item, Notice, Outcome, Pager, Part, Section, Slot, Status, Tone};
 use crate::zone::{self, civil_from_days, days_from_civil, weekday};
 
 const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
@@ -67,6 +67,10 @@ impl Event {
 
     fn hot(&self, now: i64) -> bool {
         !self.all_day && self.start - now <= HOT && now < self.start + HOT
+    }
+
+    fn joinable(&self, now: i64) -> bool {
+        !self.all_day && self.link.is_some() && self.running(now)
     }
 }
 
@@ -176,6 +180,7 @@ pub struct Calendar {
     shown: Option<i64>,
     page: Vec<Event>,
     hour24: bool,
+    answered: Vec<i64>,
 }
 
 fn today(now: i64) -> Option<i64> {
@@ -205,7 +210,16 @@ fn row(key: &str, name: &str, detail: &str, how: Option<String>) -> Item {
 
 impl Calendar {
     pub fn new() -> Self {
-        Self { feeds: Vec::new(), google: Google::default(), lead: LEAD, near: Vec::new(), shown: None, page: Vec::new(), hour24: zone::hour24() }
+        Self {
+            feeds: Vec::new(),
+            google: Google::default(),
+            lead: LEAD,
+            near: Vec::new(),
+            shown: None,
+            page: Vec::new(),
+            hour24: zone::hour24(),
+            answered: Vec::new(),
+        }
     }
 
     pub fn google(mut self, access: Option<bool>) -> Self {
@@ -353,6 +367,71 @@ impl Calendar {
         soon.or(current).or(upcoming)
     }
 
+    fn urgent(&self, event: &Event, now: i64) -> bool {
+        if self.answered.contains(&event.start) {
+            return false;
+        }
+        event.hot(now) || event.joinable(now)
+    }
+
+    fn joining(&self, now: i64) -> Option<&Event> {
+        self.near.iter().find(|event| event.joinable(now) && !self.answered.contains(&event.start))
+    }
+
+    fn settle(&mut self, start: i64, now: i64) {
+        self.answered.retain(|answered| *answered > now - DAY);
+        if !self.answered.contains(&start) {
+            self.answered.push(start);
+        }
+    }
+
+    fn join(&self, now: i64) -> Option<Item> {
+        let event = self.joining(now)?;
+        let started = format!("Started at {}", self.time(event.start));
+        let text = match event.place.as_str() {
+            "" => started,
+            place => format!("{started} on {place}"),
+        };
+        let parts = vec![Part::Glyph(Glyph::Calendar, INK), Part::Title(event.name.clone()), Part::Detail("join now".into()), Part::Beacon];
+        let ask = Ask { text, code: None, options: vec!["Join".into(), "Not now".into()], held: true, hint: None };
+        Some(Item {
+            key: format!("meet-{}", event.start),
+            status: Status::new(Tone::Attention, parts),
+            busy: false,
+            source: "",
+            name: event.name.clone(),
+            activity: None,
+            ask: Some(ask),
+        })
+    }
+
+    fn reply(&mut self, key: &str, index: usize, now: i64) -> (Action, Option<Outcome>) {
+        let Some(event) = self.target(key, now).cloned() else {
+            return (Action::None, None);
+        };
+        self.settle(event.start, now);
+        if index != 0 {
+            return (Action::None, Some(Outcome::new(false, &event.name, "Not joining")));
+        }
+        let Some(link) = event.link else {
+            return (self.web(), None);
+        };
+        (Action::Open(link), Some(Outcome::new(true, &event.name, &format!("Opening {}", event.place))))
+    }
+
+    fn follow(&mut self, key: &str, now: i64) -> Action {
+        let Some(event) = self.target(key, now).cloned() else {
+            return self.web();
+        };
+        let Some(link) = event.link.clone() else {
+            return self.web();
+        };
+        if self.urgent(&event, now) {
+            self.settle(event.start, now);
+        }
+        Action::Open(link)
+    }
+
     fn time(&self, at: i64) -> String {
         let Some(wall) = zone::wall(None, at) else {
             return String::new();
@@ -468,14 +547,14 @@ impl Calendar {
             };
             return Status::new(Tone::Calm, vec![glyph, Part::Detail(text.into())]);
         }
-        let Some(event) = self.next(now) else {
+        let Some(event) = self.joining(now).or_else(|| self.next(now)) else {
             return Status::new(Tone::Calm, vec![glyph, Part::Detail("nothing coming up".into())]);
         };
-        let when = match event.hot(now) {
-            true => Part::Title(self.when(event, now)),
-            false => Part::Detail(self.when(event, now)),
-        };
-        Status::new(Tone::Calm, vec![glyph, Part::Title(event.name.clone()), when])
+        let (name, when) = (Part::Title(event.name.clone()), self.when(event, now));
+        if !self.urgent(event, now) {
+            return Status::new(Tone::Calm, vec![glyph, name, Part::Detail(when)]);
+        }
+        Status::new(Tone::Attention, vec![glyph, name, Part::Title(when), Part::Beacon])
     }
 
     fn heads_up(&self, now: i64) -> Option<Notice> {
@@ -572,6 +651,9 @@ impl Integration for Calendar {
 
     fn items(&self, _: Instant) -> Vec<Item> {
         let now = epoch() as i64;
+        if let Some(join) = self.join(now) {
+            return vec![join];
+        }
         if self.ready() && !self.listed(now).is_empty() {
             return Vec::new();
         }
@@ -580,11 +662,14 @@ impl Integration for Calendar {
 
     fn sections(&self, _: Instant) -> Vec<Section> {
         let now = epoch() as i64;
+        let mut sections: Vec<Section> = self.join(now).into_iter().map(|join| Section::Rows(vec![join])).collect();
         let slots = self.slots(now);
         if !self.ready() || slots.is_empty() {
-            return vec![Section::Rows(self.rows(now))];
+            sections.push(Section::Rows(self.rows(now)));
+            return sections;
         }
-        vec![Section::Agenda(slots)]
+        sections.push(Section::Agenda(slots));
+        sections
     }
 
     fn idle(&self, _: Instant) -> Status {
@@ -614,11 +699,11 @@ impl Integration for Calendar {
         if key == CONNECT {
             return Action::Connect;
         }
-        let link = self.target(key, epoch() as i64).and_then(|event| event.link.clone());
-        match link {
-            Some(link) => Action::Open(link),
-            None => self.web(),
-        }
+        self.follow(key, epoch() as i64)
+    }
+
+    fn answer(&mut self, key: &str, index: usize, _: Instant) -> (Action, Option<Outcome>) {
+        self.reply(key, index, epoch() as i64)
     }
 
     fn wake(&self, _: Instant) -> Option<Duration> {
@@ -628,6 +713,18 @@ impl Integration for Calendar {
             return None;
         }
         Some(Duration::from_secs((MINUTE - now % MINUTE) as u64))
+    }
+
+    fn save(&self, _: Instant) -> Value {
+        json!({ "answered": self.answered })
+    }
+
+    fn restore(&mut self, state: &Value, _: Instant) {
+        let since = epoch() as i64 - DAY;
+        let Some(answered) = state["answered"].as_array() else {
+            return;
+        };
+        self.answered = answered.iter().filter_map(Value::as_i64).filter(|start| *start > since).collect();
     }
 
     fn widget(&self) -> bool {
@@ -1512,19 +1609,68 @@ mod tests {
     }
 
     #[test]
-    fn the_island_stays_calm_and_turns_bold_five_minutes_before() {
+    fn the_island_turns_yellow_five_minutes_before_a_meeting() {
         let now = noon();
         let calendar = calendar(now, &meeting_at(now + 12 * MINUTE, "Standup", ""));
         let far = calendar.status(now);
         assert_eq!(far.tone, Tone::Calm);
         assert_eq!(far.parts[1..], [Part::Title("Standup".into()), Part::Detail("in 12m".into())]);
-        let close = calendar.status(now + 8 * MINUTE);
-        assert_eq!(close.tone, Tone::Calm);
-        assert_eq!(close.parts[1..], [Part::Title("Standup".into()), Part::Title("in 4m".into())]);
+        assert_eq!(calendar.status(now + 6 * MINUTE).tone, Tone::Calm);
+        let close = calendar.status(now + 7 * MINUTE);
+        assert_eq!(close.tone, Tone::Attention);
+        assert_eq!(close.parts[1..], [Part::Title("Standup".into()), Part::Title("in 5m".into()), Part::Beacon]);
         let begun = calendar.status(now + 13 * MINUTE);
-        assert_eq!(begun.parts[2], Part::Title("now".into()));
+        assert_eq!((begun.tone, &begun.parts[2]), (Tone::Attention, &Part::Title("now".into())));
         let settled = calendar.status(now + 20 * MINUTE);
-        assert_eq!(settled.parts[2], Part::Detail("now".into()));
+        assert_eq!((settled.tone, &settled.parts[2]), (Tone::Calm, &Part::Detail("now".into())), "a room meeting settles five minutes in");
+        assert!(calendar.join(now + 13 * MINUTE).is_none(), "a meeting with no link has nothing to join");
+    }
+
+    #[test]
+    fn an_online_meeting_asks_to_join_from_its_start_until_answered() {
+        let now = noon();
+        let meet = "X-GOOGLE-CONFERENCE:https://meet.google.com/abc\r\n";
+        let events = meeting_at(now + 10 * MINUTE, "Standup", meet);
+        let mut joined = calendar(now, &events);
+        let start = now + 10 * MINUTE;
+        assert!(joined.join(start - 1).is_none(), "it asks only once the meeting starts");
+        let item = joined.join(start).unwrap();
+        assert_eq!(item.status.tone, Tone::Attention);
+        let ask = item.ask.clone().unwrap();
+        assert_eq!(ask.text, format!("Started at {} on Google Meet", joined.time(start)));
+        assert_eq!(ask.options, ["Join", "Not now"]);
+        assert!(ask.held, "a hover brings the prompt back until it is answered");
+        let late = start + 20 * MINUTE;
+        assert_eq!(joined.status(late).tone, Tone::Attention, "unanswered, it stays yellow past the first five minutes");
+        let (action, outcome) = joined.reply(&item.key, 0, late);
+        assert_eq!(action, Action::Open("https://meet.google.com/abc".into()));
+        assert_eq!(outcome, Some(Outcome::new(true, "Standup", "Opening Google Meet")));
+        assert!(joined.join(late).is_none());
+        assert_eq!(joined.status(late).tone, Tone::Calm, "joined, the island settles");
+        let mut fresh = Calendar::new();
+        fresh.restore(&joined.save(Instant::now()), Instant::now());
+        fresh.connect(vec!["https://calendar.google.com/a.ics".into()], now);
+        fresh.take("https://calendar.google.com/a.ics", Some(&ics(&events)), now);
+        assert!(fresh.join(late).is_none(), "an answer outlives a restart");
+        let mut waved = calendar(now, &events);
+        let (action, outcome) = waved.reply(&item.key, 1, start);
+        assert_eq!(action, Action::None);
+        assert!(!outcome.unwrap().good);
+        assert_eq!(waved.status(start).tone, Tone::Calm, "waved off, it stops asking");
+    }
+
+    #[test]
+    fn joining_from_the_heads_up_settles_the_island() {
+        let now = noon();
+        let events = meeting_at(now + 10 * MINUTE, "Standup", "X-GOOGLE-CONFERENCE:https://meet.google.com/abc\r\n");
+        let mut joined = calendar(now, &events);
+        let notice = joined.heads_up(now + 8 * MINUTE).unwrap();
+        assert_eq!(joined.follow(&notice.key, now + 8 * MINUTE), Action::Open("https://meet.google.com/abc".into()));
+        assert_eq!(joined.status(now + 8 * MINUTE).tone, Tone::Calm);
+        assert!(joined.join(now + 10 * MINUTE).is_none());
+        let mut early = calendar(now, &events);
+        early.follow("ev-0", now);
+        assert!(early.join(now + 10 * MINUTE).is_some(), "opening it long before does not count as joining");
     }
 
     #[test]

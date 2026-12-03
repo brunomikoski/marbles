@@ -795,7 +795,7 @@ fn the_calendar_rises_before_a_meeting_and_steps_through_the_days() {
     assert_eq!(state["source"], "calendar");
     assert_eq!(state["card"]["notice"]["chip"], "in 2 min");
     assert_eq!(state["card"]["notice"]["text"], "Google Meet \u{b7} 2 people");
-    assert_eq!(island(&state, "calendar")["status"]["tone"], "Calm", "an upcoming meeting never tints the island");
+    assert_eq!(island(&state, "calendar")["status"]["tone"], "Attention", "five minutes out, a meeting tints the island");
     assert_eq!(texts_of(&state, "calendar"), ["Standup", "in 2m"]);
     let next: Value = serde_json::from_str(&dock.run(&["card", "next"]).out).unwrap();
     assert!(next["card"]["notice"].is_null(), "stepping to a day leaves the heads-up");
@@ -817,6 +817,27 @@ fn the_calendar_rises_before_a_meeting_and_steps_through_the_days() {
     let run = dock.run(&["pick", "drop:calendar:links:0"]);
     assert_eq!(run.code, 0, "{}", run.err);
     dock.wait_for("the calendar without a link", |s| texts_of(s, "calendar").last().is_some_and(|t| t == "Add your calendar"));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn an_online_meeting_that_started_asks_to_be_joined() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let start = now - 90;
+    let link = serve_calendar(&[("Standup", start, "X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij\r\n")]);
+    let run = dock.run(&["settings", "calendar", &json!({ "links": [link] }).to_string()]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.run(&["pick", "show:calendar"]);
+    let key = format!("calendar|meet-{start}");
+    let state = dock.wait_for("the join prompt", |s| s["card"]["question"] == key.as_str() && s["card"]["open"] == true);
+    assert_eq!(island(&state, "calendar")["status"]["tone"], "Attention");
+    assert_eq!(texts_of(&state, "calendar"), ["Standup", "now"]);
+    assert_eq!(state["items"][0]["ask"]["options"], json!(["Join", "Not now"]));
+    let answered: Value = serde_json::from_str(&dock.run(&["press", &key, "1"]).out).unwrap();
+    assert_eq!(answered["card"]["result"], "Standup");
+    dock.wait_for("the calm island", |s| island(s, "calendar")["status"]["tone"] == "Calm");
 }
 
 #[test]
