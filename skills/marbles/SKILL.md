@@ -86,6 +86,7 @@ A refresher repeats step 2 and rewrites the package. The dock never starts anyth
 - **An AI task the user already has** (a Claude task that already gathers this data): add one step to it instead of a second task. Write a small script that turns the task's output into the package and runs step 5's check, and add one line to the task's prompt that runs the script and reports any output other than `ok`. Ask the user before you change their task.
 - Never a cloud routine: it cannot reach this PC.
 - When a fetch fails, write nothing: the marble keeps its last value. Put when the value was updated in a tile or agenda note, so an old value reads as old.
+- **Say how long a value stays true:** put `"fresh_for": <minutes>` in the package, a little above the refresher's interval (`90` for an hourly task, `1500` for a daily one). If the task stops (turned off, the PC slept through it, the script broke), the marble dims and its card says "Not updated since 14:00" instead of showing an old value as current. The next write brings it back. It counts from the file's own write time, also across a Marbles restart. Allowed: 0.1 to 10080 minutes.
 
 ## Show it
 

@@ -1073,6 +1073,47 @@ fn a_package_file_shows_updates_and_leaves_while_the_dock_runs() {
     dock.wait_for("the package's marble to leave", |s| island(s, "island/live").is_null());
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_package_goes_old_after_its_fresh_for_and_a_rewrite_brings_it_back() {
+    let beside = |name: &str| std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.{name}"));
+    let folder = beside("packages");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("aging.json");
+    let _ = std::fs::remove_file(&file);
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let uptime = json!({ "title": "Uptime", "fresh_for": 0.1, "parts": [["glyph", "chart"], ["detail", "shop"], ["title", "All 3 up"]],
+                         "tiles": [{ "key": "shop", "label": "shop.example.com", "value": "Up", "note": "200 OK" }] });
+    std::fs::write(&file, uptime.to_string()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while dock.run(&["pick", "show:island/aging"]).code != 0 {
+        assert!(Instant::now() < deadline, "the package never reached the dock");
+        thread::sleep(Duration::from_millis(100));
+    }
+    let fresh = dock.wait_for("the package's marble", |s| texts_of(s, "island/aging").contains(&"All 3 up".to_string()));
+    assert_eq!(island(&fresh, "island/aging")["status"]["old"], false, "{fresh}");
+    assert_eq!(dock.run(&["shot", &beside("fresh.png").to_string_lossy()]).code, 0);
+
+    let old = dock.within("the marble to go old", Duration::from_secs(15), |s| island(s, "island/aging")["status"]["old"] == true);
+    assert_eq!(island(&old, "island/aging")["status"]["tone"], "Calm", "an old widget stays calm");
+    assert_eq!(texts_of(&old, "island/aging"), ["shop", "All 3 up"], "an old marble keeps its value");
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(dock.run(&["shot", &beside("old.png").to_string_lossy()]).code, 0);
+    let open: Value = serde_json::from_str(&dock.run(&["card", "open", "island/aging"]).out).unwrap();
+    let notes: Vec<Value> =
+        open["sections"].as_array().into_iter().flatten().filter_map(|s| s["notes"].as_array()).flatten().cloned().collect();
+    assert!(notes.iter().any(|note| note["text"].as_str().is_some_and(|text| text.starts_with("Not updated since "))), "{open}");
+    thread::sleep(Duration::from_millis(800));
+    assert_eq!(dock.run(&["shot", &beside("old-card.png").to_string_lossy()]).code, 0);
+    dock.run(&["card", "close"]);
+
+    std::fs::write(&file, uptime.to_string()).unwrap();
+    dock.wait_for("the rewrite to bring it back", |s| island(s, "island/aging")["status"]["old"] == false);
+    std::fs::remove_file(&file).unwrap();
+    dock.wait_for("the package's marble to leave", |s| island(s, "island/aging").is_null());
+}
+
 fn menu_after(dock: &Dock, key: &str) -> Value {
     let run = dock.run(&["menu", "key", key]);
     assert_eq!(run.code, 0, "{}", run.err);
