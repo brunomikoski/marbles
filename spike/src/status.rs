@@ -226,11 +226,22 @@ impl Item {
 pub struct Status {
     pub tone: Tone,
     pub parts: Vec<Part>,
+    pub old: Vec<bool>,
 }
 
 impl Status {
     pub fn new(tone: Tone, parts: Vec<Part>) -> Self {
-        Self { tone, parts }
+        Self { tone, parts, old: Vec::new() }
+    }
+
+    pub fn aged(mut self) -> Self {
+        let segments = self.parts.split(|part| *part == Part::Divider).count();
+        self.old = vec![true; segments];
+        self
+    }
+
+    pub fn is_old(&self, segment: usize) -> bool {
+        self.old.get(segment).copied().unwrap_or(false)
     }
 
     pub fn alerts(&self) -> bool {
@@ -257,7 +268,8 @@ impl Status {
 
     fn within(mut self, limit: usize) -> Self {
         let mut parts = Vec::new();
-        for segment in self.parts.split(|part| *part == Part::Divider).take(MAX_SEGMENTS) {
+        let mut old = Vec::new();
+        for (index, segment) in self.parts.split(|part| *part == Part::Divider).take(MAX_SEGMENTS).enumerate() {
             let kept = fit(segment, self.tone, limit);
             if kept.is_empty() {
                 continue;
@@ -266,24 +278,33 @@ impl Status {
                 parts.push(Part::Divider);
             }
             parts.extend(kept);
+            old.push(self.is_old(index));
         }
         self.parts = parts;
+        self.old = trimmed(old);
         self
     }
 
     pub fn join(statuses: impl IntoIterator<Item = Status>) -> Self {
         let mut parts = Vec::new();
+        let mut old = Vec::new();
         let mut tone = Tone::Calm;
         for status in statuses {
             if status.tone.rank(false) < tone.rank(false) {
                 tone = status.tone;
             }
-            if !parts.is_empty() {
-                parts.push(Part::Divider);
+            for (index, segment) in status.parts.split(|part| *part == Part::Divider).enumerate() {
+                if segment.is_empty() {
+                    continue;
+                }
+                if !parts.is_empty() {
+                    parts.push(Part::Divider);
+                }
+                parts.extend_from_slice(segment);
+                old.push(status.is_old(index));
             }
-            parts.extend(status.parts);
         }
-        Self::new(tone, parts).conform()
+        Self { tone, parts, old }.conform()
     }
 
     pub fn summary(&self) -> String {
@@ -295,8 +316,19 @@ impl Status {
                 _ => None,
             })
             .collect();
-        format!("{:?} [{}]", self.tone, texts.join(" · "))
+        let old = match self.old.contains(&true) {
+            true => " old",
+            false => "",
+        };
+        format!("{:?}{old} [{}]", self.tone, texts.join(" · "))
     }
+}
+
+fn trimmed(mut old: Vec<bool>) -> Vec<bool> {
+    while old.last() == Some(&false) {
+        old.pop();
+    }
+    old
 }
 
 pub trait Integration {
@@ -334,6 +366,7 @@ pub trait Integration {
         Vec::new()
     }
     fn wake(&self, now: Instant) -> Option<Duration>;
+    fn backdate(&mut self, _: Duration, _: Instant) {}
     fn meeting(&self, _: Instant) -> Option<String> {
         None
     }
@@ -478,5 +511,17 @@ mod tests {
         let calm = Status::new(Tone::Calm, vec![Part::Title("a".into())]);
         let asking = Status::new(Tone::Attention, vec![Part::Title("b".into())]);
         assert_eq!(Status::join([calm, asking]).tone, Tone::Attention);
+    }
+
+    #[test]
+    fn a_merged_island_dims_only_the_old_member_s_segments() {
+        let fresh = Status::new(Tone::Calm, vec![Part::Title("a".into())]);
+        let old = Status::new(Tone::Calm, vec![Part::Title("b".into()), Part::Divider, Part::Title("c".into())]).aged();
+        let joined = Status::join([fresh.clone(), Status::new(Tone::Calm, Vec::new()), old]);
+        assert_eq!(joined.parts.len(), 5);
+        assert_eq!([joined.is_old(0), joined.is_old(1), joined.is_old(2)], [false, true, true]);
+        assert!(joined.summary().starts_with("Calm old ["), "{}", joined.summary());
+        let alone = Status::join([fresh.clone()]);
+        assert_eq!(alone, fresh.conform(), "a fresh status carries no old marks");
     }
 }

@@ -253,7 +253,7 @@ fn status(s: &Status) -> Value {
             _ => None,
         })
         .collect();
-    json!({ "tone": format!("{:?}", s.tone), "texts": texts })
+    json!({ "tone": format!("{:?}", s.tone), "texts": texts, "old": s.old.contains(&true) })
 }
 
 fn item(i: &Item) -> Value {

@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 use windows::core::HSTRING;
@@ -247,6 +247,7 @@ fn load_package(path: &Path, sources: &mut Vec<Box<dyn Integration>>, now: Insta
     let Some(id) = package_id(path) else {
         return Err(refused("a package is a .json file".into()));
     };
+    let written = std::fs::metadata(path).and_then(|meta| meta.modified()).map_err(|e| refused(e.to_string()))?;
     let text = std::fs::read_to_string(path).map_err(|e| refused(e.to_string()))?;
     let text = text.trim_start_matches('\u{feff}');
     let manifest = serde_json::from_str::<Value>(text).map_err(|e| refused(format!("the file is not JSON: {e}")))?;
@@ -259,6 +260,10 @@ fn load_package(path: &Path, sources: &mut Vec<Box<dyn Integration>>, now: Insta
         return Err(refused(error.unwrap_or(outcome)));
     }
     let loaded = format!("island/{id}");
+    let age = SystemTime::now().duration_since(written).unwrap_or_default();
+    if let Some(source) = sources.iter_mut().find(|source| source.id() == loaded) {
+        source.backdate(age, now);
+    }
     note!("package loaded: {loaded}");
     Ok(loaded)
 }
@@ -342,6 +347,24 @@ mod tests {
         assert_eq!(sources[0].fields().len(), 1);
         let sections = sources[0].sections(now);
         assert!(matches!(&sections[..], [crate::status::Section::Tiles(tiles)] if tiles[0].value == "4 rounds"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_package_file_older_than_its_fresh_for_loads_old() {
+        let dir = std::env::temp_dir().join(format!("smart-dock-pkg-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("uptime.json");
+        let body = json!({ "title": "Uptime", "fresh_for": 90, "parts": [["glyph", "chart"], ["title", "All 3 up"]] });
+        std::fs::write(&file, body.to_string()).unwrap();
+        let two_hours = Duration::from_secs(2 * 60 * 60);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(SystemTime::now() - two_hours).unwrap();
+        let mut sources: Vec<Box<dyn Integration>> = Vec::new();
+        let now = Instant::now();
+        assert_eq!(load_packages_from(&dir, &mut sources, now), ["island/uptime"]);
+        assert!(sources[0].idle(now).is_old(0), "the file's own write time counts, also across a restart");
+        assert_eq!(sources[0].wake(now), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

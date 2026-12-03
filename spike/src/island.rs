@@ -22,6 +22,7 @@ const SWAP_BLUR: f32 = 5.0;
 const BLUR_ROOM: f32 = 10.0;
 const USAGE_WARN: f32 = 0.8;
 const DIVIDER_WEIGHT: f32 = 0.75;
+const OLD_INK: f32 = 0.5;
 
 pub const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 pub const INK2: Rgba = Rgba(0.922, 0.922, 0.961, 0.74);
@@ -317,7 +318,22 @@ fn items(status: &Status, count: usize, light: bool) -> Vec<Item> {
         Tone::Alert => (INK, RED_INK2, RED_TRACK),
     };
     let calm = status.tone == Tone::Calm;
-    status.parts.iter().take(count).map(|part| draw_part(part, calm, ink, ink2, track)).collect()
+    let mut segment = 0;
+    let mut drawn = Vec::new();
+    for part in status.parts.iter().take(count) {
+        let item = draw_part(part, calm, ink, ink2, track);
+        if *part == Part::Divider {
+            segment += 1;
+            drawn.push(item);
+            continue;
+        }
+        if !status.is_old(segment) {
+            drawn.push(item);
+            continue;
+        }
+        drawn.push(item.faded(OLD_INK));
+    }
+    drawn
 }
 
 pub fn draw_glyph(glyph: &Glyph, color: Rgba) -> Item {
@@ -391,6 +407,20 @@ mod tests {
             assert_eq!((rule.0, rule.1, rule.2), (track.0, track.1, track.2));
             assert!(rule.3 < track.3, "{tone:?} divider alpha {} not under its ring track {}", rule.3, track.3);
         }
+    }
+
+    #[test]
+    fn an_old_segment_draws_at_half_ink_and_its_neighbours_stay_full() {
+        let fresh = Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Chart, LIMIT_RED), Part::Title("a".into())]);
+        let old = Status::new(Tone::Calm, vec![Part::Title("b".into())]).aged();
+        let drawn = items(&Status::join([fresh, old]), 4, false);
+        let Item::Chart(glyph) = &drawn[0] else { panic!("expected the chart glyph") };
+        let Item::Text { color: a, .. } = &drawn[1] else { panic!("expected the first title") };
+        let Item::Rule(rule) = &drawn[2] else { panic!("expected a divider") };
+        let Item::Text { color: b, .. } = &drawn[3] else { panic!("expected the old title") };
+        assert_eq!((*glyph, *a), (LIMIT_RED, INK));
+        assert!((rule.3 - 0.15).abs() < 1e-6, "the divider stays as it was: {}", rule.3);
+        assert_eq!(*b, Rgba(INK.0, INK.1, INK.2, INK.3 * OLD_INK));
     }
 
     #[test]

@@ -947,7 +947,7 @@ fn an_own_island_s_alert_tile_carries_its_tone_and_a_widget_s_is_refused() {
             { "key": "shop", "label": "shop.example.com", "value": "Up", "note": "212 ms", "tone": "calm" },
             { "key": "blog", "label": "blog.example.com", "value": "Down", "note": "since 10:42", "tone": "alert",
               "open": "https://blog.example.com" },
-            { "key": "docs", "label": "docs.example.com", "value": "Up", "note": "180 ms" },
+            { "key": "docs", "label": "docs.example.com", "value": "Up" },
         ],
     });
     let run = dock.send("island/uptime", uptime);

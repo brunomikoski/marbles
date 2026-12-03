@@ -232,6 +232,7 @@ A new island joins the group before the tray. When that stretch of the taskbar h
 | `tiles` | Optional, for any kind. Values shown on the card as tiles, three to a line, after any rows or agenda. Each tile has `key` (unique), `label` (the small line on top: `"shop.example.com"`), `value` (the large one: `"1,284"`), and optionally `note` (the small line under it: `"today ▲ 12.5%"`), `tone` and `open` (an `https://` link a click opens). On an `own` island, `tone` marks the tile that needs the user: `attention` (the user must act) or `alert` (something is down or failed) puts that tone's dot in the tile's corner and tints the tile, so the card shows which one it is. Leave it out, or send `calm`, for the rest. |
 | `notice` | Optional. One heads-up: the card rises by itself once to say something is about to start. It has `key`, `name`, `chip` (up to 18 characters: `"in 2 min"`), `text` (one quiet line) and optionally `open` (an `https://` link). It takes no tone. |
 | `fields` | Optional. Settings the user changes under the island's gear. See "Settings for your island" below. |
+| `fresh_for` | Optional. How many minutes the value stays true, from 0.1 to 10080 (a week): `90` for a job that runs every hour and may run a little late. Once that long has passed since the last post or file write the dock took, the island shows as old: its marble dims to half strength and its card adds "Not updated since 14:00". It stays calm, with no colour and no pulse. The next post or write the dock takes brings it back. Leave it out for a value that never goes old. |
 
 A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`, `"music"`, `"mic"`, or `"icon"` for the island's own icon), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
 
@@ -347,6 +348,7 @@ The reply is `{"island": "island/render", "fields": [...], "values": {"notify": 
 ### Keep it up to date
 
 - Change the island when your data changes, not on a timer. The lightest way is a package (below): the job that makes the data (a render, a script, a Claude task on this PC) writes the island's file as its last step, and nothing else has to run.
+- Say how long each value stays true with `fresh_for`. A job can stop without a word (its task was turned off, the PC slept through its run, the script broke), and without `fresh_for` its last value stays on the dock all day as if it were current. Set it a little above the job's interval: `90` for an hourly job.
 - To post instead, post as the job's last step. For a file another program writes, watch it with Windows' file events (`FileSystemWatcher` in PowerShell or .NET) and post on each change; wait a few hundred milliseconds after an event, since one save can raise several.
 - The inbox and the packages folder are on this PC. A job that runs in the cloud, such as a Claude routine on claude.ai, can do neither: something on this PC has to fetch its result and write the package.
 - The dock never starts your program. A watcher that must run whenever the user is signed in needs the user's own Startup shortcut or a scheduled task at logon; say so to the user rather than adding one unasked.
@@ -361,11 +363,12 @@ A package is an island kept as a file. Write the file and the island shows; writ
 - The dock watches the folder and checks each file as it checks a post. A file it refuses (bad JSON, a broken rule) leaves the island as it was, and the log ("Open log" in the right-click menu) says why.
 - To learn whether the dock took your file, run `marbles-cli send package/<id> '{}'` right after writing it. It reads the file again and prints `ok`, or prints the reason and exits 1, so a scheduled job can report a refusal instead of failing quietly.
 - Write the whole file each time, in UTF-8; a byte order mark at its start is fine. Windows PowerShell 5.1 reads a `.ps1` script saved without a byte order mark as ANSI, so a script for it spells symbols out, as in `[char]0x25B2` for ▲. Writing it under another name, such as `visitors.json.tmp`, and renaming it over the old one means the dock never reads half a file.
+- A package's `fresh_for` counts from the file's last write, also across a dock restart: a file an hourly job last wrote yesterday loads already old.
 - A widget from a package still waits for the user's "Show" tick, as a pushed one does (see "Route" above).
 - A post to `/island/<id>` replaces what a package shows until the file changes again or the dock restarts.
 
 ```powershell
-$json = @{ title = "Site visitors"; parts = @(@("glyph","chart"), @("detail","shop"), @("title","37 now"))
+$json = @{ title = "Site visitors"; fresh_for = 90; parts = @(@("glyph","chart"), @("detail","shop"), @("title","37 now"))
            tiles = @(@{ key = "shop"; label = "shop.example.com"; value = "1,284"; note = "today $([char]0x25B2) 12.5%" }) } | ConvertTo-Json -Depth 5
 $dir = "$env:LOCALAPPDATA\Marbles\data\packages"
 Set-Content "$dir\visitors.json.tmp" $json -Encoding utf8
@@ -386,6 +389,7 @@ The dock refuses a post that breaks one of these and says which:
 7. At most 8 settings fields, each a `toggle`, `pick`, `link` or `links` with a unique key and a label of up to 40 characters. A pick has 1 to 40 choices with unique values. A `default` must be a value the field accepts.
 8. An `icon` is SVG path text of at most 8,192 characters that starts with `M` and uses only the path commands `M L H V C S Q T A Z`. `["glyph", "icon"]` needs the island to have an `icon`.
 9. A heads-up is calm: `notice` is one object and takes no `tone`, so it never tints or pulses. Agenda keys are unique; `when` and a notice's `chip` are at most 18 characters; names, notes and the notice's `text` at most 120.
+10. `fresh_for` is a number of minutes from 0.1 to 10080 (a week).
 
 ### What the dock does for you
 
@@ -393,6 +397,7 @@ The dock refuses a post that breaks one of these and says which:
 - Shows six agenda lines and a "+3 more" line under them, and holds a heads-up for 7 s or while the pointer is on it.
 - Fits your icon to the glyph box and colours it with your accent or the tone's ink.
 - Merges posts that come faster than once a second; the island shows the latest.
+- Watches `fresh_for` for you: it wakes once, when the value goes old, and draws nothing while the dock is hidden. Your job only has to keep writing.
 - Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes, and a `success` item also leaves when a card that showed it closes; an activity with nothing left leaves the dock.
 - Layout: every island the user shows sits beside the others in the taskbar gap, in the order they were added. A pushed activity or own island joins the row by itself when it arrives and leaves with it; a pushed widget waits until the user picks it under "Show". When the row is wider than the gap, every island drops to its first part.
 - Merges: every island, pushed ones too, appears under "Merge with", so the user can merge yours with the world clock or with Claude Code. Your `fields` show behind the island's gear, and an island with `app` also gets "Keep on the dock when closed" there.

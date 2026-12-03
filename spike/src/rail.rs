@@ -336,7 +336,7 @@ impl App {
         self.place(self.statuses())
     }
 
-    fn widths(&self, at: usize, status: &Status) -> Result<(f32, f32)> {
+    pub(crate) fn widths(&self, at: usize, status: &Status) -> Result<(f32, f32)> {
         let lane = &self.lanes[at];
         let rail = &self.rails[lane.rail];
         if !rail.bar.horizontal() {
@@ -364,7 +364,8 @@ impl App {
                 let (roomy, full) = self.widths(at, &statuses[at])?;
                 // At one width for all, a group keeps the order of its saved spots however long each text grows.
                 let place = self.spot(key).filter(|spot| spot.bar == rail.bar.id).map(|spot| spot.place(length, capsule, scale));
-                wants.push(Want { place, roomy, full, least: capsule });
+                let new = self.spot(key).is_none() && self.lanes[at].seat.is_none();
+                wants.push(Want { place, new, roomy, full, least: capsule });
                 ends.push(self.hugs_end(key, r));
                 if held.is_some_and(|grab| grab.key == key) {
                     lifted = Some(slot);
@@ -409,18 +410,32 @@ impl App {
                 let size = seats[slot].map_or(wants[slot].full, |seat| seat.length);
                 seats[slot] = Some(Seat { along: grab.wish, length: size });
             }
+            let tray = spans.last().map_or(f32::MIN, |span| span.0);
             let mut fit = Vec::new();
             let mut tints = Vec::new();
-            for (&at, seat) in on.iter().zip(seats) {
+            let mut landed = Vec::new();
+            for (slot, (&at, seat)) in on.iter().zip(seats).enumerate() {
                 let lane = &mut self.lanes[at];
                 let status = statuses[at].clone();
                 let key = lane.key().to_string();
                 tints.push((key.clone(), island::tint(status.tone)));
                 lane.seat = seat;
                 lane.island.show(status, seat.map_or(capsule, |seat| seat.length))?;
-                if let Some(seat) = seat {
-                    fit.push((key, seat.along, seat.length));
+                let Some(seat) = seat else {
+                    continue;
+                };
+                if wants[slot].new && seat.along < tray {
+                    landed.push((key.clone(), seat));
                 }
+                fit.push((key, seat.along, seat.length));
+            }
+            let id = self.rails[r].bar.id.clone();
+            for (key, seat) in &landed {
+                self.set_spot(key, Some(Spot::at(&id, *seat, length, scale, true)));
+                note!("{key} had no room by the tray on {id}, so it landed in the stretch before");
+            }
+            if !landed.is_empty() {
+                self.keep();
             }
             let stage = &mut self.rails[r].stage;
             stage.fit(&fit);

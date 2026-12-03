@@ -310,7 +310,7 @@ struct PlannedTile {
     key: String,
     label: draw::Line,
     value: draw::Line,
-    note: draw::Line,
+    note: Option<draw::Line>,
     dot: Option<(Rgba, bool)>,
 }
 
@@ -1025,7 +1025,8 @@ impl Card {
             }
             Block::Tiles(tiles) => {
                 let columns = tiles.len().clamp(1, TILE_COLUMNS) as f32;
-                let column = tiles.iter().map(|t| t.label.width.max(t.value.width).max(t.note.width)).fold(0.0, f32::max);
+                let note = |tile: &PlannedTile| tile.note.as_ref().map_or(0.0, |note| note.width);
+                let column = tiles.iter().map(|t| t.label.width.max(t.value.width).max(note(t))).fold(0.0, f32::max);
                 let inner = column + (TILE_PAD * s).round() * 2.0;
                 (INSET * s).round() * 2.0 + inner * columns + (TILE_GAP * s).round() * (columns - 1.0)
             }
@@ -1290,7 +1291,9 @@ impl Card {
                 self.dot(sheet, at, y + tile_pad + tile.label.height / 2.0, tone, breathe)?;
             }
             self.put(sheet, &tile.value, x, y + tile_pad + small)?;
-            self.put(sheet, &tile.note, x, y + tile_pad + small + big)?;
+            if let Some(note) = &tile.note {
+                self.put(sheet, note, x, y + tile_pad + small + big)?;
+            }
             spots.push(Spot { left, top: y, width: column, height, hit: Some(Hit::Open(tile.key)) });
         }
         Ok(y + height)
@@ -1707,6 +1710,10 @@ impl Card {
         let mut planned = Vec::new();
         for tile in tiles {
             let dot = tone_dot(tile.tone, &p);
+            let note = match tile.note.is_empty() {
+                true => None,
+                false => Some(self.painter.line(&[draw::Item::Small(clip(&tile.note, TILE_TEXT_LIMIT), p.ink2)], small)?),
+            };
             let mut label = vec![draw::Item::Small(clip(&tile.label, TILE_TEXT_LIMIT), p.ink2)];
             if dot.is_some() {
                 label.push(draw::Item::Slot(DOT_SLOT));
@@ -1715,7 +1722,7 @@ impl Card {
                 key: tile.key.clone(),
                 label: self.painter.line(&label, small)?,
                 value: self.painter.line(&[draw::Item::Big(clip(&tile.value, TILE_TEXT_LIMIT), p.ink)], big)?,
-                note: self.painter.line(&[draw::Item::Small(clip(&tile.note, TILE_TEXT_LIMIT), p.ink2)], small)?,
+                note,
                 dot,
             });
         }

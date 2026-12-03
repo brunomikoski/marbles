@@ -3,12 +3,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+use crate::clock;
 use crate::draw::Rgba;
 use crate::fetch;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::settings::{Choice, Field, Kind as FieldKind};
-use crate::status::{Action, Glyph, Integration, Item, Notice, Part, Section, Slot, Status, Tile, Tone, MAX_SEGMENTS, TEXT_LIMIT};
+use crate::status::{Action, Glyph, Integration, Item, Note, Notice, Part, Section, Slot, Status, Tile, Tone, MAX_SEGMENTS, TEXT_LIMIT};
 
 const PREFIX: &str = "island/";
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
@@ -20,8 +21,10 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 13] =
-    ["kind", "title", "summary", "accent", "icon", "app", "tone", "parts", "items", "agenda", "tiles", "notice", "fields"];
+const ISLAND_FIELDS: [&str; 14] =
+    ["kind", "title", "summary", "accent", "icon", "app", "tone", "parts", "items", "agenda", "tiles", "notice", "fields", "fresh_for"];
+const FRESH_LEAST: f64 = 0.1;
+const FRESH_MOST: f64 = 7.0 * 24.0 * 60.0;
 const AGENDA_LIMIT: usize = 32;
 const AGENDA_FIELDS: [&str; 6] = ["key", "when", "name", "note", "hot", "open"];
 const TILE_LIMIT: usize = 6;
@@ -61,6 +64,20 @@ pub struct Custom {
     notice: Option<(Notice, Action)>,
     fields: Vec<Field>,
     values: Map<String, Value>,
+    fresh: Option<Fresh>,
+}
+
+struct Fresh {
+    span: Duration,
+    until: Instant,
+    since: String,
+}
+
+impl Fresh {
+    fn new(span: Duration, age: Duration, now: Instant) -> Fresh {
+        let since = clock::local_time(clock::epoch().saturating_sub(age.as_secs()));
+        Fresh { span, until: now + span.saturating_sub(age), since }
+    }
 }
 
 struct Look {
@@ -99,6 +116,7 @@ struct Spec {
     tiles: Vec<(Tile, Action)>,
     notice: Option<(Notice, Action)>,
     fields: Vec<(Field, Value)>,
+    fresh: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -178,6 +196,7 @@ impl Custom {
             notice: None,
             fields: Vec::new(),
             values: Map::new(),
+            fresh: None,
         })
     }
 
@@ -195,6 +214,7 @@ impl Custom {
                 self.agenda.clear();
                 self.tiles.clear();
                 self.notice = None;
+                self.fresh = None;
                 Ok("ok".into())
             }
             _ => Err(format!("unknown route /{}/{path}; post to /{0} or /{0}/clear", self.id)),
@@ -229,6 +249,18 @@ impl Custom {
             })
             .collect();
         self.fields = spec.fields.into_iter().map(|(field, _)| field).collect();
+        self.fresh = spec.fresh.map(|span| Fresh::new(span, Duration::ZERO, now));
+    }
+
+    fn old(&self, now: Instant) -> bool {
+        self.fresh.as_ref().is_some_and(|fresh| now >= fresh.until)
+    }
+
+    fn shown(&self, status: Status, now: Instant) -> Status {
+        if !self.old(now) {
+            return status;
+        }
+        status.aged()
     }
 
     fn ended(&self, entry: &Entry, kind: Kind, now: Instant) -> Option<Instant> {
@@ -247,7 +279,7 @@ impl Custom {
         let running = entry.ended.is_none() && entry.status.tone == Tone::Calm;
         Item {
             key: entry.key.clone(),
-            status,
+            status: self.shown(status, now),
             busy: self.kind == Kind::Activity && running,
             source: "",
             name: entry.name.clone(),
@@ -311,7 +343,8 @@ impl Integration for Custom {
         let rows = Section::Rows(self.items(now));
         let agenda = Section::Agenda(self.agenda.iter().map(|(slot, _)| slot.clone()).collect());
         let tiles = Section::Tiles(self.tiles.iter().map(|(tile, _)| tile.clone()).collect());
-        let shown: Vec<Section> = [rows, agenda, tiles].into_iter().filter(|section| !section.is_empty()).collect();
+        let old = Section::Notes(self.fresh.iter().filter(|_| self.old(now)).map(stale).collect());
+        let shown: Vec<Section> = [rows, agenda, tiles, old].into_iter().filter(|section| !section.is_empty()).collect();
         if shown.is_empty() {
             return vec![Section::Rows(Vec::new())];
         }
@@ -322,11 +355,12 @@ impl Integration for Custom {
         self.notice.as_ref().map(|(notice, _)| notice.clone())
     }
 
-    fn idle(&self, _: Instant) -> Status {
-        match &self.resting {
+    fn idle(&self, now: Instant) -> Status {
+        let status = match &self.resting {
             Some(status) => status.clone(),
             None => Status::new(Tone::Calm, vec![Part::Glyph(self.look.glyph(), self.look.accent), Part::Title(self.title.clone())]),
-        }
+        };
+        self.shown(status, now)
     }
 
     fn open(&mut self, key: &str, _: Instant) -> Action {
@@ -353,7 +387,15 @@ impl Integration for Custom {
     }
 
     fn wake(&self, now: Instant) -> Option<Duration> {
-        self.entries.iter().filter_map(|entry| next(entry, now)).min()
+        let fresh = self.fresh.as_ref().and_then(|fresh| fresh.until.checked_duration_since(now)).filter(|wait| !wait.is_zero());
+        self.entries.iter().filter_map(|entry| next(entry, now)).chain(fresh).min()
+    }
+
+    fn backdate(&mut self, age: Duration, now: Instant) {
+        let Some(fresh) = &self.fresh else {
+            return;
+        };
+        self.fresh = Some(Fresh::new(fresh.span, age, now));
     }
 
     fn gone(&self, now: Instant) -> bool {
@@ -412,6 +454,10 @@ fn next(entry: &Entry, now: Instant) -> Option<Duration> {
     (at + KEEP).checked_duration_since(now).filter(|wait| !wait.is_zero())
 }
 
+fn stale(fresh: &Fresh) -> Note {
+    Note { key: String::new(), text: format!("Not updated since {}", fresh.since), heading: false }
+}
+
 fn read(name: &str, value: &Value) -> Result<Spec, String> {
     let Some(map) = value.as_object() else {
         return Err("the body must be a JSON object, such as {\"kind\": \"activity\", \"title\": \"Blender\", ...}".into());
@@ -438,7 +484,24 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
         None => None,
     };
     let fields = declared(map.get("fields"))?;
-    Ok(Spec { kind, title, summary, look, app, resting, entries, agenda, tiles, notice, fields })
+    let fresh = fresh(map.get("fresh_for"))?;
+    Ok(Spec { kind, title, summary, look, app, resting, entries, agenda, tiles, notice, fields, fresh })
+}
+
+fn fresh(value: Option<&Value>) -> Result<Option<Duration>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let problem =
+        || format!("fresh_for is how many minutes the value stays true, a number from {FRESH_LEAST} to {FRESH_MOST} (a week), such as 90");
+    let minutes = value.as_f64().ok_or_else(problem)?;
+    if minutes < FRESH_LEAST {
+        return Err(problem());
+    }
+    if minutes > FRESH_MOST {
+        return Err(problem());
+    }
+    Ok(Some(Duration::from_secs_f64(minutes * 60.0)))
 }
 
 fn agenda(value: Option<&Value>) -> Result<Vec<(Slot, Action)>, String> {
@@ -1247,11 +1310,72 @@ mod tests {
             (json!({ "kind": "activity", "title": "a" }), "needs tone and parts, or items"),
             (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "spark"]], "items": [] }), "no items"),
             (json!({ "kind": "own", "title": "a", "items": [] }), "own island needs"),
+            (
+                json!({ "kind": "widget", "title": "a", "fresh_for": "90", "parts": [["glyph", "spark"]] }),
+                "fresh_for is how many minutes the value stays true, a number from 0.1 to 10080 (a week), such as 90",
+            ),
+            (json!({ "kind": "widget", "title": "a", "fresh_for": 0, "parts": [["glyph", "spark"]] }), "fresh_for is how many minutes"),
+            (json!({ "kind": "widget", "title": "a", "fresh_for": -30, "parts": [["glyph", "spark"]] }), "fresh_for is how many minutes"),
+            (json!({ "kind": "widget", "title": "a", "fresh_for": 20000, "parts": [["glyph", "spark"]] }), "10080 (a week)"),
+            (json!({ "kind": "widget", "title": "a", "fresh": 90, "parts": [["glyph", "spark"]] }), "unknown field \"fresh\""),
         ];
         for (value, words) in cases {
             let error = refusal(value);
             assert!(error.contains(words), "expected \"{words}\" in: {error}");
         }
+    }
+
+    fn uptime(text: &str) -> Value {
+        json!({
+            "kind": "widget",
+            "title": "Uptime",
+            "fresh_for": 90,
+            "parts": [["glyph", "chart"], ["title", text]],
+            "tiles": [{ "key": "shop", "label": "shop.example.com", "value": "Up" }],
+        })
+    }
+
+    #[test]
+    fn a_value_goes_old_after_fresh_for_and_the_next_write_brings_it_back() {
+        let start = Instant::now();
+        let span = Duration::from_secs(90 * 60);
+        let mut island = island(uptime("All 3 up"), start);
+        assert_eq!(island.wake(start), Some(span), "the dock wakes once, when the value goes old");
+        assert!(!island.idle(start).is_old(0));
+        assert_eq!(island.sections(start).len(), 1);
+
+        let late = start + span;
+        assert!(island.idle(late).is_old(0));
+        assert_eq!(island.idle(late).tone, Tone::Calm, "an old widget stays calm");
+        assert_eq!(island.wake(late), None, "an old value has nothing left to wake for");
+        let sections = island.sections(late);
+        let [Section::Tiles(_), Section::Notes(notes)] = &sections[..] else {
+            panic!("the card says the value is old under its tiles: {sections:?}");
+        };
+        assert!(notes[0].text.starts_with("Not updated since "), "{}", notes[0].text);
+
+        assert!(island.take("", b"{}", late).is_err());
+        assert!(island.idle(late).is_old(0), "a refused write leaves the value old");
+        post(&mut island, uptime("All 3 up"));
+        assert!(!island.idle(late).is_old(0), "the next accepted write brings it back");
+        let mut promise_dropped = uptime("All 3 up");
+        promise_dropped.as_object_mut().unwrap().remove("fresh_for");
+        post(&mut island, promise_dropped);
+        assert_eq!(island.wake(Instant::now() + span * 2), None);
+        assert!(!island.idle(Instant::now() + span * 2).is_old(0));
+    }
+
+    #[test]
+    fn a_package_file_s_age_counts_against_its_fresh_for() {
+        let now = Instant::now();
+        let mut job = render("calm", 0.4, "40%");
+        job["fresh_for"] = json!(0.5);
+        assert!(island(job, now).items(now + Duration::from_secs(30))[0].status.is_old(0), "an activity's rows go old too");
+        let mut widget = island(uptime("All 3 up"), now);
+        widget.backdate(Duration::from_secs(60 * 60), now);
+        assert_eq!(widget.wake(now), Some(Duration::from_secs(30 * 60)));
+        widget.backdate(Duration::from_secs(5 * 60 * 60), now);
+        assert!(widget.idle(now).is_old(0), "a file older than its promise is old as soon as it loads");
     }
 
     #[test]

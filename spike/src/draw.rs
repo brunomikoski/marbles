@@ -90,6 +90,38 @@ pub enum Item {
     Slot(f32),
 }
 
+impl Item {
+    pub fn faded(self, by: f32) -> Item {
+        let fade = |color: Rgba| Rgba(color.0, color.1, color.2, color.3 * by);
+        match self {
+            Item::Icon(icon, color) => Item::Icon(icon, fade(color)),
+            Item::Music(color) => Item::Music(fade(color)),
+            Item::Mic(color) => Item::Mic(fade(color)),
+            Item::Mark(color) => Item::Mark(fade(color)),
+            Item::Star(color) => Item::Star(fade(color)),
+            Item::Check(color) => Item::Check(fade(color)),
+            Item::Chevron(color) => Item::Chevron(fade(color)),
+            Item::Earlier(color) => Item::Earlier(fade(color)),
+            Item::Clock(color) => Item::Clock(fade(color)),
+            Item::Calendar(color) => Item::Calendar(fade(color)),
+            Item::Chart(color) => Item::Chart(fade(color)),
+            Item::Rule(color) => Item::Rule(fade(color)),
+            Item::Gear(color) => Item::Gear(fade(color)),
+            Item::Close(color) => Item::Close(fade(color)),
+            Item::Back(color) => Item::Back(fade(color)),
+            Item::Search(color) => Item::Search(fade(color)),
+            Item::Sliders(color) => Item::Sliders(fade(color)),
+            Item::Plus(color) => Item::Plus(fade(color)),
+            Item::Ring { value, track, fill } => Item::Ring { value, track: fade(track), fill: fade(fill) },
+            Item::Text { text, bold, color } => Item::Text { text, bold, color: fade(color) },
+            Item::Big(text, color) => Item::Big(text, fade(color)),
+            Item::Small(text, color) => Item::Small(text, fade(color)),
+            Item::SmallBold(text, color) => Item::SmallBold(text, fade(color)),
+            Item::Slot(width) => Item::Slot(width),
+        }
+    }
+}
+
 type Part = (f32, Option<(IDWriteTextLayout, f32)>);
 
 #[derive(Clone)]

@@ -59,6 +59,7 @@ pub struct Place {
 #[derive(Clone, Copy, Debug)]
 pub struct Want {
     pub place: Option<Place>,
+    pub new: bool,
     pub roomy: f32,
     pub full: f32,
     pub least: f32,
@@ -120,6 +121,23 @@ fn fits(span: (f32, f32), wants: &[Want], starts: &[usize], ends: &[usize], size
     used <= span.1 - span.0 + 0.5
 }
 
+fn land(free: &[(f32, f32)], wants: &[Want], homes: &mut [Home], order: &mut [f32], at: usize, space: f32) {
+    let last = free.len() - 1;
+    let usual = order[at];
+    for k in std::iter::once(last).chain((0..last).rev()) {
+        homes[at] = Some((k, true));
+        order[at] = usual;
+        if k != last {
+            order[at] = f32::MIN;
+        }
+        if fits(free[k], wants, &group(homes, order, k, false), &group(homes, order, k, true), Size::Full, space) {
+            return;
+        }
+    }
+    homes[at] = Some((last, true));
+    order[at] = usual;
+}
+
 fn refuge(free: &[(f32, f32)], from: usize, tried: &[usize]) -> Home {
     let far = |at: &usize| {
         if *at < from {
@@ -134,18 +152,31 @@ fn refuge(free: &[(f32, f32)], from: usize, tried: &[usize]) -> Home {
 // Seats every island in the free stretches of one taskbar. Each island belongs to a group that hugs one end of
 // a stretch: the stretch around its place, or the nearest one. Groups pack from their end with one space between
 // islands, in the order of their places. Islands nobody placed join the group against the tray, nearest the
-// tray. A stretch shows its islands roomy when they all fit, at their usual size when that fits, and round
-// otherwise; when even round ones overflow, the innermost moves to the nearest stretch it has not tried.
+// tray. One just arriving goes there only while every island in that stretch keeps its usual size; otherwise it
+// takes the outer side of the group at the tray end of the nearest stretch where all keep theirs. A stretch shows
+// its islands roomy when they all fit, at their usual size when that fits, and round otherwise; when even round
+// ones overflow, the innermost moves to the nearest stretch it has not tried.
 pub fn settle(free: &[(f32, f32)], wants: &[Want], space: f32) -> Vec<Option<Seat>> {
     let mut seats = vec![None; wants.len()];
     let Some(&(_, tray)) = free.last() else {
         return seats;
     };
     let last = free.len() - 1;
-    let mut homes: Vec<Home> =
-        wants.iter().map(|want| Some(want.place.map_or((last, true), |place| (nearest(free, place.along), place.end)))).collect();
-    let order: Vec<f32> =
+    let mut homes: Vec<Home> = wants
+        .iter()
+        .map(|want| match (want.place, want.new) {
+            (Some(place), _) => Some((nearest(free, place.along), place.end)),
+            (None, true) => None,
+            (None, false) => Some((last, true)),
+        })
+        .collect();
+    let mut order: Vec<f32> =
         wants.iter().enumerate().map(|(at, want)| want.place.map_or(tray + 1.0 + at as f32, |place| place.along)).collect();
+    for at in 0..wants.len() {
+        if homes[at].is_none() {
+            land(free, wants, &mut homes, &mut order, at, space);
+        }
+    }
     let mut tried: Vec<Vec<usize>> = vec![Vec::new(); wants.len()];
     loop {
         let crowded = (0..free.len()).find_map(|k| {
@@ -294,11 +325,15 @@ mod tests {
     const SPACE: f32 = 12.0;
 
     fn loose(full: f32) -> Want {
-        Want { place: None, roomy: full, full, least: 40.0 }
+        Want { place: None, new: false, roomy: full, full, least: 40.0 }
+    }
+
+    fn arriving(full: f32) -> Want {
+        Want { place: None, new: true, roomy: full, full, least: 40.0 }
     }
 
     fn placed(along: f32, end: bool, full: f32) -> Want {
-        Want { place: Some(Place { along, end }), roomy: full, full, least: 40.0 }
+        Want { place: Some(Place { along, end }), new: false, roomy: full, full, least: 40.0 }
     }
 
     fn at(seats: &[Option<Seat>]) -> Vec<(f32, f32)> {
@@ -325,6 +360,29 @@ mod tests {
     }
 
     #[test]
+    fn a_new_island_lands_where_every_island_keeps_its_size() {
+        let free = [(100.0, 400.0), (900.0, 1040.0)];
+        let seats = settle(&free, &[loose(120.0), arriving(80.0)], SPACE);
+        assert_eq!(at(&seats), [(920.0, 120.0), (320.0, 80.0)], "no room by the tray, so the stretch before it");
+        let seats = settle(&[(100.0, 400.0), (900.0, 1300.0)], &[loose(120.0), arriving(80.0)], SPACE);
+        assert_eq!(at(&seats), [(1088.0, 120.0), (1220.0, 80.0)], "with room by the tray it goes there");
+    }
+
+    #[test]
+    fn a_new_island_takes_the_outer_side_so_the_others_stay_put() {
+        let free = [(100.0, 400.0), (900.0, 1040.0)];
+        let seats = settle(&free, &[placed(350.0, true, 100.0), loose(120.0), arriving(80.0)], SPACE);
+        assert_eq!(at(&seats), [(300.0, 100.0), (920.0, 120.0), (208.0, 80.0)]);
+    }
+
+    #[test]
+    fn with_no_room_anywhere_a_new_island_joins_the_tray_and_all_go_round() {
+        let free = [(100.0, 200.0), (900.0, 1040.0)];
+        let seats = settle(&free, &[loose(120.0), arriving(150.0)], SPACE);
+        assert_eq!(at(&seats), [(948.0, 40.0), (1000.0, 40.0)]);
+    }
+
+    #[test]
     fn a_placed_island_joins_the_end_of_its_stretch_and_never_the_buttons() {
         let free = [(100.0, 400.0), (900.0, 1500.0)];
         let seats = settle(&free, &[placed(500.0, true, 120.0)], SPACE);
@@ -346,7 +404,7 @@ mod tests {
 
     #[test]
     fn a_busy_island_grows_only_when_its_whole_stretch_has_room() {
-        let busy = Want { place: None, roomy: 150.0, full: 120.0, least: 40.0 };
+        let busy = Want { place: None, new: false, roomy: 150.0, full: 120.0, least: 40.0 };
         let wants = [busy, loose(100.0)];
         assert_eq!(at(&settle(&[(900.0, 1200.0)], &wants, SPACE)), [(938.0, 150.0), (1100.0, 100.0)]);
         assert_eq!(at(&settle(&[(900.0, 1150.0)], &wants, SPACE)), [(918.0, 120.0), (1050.0, 100.0)], "short of room, its usual size");

@@ -25,7 +25,7 @@ pub fn local_time(at: u64) -> String {
         return String::new();
     };
     let time = format!("{:02}:{:02}", local.wHour, local.wMinute);
-    if at.saturating_sub(epoch()) < SAME_DAY_SECS {
+    if at.abs_diff(epoch()) < SAME_DAY_SECS {
         return time;
     }
     format!("{} {time}", DAYS[local.wDayOfWeek as usize % 7])
