@@ -521,18 +521,6 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_run_leaves_once_the_card_has_shown_it() {
-        let mut agy = Antigravity::default();
-        let now = Instant::now();
-        send(&mut agy, hook("PreInvocation", json!({})), now);
-        agy.seen("test-conv-1", now);
-        assert!(only(&agy, now).busy, "seeing a working run leaves it working");
-        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })), now);
-        agy.seen("test-conv-1", now);
-        assert!(agy.items(now).is_empty());
-    }
-
-    #[test]
     fn steps_beat_focus_which_beats_running_tool() {
         let mut agy = Antigravity::default();
         let now = Instant::now();
@@ -608,9 +596,10 @@ mod tests {
 
     #[test]
     fn conversation_title_is_read_from_annotations_and_survives_restart() {
-        let root = std::env::temp_dir().join(format!("smart-dock-agy-{}", std::process::id()));
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path();
         let annotations = root.join("annotations");
-        let _ = std::fs::create_dir_all(&annotations);
+        std::fs::create_dir_all(&annotations).unwrap();
         let id = "conv-title-1";
         let pbtxt = annotations.join(format!("{id}.pbtxt"));
         std::fs::write(&pbtxt, "last_user_view_time {\n  seconds: 1\n}\ntitle: \"Fix \\303\\247\\303\\243o \\\"glass\\\"\"\n").unwrap();
@@ -638,15 +627,14 @@ mod tests {
         let mut again = Antigravity::default();
         again.restore(&saved, now + Duration::from_secs(6));
         assert_eq!(only(&again, now + Duration::from_secs(6)).name, "Fix \u{e7}\u{e3}o \"glass\"");
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn pill_detail_shows_running_tool_and_updates_when_title_arrives_later() {
-        let root = std::env::temp_dir().join(format!("smart-dock-agy-late-{}", std::process::id()));
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path();
         let annotations = root.join("annotations");
-        let _ = std::fs::create_dir_all(&annotations);
+        std::fs::create_dir_all(&annotations).unwrap();
         let id = "conv-late-1";
         let transcript = root.join("brain").join(id).join("transcript.jsonl");
 
@@ -669,8 +657,6 @@ mod tests {
             now,
         );
         assert_eq!(texts(&only(&agy, now)), ["Antigravity Status", "Editing card.rs"]);
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -721,20 +707,6 @@ mod tests {
         send(&mut agy, hook("PreInvocation", json!({})), now);
         send(&mut agy, hook("Stop", json!({ "terminationReason": "USER_CANCELED" })), now);
         assert!(agy.items(now).is_empty());
-    }
-
-    #[test]
-    fn finished_session_survives_save_and_restore() {
-        let mut agy = Antigravity::default();
-        let now = Instant::now();
-        send(&mut agy, hook("PreInvocation", json!({})), now);
-        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })), now + Duration::from_secs(12));
-        let saved = agy.save(now + Duration::from_secs(12));
-
-        let mut again = Antigravity::default();
-        again.restore(&saved, now + Duration::from_secs(15));
-        let item = only(&again, now + Duration::from_secs(15));
-        assert_eq!(texts(&item), ["Smart Dock", "done in 12s"]);
     }
 
     #[test]

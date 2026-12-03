@@ -297,11 +297,11 @@ mod tests {
 
     #[test]
     fn a_long_log_is_cut_at_a_line_start() {
-        let path = std::env::temp_dir().join(format!("marbles-report-tail-{}.log", std::process::id()));
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("tail.log");
         std::fs::write(&path, "first line\nsecond line\nthird\n").unwrap();
         assert_eq!(tail(&path, 15), "third\n");
         assert_eq!(tail(&path, 1000), "first line\nsecond line\nthird\n");
         assert_eq!(tail(&path.with_extension("missing"), 1000), "");
-        let _ = std::fs::remove_file(path);
     }
 }

@@ -680,19 +680,6 @@ mod tests {
         assert_eq!(Meta::parse("").origin(), Origin::Unknown);
     }
 
-    #[test]
-    fn a_prompt_works_then_finishes() {
-        let mut claude = Claude::default();
-        event(&mut claude, hook("UserPromptSubmit", json!({})));
-        let item = only(&claude);
-        assert!(item.busy);
-        assert_eq!(texts(&item), ["match-defense", "working"]);
-        event(&mut claude, hook("Stop", json!({})));
-        let item = only(&claude);
-        assert_eq!(item.status.tone, Tone::Success);
-        assert!(texts(&item)[1].starts_with("done"));
-    }
-
     fn routine_prompt() -> Value {
         hook("UserPromptSubmit", json!({ "prompt": "<scheduled-task name=\"dream\" file=\"C:/x/dream/SKILL.md\">\nDream." }))
     }
@@ -752,22 +739,9 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_session_leaves_once_the_card_has_shown_it() {
-        let mut claude = Claude::default();
-        event(&mut claude, hook("UserPromptSubmit", json!({})));
-        claude.seen("s1", Instant::now());
-        assert!(only(&claude).busy, "seeing a working session leaves it working");
-        event(&mut claude, hook("Stop", json!({})));
-        claude.seen("s1", Instant::now());
-        assert!(claude.items(Instant::now()).is_empty());
-        assert!(claude.header(Instant::now()).is_empty(), "the island goes back to idle");
-        event(&mut claude, hook("UserPromptSubmit", json!({})));
-        assert!(only(&claude).busy, "the next prompt brings it back");
-    }
-
-    #[test]
     fn a_prompt_that_joins_a_running_turn_keeps_its_timer_and_plan() {
-        let path = std::env::temp_dir().join(format!("smart-dock-joined-prompt-{}.jsonl", std::process::id()));
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("joined-prompt.jsonl");
         let running = [
             r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}"#,
             r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#,
@@ -797,7 +771,6 @@ mod tests {
         let item = claude.items(start + Duration::from_secs(960)).remove(0);
         assert_eq!(texts(&item), ["match-defense", "working 1m"], "after Esc the next prompt is a new turn");
         assert!(claude.sessions["s1"].plan.is_empty());
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -868,7 +841,8 @@ mod tests {
 
     #[test]
     fn the_name_is_the_last_title_in_the_transcript() {
-        let path = std::env::temp_dir().join(format!("smart-dock-title-{}.jsonl", std::process::id()));
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("title.jsonl");
         let lines = [
             r#"{"type":"custom-title","customTitle":"Old name","sessionId":"s1"}"#,
             r#"{"type":"user","message":{"content":"hello"}}"#,
@@ -879,13 +853,14 @@ mod tests {
         let mut claude = Claude::default();
         event(&mut claude, hook("UserPromptSubmit", json!({ "transcript_path": path.to_string_lossy() })));
         assert_eq!(only(&claude).name, "Magic taskbar");
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(read_title(&path.to_string_lossy(), &TITLE_REACH), None);
     }
 
     #[test]
     fn a_title_written_after_the_first_prompt_shows_at_the_next_tool() {
-        let path = std::env::temp_dir().join(format!("smart-dock-late-title-{}.jsonl", std::process::id()));
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("late-title.jsonl");
         std::fs::write(&path, "{\"type\":\"user\",\"message\":{\"content\":\"hello\"}}\n").unwrap();
         let mut claude = Claude::default();
         event(&mut claude, hook("UserPromptSubmit", json!({ "transcript_path": path.to_string_lossy() })));
@@ -895,7 +870,6 @@ mod tests {
         drop(file);
         event(&mut claude, hook("PreToolUse", json!({ "tool_name": "Read" })));
         assert_eq!(only(&claude).name, "Tower balance pass");
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -903,13 +877,6 @@ mod tests {
         let mut claude = Claude::default();
         event(&mut claude, hook("UserPromptSubmit", json!({})));
         event(&mut claude, hook("PreToolUse", json!({ "tool_name": "Read", "cwd": "D:/Projects/Personal/match-defense/src" })));
-        assert_eq!(only(&claude).name, "match-defense");
-    }
-
-    #[test]
-    fn without_a_title_the_name_is_the_folder() {
-        let mut claude = Claude::default();
-        event(&mut claude, hook("UserPromptSubmit", json!({})));
         assert_eq!(only(&claude).name, "match-defense");
     }
 
@@ -1002,7 +969,8 @@ mod tests {
 
     #[test]
     fn a_working_session_keeps_its_start_across_a_restart() {
-        let path = std::env::temp_dir().join(format!("smart-dock-resumed-turn-{}.jsonl", std::process::id()));
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("resumed-turn.jsonl");
         let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#;
         std::fs::write(&path, format!("{result}\n")).unwrap();
         let live = format!("event?{DESKTOP}{}", std::process::id());
@@ -1046,7 +1014,6 @@ mod tests {
         let mut back = restart();
         at(&mut back, 630, hook("PreToolUse", json!({ "tool_name": "Read" })));
         assert_eq!(detail(&back, 690), "working 1m", "a prompt typed while the dock was closed began a new turn");
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

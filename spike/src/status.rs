@@ -399,6 +399,7 @@ pub trait Integration {
     }
     fn wake(&self, now: Instant) -> Option<Duration>;
     fn backdate(&mut self, _: Duration, _: Instant) {}
+    fn hint(&mut self, _: Option<String>) {}
     fn rests(&self) -> bool {
         false
     }
@@ -561,5 +562,63 @@ mod tests {
         assert!(joined.summary().starts_with("Calm old ["), "{}", joined.summary());
         let alone = Status::join([fresh.clone()]);
         assert_eq!(alone, fresh.conform(), "a fresh status carries no old marks");
+    }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn tone() -> impl Strategy<Value = Tone> {
+            prop_oneof![Just(Tone::Calm), Just(Tone::Attention), Just(Tone::Success), Just(Tone::Alert)]
+        }
+
+        fn part() -> impl Strategy<Value = Part> {
+            prop_oneof![
+                Just(Part::Glyph(Glyph::Spark, Rgba(1.0, 1.0, 1.0, 1.0))),
+                (0.0f32..=1.0).prop_map(Part::Usage),
+                (0.0f32..=1.0).prop_map(Part::Progress),
+                "\\PC{0,40}".prop_map(Part::Title),
+                "\\PC{0,40}".prop_map(Part::Detail),
+                Just(Part::Beacon),
+                (1usize..=99).prop_map(Part::Count),
+                Just(Part::Divider),
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+
+            #[test]
+            fn conform_is_idempotent_and_enforces_guidelines_limits(
+                tone in tone(),
+                parts in prop::collection::vec(part(), 0..=25),
+                old in prop::collection::vec(any::<bool>(), 0..=8),
+            ) {
+                let conformed = Status { tone, parts, old }.conform();
+                prop_assert_eq!(conformed.clone().conform(), conformed.clone());
+                let dividers = conformed.parts.iter().filter(|p| **p == Part::Divider).count();
+                prop_assert!(dividers < MAX_SEGMENTS);
+                for segment in conformed.parts.split(|p| *p == Part::Divider) {
+                    if conformed.parts.is_empty() {
+                        continue;
+                    }
+                    prop_assert!(!segment.is_empty(), "empty segment in {:?}", conformed.parts);
+                    prop_assert!(segment.len() <= MAX_PARTS);
+                    let mut texts = 0;
+                    for (index, part) in segment.iter().enumerate() {
+                        match part {
+                            Part::Glyph(..) => prop_assert_eq!(index, 0),
+                            Part::Beacon => prop_assert_eq!(tone, Tone::Attention),
+                            Part::Title(s) | Part::Detail(s) => {
+                                texts += 1;
+                                prop_assert!(s.chars().count() <= TEXT_LIMIT);
+                            }
+                            _ => {}
+                        }
+                    }
+                    prop_assert!(texts <= MAX_TEXTS);
+                }
+            }
+        }
     }
 }

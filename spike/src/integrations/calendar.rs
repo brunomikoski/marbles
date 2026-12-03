@@ -1851,4 +1851,30 @@ mod tests {
         assert_eq!(weekday_code("-1FR"), Some((-1, 5)));
         assert_eq!(weekday_code("MO"), Some((0, 1)));
     }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+
+            #[test]
+            fn arbitrary_ical_never_panics(
+                summary in "\\PC{0,60}",
+                dtstart in "[0-9TZ:;=-]{0,30}",
+                rrule in "[A-Z0-9;=,-]{0,60}",
+                dur in "[-PT0-9DHMS]{0,20}",
+                raw in "\\PC{0,250}",
+            ) {
+                let feed = ics(&format!("BEGIN:VEVENT\r\nSUMMARY:{summary}\r\nDTSTART:{dtstart}\r\nRRULE:{rrule}\r\nDURATION:{dur}\r\nEND:VEVENT\r\n"));
+                let from = at(2026, 12, 1, 0, 0);
+                let to = at(2026, 12, 8, 0, 0);
+                let _ = parse(&feed, from, to);
+                let _ = parse(&raw, from, to);
+                let _ = duration(&dur);
+                let _ = weekday_code(&rrule);
+            }
+        }
+    }
 }

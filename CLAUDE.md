@@ -46,7 +46,7 @@ Say in the pull request which pillar the change serves and what it costs the oth
 - Guard clauses and early returns. One check per guard.
 - Integrations never touch windows. They turn what they hear into `Item`s and `Status`es; the dock draws, clips and ranks.
 - Claude Code is the reference AI island. Claude Code, Codex and Antigravity share one core, `spike/src/integrations/agent.rs`: build an AI-island feature there, and keep each tool's file to turning its own events into the core's. `spike/src/integrations/parity.rs` runs the same scenarios against all three and lists each tool's gaps. A new feature adds its scenario there; a tool whose events cannot feed it adds the gap, named in the pull request and the commit.
-- New logic gets a unit test. New visible behaviour gets an end-to-end test in `spike/tests/dock.rs`, or at least a `marbles-cli shot` you have looked at.
+- Follow the rules under `## Testing` for unit and property tests. New visible behaviour gets an end-to-end test in `spike/tests/dock.rs`, or at least a `marbles-cli shot` you have looked at.
 - A visual change is not done until you have seen it. If you could not look, say "not seen".
 - A task is not done until it is pushed. When you finish, commit your own files and push, without asking. Until the first release, that is straight to `main`.
 
@@ -60,3 +60,13 @@ Say in the pull request which pillar the change serves and what it costs the oth
 - The Google client secret is built in from `GOOGLE_DESKTOP_CLIENT_SECRET` in the environment or the git-ignored `.env.local` (see `spike/build.rs`). Without it the build warns and sign-in fails with a plain message.
 - Several agent sessions may share this checkout. Stage only your own changes. Never switch branches, stash or reset here.
 - Never commit the founder's wallpaper, taskbar capture or `.impeccable/review/` captures.
+
+## Testing
+
+- **What to unit test:** pure solvers and layout math, state machines, parsers, validation contracts, security and privacy invariants, and regressions for real bugs.
+- **What not to unit test:** invariants already proven by Rust's type system, trivial wrappers or algebraic identities, hardcoded visual constants (unless checking an invariant such as WCAG contrast), Win32/DWM/COM rendering layers (cover those in `spike/tests/dock.rs` or `marbles-cli shot`), or shared `agent.rs` behaviour already covered in `agent.rs` and `parity.rs`.
+- **Guardrails:**
+  - Never weaken, loosen, or delete an existing assertion just to make `cargo test` pass; if behaviour intentionally changed, state the test change explicitly in the commit and pull request.
+  - Assert behavioural contracts and error categories rather than fragile word-for-word UI copy, unless exact wording is part of an external protocol.
+  - Keep unit tests pure, deterministic, and fast: no `sleep()`, no silent early-return passes on missing hardware, and use `tempfile::TempDir` for any filesystem test.
+  - Use `proptest` with bounded strategies for pure algorithms, layout solvers, parsers, and text or Unicode state machines where invariants matter more than hand-picked examples.

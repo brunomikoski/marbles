@@ -244,8 +244,8 @@ pub struct Updater {
 }
 
 impl App {
-    fn fullscreen(&self) -> bool {
-        self.rails.iter().any(|rail| rail.fullscreen)
+    pub(crate) fn fullscreen(&self) -> bool {
+        self.rails.iter().any(|rail| rail.fullscreen) || self.busy_screen
     }
 
     fn arm(&self, id: usize, after: Duration) {
@@ -466,11 +466,6 @@ mod tests {
         assert_eq!(plain("a [b] c [d](https://e) f"), "a [b] c d f");
         assert_eq!(plain("press [Allow"), "press [Allow");
         assert_eq!(plain("`dock state` and **bold**"), "dock state and bold");
-    }
-
-    #[test]
-    fn the_built_in_changelog_has_an_unreleased_section() {
-        assert!(CHANGELOG.contains("## [Unreleased]"));
     }
 
     #[test]

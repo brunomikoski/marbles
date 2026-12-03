@@ -168,4 +168,22 @@ mod tests {
             }
         }
     }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+
+            #[test]
+            fn every_taskbar_colour_produces_valid_srgb(r in any::<u8>(), g in any::<u8>(), b in any::<u8>()) {
+                let out = marble(Rgba(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0));
+                for channel in [out.0, out.1, out.2] {
+                    prop_assert!(channel.is_finite() && (0.0..=1.0).contains(&channel), "{r},{g},{b} -> {out:?}");
+                }
+                prop_assert_eq!(out.3, 1.0);
+            }
+        }
+    }
 }

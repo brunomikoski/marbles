@@ -192,4 +192,40 @@ mod tests {
         assert!(typed("  \n ").is_empty());
         assert!(!typed(" ok ").is_empty());
     }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn edit() -> impl Strategy<Value = Edit> {
+            prop_oneof![
+                "\\PC{0,16}".prop_map(Edit::Type),
+                Just(Edit::Back),
+                Just(Edit::BackWord),
+                Just(Edit::Delete),
+                Just(Edit::Left),
+                Just(Edit::Right),
+                Just(Edit::Home),
+                Just(Edit::End),
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+
+            #[test]
+            fn arbitrary_edits_keep_caret_in_bounds_and_within_limit(
+                limit in 0usize..=64,
+                edits in prop::collection::vec(edit(), 1..=40),
+            ) {
+                let mut draft = Draft::default();
+                for edit in edits {
+                    draft.apply(edit, limit);
+                    prop_assert!(draft.text.chars().count() <= limit);
+                    prop_assert!(draft.caret <= draft.text.chars().count());
+                    prop_assert!(draft.text.chars().all(|ch| ch == '\n' || !ch.is_control()));
+                }
+            }
+        }
+    }
 }

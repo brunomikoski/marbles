@@ -949,3 +949,162 @@ fn span(took: Duration) -> String {
     }
     format!("{}h {}m", secs / 3600, secs % 3600 / 60)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inbox;
+
+    struct DummyTool;
+
+    impl Tool for DummyTool {
+        type Data = ();
+        const ID: &'static str = "dummy";
+        const TITLE: &'static str = "Dummy";
+        const SUMMARY: &'static str = "";
+        const APPS: &'static [&'static str] = &[];
+        const SOURCES: &'static [&'static str] = &["App"];
+        const INK: Rgba = Rgba(1.0, 1.0, 1.0, 1.0);
+
+        fn logo() -> Arc<Icon> {
+            Icon::built("M0 0H10V10Z", Rule::NonZero)
+        }
+
+        fn hear(agents: &mut Agents<Self>, route: &str, _: &str, input: &Value, reply: Reply, now: Instant) {
+            if route == "limits" {
+                let mut windows = Vec::new();
+                if let Some(w) = Window::read(300, &input["five"]) {
+                    windows.push(w);
+                }
+                if let Some(w) = Window::read(10080, &input["week"]) {
+                    windows.push(w);
+                }
+                agents.limits(windows);
+                reply.send("ok".into());
+                return;
+            }
+            let id = text(input, "id");
+            let session = agents.session(id);
+            session.source = "App";
+            session.folder(text(input, "cwd"));
+            match route {
+                "begin" => session.turn(now),
+                "finish" => session.finish(now, input["said"].as_str()),
+                "fail" => session.stop(Some("boom")),
+                _ => {}
+            }
+            reply.send("ok".into());
+        }
+
+        fn open(_: &str, _: &Session<Self>) -> Action {
+            Action::Focus(1)
+        }
+    }
+
+    fn send(agents: &mut Agents<DummyTool>, route: &str, body: Value, now: Instant) {
+        let (reply, _) = inbox::reply();
+        agents.receive(route, body.to_string().as_bytes(), reply, now);
+    }
+
+    fn details(item: &Item) -> Vec<&str> {
+        item.status
+            .parts
+            .iter()
+            .filter_map(|p| match p {
+                Part::Title(t) | Part::Detail(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn working_finishes_dims_after_lit_and_expires_after_kept() {
+        let mut agents = Agents::<DummyTool>::default();
+        let t0 = Instant::now();
+        send(&mut agents, "begin", json!({ "id": "s1", "cwd": "D:\\work\\my-app" }), t0);
+        let item = agents.items(t0).remove(0);
+        assert!(item.busy);
+        assert_eq!(details(&item), ["my-app", "working"]);
+
+        let t1 = t0 + Duration::from_secs(75);
+        assert_eq!(details(&agents.items(t1)[0]), ["my-app", "working 1m"]);
+
+        send(&mut agents, "finish", json!({ "id": "s1" }), t1);
+        let done = agents.items(t1).remove(0);
+        assert!(!done.busy);
+        assert_eq!(done.status.tone, Tone::Success);
+        assert_eq!(details(&done), ["my-app", "done in 1m 15s"]);
+        assert_eq!(agents.wake(t1), Some(LIT));
+
+        let calmed = t1 + LIT + Duration::from_secs(1);
+        assert_eq!(agents.items(calmed)[0].status.tone, Tone::Calm);
+        assert_eq!(agents.wake(calmed), Some(KEPT - LIT - Duration::from_secs(1)));
+        assert!(agents.items(t1 + KEPT).is_empty());
+    }
+
+    #[test]
+    fn seen_removes_finished_sessions_but_keeps_working_and_failed() {
+        let mut agents = Agents::<DummyTool>::default();
+        let now = Instant::now();
+        send(&mut agents, "begin", json!({ "id": "s1", "cwd": "D:/work/app" }), now);
+        agents.seen("s1", now);
+        assert!(agents.items(now)[0].busy);
+
+        send(&mut agents, "finish", json!({ "id": "s1" }), now);
+        agents.seen("s1", now);
+        assert!(agents.items(now).is_empty());
+        assert!(agents.header(now).is_empty());
+
+        send(&mut agents, "begin", json!({ "id": "s1", "cwd": "D:/work/app" }), now);
+        send(&mut agents, "fail", json!({ "id": "s1", "cwd": "D:/work/app" }), now);
+        agents.seen("s1", now);
+        assert_eq!(agents.items(now)[0].status.tone, Tone::Alert);
+    }
+
+    #[test]
+    fn save_and_restore_keep_finished_sessions_and_live_limits_only() {
+        let mut agents = Agents::<DummyTool>::default();
+        let now = Instant::now();
+        let future = clock::epoch() + 3600;
+        send(&mut agents, "begin", json!({ "id": "s1", "cwd": "D:/work/app" }), now);
+        send(&mut agents, "finish", json!({ "id": "s1" }), now + Duration::from_secs(12));
+        send(
+            &mut agents,
+            "limits",
+            json!({
+                "five": { "used_percentage": 62.0, "resets_at": future },
+                "week": { "used_percentage": 10.0, "resets_at": 1 }
+            }),
+            now + Duration::from_secs(12),
+        );
+
+        let saved = agents.save(now + Duration::from_secs(12));
+        let mut restored = Agents::<DummyTool>::default();
+        restored.restore(&saved, now + Duration::from_secs(15));
+        assert_eq!(details(&restored.items(now + Duration::from_secs(15))[0]), ["app", "done in 12s"]);
+        assert_eq!(restored.live_windows().count(), 1);
+        assert!(restored.idle(now).parts.iter().any(|p| matches!(p, Part::Usage(_))));
+        restored.set("idle_limits", &json!(false)).unwrap();
+        assert!(!restored.idle(now).parts.iter().any(|p| matches!(p, Part::Usage(_))));
+        assert!(restored.set("bogus", &json!(true)).is_err());
+    }
+
+    #[test]
+    fn helpers_clean_folders_questions_commands_and_spans() {
+        assert_eq!(folder("D:\\Projects\\Smart Dock\\"), "Smart Dock");
+        assert_eq!(folder("D:/repo/.claude/worktrees/feat-x/sub"), "repo");
+        assert_eq!(asked("All set.\n\n**Commit both fixes?**\n"), Some("Commit both fixes?".into()));
+        assert_eq!(asked("Ready\u{ff1f}"), Some("Ready\u{ff1f}".into()));
+        assert_eq!(asked("All done."), None);
+        assert_eq!(asked(""), None);
+        assert_eq!(cut("a  b\nc", 10), "a b c");
+        assert_eq!(cut("a\u{e7}\u{e3}o\u{1f44d}xyz", 5), "a\u{e7}\u{e3}o\u{2026}");
+        assert_eq!(running("\n  # step\n  cargo test\n").as_deref(), Some("Running # step"));
+        assert!(Window::read(300, &json!({ "used_percentage": f64::NAN, "resets_at": 100 })).is_none());
+        let w = Window::read(300, &json!({ "used_percentage": 140.0, "resets_at": 100 })).unwrap();
+        assert_eq!((w.used, w.label(), w.short()), (100.0, "5-hour".into(), "5h".into()));
+        assert_eq!(Window::read(10080, &json!({ "used_percent": 12.0, "resetsAt": 100 })).unwrap().label(), "Weekly");
+        assert_eq!(span(Duration::from_secs(3665)), "1h 1m");
+        assert_eq!(working(Duration::from_secs(3665)), "working 1h 1m");
+    }
+}

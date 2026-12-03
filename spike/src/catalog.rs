@@ -10,6 +10,7 @@ use windows::Win32::Storage::FileSystem::{
 
 use crate::inbox::{self, Post};
 use crate::integrations::custom;
+use crate::refresh::{self, Refresh};
 use crate::status::Integration;
 
 pub const ROUTE: &str = "package";
@@ -111,7 +112,7 @@ pub fn auto_setup(detected: &[String], lanes: &mut Vec<Vec<String>>) -> Vec<Stri
     added
 }
 
-const PACKAGE_ONLY: [&str; 3] = ["id", "version", "author"];
+const PACKAGE_ONLY: [&str; 4] = ["id", "version", "author", "refresh"];
 
 pub fn packages_dir() -> Option<PathBuf> {
     let folder = match std::env::var("SMART_DOCK_PORT") {
@@ -231,6 +232,18 @@ pub fn sync_package(
     Ok(())
 }
 
+pub fn refresh_of(island: &str) -> Option<(Refresh, Duration)> {
+    let name = island.strip_prefix("island/")?;
+    let dir = packages_dir()?;
+    let path = dir.join(format!("{name}.json"));
+    let written = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok()?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let manifest = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).ok()?;
+    let mut declared = refresh::read(manifest.get("refresh")?).ok()?;
+    declared.script = dir.join(&declared.script);
+    Some((declared, SystemTime::now().duration_since(written).unwrap_or_default()))
+}
+
 fn package_id(path: &Path) -> Option<String> {
     let json = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json"));
     if !json {
@@ -278,6 +291,9 @@ fn package_body(id: &str, manifest: &Value) -> Result<Value, String> {
             return Err(format!("id \"{named}\" does not match the file name; name the file {named}.json, or leave id out"));
         }
     }
+    if let Some(declared) = map.get("refresh") {
+        refresh::read(declared)?;
+    }
     let mut body = map.clone();
     for key in PACKAGE_ONLY {
         body.remove(key);
@@ -319,9 +335,8 @@ mod tests {
 
     #[test]
     fn manifest_loads_package_into_sources_with_fields() {
-        let dir = std::env::temp_dir().join(format!("smart-dock-pkg-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::TempDir::new().unwrap();
+        let dir = temp.path();
         let pkg = json!({
             "id": "focus-timer",
             "title": "Focus Timer",
@@ -339,7 +354,7 @@ mod tests {
         std::fs::write(dir.join("typo.json"), typo.to_string()).unwrap();
         let mut sources: Vec<Box<dyn Integration>> = Vec::new();
         let now = Instant::now();
-        let loaded = load_packages_from(&dir, &mut sources, now);
+        let loaded = load_packages_from(dir, &mut sources, now);
         assert_eq!(loaded, ["island/focus-timer"], "a package with an unknown field is refused, as a post is");
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0].title(), "Focus Timer");
@@ -347,14 +362,12 @@ mod tests {
         assert_eq!(sources[0].fields().len(), 1);
         let sections = sources[0].sections(now);
         assert!(matches!(&sections[..], [crate::status::Section::Tiles(tiles)] if tiles[0].value == "4 rounds"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_package_file_older_than_its_fresh_for_loads_old() {
-        let dir = std::env::temp_dir().join(format!("smart-dock-pkg-old-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::TempDir::new().unwrap();
+        let dir = temp.path();
         let file = dir.join("uptime.json");
         let body = json!({ "title": "Uptime", "fresh_for": 90, "parts": [["glyph", "chart"], ["title", "All 3 up"]] });
         std::fs::write(&file, body.to_string()).unwrap();
@@ -362,17 +375,15 @@ mod tests {
         std::fs::File::options().write(true).open(&file).unwrap().set_modified(SystemTime::now() - two_hours).unwrap();
         let mut sources: Vec<Box<dyn Integration>> = Vec::new();
         let now = Instant::now();
-        assert_eq!(load_packages_from(&dir, &mut sources, now), ["island/uptime"]);
+        assert_eq!(load_packages_from(dir, &mut sources, now), ["island/uptime"]);
         assert!(sources[0].idle(now).is_old(0), "the file's own write time counts, also across a restart");
         assert_eq!(sources[0].wake(now), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_package_file_shows_updates_and_leaves_with_its_file() {
-        let dir = std::env::temp_dir().join(format!("smart-dock-pkg-sync-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::TempDir::new().unwrap();
+        let dir = temp.path();
         let file = dir.join("visitors.json");
         let visitors = |count: &str| json!({ "title": "Site visitors", "parts": [["glyph", "chart"], ["title", count]] });
         let shows =
@@ -382,26 +393,26 @@ mod tests {
         let now = Instant::now();
 
         std::fs::write(&file, format!("\u{feff}{}", visitors("37 now"))).unwrap();
-        assert_eq!(sync_package(&dir, "visitors", &mut sources, &mut packages, now), Ok(()));
+        assert_eq!(sync_package(dir, "visitors", &mut sources, &mut packages, now), Ok(()));
         assert_eq!(packages, ["island/visitors"]);
         assert!(shows(&sources, "37 now"));
 
         std::fs::write(&file, visitors("52 now").to_string()).unwrap();
-        assert_eq!(sync_package(&dir, "visitors", &mut sources, &mut packages, now), Ok(()));
+        assert_eq!(sync_package(dir, "visitors", &mut sources, &mut packages, now), Ok(()));
         assert!(shows(&sources, "52 now"));
 
         std::fs::write(&file, "{ \"title\": \"Site vis").unwrap();
-        let half = sync_package(&dir, "visitors", &mut sources, &mut packages, now).unwrap_err();
+        let half = sync_package(dir, "visitors", &mut sources, &mut packages, now).unwrap_err();
         assert!(half.contains("not JSON"), "{half}");
         let mut renamed = visitors("60 now");
         renamed["id"] = json!("sites");
         std::fs::write(&file, renamed.to_string()).unwrap();
-        let mismatch = sync_package(&dir, "visitors", &mut sources, &mut packages, now).unwrap_err();
+        let mismatch = sync_package(dir, "visitors", &mut sources, &mut packages, now).unwrap_err();
         assert!(mismatch.contains("does not match the file name"), "{mismatch}");
         let mut alert = visitors("60 now");
         alert["tone"] = json!("alert");
         std::fs::write(&file, alert.to_string()).unwrap();
-        let rule = sync_package(&dir, "visitors", &mut sources, &mut packages, now).unwrap_err();
+        let rule = sync_package(dir, "visitors", &mut sources, &mut packages, now).unwrap_err();
         assert!(rule.starts_with("the status: a widget is always calm"), "{rule}");
         assert!(shows(&sources, "52 now"), "a file the dock refuses leaves the island as it was");
 
@@ -409,14 +420,13 @@ mod tests {
         let mut pushed = visitors("1");
         pushed["kind"] = json!("widget");
         custom::deliver(&mut sources, "pushed", pushed.to_string().as_bytes(), reply, now);
-        assert!(sync_package(&dir, "pushed", &mut sources, &mut packages, now).unwrap_err().contains("there is no pushed.json"));
-        assert!(sync_package(&dir, "Bad Name", &mut sources, &mut packages, now).unwrap_err().contains("only a-z, 0-9 and -"));
+        assert!(sync_package(dir, "pushed", &mut sources, &mut packages, now).unwrap_err().contains("there is no pushed.json"));
+        assert!(sync_package(dir, "Bad Name", &mut sources, &mut packages, now).unwrap_err().contains("only a-z, 0-9 and -"));
         assert!(!sources[1].gone(now), "only an island that came from a package leaves with a file");
 
         std::fs::remove_file(&file).unwrap();
-        assert_eq!(sync_package(&dir, "visitors", &mut sources, &mut packages, now), Ok(()));
+        assert_eq!(sync_package(dir, "visitors", &mut sources, &mut packages, now), Ok(()));
         assert!(packages.is_empty());
         assert!(sources[0].gone(now));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

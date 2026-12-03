@@ -157,11 +157,8 @@ mod tests {
             .collect()
     }
 
-    fn home(name: &str) -> std::path::PathBuf {
-        let home = std::env::temp_dir().join(format!("marbles-setup-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
-        home
+    fn home() -> tempfile::TempDir {
+        tempfile::TempDir::new().unwrap()
     }
 
     #[test]
@@ -219,28 +216,28 @@ mod tests {
 
     #[test]
     fn setup_backs_up_settings_once_and_installs_the_skill() {
-        let home = home("files");
+        let temp = home();
+        let home = temp.path();
         let dir = home.join(".claude");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("settings.json"), "\u{feff}{ \"model\": \"opus\" }").unwrap();
-        let first = claude(&home, PORT);
+        let first = claude(home, PORT);
         assert!(first[0].starts_with("Marbles skill: installed"), "{first:?}");
         assert!(first[1].contains("settings.json.bak-smartdock1"), "{first:?}");
         assert_eq!(std::fs::read_to_string(dir.join("skills").join("marbles").join("SKILL.md")).unwrap(), SKILL);
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
         assert_eq!(saved["model"], "opus");
         assert_eq!(commands(&saved, "Stop"), [BADA_EVENT]);
-        let second = claude(&home, PORT);
+        let second = claude(home, PORT);
         assert_eq!(second, ["Marbles skill: already up to date.", "Claude Code: already connected."]);
         assert!(!dir.join("settings.json.bak-smartdock2").exists());
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
     fn setup_without_claude_code_says_so_and_writes_nothing() {
-        let home = home("none");
-        assert!(claude(&home, PORT)[0].starts_with("Claude Code isn't on this PC yet"));
+        let temp = home();
+        let home = temp.path();
+        assert!(claude(home, PORT)[0].starts_with("Claude Code isn't on this PC yet"));
         assert!(!home.join(".claude").exists());
-        let _ = std::fs::remove_dir_all(&home);
     }
 }

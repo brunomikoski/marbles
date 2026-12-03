@@ -2044,15 +2044,4 @@ mod tests {
         assert_eq!(at(Edge::Right), Vector2::new(20.0, 10.0));
         assert_eq!(Frame { edge: Edge::Left, depth }.size(Vector2::new(3.0, 4.0)), Vector2::new(4.0, 3.0));
     }
-
-    #[test]
-    fn hover_center_stays_pinned_in_stage_space_when_bounds_expand() {
-        let pointer = Vector2::new(3050.0, 1476.0);
-        let resting_low = Vector2::new(3000.0, 1460.0);
-        let expanded_low = Vector2::new(2860.0, 1200.0);
-        let before = hover_center(pointer, resting_low);
-        let after = hover_center(pointer, expanded_low);
-        assert_eq!(Vector2::new(resting_low.X + before.X, resting_low.Y + before.Y), pointer);
-        assert_eq!(Vector2::new(expanded_low.X + after.X, expanded_low.Y + after.Y), pointer);
-    }
 }

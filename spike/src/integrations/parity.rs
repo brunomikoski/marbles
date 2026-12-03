@@ -30,7 +30,7 @@ enum Move {
 trait Script {
     type T: Tool;
     const KEY: &'static str;
-    fn play(step: &Move) -> Option<Vec<(String, Value)>>;
+    fn play(step: &Move, dir: &std::path::Path) -> Option<Vec<(String, Value)>>;
 }
 
 type Scenario = fn() -> Option<()>;
@@ -39,15 +39,16 @@ struct Run<S: Script> {
     island: Agents<S::T>,
     held: Option<Receiver<String>>,
     now: Instant,
+    temp: tempfile::TempDir,
 }
 
 impl<S: Script> Run<S> {
     fn new() -> Self {
-        Run { island: Agents::default(), held: None, now: Instant::now() }
+        Run { island: Agents::default(), held: None, now: Instant::now(), temp: tempfile::TempDir::new().unwrap() }
     }
 
     fn go(&mut self, step: Move) -> Option<()> {
-        for (path, body) in S::play(&step)? {
+        for (path, body) in S::play(&step, self.temp.path())? {
             let (reply, answer) = inbox::reply();
             self.island.receive(&path, body.to_string().as_bytes(), reply, self.now);
             self.held = Some(answer);
@@ -289,7 +290,7 @@ impl Script for ClaudeScript {
     type T = claude::Hooks;
     const KEY: &'static str = "parity-claude";
 
-    fn play(step: &Move) -> Option<Vec<(String, Value)>> {
+    fn play(step: &Move, dir: &std::path::Path) -> Option<Vec<(String, Value)>> {
         let plan = json!([
             { "content": "Read the code", "status": "completed" },
             { "content": "Write the fix", "status": "in_progress" },
@@ -307,7 +308,7 @@ impl Script for ClaudeScript {
             Move::Fail => Self::event("StopFailure", json!({ "error": "server_error" })),
             Move::Cancel => return None,
             Move::Title => {
-                let path = std::env::temp_dir().join(format!("marbles-parity-title-{}.jsonl", std::process::id()));
+                let path = dir.join("title.jsonl");
                 std::fs::write(&path, format!("{}\n", json!({ "type": "custom-title", "customTitle": TITLE }))).ok()?;
                 Self::event("UserPromptSubmit", json!({ "transcript_path": path.to_string_lossy() }))
             }
@@ -341,7 +342,7 @@ impl Script for AntigravityScript {
     type T = antigravity::Hooks;
     const KEY: &'static str = "parity-antigravity";
 
-    fn play(step: &Move) -> Option<Vec<(String, Value)>> {
+    fn play(step: &Move, _: &std::path::Path) -> Option<Vec<(String, Value)>> {
         let steps = json!([
             { "title": "Read the code", "status": "done" },
             { "title": "Write the fix", "status": "in_progress" },
@@ -383,7 +384,7 @@ impl Script for CodexScript {
     type T = codex::Rollouts;
     const KEY: &'static str = "01a2371f-79a6-7f50-9a95-525f10d5df6a";
 
-    fn play(step: &Move) -> Option<Vec<(String, Value)>> {
+    fn play(step: &Move, _: &std::path::Path) -> Option<Vec<(String, Value)>> {
         let played = match step {
             Move::Begin => Self::event("task_started", json!({ "msg": { "type": "task_started" } })),
             Move::Run => {

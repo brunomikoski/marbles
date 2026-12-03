@@ -354,4 +354,28 @@ mod tests {
             assert!(error.contains(words), "expected \"{words}\" for \"{}\": {error}", &path[..path.len().min(24)]);
         }
     }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+
+            #[test]
+            fn arbitrary_paths_never_panic(
+                svg_like in "[MmLlHhVvCcSsQqTtAaZz0-9.,+\\-eE \t\n]{0,200}",
+                general in "\\PC{0,150}",
+                even_odd in any::<bool>(),
+            ) {
+                let rule = if even_odd { Rule::EvenOdd } else { Rule::NonZero };
+                for input in [&svg_like, &general] {
+                    if let Ok(icon) = Icon::parse(input, rule) {
+                        prop_assert!(!icon.figures.is_empty());
+                        prop_assert!(icon.figures.iter().all(|f| !f.segments.is_empty()));
+                    }
+                }
+            }
+        }
+    }
 }

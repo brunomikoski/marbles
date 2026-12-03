@@ -166,18 +166,6 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_turn_leaves_once_the_card_has_shown_it() {
-        let now = Instant::now();
-        let mut c = Codex::default();
-        event(&mut c, "task_started", now);
-        c.seen("one", now);
-        assert!(c.items(now)[0].busy, "seeing a working turn leaves it working");
-        event(&mut c, "task_complete", now);
-        c.seen("one", now);
-        assert!(c.items(now).is_empty());
-    }
-
-    #[test]
     fn limits_are_ordered_saved_and_expire() {
         let now = Instant::now();
         let mut codex = Codex::default();

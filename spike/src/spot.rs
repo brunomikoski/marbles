@@ -523,4 +523,95 @@ mod tests {
         assert_eq!(load(&old), spots);
         assert!(load(&Value::Null).is_empty());
     }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn stretches() -> impl Strategy<Value = Vec<(f32, f32)>> {
+            prop::collection::vec((20.0f32..=300.0, 40.0f32..=1200.0), 1..=4).prop_map(|parts| {
+                let mut out = Vec::with_capacity(parts.len());
+                let mut cursor = 0.0f32;
+                for (gap, len) in parts {
+                    let start = cursor + gap;
+                    let end = start + len;
+                    out.push((start, end));
+                    cursor = end;
+                }
+                out
+            })
+        }
+
+        fn want() -> impl Strategy<Value = Want> {
+            (proptest::option::of((0.0f32..=2500.0, any::<bool>())), any::<bool>(), 40.0f32..=220.0, 0.0f32..=80.0).prop_map(
+                |(place, new, full, extra)| Want {
+                    place: place.map(|(along, end)| Place { along, end }),
+                    new,
+                    roomy: full + extra,
+                    full,
+                    least: 40.0,
+                },
+            )
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+
+            #[test]
+            fn settle_never_overlaps_or_leaves_free_stretches(
+                free in stretches(),
+                wants in prop::collection::vec(want(), 1..=6),
+            ) {
+                let seats = settle(&free, &wants, SPACE);
+                prop_assert_eq!(seats.len(), wants.len());
+                let mut placed: Vec<Seat> = Vec::new();
+                for (seat, want) in seats.iter().zip(&wants) {
+                    if let Some(seat) = *seat {
+                        prop_assert!(seat.length >= want.least - 1e-2);
+                        prop_assert!(
+                            free.iter().any(|&(s, e)| seat.along >= s - 1e-2 && seat.end() <= e + 1e-2),
+                            "seat {seat:?} outside free stretches {free:?}"
+                        );
+                        placed.push(seat);
+                    }
+                }
+                placed.sort_by(|a, b| a.along.total_cmp(&b.along));
+                for pair in placed.windows(2) {
+                    prop_assert!(pair[0].end() <= pair[1].along + 1e-2, "overlap: {pair:?}");
+                }
+            }
+
+            #[test]
+            fn growing_a_placed_marble_s_text_never_swaps_neighbours(
+                end in any::<bool>(),
+                offsets in prop::collection::btree_set(100u32..=1800, 2..=4),
+                before in prop::collection::vec(40.0f32..=260.0, 4),
+                after in prop::collection::vec(40.0f32..=260.0, 4),
+            ) {
+                let free = [(0.0, 2000.0)];
+                let capsule = 40.0;
+                let places: Vec<Place> = offsets
+                    .into_iter()
+                    .map(|off| Spot { bar: "b".into(), from_end: end, offset: off as f32 }.place(2000.0, capsule, 1.0))
+                    .collect();
+                let make_wants = |widths: &[f32]| -> Vec<Want> {
+                    places
+                        .iter()
+                        .zip(widths)
+                        .map(|(&p, &w)| Want { place: Some(p), new: false, roomy: w, full: w, least: capsule })
+                        .collect()
+                };
+                let order = |seats: Vec<Option<Seat>>| -> Vec<usize> {
+                    let mut indexed: Vec<(usize, f32)> =
+                        seats.into_iter().enumerate().filter_map(|(i, s)| Some((i, s?.along))).collect();
+                    indexed.sort_by(|a, b| a.1.total_cmp(&b.1));
+                    indexed.into_iter().map(|(i, _)| i).collect()
+                };
+                let first = order(settle(&free, &make_wants(&before), SPACE));
+                let second = order(settle(&free, &make_wants(&after), SPACE));
+                prop_assert_eq!(first.len(), places.len());
+                prop_assert_eq!(first, second);
+            }
+        }
+    }
 }

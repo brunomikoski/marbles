@@ -216,8 +216,9 @@ mod tests {
 
     #[test]
     fn follows_appends_and_ignores_partial_lines_and_subagents() {
-        let path = std::env::temp_dir().join(format!("marbles-codex-{}.jsonl", std::process::id()));
-        let index = std::env::temp_dir().join(format!("marbles-codex-index-{}.jsonl", std::process::id()));
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("codex.jsonl");
+        let index = dir.path().join("codex-index.jsonl");
         std::fs::write(&index, "{\"id\":\"abc\",\"thread_name\":\"Old name\"}\n{\"id\":\"abc\",\"thread_name\":\"Fix the dock\"}\n")
             .unwrap();
         let mut file = std::fs::File::create(&path).unwrap();
@@ -254,8 +255,5 @@ mod tests {
         let limits = read_new(&path, &index, &mut state);
         assert_eq!(limits[0]["event"], "limits");
         assert_eq!(limits[0]["limits"]["primary"]["used_percent"], 42);
-        drop(file);
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_file(index).unwrap();
     }
 }
