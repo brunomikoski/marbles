@@ -40,7 +40,7 @@ ${body}
 </html>`;
 }
 
-function escape(text: string): string {
+export function escape(text: string): string {
 	return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
@@ -138,14 +138,6 @@ export const brokenSignIn = page(
 <p>Go back to Marbles and pick Sign in with email again.</p>`,
 );
 
-export const home = page(
-	"Marbles",
-	`<h1>Marbles</h1>
-<p>Small live widgets for the empty space in the Windows 11 taskbar: your calendar, what's playing, timers and the AI agents you run.</p>
-<p>Marbles is in a private, invite-only beta.</p>
-<p><a href="/guide">Getting started</a> · <a href="/privacy">Privacy policy</a></p>`,
-);
-
 export function showcaseGate(error: string): string {
 	return page(
 		"Marbles showcase",
@@ -197,6 +189,9 @@ export const privacy = page(
 <h2>What Marbles is</h2>
 <p>Marbles is a Windows app that shows small widgets in the empty space of the taskbar. During the beta, only invited people can use it.</p>
 
+<h2>Asking for an invite</h2>
+<p>If you leave your email on our homepage, our server keeps that email and when you left it, only to invite you to the beta. It is not shared, and not used for anything else.</p>
+
 <h2>What our server keeps</h2>
 <p>You sign in with your email and a password, or with Google. Our server, which runs on Cloudflare, keeps:</p>
 <ul>
@@ -229,7 +224,7 @@ export const privacy = page(
 <p>Only the services that run Marbles: Cloudflare, which hosts the server, and Google, if you sign in with Google or connect your Google Calendar.</p>
 
 <h2>Removing your data</h2>
-<p>Signing out in Marbles deletes that PC's record. To delete everything, email <a href="mailto:${CONTACT}">${CONTACT}</a>: your invite, your password, every PC record and every report are deleted within 7 days. You can also remove Marbles' access to your Google account at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+<p>Signing out in Marbles deletes that PC's record. To delete everything, email <a href="mailto:${CONTACT}">${CONTACT}</a>: your place on the invite list, your invite, your password, every PC record and every report are deleted within 7 days. You can also remove Marbles' access to your Google account at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
 
 <h2>Changes</h2>
 <p>Changes to this policy appear on this page, with a new date at the top.</p>

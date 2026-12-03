@@ -229,6 +229,7 @@ dock ──4. every 5 min: calendar list and events, Google token ──▶ Goog
 Founder admin, from the repo:
 
 - Give access: `./server/invite.ps1 name@gmail.com`. It wraps `wrangler d1 execute`. The same insert also works from the D1 console in the Cloudflare dashboard.
+- See who asked for an invite on the homepage: `./server/invite.ps1 -Waitlist`.
 - Take access away: `./server/invite.ps1 -Remove name@gmail.com`. It deletes the invite, its password and that email's devices; the dock signs out at its next check, within 6 hours.
 - A forgotten password: run `./server/invite.ps1 name@gmail.com` again and send the new link. Before the public launch, the server sends that link by email itself; that needs the domain and an email sender.
 

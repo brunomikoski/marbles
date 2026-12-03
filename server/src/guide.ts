@@ -1,14 +1,14 @@
 import showcase from "../../showcase/index.html";
 import script from "./install.ps1";
 
-const icon = /<link rel="icon" href="([^"]+)"/.exec(showcase)?.[1] ?? "";
+export const icon = /<link rel="icon" href="([^"]+)"/.exec(showcase)?.[1] ?? "";
 
 const clock = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75V8l2.25 1.5"/></svg>`;
 const calendar = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2.5"/><path d="M2 6.75h12M5.25 1.5v3M10.75 1.5v3"/></svg>`;
 const check = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>`;
 const chart = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12.5l4-4 3 2.5 5-6"/></svg>`;
 
-const style = `
+export const style = `
 :root{color-scheme:dark;--bg:#070b14;--bg2:#0b111d;--ink:#f3f5fa;--ink2:rgba(226,232,244,.74);--ink3:rgba(226,232,244,.5);--rule:rgba(255,255,255,.1);--acc:#9fd4ff;--wait:#FFD45C;--done:#30D158;--red:#FF6961;--claude:#D97757;--glass:#1b2231;--ui:"Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;--disp:"Segoe UI Variable Display","Segoe UI",Inter,system-ui,sans-serif;--mono:"Cascadia Mono","Cascadia Code",Consolas,ui-monospace,monospace}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:72px}
@@ -75,6 +75,15 @@ details li{margin:6px 0}
 footer{padding:28px max(5vw,16px);border-top:1px solid var(--rule)}
 `;
 
+export const desk = `<div class="desk" role="img" aria-label="A Windows taskbar with three marbles beside the app icons">
+<div class="tb">
+<span class="mb">${clock}<span class="lab">Lisbon</span><b>14:02</b><i class="sep"></i><span class="lab">Tokyo</span><b>22:02</b></span>
+<span class="apps"><span></span><span></span><span></span><span></span><span></span></span>
+<span class="mb"><i class="claude"></i><b>my-project</b><span class="lab">working 3m</span></span>
+<span class="mb wait">${calendar}<b>Standup</b><span class="lab">in 4m</span></span>
+</div>
+</div>`;
+
 const copy = `<script>
 for (const button of document.querySelectorAll(".cmd button")) {
 	button.addEventListener("click", async () => {
@@ -113,14 +122,7 @@ export function guide(origin: string): string {
 <section class="band"><div class="wrap">
 <h1>Getting started</h1>
 <p class="lede">Marbles puts small glass widgets, called marbles, in the empty space of your Windows 11 taskbar: your next meeting, the time in other cities, prices, what's playing and the AI agents you run.</p>
-<div class="desk" role="img" aria-label="A Windows taskbar with three marbles beside the app icons">
-<div class="tb">
-<span class="mb">${clock}<span class="lab">Lisbon</span><b>14:02</b><i class="sep"></i><span class="lab">Tokyo</span><b>22:02</b></span>
-<span class="apps"><span></span><span></span><span></span><span></span><span></span></span>
-<span class="mb"><i class="claude"></i><b>my-project</b><span class="lab">working 3m</span></span>
-<span class="mb wait">${calendar}<b>Standup</b><span class="lab">in 4m</span></span>
-</div>
-</div>
+${desk}
 </div></section>
 
 <section class="band alt" id="install"><div class="wrap">

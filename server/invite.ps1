@@ -3,6 +3,7 @@ param(
     [string]$Email,
     [switch]$Remove,
     [switch]$List,
+    [switch]$Waitlist,
     [switch]$Local
 )
 
@@ -22,13 +23,15 @@ $link = $null
 
 if ($List) {
     $sql = 'select invites.email, count(devices.id) as devices, max(devices.seen_at) as last_seen from invites left join devices on devices.email = invites.email group by invites.email order by invites.email;'
+} elseif ($Waitlist) {
+    $sql = "select waitlist.email, datetime(waitlist.added_at, 'unixepoch') as asked_at, invites.email is not null as invited from waitlist left join invites on invites.email = waitlist.email order by waitlist.added_at;"
 } else {
     $address = "$Email".Trim().ToLowerInvariant()
     if ($address -notmatch "^[^@\s',;]+@[^@\s',;]+\.[^@\s',;]+$") {
         throw "Give an email address, for example: ./invite.ps1 name@gmail.com"
     }
     if ($Remove) {
-        $sql = "delete from devices where email = '$address'; delete from codes where email = '$address'; delete from invites where email = '$address';"
+        $sql = "delete from devices where email = '$address'; delete from codes where email = '$address'; delete from invites where email = '$address'; delete from waitlist where email = '$address';"
     } else {
         $bytes = [byte[]]::new(32)
         [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)

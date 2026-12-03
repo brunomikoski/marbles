@@ -1,7 +1,8 @@
 import { verify } from "./google";
 import { guide, installScript } from "./guide";
+import { home, join } from "./home";
 import { encode, sha256 } from "./jwt";
-import { home, privacy } from "./pages";
+import { privacy } from "./pages";
 import { issue } from "./pass";
 import { passwordPage, redeem, setPassword, signInPage, signInWithPassword } from "./password";
 import { answer, Device, file, form } from "./reports";
@@ -53,6 +54,8 @@ export default {
 				return signInWithPassword(request, env.DB, now);
 			case "GET /":
 				return html(home);
+			case "POST /":
+				return join(request, env.DB, now);
 			case "GET /privacy":
 				return html(privacy);
 			case "GET /guide":

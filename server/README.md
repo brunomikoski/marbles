@@ -1,6 +1,6 @@
 # Marbles API
 
-The Cloudflare Worker behind sign-in, crash reports and feedback. It checks a Google ID token or an email and password, looks the email up in the invite list, and signs the dock's 24-hour pass. The plan is in `DISTRIBUTION.md`, "Private beta".
+The Cloudflare Worker behind the homepage, sign-in, crash reports and feedback. It checks a Google ID token or an email and password, looks the email up in the invite list, and signs the dock's 24-hour pass. The plan is in `DISTRIBUTION.md`, "Private beta".
 
 ## Invite people
 
@@ -15,6 +15,10 @@ From `server/`:
 Inviting prints a link that sets a password for email sign-in. It works once, for 7 days; send it with the installer. Someone who signs in with Google can ignore it. It also prints the getting-started page, `/guide`, to send along. For a forgotten password or a lapsed link, run the same invite again: it prints a fresh link and keeps everything else.
 
 Removing an invite also forgets that email's PCs; each one signs out at its next check, within 6 hours. Add `-Local` to work on the local test database.
+
+## Beta waitlist
+
+The homepage, `/`, asks visitors for their email to get an invite and keeps it in the `waitlist` table with the time. `./invite.ps1 -Waitlist` lists who asked, when, and whether they are invited yet; invite someone with `./invite.ps1 name@gmail.com` as above. `-Remove` also takes an email off the waitlist. A hidden form field catches simple bots: a post that fills it gets the same thanks and is not kept.
 
 ## Read reports
 
@@ -47,6 +51,8 @@ The first lists the 30 latest crash reports and feedback. The second saves one r
 | `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` |
 | `DELETE /v1/session` | `Authorization: Bearer <device_token>` | 204 |
 | `POST /v1/report` | `Authorization: Bearer <device_token>`, `{"kind": "crash" or "feedback", version, log, dump}` (dump is the minidump in base64url) | 201 `{id}`, for feedback `{id, url}`; 401 `removed`; 400 `bad_request`; 413 `too_large` |
+| `GET /` | | The homepage, with the invite form |
+| `POST /` | Form field `email` | The "You're on the list" page; 400 with the form and the reason |
 | `GET /guide` | | The getting-started page |
 | `GET /install.ps1` | | The install script, as `text/plain` |
 | `GET /showcase` | | The password form, or the showcase once the cookie is set |
