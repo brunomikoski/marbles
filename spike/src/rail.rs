@@ -49,7 +49,7 @@ impl Rail {
         let rect = bar.rect()?;
         let capsule = crate::capsule(&bar, &rect);
         let painter = Rc::new(Painter::new(comp, bar.scale)?);
-        let look = Look { scale: bar.scale, stem: capsule, light: bar.light };
+        let look = Look { scale: bar.scale, stem: capsule, theme: bar.theme };
         let stage = Stage::new(comp, stage_hwnd, target, root, look)?;
         crate::appbar(hwnd, ABM_NEW);
         Ok(Rail {
@@ -85,7 +85,7 @@ impl Rail {
     fn adopt(&mut self, comp: &Compositor, bar: Taskbar) -> Result<bool> {
         let rect = bar.rect()?;
         let capsule = crate::capsule(&bar, &rect);
-        let rebuilt = bar.scale != self.bar.scale || bar.light != self.bar.light || capsule != self.capsule;
+        let rebuilt = bar.scale != self.bar.scale || bar.theme != self.bar.theme || capsule != self.capsule;
         self.bar = bar;
         self.thickness = self.bar.thickness(&rect);
         if !rebuilt {
@@ -93,8 +93,8 @@ impl Rail {
         }
         self.capsule = capsule;
         self.painter = Rc::new(Painter::new(comp, self.bar.scale)?);
-        self.stage.rebuild(self.bar.scale, capsule, self.bar.light)?;
-        note!("rebuilt the dock on {}: scale={} light={} capsule={capsule} px", self.bar.id, self.bar.scale, self.bar.light);
+        self.stage.rebuild(self.bar.scale, capsule, self.bar.theme)?;
+        note!("rebuilt the dock on {}: scale={} theme={:?} capsule={capsule} px", self.bar.id, self.bar.scale, self.bar.theme);
         Ok(true)
     }
 
@@ -235,7 +235,7 @@ impl App {
         let rail = &self.rails[lane.rail];
         let status = lane.island.status().clone();
         let quiet = lane.island.quiet;
-        let mut island = Island::new(&self.comp, rail.painter.clone(), rail.bar.scale, rail.capsule, status, rail.bar.light)?;
+        let mut island = Island::new(&self.comp, rail.painter.clone(), rail.bar.scale, rail.capsule, status, rail.bar.theme.light)?;
         island.quiet = quiet;
         self.lanes[at].island = island;
         Ok(())
@@ -260,14 +260,14 @@ impl App {
 
     pub(crate) fn host(&mut self, rail: usize) -> Result<()> {
         let bar = &self.rails[rail].bar;
-        let look = (bar.scale, bar.light);
+        let look = (bar.scale, bar.theme);
         let mut changed = rail != self.card_rail;
         if changed && self.card.open {
             self.rails[self.card_rail].stage.close();
         }
         if self.dressed != Some(look) {
             let painter = self.rails[rail].painter.clone();
-            self.card.rescale(painter.clone(), look.0, look.1)?;
+            self.card.rescale(painter.clone(), look.0, look.1.light)?;
             self.popup.rescale(painter.clone(), look.0, look.1)?;
             self.sheet.rescale(painter, look.0, look.1)?;
             self.dressed = Some(look);

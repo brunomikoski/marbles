@@ -23,6 +23,7 @@ const BLUR_ROOM: f32 = 10.0;
 const USAGE_WARN: f32 = 0.8;
 const DIVIDER_WEIGHT: f32 = 0.75;
 const OLD_INK: f32 = 0.5;
+const PALE: f32 = 0.9;
 
 pub const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 pub const INK2: Rgba = Rgba(0.922, 0.922, 0.961, 0.74);
@@ -350,9 +351,16 @@ pub fn draw_glyph(glyph: &Glyph, color: Rgba) -> Item {
     }
 }
 
+pub fn glyph_ink(accent: Rgba, ink: Rgba) -> Rgba {
+    if accent.0.min(accent.1).min(accent.2) < PALE {
+        return accent;
+    }
+    ink
+}
+
 pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) -> Item {
     match part {
-        Part::Glyph(glyph, accent) => draw_glyph(glyph, if calm { *accent } else { ink }),
+        Part::Glyph(glyph, accent) => draw_glyph(glyph, if calm { glyph_ink(*accent, ink) } else { ink }),
         Part::Usage(value) => {
             let fill = if calm && *value >= USAGE_WARN { LIMIT_RED } else { ink };
             Item::Ring { value: *value, track, fill }
@@ -372,9 +380,9 @@ fn divider(track: Rgba) -> Rgba {
 
 pub fn tint(tone: Tone) -> Option<(Rgba, f32)> {
     match tone {
-        Tone::Attention => Some((Rgba(0.992, 0.824, 0.341, 1.0), 0.86)),
-        Tone::Success => Some((Rgba(0.220, 0.835, 0.380, 1.0), 0.84)),
-        Tone::Alert => Some((Rgba(0.820, 0.165, 0.212, 1.0), 0.86)),
+        Tone::Attention => Some((Rgba(1.0, 0.831, 0.361, 1.0), 1.0)),
+        Tone::Success => Some((Rgba(0.188, 0.820, 0.345, 1.0), 1.0)),
+        Tone::Alert => Some((Rgba(0.820, 0.165, 0.212, 1.0), 1.0)),
         Tone::Calm => None,
     }
 }
@@ -392,6 +400,17 @@ mod tests {
         let Item::Text { color: light_ink, .. } = &light[0] else { panic!("expected title text") };
         assert_eq!(*dark_ink, INK);
         assert_eq!(*light_ink, LIGHT_INK);
+    }
+
+    #[test]
+    fn a_white_glyph_takes_the_ink_of_a_light_marble_and_a_logo_keeps_its_colour() {
+        let orange = Rgba(0.851, 0.467, 0.341, 1.0);
+        let status = Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Clock, INK), Part::Glyph(Glyph::Spark, orange)]);
+        let light = items(&status, 2, true);
+        let dark = items(&status, 2, false);
+        assert!(matches!(light[0], Item::Clock(color) if color == LIGHT_INK));
+        assert!(matches!(dark[0], Item::Clock(color) if color == INK));
+        assert!(matches!(light[1], Item::Mark(color) if color == orange));
     }
 
     #[test]
@@ -424,11 +443,11 @@ mod tests {
     }
 
     #[test]
-    fn semantic_tints_stay_translucent_enamel() {
+    fn semantic_tints_are_solid_like_the_homepage_marbles() {
         assert!(tint(Tone::Calm).is_none());
         for tone in [Tone::Attention, Tone::Success, Tone::Alert] {
-            let (_, alpha) = tint(tone).expect("semantic tone needs enamel tint");
-            assert!(alpha > 0.80 && alpha < 0.90);
+            let (_, alpha) = tint(tone).expect("semantic tone needs a tint");
+            assert_eq!(alpha, 1.0, "{tone:?}");
         }
     }
 

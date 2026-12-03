@@ -37,6 +37,7 @@ mod quiet;
 mod rail;
 mod secure;
 mod settings;
+mod shade;
 mod sheet;
 mod spot;
 mod stage;
@@ -235,7 +236,7 @@ struct App {
     spots: Vec<(String, Spot)>,
     grab: Option<Grab>,
     card_rail: usize,
-    dressed: Option<(f32, bool)>,
+    dressed: Option<(f32, taskbar::Theme)>,
     pinned: Vec<String>,
     presence: Presence,
     focus: usize,
@@ -1811,11 +1812,11 @@ fn run() -> Result<()> {
         rail.scan(&scanner)?;
         note!("taskbar {} capsule={} px free={:?}", rail.bar.id, rail.capsule, rail.free);
     }
-    let (scale, light) = (rails[0].bar.scale, rails[0].bar.light);
+    let (scale, theme) = (rails[0].bar.scale, rails[0].bar.theme);
     let painter = rails[0].painter.clone();
-    let popup = Popup::new(&comp, menu_hwnd, menu_target, menu_root, painter.clone(), scale, light)?;
-    let sheet = SettingsSheet::new(&comp, sheet_hwnd, sheet_target, sheet_root, painter.clone(), scale, light)?;
-    let card = Card::new(&comp, card_hwnd, painter, scale, light)?;
+    let popup = Popup::new(&comp, menu_hwnd, menu_target, menu_root, painter.clone(), scale, theme)?;
+    let sheet = SettingsSheet::new(&comp, sheet_hwnd, sheet_target, sheet_root, painter.clone(), scale, theme)?;
+    let card = Card::new(&comp, card_hwnd, painter, scale, theme.light)?;
     note!("window owned={owned} taskbars={} build {} ms", rails.len(), started.elapsed().as_millis());
 
     tray::show(hwnd, NIM_ADD, &rails[0].bar);
@@ -1853,7 +1854,7 @@ fn run() -> Result<()> {
             spots,
             grab: None,
             card_rail: 0,
-            dressed: Some((scale, light)),
+            dressed: Some((scale, theme)),
             pinned: group::pinned(&saved),
             presence,
             focus: 0,

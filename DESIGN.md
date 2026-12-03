@@ -1,6 +1,6 @@
 ---
 name: Taskbar Islands (working name)
-description: Liquid Glass islands in the empty gap of the stock Windows 11 taskbar that rise into cards when something needs you.
+description: Flat marbles in the taskbar's own colour, in the empty gap of the stock Windows 11 taskbar, that rise into cards when something needs you.
 colors:
   ink: "rgba(255,255,255,0.95)"
   ink-secondary: "rgba(235,235,245,0.74)"
@@ -12,7 +12,8 @@ colors:
   platter: "rgba(0,0,0,0.28)"
   platter-ghost: "rgba(0,0,0,0.24)"
   platter-ghost-hover: "rgba(0,0,0,0.34)"
-  glass-fallback: "rgba(16,22,34,0.62)"
+  marble: "#323232"
+  marble-light: "#FAFAFA"
   tint-wait: "#FFD45C"
   tint-done: "#30D158"
   tint-block: "#C8202A"
@@ -85,14 +86,14 @@ spacing:
   card-pad-x: "18px"
 components:
   island-stem:
-    backgroundColor: "{colors.glass-fallback}"
+    backgroundColor: "{colors.marble}"
     textColor: "{colors.ink}"
     typography: "{typography.strip}"
     rounded: "{rounded.stem}"
     padding: "0 14px"
     height: "32px"
   island-head:
-    backgroundColor: "{colors.glass-fallback}"
+    backgroundColor: "{colors.marble}"
     textColor: "{colors.ink}"
     rounded: "{rounded.head}"
     padding: "16px 18px"
@@ -135,7 +136,7 @@ components:
     rounded: "{rounded.command}"
     padding: "6px 10px"
   result-pill:
-    backgroundColor: "{colors.glass-fallback}"
+    backgroundColor: "{colors.marble}"
     textColor: "{colors.ink}"
     typography: "{typography.title-large}"
     rounded: "{rounded.head}"
@@ -151,7 +152,7 @@ components:
 
 <!-- impeccable:design-map -->
 Name: Taskbar Islands (working name)
-Colors: primary: glass-fallback rgba(16,22,34,0.62); secondary: waiting-amber #FF9F0A; tertiary: claude-terracotta #D97757; neutral: ink rgba(255,255,255,0.95); secondary: limit-red #FF6961 (+20 more in the sidecar)
+Colors: primary: marble #323232 (on a plain dark taskbar; taken from the taskbar's colour); secondary: waiting-amber #FF9F0A; tertiary: claude-terracotta #D97757; neutral: ink rgba(255,255,255,0.95); secondary: limit-red #FF6961 (+20 more in the sidecar)
 Fonts: Segoe UI Variable Text (strip, strip-value, label); Segoe UI Variable Display (headline, title-large, title); Cascadia Mono (mono)
 Spacing: inline-tight 7px, row 8px, island-gap 10px, section 12px, stem-pad 14px, card-pad-y 16px, card-pad-x 18px
 Radius: track 3px, command 9px, chip 12px, button 15px, stem 16px, head 24px
@@ -167,7 +168,7 @@ Don't:
 - Don't use amber, red, green or terracotta for anything except their one meaning (The One Meaning Rule).
 - Don't colour an upcoming meeting; use full ink at weight 600.
 - Don't put actions anywhere except the Claude permission card; the meeting card shows information only.
-- Don't tint neutral glass with a fixed colour or alpha; it takes its hue from the backdrop and its darkness from the ceiling.
+- Don't pick a marble colour by hand; it comes from the taskbar's colour (The Taskbar Colour Rule).
 - Don't restyle, recolour or cover the stock Windows taskbar, or shadow it above 0.08.
 - Don't let two islands melt together; smooth union stays within one island.
 - Don't animate an idle island.
@@ -176,6 +177,7 @@ Map: mock/index.html
 Map: DESIGN-BRIEF.md
 Map: mock/assets/taskbar.png
 Map: spike/src/morph.rs
-Map: spike/src/glass.rs
+Map: spike/src/shade.rs
+Map: server/src/guide.ts
 Map: spike/NOTES.md
 Full: .impeccable/design-full.md (read a section when you need its detail)

@@ -61,7 +61,7 @@ fn notice(hwnd: HWND) -> NOTIFYICONDATAW {
 
 fn mark(bar: &Taskbar) -> Result<HICON> {
     let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, (bar.scale * 96.0).round() as u32) };
-    let marks = if bar.light { &ON_LIGHT } else { &ON_DARK };
+    let marks = if bar.theme.light { &ON_LIGHT } else { &ON_DARK };
     unsafe { CreateIconFromResourceEx(pick(marks, size), true, ICON_FORMAT, size, size, LR_DEFAULTCOLOR) }
 }
 

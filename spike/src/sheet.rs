@@ -22,11 +22,11 @@ use crate::catalog::{CatalogEntry, Origin};
 use crate::draw::{self, Painter, Rgba};
 use crate::fetch;
 use crate::glass::{argb, Blur, Motion, BLUR_AMOUNT};
-use crate::island::{draw_glyph, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2};
+use crate::island::{draw_glyph, glyph_ink, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2};
 use crate::morph::{Frame, Shape, Shell, Spring, TEMPO};
 use crate::settings::{Choice, Field, Kind};
 use crate::status::Glyph;
-use crate::taskbar::Edge;
+use crate::taskbar::{Edge, Theme};
 
 const MARGIN: f32 = 10.0;
 const RADIUS: f32 = 20.0;
@@ -303,10 +303,11 @@ impl SettingsSheet {
         root: ContainerVisual,
         painter: Rc<Painter>,
         scale: f32,
-        light: bool,
+        theme: Theme,
     ) -> Result<Self> {
+        let light = theme.light;
         let palette = Palette::new(light);
-        let shell = Shell::new(comp, scale, light)?;
+        let shell = Shell::new(comp, scale, theme)?;
         root.Children()?.InsertAtTop(&shell.root)?;
         let blur = Blur::new(comp)?;
         let layer_blur = blur.brush(0.0)?;
@@ -381,12 +382,13 @@ impl SettingsSheet {
         })
     }
 
-    pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32, light: bool) -> Result<()> {
+    pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32, theme: Theme) -> Result<()> {
+        let light = theme.light;
         self.reset()?;
         self.root.Children()?.RemoveAll()?;
         self.shell.content.Children()?.Remove(&self.layer)?;
         self.palette = Palette::new(light);
-        self.shell = Shell::new(&self.comp, scale, light)?;
+        self.shell = Shell::new(&self.comp, scale, theme)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;
         self.hover_header_brush.SetColor(self.palette.glow)?;
         self.hover_body_brush.SetColor(self.palette.glow)?;
@@ -794,7 +796,7 @@ impl SettingsSheet {
         let shape = self.shape();
         let shapes = if shape.hw > 0.5 && shape.hh > 0.5 { vec![shape] } else { Vec::new() };
         let below = self.room().Y + RADIUS * 8.0;
-        self.shell.paint(&shapes, shape.cx, below, &[], FLAT, s)?;
+        self.shell.paint(&shapes, below, None, &[], FLAT, s)?;
         self.place_layer()
     }
 
@@ -948,7 +950,7 @@ impl SettingsSheet {
                 let limit = if from_app.is_some() { 22 } else { 18 };
                 if let Some(island) = &data.island {
                     if let Some((glyph, color)) = &island.glyph {
-                        items.push(draw_glyph(glyph, *color));
+                        items.push(draw_glyph(glyph, glyph_ink(*color, self.palette.ink)));
                     }
                     items.push(draw::Item::Text { text: clip(&island.title, limit), bold: true, color: self.palette.ink });
                 } else {
@@ -1571,7 +1573,7 @@ impl SettingsSheet {
 
         let mut head_items = Vec::new();
         if let Some((glyph, color)) = &item.glyph {
-            head_items.push(draw_glyph(glyph, *color));
+            head_items.push(draw_glyph(glyph, glyph_ink(*color, self.palette.ink)));
         }
         head_items.push(draw::Item::Text { text: clip(&entry.title, 20), bold: true, color: self.palette.ink });
         let tag = status_tag(entry);

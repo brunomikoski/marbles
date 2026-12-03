@@ -4,12 +4,32 @@ use std::mem::size_of;
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTOPRIMARY};
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, REG_ROUTINE_FLAGS, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetWindowRect, GetWindowThreadProcessId};
 
+use crate::draw::Rgba;
 use crate::gap::{Gap, Scanner};
+
+const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+const ACCENT: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
+const TASKBAR_SHADE: usize = 5;
+const LIGHT_BAR: Rgba = Rgba(0.933, 0.933, 0.933, 1.0);
+const DARK_BAR: Rgba = Rgba(0.125, 0.125, 0.125, 1.0);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Theme {
+    pub light: bool,
+    pub bar: Rgba,
+}
+
+impl Theme {
+    pub fn read() -> Self {
+        let light = flag(w!("SystemUsesLightTheme"));
+        Self { light, bar: bar_colour(light) }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Edge {
@@ -24,7 +44,7 @@ pub struct Taskbar {
     pub id: String,
     pub edge: Edge,
     pub autohide: bool,
-    pub light: bool,
+    pub theme: Theme,
     pub scale: f32,
     pub monitor: RECT,
 }
@@ -82,7 +102,7 @@ impl Taskbar {
                 id: String::from_utf16_lossy(&info.szDevice[..length]),
                 edge: edge.unwrap_or_else(|| edge_of(&rect, &monitor)),
                 autohide,
-                light: system_light_theme(),
+                theme: Theme::read(),
                 scale: GetDpiForWindow(hwnd) as f32 / 96.0,
                 monitor,
             })
@@ -180,21 +200,38 @@ fn edge_of(rect: &RECT, monitor: &RECT) -> Edge {
     Edge::Right
 }
 
-fn system_light_theme() -> bool {
-    let mut value = 0u32;
-    let mut size = size_of::<u32>() as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            w!("SystemUsesLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&mut value as *mut u32).cast::<c_void>()),
-            Some(&mut size),
-        )
-    };
-    status == ERROR_SUCCESS && value != 0
+fn bar_colour(light: bool) -> Rgba {
+    if light {
+        return LIGHT_BAR;
+    }
+    if !flag(w!("ColorPrevalence")) {
+        return DARK_BAR;
+    }
+    accent_shade().unwrap_or(DARK_BAR)
+}
+
+fn accent_shade() -> Option<Rgba> {
+    let mut palette = [0u8; 32];
+    if !registry(ACCENT, w!("AccentPalette"), RRF_RT_REG_BINARY, &mut palette) {
+        return None;
+    }
+    let channel = |at: usize| palette[TASKBAR_SHADE * 4 + at] as f32 / 255.0;
+    Some(Rgba(channel(0), channel(1), channel(2), 1.0))
+}
+
+fn flag(name: PCWSTR) -> bool {
+    let mut value = [0u8; 4];
+    if !registry(PERSONALIZE, name, RRF_RT_REG_DWORD, &mut value) {
+        return false;
+    }
+    u32::from_le_bytes(value) != 0
+}
+
+fn registry(key: PCWSTR, name: PCWSTR, kind: REG_ROUTINE_FLAGS, into: &mut [u8]) -> bool {
+    let mut size = into.len() as u32;
+    let status =
+        unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, kind, None, Some(into.as_mut_ptr().cast::<c_void>()), Some(&mut size)) };
+    status == ERROR_SUCCESS
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ use crate::glass::{Blur, Motion, BLUR_AMOUNT};
 use crate::island::{INK, INK2, LIGHT_INK, LIGHT_INK2};
 use crate::menu::Entry;
 use crate::morph::{Frame, Shape, Shell, Spring, TEMPO};
-use crate::taskbar::Edge;
+use crate::taskbar::{Edge, Theme};
 
 const SUB_TIMER: usize = 1;
 const SUB_MS: u32 = 220;
@@ -254,9 +254,10 @@ impl Popup {
         root: ContainerVisual,
         painter: Rc<Painter>,
         scale: f32,
-        light: bool,
+        theme: Theme,
     ) -> Result<Self> {
-        let shell = Shell::new(comp, scale, light)?;
+        let light = theme.light;
+        let shell = Shell::new(comp, scale, theme)?;
         root.Children()?.InsertAtTop(&shell.root)?;
         Ok(Self {
             hwnd,
@@ -284,14 +285,14 @@ impl Popup {
         })
     }
 
-    pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32, light: bool) -> Result<()> {
+    pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32, theme: Theme) -> Result<()> {
         self.reset()?;
         self.root.Children()?.RemoveAll()?;
-        self.shell = Shell::new(&self.comp, scale, light)?;
+        self.shell = Shell::new(&self.comp, scale, theme)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;
         self.painter = painter;
         self.scale = scale;
-        self.light = light;
+        self.light = theme.light;
         Ok(())
     }
 
@@ -699,8 +700,7 @@ impl Popup {
         let s = self.scale;
         let shapes: Vec<Shape> = self.live.iter().chain(&self.leaving).map(Panel::shape).collect();
         let below = self.room().Y + RADIUS * 8.0;
-        let centre = shapes.first().map_or(0.0, |shape| shape.cx);
-        self.shell.paint(&shapes, centre, below, &[], FLAT, s)?;
+        self.shell.paint(&shapes, below, None, &[], FLAT, s)?;
         for panel in self.live.iter().chain(&self.leaving) {
             panel.place(s)?;
         }

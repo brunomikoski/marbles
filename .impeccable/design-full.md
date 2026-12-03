@@ -1,6 +1,6 @@
 ---
 name: Taskbar Islands (working name)
-description: Liquid Glass islands in the empty gap of the stock Windows 11 taskbar that rise into cards when something needs you.
+description: Flat marbles in the taskbar's own colour, in the empty gap of the stock Windows 11 taskbar, that rise into cards when something needs you.
 colors:
   ink: "rgba(255,255,255,0.95)"
   ink-secondary: "rgba(235,235,245,0.74)"
@@ -12,7 +12,8 @@ colors:
   platter: "rgba(0,0,0,0.28)"
   platter-ghost: "rgba(0,0,0,0.24)"
   platter-ghost-hover: "rgba(0,0,0,0.34)"
-  glass-fallback: "rgba(16,22,34,0.62)"
+  marble: "#323232"
+  marble-light: "#FAFAFA"
   tint-wait: "#FFD45C"
   tint-done: "#30D158"
   tint-block: "#C8202A"
@@ -85,14 +86,14 @@ spacing:
   card-pad-x: "18px"
 components:
   island-stem:
-    backgroundColor: "{colors.glass-fallback}"
+    backgroundColor: "{colors.marble}"
     textColor: "{colors.ink}"
     typography: "{typography.strip}"
     rounded: "{rounded.stem}"
     padding: "0 14px"
     height: "32px"
   island-head:
-    backgroundColor: "{colors.glass-fallback}"
+    backgroundColor: "{colors.marble}"
     textColor: "{colors.ink}"
     rounded: "{rounded.head}"
     padding: "16px 18px"
@@ -135,7 +136,7 @@ components:
     rounded: "{rounded.command}"
     padding: "6px 10px"
   result-pill:
-    backgroundColor: "{colors.glass-fallback}"
+    backgroundColor: "{colors.marble}"
     textColor: "{colors.ink}"
     typography: "{typography.title-large}"
     rounded: "{rounded.head}"
@@ -149,7 +150,7 @@ components:
 
 # Design System: Taskbar Islands (working name)
 
-Recorded from the shipped motion mock `mock/index.html` (2026-12-01, Liquid Glass and state glass revision). What the native Windows build can and cannot reproduce, and which parts of the mock are stage only, is in `DESIGN-BRIEF.md` under "What the native app can build". All sizes are logical px at 100% scale; multiply by the monitor's DPI scale in the native build. Springs are given as (response s, damping ratio), the SwiftUI convention: stiffness k = (2π / response)², damping c = 4π · damping / response, unit mass. The mock integrates them at 240 Hz substeps; the native build should do the same or use the closed-form solution.
+Recorded from the shipped motion mock `mock/index.html` (2026-12-01, Liquid Glass and state glass revision). On 2026-12-03 the native build left Liquid Glass for the flat marbles of the homepage's taskbar example (`.mb` in `server/src/guide.ts`); Elevation & Depth describes them, and the mock still shows the older glass. What the native Windows build can and cannot reproduce, and which parts of the mock are stage only, is in `DESIGN-BRIEF.md` under "What the native app can build". All sizes are logical px at 100% scale; multiply by the monitor's DPI scale in the native build. Springs are given as (response s, damping ratio), the SwiftUI convention: stiffness k = (2π / response)², damping c = 4π · damping / response, unit mass. The mock integrates them at 240 Hz substeps; the native build should do the same or use the closed-form solution.
 
 **Tempo.** Every spring response and every scheduled delay in this document is the authored value. The build multiplies all of them by one constant, TEMPO = 0.72, so a 0.36 s response plays as 0.26 s and a 230 ms delay fires at 166 ms. CSS durations are written at their final, already-fast values and are not scaled. Change TEMPO to retune the whole system at once.
 
@@ -157,19 +158,19 @@ Recorded from the shipped motion mock `mock/index.html` (2026-12-01, Liquid Glas
 
 **Creative North Star: "The Island in the Gap"**
 
-Islands are Liquid Glass capsules sitting in the empty space of the stock Windows 11 taskbar, right-aligned before the tray. They are glanced at, not operated: each one shows a single line of state in a 32 px capsule. When something needs the user, the island's head rises out of the capsule as one continuous shape (a signed-distance smooth union), opens into a card, and sinks back into the capsule when answered or when its time is up. Nothing around the islands is restyled: the taskbar, its icons, the tray and the desktop stay exactly as Windows draws them.
+Islands are flat marbles sitting in the empty space of the stock Windows 11 taskbar, right-aligned before the tray. They are glanced at, not operated: each one shows a single line of state in a 32 px capsule. When something needs the user, the island's head rises out of the capsule as one continuous shape (a signed-distance smooth union), opens into a card, and sinks back into the capsule when answered or when its time is up. Nothing around the islands is restyled: the taskbar, its icons, the tray and the desktop stay exactly as Windows draws them.
 
-At rest the glass takes its colour from what sits behind it: a dimmed, slightly saturated version of the wallpaper (over the founder's shallow water it reads as dark olive) and, inside the taskbar, a translucent version of the bar's accent. Its edges bend the backdrop like a lens and catch a light from the top left. The interior is dimmed to a luminance ceiling, so white text stays legible on any wallpaper.
+At rest a marble is one solid colour taken from the taskbar, the way Windows picks its own accent shades: a step lighter than a plain dark bar, a deeper shade of an accent-coloured bar, a step whiter than a light bar. It stands apart from the bar without looking pasted on, and holds 7:1 for its text. A faint sheen at its top and a 1 px light line along its top edge give it the homepage's flat, lit-from-above look.
 
-When the Claude island has something to say, its glass takes a state colour instead: light yellow while Claude waits on you, green for 8 seconds when a session finishes, red while Claude is blocked by the usage limit. The colour fills the capsule, climbs the neck and fades into the bottom edge of a risen card; the card itself stays neutral glass.
+When the Claude island has something to say, its glass takes a state colour instead: light yellow while Claude waits on you, green for 8 seconds when a session finishes, red while Claude is blocked by the usage limit. The colour fills the capsule solid, climbs the neck and fades into the bottom edge of a risen card; the card itself stays the marble's colour.
 
-The world is quiet by default. White text at two strengths on glass, Segoe UI Variable with tabular figures, and colour only when it carries state. Every change of size or position is a spring; every content swap is a blur-and-fade crossfade. Motion explains state changes and never decorates a resting state: an idle island does not move.
+The world is quiet by default. Text at two strengths on the marble (white on dark marbles, near-black on light ones), Segoe UI Variable with tabular figures, and colour only when it carries state. Every change of size or position is a spring; every content swap is a blur-and-fade crossfade. Motion explains state changes and never decorates a resting state: an idle island does not move.
 
 The stage seen in the captures (the beach wallpaper, the blue taskbar fill `#1F528C`, the `mock/assets/taskbar.png` screenshot of the founder's taskbar, the tray clock imitation, the "Sample data" tag and the mock control panel) is the founder's personal desktop used to judge the islands at 1:1. None of it is product art or a shippable asset.
 
 **Key Characteristics:**
-- Liquid Glass islands: blurred, refracted, saturated backdrop, dimmed to a luminance ceiling, with a specular rim lit from the top left.
-- State glass: the Claude capsule turns yellow (waiting), green (finished, 8 s) or red (blocked); neutral otherwise.
+- Flat marbles: one solid colour derived from the taskbar's, a faint top sheen and a 1 px top light line. The risen card is the same colour, slightly translucent.
+- State colour: a marble turns solid yellow (waiting), green (finished, 8 s) or red (blocked); its taskbar colour otherwise.
 - One shape per island: capsule, neck and head are a single smooth-union field, rendered in one shader pass.
 - Colour carries state only; everything else is white at 95% / 74% / 34%.
 - Springs for every size change, blur-and-fade for every content swap, all on one tempo.
@@ -177,14 +178,14 @@ The stage seen in the captures (the beach wallpaper, the blue taskbar fill `#1F5
 
 ## Colors
 
-A white-on-glass world with four state colours, each with exactly one meaning. Neutral glass has no fixed colour; see Elevation & Depth.
+A world of flat marbles in the taskbar's own colour, with four state colours, each with exactly one meaning. The resting marble has no fixed colour; see Elevation & Depth.
 
 ### State glass (the island surface itself)
 - **Waiting Glass** (tint-wait, light yellow): Claude is waiting on you (a permission prompt or an idle prompt). Held until answered. Ink turns dark: `ink-on-light` and `ink-on-light-secondary`; the Claude mark and the pulsing dot are drawn in dark ink too.
 - **Finished Glass** (tint-done, green): a session just finished. Held for 8000 ms from the moment the "done" view first shows, then the glass fades to neutral while the "done" text and green check stay until the user has seen them on the open card. Dark ink while green.
 - **Blocked Glass** (tint-block, deep red): Claude cannot continue because the 5-hour limit is reached. Held until the limit resets. White ink, secondary at `ink-on-red-secondary`; the ring is drawn full in white.
 - **Neutral glass:** everything else, including the usage warning at 80% or more (shown by the red ring only).
-- Tint strength 0.88 in the capsule. The colour climbs the neck and fades 18 px into the risen card's bottom edge, within about 50 px of the neck; the card body stays neutral. Colour changes spring (0.4 s, 1.0), and the ink crossfades in 300 ms.
+- Solid fill in the capsule, like the homepage's marbles. The colour climbs the neck and fades 18 px into the risen card's bottom edge, within about 50 px of the neck; the card body stays neutral. Colour changes spring (0.4 s, 1.0), and the ink crossfades in 300 ms.
 - Priority when several apply: waiting, then blocked, then finished, then neutral.
 - The Day island never tints. An upcoming meeting stays neutral (The Neutral Meeting Rule).
 
@@ -205,7 +206,7 @@ A white-on-glass world with four state colours, each with exactly one meaning. N
 - **Platter** (platter): a 28% black pad under chips, so their text sits on a known dark ground whatever the glass shows.
 - **Ghost Platter** (platter-ghost, hover platter-ghost-hover): the Deny button.
 - **Solid White** (solid-white, hover solid-white-hover): the one solid button, with `on-solid` black text.
-- **Glass Fallback** (glass-fallback): the flat stand-in when the glass shader cannot run (see Elevation & Depth). The component tokens above use it as the static approximation of the material.
+- **Marble** (marble, marble-light): the marble's resting colour on a plain dark taskbar and on a light one. Any other taskbar colour gives its own (see Elevation & Depth). The component tokens above use the dark one.
 
 ### Named Rules
 **The State Glass Rule.** Only the Claude island's capsule changes colour, only for the three states above, and the colour always means the same thing as the matching state colour. Ink follows the surface: dark ink on yellow and green glass, white ink on red and neutral glass. On tinted glass the Claude mark is drawn in the ink colour, not terracotta.
@@ -247,9 +248,9 @@ Card sizes in the build: permission 376 x 156, Claude detail 356 x 196, day deta
 
 ## Elevation & Depth
 
-The islands are one material, Liquid Glass, drawn in the same shader pass as the shape. It samples two backdrop textures: the wallpaper (mapped as CSS `cover`) above the bar, and the taskbar capture inside it. The native build uses Windows' own blurred backdrop instead (Native recipe).
+The native build draws one flat material for marbles, cards, menus and the settings sheet (Native recipe). The mock still draws the older Liquid Glass, kept below for reference: it samples the wallpaper (mapped as CSS `cover`) above the bar and the taskbar capture inside it.
 
-### Material recipe (per pixel inside the shape, depth = distance in from the edge)
+### Mock material recipe (Liquid Glass, no longer built; per pixel inside the shape, depth = distance in from the edge)
 "Desk" values apply above the taskbar and "bar" values inside it; they blend over the first 8 px below the bar top.
 
 1. **Frost:** the backdrop blurred 8 px on the desk and 12 px on the bar (mip level, then five taps: the centre at weight 2/6 and four diagonal taps at ± half the blur radius).
@@ -264,20 +265,22 @@ The islands are one material, Liquid Glass, drawn in the same shader pass as the
 The shape's field offset 6 px down, alpha exp(−distance / 10 px), at 0.24 over the desktop and 0.08 over the taskbar, blended from 7 px above the bar top to 1 px below it.
 
 ### Fallback
-Without WebGL2 the islands are DOM boxes in `glass-fallback` (16, 22, 34 at 62%) with `backdrop-filter: blur(14px) saturate(1.4)` and a 1 px inset top highlight at 22% white. No lens, no fillet.
+Without WebGL2 the islands are DOM boxes in rgba(16, 22, 34, 0.62) with `backdrop-filter: blur(14px) saturate(1.4)` and a 1 px inset top highlight at 22% white. No lens, no fillet.
 
-### Native recipe
-The Windows build draws the glass with Windows.UI.Composition over the system host backdrop (`spike/src/morph.rs`, effects in `spike/src/glass.rs`). Composition cannot move or scale a backdrop brush, and Windows blurs the host backdrop by its own fixed radius, so the native glass has no bending and no chromatic fringe. A visual surface can copy the backdrop and move that copy, but the blur is already so wide that a 48 px checker behind the glass comes out as one flat colour, so bending it would show nothing. Real bending needs the pixels behind the glass: a second tier that captured the screen and ran the mock's lens in a pixel shader was built and removed on 2026-12-02, because open cards lagged and it cost CPU and GPU memory every frame (`spike/NOTES.md`, Refraction cost). It gets the rest of the look this way:
+### Native recipe (flat marbles, since 2026-12-03)
+The Windows build draws the marbles with Windows.UI.Composition (`spike/src/morph.rs`), matching the homepage's taskbar example (`.mb` in `server/src/guide.ts`):
 
-1. **Tone instead of a ceiling:** on the desk the backdrop goes through a gamma curve (amplitude 0.30, exponent 0.4) and saturation x 1.9. The glass keeps the wallpaper's hue and its light and dark structure; a white backdrop gives (76, 76, 76). On the bar the backdrop is scaled x 0.78 with saturation x 1.35. The two blend from 2 px above the bar top to 8 px below it.
-2. **Lens band:** in place of the bend, a band 4 px wide inside the edge, softened 3 px, shows the same backdrop toned brighter (amplitude 0.55), so the rim reads as thicker glass catching more light.
-3. **Inner shading:** a soft band 4 px wide, softened 2.5 px, lighter by 8% white along top-facing edges and darker by 12% black along bottom-facing edges.
-4. **Specular rim:** crisp lines clipped to the shape: 0.5 px at 6% white on every edge, 0.3 px at 38% white on edges facing the top left, and 0.3 px at 17% white on edges facing the bottom right.
-5. **State tint and glow** as in the mock recipe, plus a white sheen, 10% at the top, fading out over about half the shape's height (at most 40 px), all over the toned glass.
+1. **Taskbar colour:** the dock reads the colour Windows paints the taskbar: light grey in light mode, `#202020` in dark mode, and shade 5 of the accent palette when "Show accent colour on Start and taskbar" is on. It follows a theme change at once (WM_SETTINGCHANGE), with no polling.
+2. **Marble colour** (`spike/src/shade.rs`), in OKLCH: a light bar (lightness over 0.6) gives a marble 0.04 lighter, at most 0.985; a near-black bar (under 0.3) gives one 0.075 lighter; any other bar gives one 0.13 deeper. The hue is kept and the chroma kept at 90%, reduced until the colour fits sRGB. Plain dark gives `#323232`, light gives `#FAFAFA`, a `#003E92` accent gives `#012051`.
+3. **Fill:** the marble is opaque. The risen card is the same colour at 86% (219/255) on dark bars and 91% (232/255) on light ones, over Windows' blurred host backdrop. The fill turns opaque over the last 6 px above the bar, so card, neck and marble read as one piece.
+4. **Sheen:** a vertical gradient of white at 13% (50% on light marbles) from the top of the marble, fading out at 60% of its height, like the homepage's `::before`. Cards, menus and the sheet get no sheen.
+5. **Rim:** a 1 px crescent of white at 20% (90% on light marbles) along top-facing edges, the shape minus itself moved down 1 px, plus a 1 px ring at 5% white (7% black on light marbles) around the whole shape.
+6. **State colour:** solid `#FFD45C` (waiting), `#30D158` (finished) or deep red (blocked) in the capsule, fading into the card's bottom edge.
+7. **Shadow:** only above the bar: 6 px down, 12 px soft, at 0.30 (0.16 on light bars). The taskbar itself gets none.
 
-Contrast on bare desk glass, worst case over any backdrop colour (pure green): ink 7.2:1, secondary ink 5.0:1. Over white: 7.9:1 and 5.6:1. No text sits in the 4 px lens band. Idle cost is unchanged: the effects render only when Windows recomposes what sits behind the glass.
+Contrast (WCAG, tested in `shade.rs`): white text holds 7:1 or more on every dark and accent marble, and near-black holds 7:1 or more on the light marble. Every marble stands apart from its bar by at least 1.08:1. A white glyph on a light marble or card is drawn in the dark ink instead. Idle cost is unchanged: nothing redraws while the marble rests.
 
-### Measured contrast
+### Measured contrast (mock Liquid Glass)
 Neutral glass: the worst case is a backdrop brighter than the ceiling, so the glass sits exactly at it. Computed at the ceilings (WCAG ratio):
 
 | Text or mark | Desk card, bare glass (0.065) | Desk card, platter | Bar capsule, bare glass (0.05) |
@@ -299,7 +302,7 @@ State glass at strength 0.88, worst of glass underneath at black or at the bar c
 Amber text only appears on a platter, and no red text is drawn on neutral glass, so every text placement is at 4.4:1 or more. Red and green on bare glass are graphics, which need 3:1.
 
 ### Named Rules
-**The Legible Glass Rule.** Neutral glass is held under a luminance ceiling, not tinted by a fixed alpha, so contrast holds on any wallpaper. Never raise the ceilings or lower a tint's strength without rerunning both contrast tables.
+**The Taskbar Colour Rule.** A marble's colour is derived from the taskbar's, never picked by hand, so it belongs on every bar: dark, light or any accent. Never change the derivation without rerunning the contrast tests in `spike/src/shade.rs`.
 
 **The Soft Bar Shadow Rule.** The shadow is 0.24 on the desktop and at most 0.08 on the taskbar, so the bar beneath reads as Windows draws it.
 
@@ -309,7 +312,7 @@ Amber text only appears on a platter, and no red text is drawn on neutral glass,
 
 Everything is a rounded rectangle in one signed-distance field. The capsule is a full pill (radius 16 px on a 32 px height). The head is a rounded rectangle with radius 24 px (or half its height, whichever is smaller). The neck is up to 46 px wide (never wider than head width - 8 or capsule width - 30), radius up to 8 px, overlapping both ends by 4 px.
 
-Shapes of the same island are joined by a polynomial smooth minimum with k = 16 px, which produces the fillet where the neck meets capsule and head; the lens follows the fillet, so the join bends light like one piece of glass. Shapes of different islands are joined by a hard minimum, so neighbouring islands never melt together. The head also clips its content to its current animated size with the same 24 px radius.
+Shapes of the same island are joined by a polynomial smooth minimum with k = 16 px, which produces the fillet where the neck meets capsule and head, so the join reads as one piece. Shapes of different islands are joined by a hard minimum, so neighbouring islands never melt together. The head also clips its content to its current animated size with the same 24 px radius.
 
 **The One Shape Rule.** Capsule, neck and head are one continuous shape. A card never appears as a separate window detached from its island.
 
@@ -324,7 +327,7 @@ Shapes of the same island are joined by a polynomial smooth minimum with k = 16 
 
 ### Head card
 - **Corner Style:** 24 px.
-- **Background:** Liquid Glass, per Elevation & Depth.
+- **Background:** the marble's colour, slightly translucent, per Elevation & Depth (Native recipe).
 - **Internal Padding:** 16 px / 18 px.
 - **Kinds:** permission (alert, holds an action), meeting (alert, information only), Claude detail and day detail (hover detail).
 - **Header:** glyph and title on the left, one quiet text on the right ("2 sessions"), then the gear in the top right corner when the island has settings.
@@ -344,7 +347,7 @@ Shapes of the same island are joined by a polynomial smooth minimum with k = 16 
 
 ### Right-click menu
 - **Holds:** what belongs to the dock: "Settings" (opens the gear panel), Merge with, Split apart, Show, Pause alerts, Open log, Quit. An island's own settings live behind its gear.
-- **Panels:** Liquid Glass, per Elevation & Depth, one panel per menu level: 16 px corner radius, 6 px padding, at least 180 px wide.
+- **Panels:** the marble material without the sheen, per Elevation & Depth, one panel per menu level: 16 px corner radius, 6 px padding, at least 180 px wide.
 - **Rows:** 32 px tall, 13 px text in ink, a 16 px slot for the check mark, labels clipped at 40 characters. A row with a submenu ends in a chevron in secondary ink. Separators are 9 px tall with a 10% white hairline inset 12 px.
 - **Hover:** a 10% white pad with a 10 px radius fades in under the pointer in 120 ms, glides from row to row (0.32, 0.86) and fades out in 140 ms. Hovering a row with a submenu opens it after 220 ms.
 - **Placement:** the menu opens from the pointer, to its right and above it, kept 4 px clear of the taskbar and the screen edges; near the right edge it opens to the left. A submenu sits 10 px beside its row, on the side its parent opened to, flips when the screen ends, and is pulled up when it is too tall.
@@ -376,6 +379,7 @@ On answer, the permission card's content fades out (150 ms, blur 6 px, scale 0.9
 - **Swap while risen:** content fades out (0.12, 1); at 110 ms the card swaps and springs to its new size (0.5, 0.76 / 0.5, 0.78); 140 ms later content fades in (0.3, 1).
 - **Sink:** content fades out (0.15, 1); at 70 ms width and height spring back to 28 x 20 (0.4, 0.88); at 200 ms the head drops into the stem (0.32, 0.92); at 380 ms the stem bounces 3 px.
 - **Stem swell:** the stem grows by the swell amount x 1.5 on each side horizontally and x 0.75 on each side vertically, springing out (0.16, 0.8) and, 110 ms later, back with an underdamped return (0.5, 0.42) so it overshoots slightly and catches.
+- **Pop:** a marble let go off the taskbar swells to 1.32 x in 0.12 s (ease out), dips to 1.12 at 0.22 s, swells again to 1.22 at 0.3 s, then snaps to nothing by 0.46 s with a slight back-ease. Its text is gone in the first 0.1 s and its corners round from 0.08 to 0.26 s, so it shrinks as a ball. At 0.42 s eight 4.5 px dots fly out from 6 px to 36 px from its centre and shrink away over 0.32 s. Wall-clock values, not scaled by TEMPO.
 - **Hand over:** when the pointer moves to another island while a card is open, the open card leaves fast: content fades out (0.1, 1) while width and height spring to the 28 x 20 droplet and the head drops into its stem, all critically damped (0.18, 1.0). 170 ms later, wall clock, the new island's card does a full rise from rest out of the new island. If the pointer has already left the new island by then, nothing rises. The card never slides sideways between islands.
 
 All values above are authored; the build plays them at TEMPO 0.72.
@@ -401,7 +405,7 @@ Springs become critically damped and fast (0.16 s, 1.0, then x TEMPO), scheduled
 ## Do's and Don'ts
 
 ### Do:
-- **Do** render every island as Liquid Glass under its luminance ceiling, with the top-left specular rim and the soft shadow.
+- **Do** draw every marble flat in its taskbar-derived colour, with the top sheen, the 1 px top light line and the shadow above the bar only.
 - **Do** switch the ink with the surface: dark on yellow and green glass, white on red and neutral glass.
 - **Do** put coloured text and secondary controls inside cards on a dark platter (The Platter Rule).
 - **Do** use a spring for every change of size or position, with the response / damping pairs recorded above, scaled by the one TEMPO constant.
@@ -414,7 +418,7 @@ Springs become critically damped and fast (0.16 s, 1.0, then x TEMPO), scheduled
 - **Don't** use amber, red, green or terracotta for anything except their one meaning (The One Meaning Rule).
 - **Don't** colour an upcoming meeting; use full ink at weight 600.
 - **Don't** put actions anywhere except the Claude permission card; the meeting card shows information only.
-- **Don't** tint neutral glass with a fixed colour or alpha; it takes its hue from the backdrop and its darkness from the ceiling. Only the three state colours may tint, and only the Claude capsule.
+- **Don't** pick a marble colour by hand; it comes from the taskbar's colour (The Taskbar Colour Rule). Only the three state colours replace it.
 - **Don't** restyle, recolour or cover the stock Windows taskbar, or shadow it above 0.08.
 - **Don't** let two islands melt together; smooth union stays within one island.
 - **Don't** animate an idle island.
@@ -423,9 +427,8 @@ Springs become critically damped and fast (0.16 s, 1.0, then x TEMPO), scheduled
 ## Open Questions
 
 - **Product name.** Unresolved; "Taskbar Islands" is the mock's working title.
-- **Light taskbar rendition.** Not designed. Islands are only specified on the dark/accent taskbar; the glass dim targets assume white text.
 - **Narrow gaps.** How islands share or fold when apps fill the taskbar is not designed.
-- **Native backdrop.** The mock samples a static wallpaper and taskbar capture. The Rust spike draws tier 1 (the system host backdrop, toned, with a lens band and a lit rim but no bend; see Native recipe) over the real taskbar. Tier 2 (desktop capture with the mock's lens) was built and removed on 2026-12-02: open cards lagged and it broke the Blazing fast pillar (`spike/NOTES.md`, Refraction cost). Both tiers are described in `DESIGN-BRIEF.md`.
+- **Mock and native differ.** The mock still draws Liquid Glass; the native build draws flat marbles since 2026-12-03. The glass's two native tiers (host backdrop, and a desktop capture with the mock's lens, removed on 2026-12-02 for cost) are described in `DESIGN-BRIEF.md`.
 - **Taskbar forms.** Left and right bars get a 32 px circle with the icon only; what it shows per state is not designed. Cards that open downward from a top bar or sideways from a side bar are not designed.
 - **Several Claude sessions.** The card queues several waiting prompts (see Head card, Decision queue). The strip still shows one state with a "+1" count; whether it should show how many are waiting is not designed.
 - **Performance.** Target: memory under 20 MB, near-zero idle CPU. The spike measured 0 idle CPU and 9.3 MB private memory (35 MB working set, mostly shared system DLLs) with one island and no cards.

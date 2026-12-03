@@ -14,7 +14,7 @@ use crate::draw::Rgba;
 use crate::glass::{Blur, BLUR_AMOUNT};
 use crate::island::Island;
 use crate::morph::{Frame, Morph, Shell};
-use crate::taskbar::{Edge, Taskbar};
+use crate::taskbar::{Edge, Taskbar, Theme};
 
 const REACH: f32 = 0.7;
 const LANE_MARGIN: f32 = 12.0;
@@ -25,7 +25,7 @@ const SHARP: f32 = 0.985;
 pub struct Look {
     pub scale: f32,
     pub stem: f32,
-    pub light: bool,
+    pub theme: Theme,
 }
 
 struct Held {
@@ -67,7 +67,7 @@ pub struct Stage {
 
 impl Stage {
     pub fn new(comp: &Compositor, hwnd: HWND, target: DesktopWindowTarget, root: ContainerVisual, look: Look) -> Result<Self> {
-        let shell = Shell::new(comp, look.scale, look.light)?;
+        let shell = Shell::new(comp, look.scale, look.theme)?;
         root.Children()?.InsertAtTop(&shell.root)?;
         Ok(Self {
             hwnd,
@@ -91,9 +91,9 @@ impl Stage {
         })
     }
 
-    pub fn rebuild(&mut self, scale: f32, stem: f32, light: bool) -> Result<()> {
+    pub fn rebuild(&mut self, scale: f32, stem: f32, theme: Theme) -> Result<()> {
         self.root.Children()?.RemoveAll()?;
-        self.shell = Shell::new(&self.comp, scale, light)?;
+        self.shell = Shell::new(&self.comp, scale, theme)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;
         self.morph = Morph::new(stem / scale);
         self.scale = scale;
