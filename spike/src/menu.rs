@@ -8,6 +8,7 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, PostMessageW, WM_CLOSE};
 
 use crate::catalog::{self, CatalogEntry};
+use crate::integrations::report::Report;
 use crate::popup::Key;
 use crate::settings::{Choice, Field, Kind};
 use crate::sheet::{CatalogView, IslandSheet, SheetAction, SheetData, Tab, View};
@@ -186,6 +187,7 @@ impl App {
         entries.push(Entry::command("pause".into(), "Pause alerts", self.paused));
         entries.push(Entry::command("log".into(), "Open log", false));
         if let Some(account) = crate::account::load().filter(|_| !self.gated) {
+            entries.push(Entry::command("feedback".into(), "Send feedback", false));
             entries.push(Entry::command("signout".into(), format!("Sign out ({})", account.email), false));
         }
         entries.push(Entry::Separator);
@@ -231,6 +233,10 @@ impl App {
                 let on = !crate::login::on();
                 note!("start with Windows: {on}");
                 crate::login::set(on)
+            }
+            ["feedback"] => {
+                self.feedback()?;
+                Ok(())
             }
             ["signout"] => {
                 self.sign_out();
@@ -572,6 +578,17 @@ impl App {
             self.refresh()?;
         }
         Ok((detected, added))
+    }
+
+    fn feedback(&mut self) -> Result<()> {
+        if let Some(index) = self.index(Report::ID) {
+            self.sources[index].open("feedback", Instant::now());
+            return self.refresh();
+        }
+        let before: Vec<String> = self.sources.iter().map(|source| source.id().to_string()).collect();
+        self.sources.push(Box::new(Report::feedback(self.post.clone())));
+        self.adopt(&before)?;
+        self.refresh()
     }
 
     fn reload_packages(&mut self) -> Result<usize> {

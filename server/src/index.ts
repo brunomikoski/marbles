@@ -2,6 +2,8 @@ import { verify } from "./google";
 import { encode } from "./jwt";
 import { home, privacy } from "./pages";
 import { issue } from "./pass";
+import { answer, Device, file, form } from "./reports";
+import { html, reply } from "./respond";
 
 export interface Env {
 	DB: D1Database;
@@ -10,11 +12,20 @@ export interface Env {
 }
 
 const NAME_LIMIT = 64;
+const FEEDBACK = /^\/feedback\/([0-9a-f-]{36})$/;
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const now = Math.floor(Date.now() / 1000);
-		const path = new URL(request.url).pathname;
+		const url = new URL(request.url);
+		const path = url.pathname;
+		const feedback = FEEDBACK.exec(path);
+		if (feedback && request.method === "GET") {
+			return form(feedback[1], env.DB, now);
+		}
+		if (feedback && request.method === "POST") {
+			return answer(feedback[1], request, env.DB, now);
+		}
 		switch (`${request.method} ${path}`) {
 			case "POST /v1/session":
 				return signIn(request, env, now);
@@ -22,6 +33,8 @@ export default {
 				return renew(request, env, now);
 			case "DELETE /v1/session":
 				return signOut(request, env);
+			case "POST /v1/report":
+				return report(request, env, url.origin, now);
 			case "GET /":
 				return html(home);
 			case "GET /privacy":
@@ -59,21 +72,33 @@ async function signIn(request: Request, env: Env, now: number): Promise<Response
 }
 
 async function renew(request: Request, env: Env, now: number): Promise<Response> {
-	const token = bearer(request);
-	if (!token) {
-		return removed();
-	}
-	const device = await env.DB.prepare(
-		"select devices.id as id, devices.email as email from devices join invites on invites.email = devices.email where devices.token_hash = ?",
-	)
-		.bind(await hash(token))
-		.first<{ id: string; email: string }>();
+	const device = await signedIn(request, env);
 	if (!device) {
 		return removed();
 	}
 	await env.DB.prepare("update devices set seen_at = ? where id = ?").bind(now, device.id).run();
 	const pass = await issue(device.email, device.id, env.PASS_KEY, now);
 	return Response.json({ email: device.email, pass: pass.token, expires_at: pass.expires });
+}
+
+async function report(request: Request, env: Env, origin: string, now: number): Promise<Response> {
+	const device = await signedIn(request, env);
+	if (!device) {
+		return removed();
+	}
+	return file(await read(request), device, env.DB, origin, now);
+}
+
+async function signedIn(request: Request, env: Env): Promise<Device | null> {
+	const token = bearer(request);
+	if (!token) {
+		return null;
+	}
+	return env.DB.prepare(
+		"select devices.id as id, devices.email as email from devices join invites on invites.email = devices.email where devices.token_hash = ?",
+	)
+		.bind(await hash(token))
+		.first<Device>();
 }
 
 async function signOut(request: Request, env: Env): Promise<Response> {
@@ -85,16 +110,8 @@ async function signOut(request: Request, env: Env): Promise<Response> {
 	return new Response(null, { status: 204 });
 }
 
-function html(body: string): Response {
-	return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
-}
-
 function removed(): Response {
 	return reply(401, "removed", "This PC is no longer signed in to Marbles. Sign in again.");
-}
-
-function reply(status: number, error: string, message: string, extra: Record<string, unknown> = {}): Response {
-	return Response.json({ error, message, ...extra }, { status });
 }
 
 async function read(request: Request): Promise<Record<string, unknown>> {

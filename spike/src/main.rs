@@ -106,6 +106,7 @@ use integrations::demo::Demo;
 use integrations::markets::Markets;
 use integrations::media::Media;
 use integrations::news::News;
+use integrations::report::Report;
 use integrations::signin::SignIn;
 use integrations::sim::Sim;
 use group::Lane;
@@ -422,13 +423,13 @@ impl App {
             }
             changed = true;
             if !status.alerts() {
-                note!("{} {}", lane.key(), status.summary());
+                note!("{} {}", lane.key(), logged(&lane.ids, status));
                 continue;
             }
             let quiet = Quiet::read();
             lane.island.quiet = self.paused || quiet.quiet();
             let mode = if lane.island.quiet { "quiet: colour only, no auto-rise, no pulse" } else { "normal: auto-rise and pulse" };
-            note!("{} {} {quiet:?} paused={} -> {mode}", lane.key(), status.summary(), self.paused);
+            note!("{} {} {quiet:?} paused={} -> {mode}", lane.key(), logged(&lane.ids, status), self.paused);
         }
         if changed {
             self.place(statuses)?;
@@ -750,7 +751,7 @@ impl App {
         if !self.card.open {
             return Ok(());
         }
-        note!("card shows the answer: {}", outcome.title);
+        note!("card shows the answer (good: {})", outcome.good);
         self.outcome = Some(outcome);
         self.card.hover(None)?;
         self.stop(CLOSE_TIMER);
@@ -1176,11 +1177,19 @@ fn pick_start() -> Option<String> {
     })
 }
 
+// The log goes to our server with a crash report or feedback, and the privacy page promises calendar text never does.
+fn logged(ids: &[String], status: &Status) -> String {
+    if ids.iter().any(|id| id == "calendar") {
+        return format!("{:?} [calendar text not logged]", status.tone);
+    }
+    status.summary()
+}
+
 fn perform(hwnd: HWND, action: &Action) {
     match action {
         Action::None | Action::Connect => {}
         Action::Open(url) => {
-            note!("open {url}");
+            note!("open {}", fetch::host(url));
             unsafe {
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
                 ShellExecuteW(None, w!("open"), &HSTRING::from(url.as_str()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
@@ -1752,12 +1761,20 @@ fn run() -> Result<()> {
                 note!("updated from {from} to {}", update::VERSION);
                 sources.push(Box::new(News::new(update::VERSION, update::CHANGELOG)));
             }
+            let crashed = crash::pending();
+            if crashed {
+                note!("the last session crashed: asking to send the report");
+                sources.push(Box::new(Report::crashed(post.clone())));
+            }
             let packages = catalog::load_packages(&mut sources, Instant::now());
             restore(&mut sources);
             settings::apply(sources.iter_mut(), &saved);
             let mut plan = group::load(&saved);
             if updated.is_some() && group::of(&plan, News::ID).is_none() {
                 plan.push(vec![News::ID.to_string()]);
+            }
+            if crashed && group::of(&plan, Report::ID).is_none() {
+                plan.push(vec![Report::ID.to_string()]);
             }
             (sources, packages, updated, plan)
         }
@@ -1966,6 +1983,14 @@ mod tests {
         assert!(moved(&mut seen, POINT { x: 3001, y: 2130 }));
         assert!(!moved(&mut seen, POINT { x: 3001, y: 2130 }), "the same spot twice is still parked");
         assert!(moved(&mut seen, POINT { x: 3000, y: 2130 }), "coming back to an old spot is a move");
+    }
+
+    #[test]
+    fn calendar_text_stays_out_of_the_log() {
+        let status = Status::new(Tone::Attention, vec![Part::Title("Salary review".into())]);
+        let merged = vec!["claude".to_string(), "calendar".to_string()];
+        assert_eq!(logged(&merged, &status), "Attention [calendar text not logged]");
+        assert!(logged(&["claude".to_string()], &status).contains("Salary review"));
     }
 
 }

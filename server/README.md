@@ -1,6 +1,6 @@
 # Marbles API
 
-The Cloudflare Worker behind sign-in. It checks a Google ID token, looks the email up in the invite list, and signs the dock's 24-hour pass. The plan is in `DISTRIBUTION.md`, "Private beta".
+The Cloudflare Worker behind sign-in, crash reports and feedback. It checks a Google ID token, looks the email up in the invite list, and signs the dock's 24-hour pass. The plan is in `DISTRIBUTION.md`, "Private beta".
 
 ## Invite people
 
@@ -14,6 +14,17 @@ From `server/`:
 
 Removing an invite also forgets that email's PCs; each one signs out at its next check, within 6 hours. Add `-Local` to work on the local test database.
 
+## Read reports
+
+From `server/`:
+
+```powershell
+./reports.ps1
+./reports.ps1 <id>
+```
+
+The first lists the 30 latest crash reports and feedback. The second saves one report's `log.txt`, `message.txt` and crash snapshot (`crash.dmp`, open it in WinDbg) to `reports/<id>/`, which git ignores. Reports are deleted after 90 days, and feedback nobody wrote within a day. Add `-Local` for the local test database.
+
 ## Routes
 
 | Route | Send | Answer |
@@ -21,6 +32,9 @@ Removing an invite also forgets that email's PCs; each one signs out at its next
 | `POST /v1/session` | `{"id_token": "<Google ID token>", "device": "<PC name>"}` | 200 `{email, device_token, pass, expires_at}`; 403 `not_invited`; 401 `bad_token`; 400 `bad_request` |
 | `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` |
 | `DELETE /v1/session` | `Authorization: Bearer <device_token>` | 204 |
+| `POST /v1/report` | `Authorization: Bearer <device_token>`, `{"kind": "crash" or "feedback", version, log, dump}` (dump is the minidump in base64url) | 201 `{id}`, for feedback `{id, url}`; 401 `removed`; 400 `bad_request`; 413 `too_large` |
+| `GET /feedback/<id>` | | The feedback form, for a day |
+| `POST /feedback/<id>` | Form fields `message`, and `log=on` to keep the log | The thank-you page; 404 once answered or a day old |
 
 Every refusal is `{"error": "<code>", "message": "<words to show the user>"}`.
 

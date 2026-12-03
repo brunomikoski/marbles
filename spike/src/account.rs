@@ -91,6 +91,10 @@ fn store(account: &Account) -> Result<(), String> {
     std::fs::write(path, sealed).map_err(|e| e.to_string())
 }
 
+pub fn device_auth() -> Option<String> {
+    load().map(|account| format!("Bearer {}", account.device))
+}
+
 pub fn forget() {
     if let Some(path) = crate::data_path(FILE) {
         let _ = std::fs::remove_file(path);
@@ -379,7 +383,7 @@ fn finish(code: &str, secret: &str, redirect: &str, verifier: &str) -> Outcome {
     Outcome::In(account)
 }
 
-fn open_browser(url: &str) {
+pub fn open_browser(url: &str) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let _ = AllowSetForegroundWindow(ASFW_ANY);

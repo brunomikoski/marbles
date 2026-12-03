@@ -1,4 +1,5 @@
 use std::os::windows::io::AsRawHandle;
+use std::path::PathBuf;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HANDLE, HMODULE};
@@ -12,6 +13,7 @@ use windows::Win32::System::LibraryLoader::{
 use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId};
 
 const DUMP_FILE: &str = "crash.dmp";
+const LOG_FILE: &str = "crash.log";
 const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
 
 pub fn watch() {
@@ -20,6 +22,22 @@ pub fn watch() {
         note!("crashed: {info}");
         dump(None);
     }));
+}
+
+pub fn files() -> Option<(PathBuf, PathBuf)> {
+    Some((crate::data_path(LOG_FILE)?, crate::data_path(DUMP_FILE)?))
+}
+
+pub fn pending() -> bool {
+    files().is_some_and(|(_, dump)| dump.exists())
+}
+
+pub fn discard() {
+    let Some((log, dump)) = files() else {
+        return;
+    };
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_file(dump);
 }
 
 unsafe extern "system" fn on_crash(pointers: *const EXCEPTION_POINTERS) -> i32 {
@@ -43,7 +61,7 @@ fn place(address: usize) -> String {
 }
 
 fn dump(pointers: Option<*const EXCEPTION_POINTERS>) {
-    let Some(path) = crate::data_path(DUMP_FILE) else {
+    let Some((log, path)) = files() else {
         return;
     };
     let Ok(file) = std::fs::File::create(&path) else {
@@ -68,6 +86,9 @@ fn dump(pointers: Option<*const EXCEPTION_POINTERS>) {
     match written {
         Ok(()) => note!("crash dump saved to {}", path.display()),
         Err(e) => note!("crash dump not saved: {e}"),
+    }
+    if let Some(session) = crate::data_path(crate::LOG_FILE) {
+        let _ = std::fs::copy(session, log);
     }
 }
 
