@@ -8,6 +8,15 @@
         "value": "inter",
         "createdAt": "2026-12-03T11:27:59.373Z",
         "reason": "Claude: Inter is only the web fallback for viewers without Segoe UI Variable (Mac, phones) on the showcase page"
+      },
+      {
+        "rule": "radial-halo",
+        "value": "*",
+        "files": [
+          "showcase/index.html"
+        ],
+        "createdAt": "2026-12-03T11:34:04.881Z",
+        "reason": "Claude: the radial gradients draw the sun in the sample video frame and the sample wallpaper, not a decorative glow"
       }
     ]
   }
