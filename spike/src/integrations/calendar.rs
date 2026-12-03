@@ -374,6 +374,10 @@ impl Calendar {
         event.hot(now) || event.joinable(now)
     }
 
+    fn on_now(&self, now: i64) -> Option<String> {
+        self.near.iter().find(|event| event.joinable(now)).map(|event| event.name.clone())
+    }
+
     fn joining(&self, now: i64) -> Option<&Event> {
         self.near.iter().find(|event| event.joinable(now) && !self.answered.contains(&event.start))
     }
@@ -690,6 +694,10 @@ impl Integration for Calendar {
 
     fn notice(&self, _: Instant) -> Option<Notice> {
         self.heads_up(epoch() as i64)
+    }
+
+    fn meeting(&self, _: Instant) -> Option<String> {
+        self.on_now(epoch() as i64)
     }
 
     fn open(&mut self, key: &str, _: Instant) -> Action {
@@ -1668,6 +1676,17 @@ mod tests {
         assert_eq!(dismissed.reply(&item.key, 1, start), (Action::None, None), "dismissed, the card just closes");
         assert!(dismissed.join(start).is_none());
         assert_eq!(dismissed.status(start).tone, Tone::Calm, "dismissed, it stops asking");
+    }
+
+    #[test]
+    fn the_online_meeting_on_now_names_a_call() {
+        let now = noon();
+        let start = now + 10 * MINUTE;
+        let online = calendar(now, &meeting_at(start, "Standup", "X-GOOGLE-CONFERENCE:https://meet.google.com/abc\r\n"));
+        assert_eq!(online.on_now(start - 1), None);
+        assert_eq!(online.on_now(start + MINUTE), Some("Standup".into()));
+        let room = calendar(now, &meeting_at(start, "Lunch", ""));
+        assert_eq!(room.on_now(start + MINUTE), None, "a meeting in a room is not a call");
     }
 
     #[test]

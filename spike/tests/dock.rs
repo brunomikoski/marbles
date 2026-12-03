@@ -1324,6 +1324,12 @@ fn now_playing_shows_the_song_and_a_player_card() {
     });
     let opened: Value = serde_json::from_str(&dock.run(&["card", "open", "media"]).out).unwrap();
     assert_eq!(opened["sections"][0]["player"]["title"], "Unfinished Sympathy");
+    let mut calling = old.clone();
+    calling["call"] = json!("Zoom.exe");
+    dock.wait_for("a call takes the marble", |s| {
+        dock.send("media/now", calling.clone());
+        texts_of(s, "media") == ["On a call", "Zoom"]
+    });
 }
 
 fn top_window(pid: u32, class: PCWSTR, on: &RECT) -> Option<HWND> {

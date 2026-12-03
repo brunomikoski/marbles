@@ -13,7 +13,8 @@ const WHEEL_STEP: f32 = 0.02;
 const LINGER: Duration = Duration::from_secs(30);
 const NOTHING: &str = "Nothing playing";
 const HINT: &str = "Play music or a video in any app";
-const APPS: [(&str, &str); 18] = [
+const CALL: &str = "On a call";
+const APPS: [(&str, &str); 25] = [
     ("spotify", "Spotify"),
     ("msedge", "Edge"),
     ("chrome", "Chrome"),
@@ -32,6 +33,13 @@ const APPS: [(&str, &str); 18] = [
     ("musicbee", "MusicBee"),
     ("foobar2000", "foobar2000"),
     ("aimp", "AIMP"),
+    ("teams", "Teams"),
+    ("zoom", "Zoom"),
+    ("discord", "Discord"),
+    ("slack", "Slack"),
+    ("webex", "Webex"),
+    ("skype", "Skype"),
+    ("whatsapp", "WhatsApp"),
 ];
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -60,11 +68,13 @@ pub struct Media {
     art: Option<Arc<[u8]>>,
     volume: Option<f32>,
     muted: bool,
+    call: Option<String>,
+    meeting: Option<String>,
 }
 
 impl Media {
     pub fn new(remote: Option<Remote>) -> Self {
-        Self { remote, now: None, art: None, volume: None, muted: false }
+        Self { remote, now: None, art: None, volume: None, muted: false, call: None, meeting: None }
     }
 
     fn send(&self, order: Order) {
@@ -76,6 +86,7 @@ impl Media {
     fn take(&mut self, body: &Value, at: Instant) {
         self.volume = body["volume"].as_f64().map(|level| level.clamp(0.0, 1.0) as f32);
         self.muted = body["muted"].as_bool().unwrap_or(false);
+        self.call = body["call"].as_str().filter(|call| !call.trim().is_empty()).map(app_name);
         let app = text(body, "app");
         if app.is_empty() {
             self.now = None;
@@ -281,6 +292,13 @@ impl Integration for Media {
     }
 
     fn idle(&self, at: Instant) -> Status {
+        if let Some(call) = &self.call {
+            let parts = match &self.meeting {
+                Some(meeting) => vec![Part::Title(meeting.clone()), Part::Detail(CALL.into())],
+                None => vec![Part::Title(CALL.into()), Part::Detail(call.clone())],
+            };
+            return Status::new(Tone::Calm, [vec![Part::Glyph(Glyph::Mic, INK)], parts].concat());
+        }
         let glyph = Part::Glyph(Glyph::Music, INK);
         let Some(now) = self.now.as_ref().filter(|now| !now.rested(at)) else {
             return Status::new(Tone::Calm, vec![glyph]);
@@ -313,6 +331,10 @@ impl Integration for Media {
         if !self.control(key, value, now) {
             note!("media: nothing to do for {key}");
         }
+    }
+
+    fn hear_meeting(&mut self, meeting: Option<&str>) {
+        self.meeting = meeting.map(str::to_string);
     }
 
     fn wake(&self, at: Instant) -> Option<Duration> {
@@ -434,6 +456,32 @@ mod tests {
         post(&mut media, "now", paused, at + Duration::from_secs(20));
         assert_eq!(media.wake(at + Duration::from_secs(20)), Some(Duration::from_secs(10)));
         assert_eq!(media.idle(at + LINGER).parts, [Part::Glyph(Glyph::Music, INK)]);
+    }
+
+    #[test]
+    fn a_call_takes_the_marble_and_names_its_app() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        let mut calling = song();
+        calling["call"] = json!("chrome.exe");
+        post(&mut media, "now", calling, at);
+        let parts = media.idle(at).parts;
+        assert_eq!(parts[0], Part::Glyph(Glyph::Mic, INK));
+        assert_eq!(parts[1..], [Part::Title(CALL.into()), Part::Detail("Chrome".into())]);
+        assert_eq!(player(&media, at).title, "Teardrop", "the card stays the player");
+        post(&mut media, "now", song(), at);
+        assert_eq!(media.idle(at).parts[1], Part::Title("Teardrop".into()), "the song comes back when the call ends");
+    }
+
+    #[test]
+    fn a_call_during_a_meeting_is_named_after_the_meeting() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        post(&mut media, "now", json!({ "call": "ms-teams.exe" }), at);
+        media.hear_meeting(Some("Standup"));
+        assert_eq!(media.idle(at).parts[1..], [Part::Title("Standup".into()), Part::Detail(CALL.into())]);
+        media.hear_meeting(None);
+        assert_eq!(media.idle(at).parts[2], Part::Detail("Teams".into()));
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
-use windows::core::{implement, Result, PCWSTR};
+use windows::core::{implement, Interface, Ref, Result, BOOL, GUID, PCWSTR};
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
@@ -11,17 +11,22 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Playback,
 };
 use windows::Storage::Streams::DataReader;
-use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Foundation::{PROPERTYKEY, S_OK};
 use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
 };
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl,
-    MMDeviceEnumerator, AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE,
+    eCapture, eConsole, eRender, AudioSessionDisconnectReason, AudioSessionState, AudioSessionStateActive, EDataFlow,
+    ERole, IAudioSessionControl, IAudioSessionControl2, IAudioSessionEvents, IAudioSessionEvents_Impl,
+    IAudioSessionManager2, IAudioSessionNotification, IAudioSessionNotification_Impl, IMMDeviceEnumerator,
+    IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, AUDIO_VOLUME_NOTIFICATION_DATA,
+    DEVICE_STATE, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 
 use crate::inbox::Post;
+use crate::process;
 
 const SETTLE: Duration = Duration::from_millis(40);
 const DRIFT_MS: i64 = 1500;
@@ -44,6 +49,7 @@ enum Note {
     Track,
     Sessions,
     Device,
+    Mics,
 }
 
 #[derive(Clone)]
@@ -132,14 +138,17 @@ struct Devices(Sender<Note>);
 
 impl IMMNotificationClient_Impl for Devices_Impl {
     fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> Result<()> {
+        let _ = self.0.send(Note::Mics);
         Ok(())
     }
 
     fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> {
+        let _ = self.0.send(Note::Mics);
         Ok(())
     }
 
     fn OnDeviceRemoved(&self, _: &PCWSTR) -> Result<()> {
+        let _ = self.0.send(Note::Mics);
         Ok(())
     }
 
@@ -155,6 +164,90 @@ impl IMMNotificationClient_Impl for Devices_Impl {
     }
 }
 
+struct Mics {
+    managers: Vec<(IAudioSessionManager2, IAudioSessionNotification)>,
+    sessions: Vec<(IAudioSessionControl, IAudioSessionEvents)>,
+}
+
+impl Drop for Mics {
+    fn drop(&mut self) {
+        unsafe {
+            for (session, events) in &self.sessions {
+                let _ = session.UnregisterAudioSessionNotification(events);
+            }
+            for (manager, created) in &self.managers {
+                let _ = manager.UnregisterSessionNotification(created);
+            }
+        }
+    }
+}
+
+impl Mics {
+    fn caller(&self) -> Option<String> {
+        let own = unsafe { GetCurrentProcessId() };
+        self.sessions.iter().find_map(|(session, _)| {
+            let state = unsafe { session.GetState() }.ok()?;
+            if state != AudioSessionStateActive {
+                return None;
+            }
+            let session: IAudioSessionControl2 = session.cast().ok()?;
+            if unsafe { session.IsSystemSoundsSession() } == S_OK {
+                return None;
+            }
+            let pid = unsafe { session.GetProcessId() }.ok()?;
+            if pid == own {
+                return None;
+            }
+            process::image(pid)
+        })
+    }
+}
+
+#[implement(IAudioSessionNotification)]
+struct Created(Sender<Note>);
+
+impl IAudioSessionNotification_Impl for Created_Impl {
+    fn OnSessionCreated(&self, _: Ref<'_, IAudioSessionControl>) -> Result<()> {
+        let _ = self.0.send(Note::Mics);
+        Ok(())
+    }
+}
+
+#[implement(IAudioSessionEvents)]
+struct Capture(Sender<Note>);
+
+impl IAudioSessionEvents_Impl for Capture_Impl {
+    fn OnDisplayNameChanged(&self, _: &PCWSTR, _: *const GUID) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnIconPathChanged(&self, _: &PCWSTR, _: *const GUID) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnSimpleVolumeChanged(&self, _: f32, _: BOOL, _: *const GUID) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnChannelVolumeChanged(&self, _: u32, _: *const f32, _: u32, _: *const GUID) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnGroupingParamChanged(&self, _: *const GUID, _: *const GUID) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnStateChanged(&self, _: AudioSessionState) -> Result<()> {
+        let _ = self.0.send(Note::Changed);
+        Ok(())
+    }
+
+    fn OnSessionDisconnected(&self, _: AudioSessionDisconnectReason) -> Result<()> {
+        let _ = self.0.send(Note::Mics);
+        Ok(())
+    }
+}
+
 struct Watcher {
     manager: Manager,
     sender: Sender<Note>,
@@ -166,6 +259,7 @@ struct Watcher {
     art: Option<Vec<u8>>,
     sounding: HashSet<String>,
     stopped: HashMap<String, Instant>,
+    mics: Option<Mics>,
 }
 
 type Mark = (bool, Option<Instant>, bool);
@@ -196,8 +290,9 @@ fn run(listener: Listener, post: &Post) -> Result<()> {
         art: None,
         sounding: HashSet::new(),
         stopped: HashMap::new(),
+        mics: None,
     };
-    let (mut sessions, mut device, mut track) = (true, true, true);
+    let (mut sessions, mut device, mut track, mut mics) = (true, true, true, true);
     loop {
         if sessions {
             watcher.rewatch();
@@ -205,8 +300,12 @@ fn run(listener: Listener, post: &Post) -> Result<()> {
         if device {
             watcher.sound = watcher.open_sound();
         }
+        if mics {
+            watcher.mics = None;
+            watcher.mics = watcher.open_mics();
+        }
         watcher.publish(post, track);
-        (sessions, device, track) = (false, false, false);
+        (sessions, device, track, mics) = (false, false, false, false);
         let Ok(first) = listener.receiver.recv() else {
             return Ok(());
         };
@@ -218,6 +317,7 @@ fn run(listener: Listener, post: &Post) -> Result<()> {
                 Note::Track => track = true,
                 Note::Sessions => sessions = true,
                 Note::Device => device = true,
+                Note::Mics => mics = true,
             }
             next = match listener.receiver.recv_timeout(SETTLE) {
                 Ok(note) => Some(note),
@@ -259,6 +359,36 @@ impl Watcher {
         }
     }
 
+    fn open_mics(&self) -> Option<Mics> {
+        let devices = unsafe { self.devices.as_ref()?.enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) }.ok()?;
+        let mut mics = Mics { managers: Vec::new(), sessions: Vec::new() };
+        for index in 0..unsafe { devices.GetCount() }.unwrap_or(0) {
+            let Ok(device) = (unsafe { devices.Item(index) }) else {
+                continue;
+            };
+            let Ok(manager) = (unsafe { device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) }) else {
+                continue;
+            };
+            let Ok(sessions) = (unsafe { manager.GetSessionEnumerator() }) else {
+                continue;
+            };
+            let created: IAudioSessionNotification = Created(self.sender.clone()).into();
+            if unsafe { manager.RegisterSessionNotification(&created) }.is_ok() {
+                mics.managers.push((manager, created));
+            }
+            for at in 0..unsafe { sessions.GetCount() }.unwrap_or(0) {
+                let Ok(session) = (unsafe { sessions.GetSession(at) }) else {
+                    continue;
+                };
+                let events: IAudioSessionEvents = Capture(self.sender.clone()).into();
+                if unsafe { session.RegisterAudioSessionNotification(&events) }.is_ok() {
+                    mics.sessions.push((session, events));
+                }
+            }
+        }
+        Some(mics)
+    }
+
     fn observe(&mut self, at: Instant) {
         for watched in &self.watched {
             let id = source(&watched.session);
@@ -292,7 +422,10 @@ impl Watcher {
     fn publish(&mut self, post: &Post, track: bool) {
         self.observe(Instant::now());
         self.shown = self.pick();
-        let now = read(self.shown.as_ref(), self.sound.as_ref());
+        let mut now = read(self.shown.as_ref(), self.sound.as_ref());
+        if let Some(call) = self.mics.as_ref().and_then(Mics::caller) {
+            now["call"] = json!(call);
+        }
         let moved = self.posted.as_ref().is_none_or(|before| song(before) != song(&now));
         if track || moved {
             let art = self.shown.as_ref().and_then(art).unwrap_or_default();
@@ -544,6 +677,14 @@ mod tests {
         let other = json!({ "app": "Chrome", "title": "Call", "artist": "Channel" });
         assert_eq!(song(&before), song(&resumed));
         assert_ne!(song(&before), song(&other));
+    }
+
+    #[test]
+    fn a_call_starting_or_ending_is_posted() {
+        let before = json!({ "volume": 0.4, "muted": false });
+        let calling = json!({ "volume": 0.4, "muted": false, "call": "chrome.exe" });
+        assert!(!same(&before, &calling));
+        assert!(!same(&calling, &before));
     }
 
     #[test]

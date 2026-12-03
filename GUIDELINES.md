@@ -30,7 +30,7 @@ A status is one ordered list of at most four parts. A divider splits it into seg
 
 | Part | What it is | Limit |
 |---|---|---|
-| Glyph | One icon from the dock's icon set (spark, star, check, clock, calendar, chart, music), or the island's own icon: a flat, single-colour shape such as an app's logo. Drawn in the integration's accent colour on calm glass, in the tone's ink otherwise. The dock fits an island's own icon to the same box as its own set. | At most one, and only first. |
+| Glyph | One icon from the dock's icon set (spark, star, check, clock, calendar, chart, music, mic), or the island's own icon: a flat, single-colour shape such as an app's logo. Drawn in the integration's accent colour on calm glass, in the tone's ink otherwise. The dock fits an island's own icon to the same box as its own set. | At most one, and only first. |
 | Usage | A ring for how much of a limit is spent, 0 to 100%. Turns red from 80% on calm glass. | One meter at most (Usage or Progress). |
 | Progress | A ring for how far a task has got, 0 to 100%. Never red: progress is not a warning. | One meter at most. |
 | Title | The main text, semibold. | 18 characters. |
@@ -186,7 +186,7 @@ One account keeps the user's connections and island setups. Each PC picks a prof
 | World clock (built) | Widget | Clock glyph, then city and time for the first two cities, split by a divider. The card lists every city with its offset. | Calm |
 | Calendar (built) | Widget | Calendar glyph, next event, "in 12m", from up to 8 secret iCal links (Google, Outlook, iCloud). From 5 minutes before, the time turns bold. The card is one day's agenda with arrows to the days before and after. A heads-up card rises 2 minutes before a meeting (off, 2, 5 or 10 minutes under the gear); a click on it, or on an event, opens its Meet, Zoom, Teams or Webex link. | Calm |
 | Markets (built): BTC price, euro in reais | Widget | Symbol, value, ▲ or ▼, two at a time | Calm |
-| Now playing (built) | Widget | Music glyph, the title and the artist, or "Paused" for 30 seconds after a pause; the glyph alone, round, when nothing plays. Follows anything that talks to Windows' media controls (Spotify, a browser tab, Media Player, VLC and the rest), prefers whatever is playing, and with nothing playing keeps the one paused last in the card so it can be resumed. The card is a player with the system volume. | Calm |
+| Now playing (built) | Widget | Music glyph, the title and the artist, or "Paused" for 30 seconds after a pause; the glyph alone, round, when nothing plays. Follows anything that talks to Windows' media controls (Spotify, a browser tab, Media Player, VLC and the rest), prefers whatever is playing, and with nothing playing keeps the one paused last in the card so it can be resumed. The card is a player with the system volume. While an app holds a microphone open, the marble shows a mic and "On a call" with the app ("On a call · Chrome"), or the online meeting running in the calendar ("Standup · On a call"); the card stays the player. | Calm |
 | Business dashboard cycling through numbers all day | Widget with pages | Metric name, value | Calm |
 
 ## Build an island
@@ -223,7 +223,7 @@ dock state
 | `notice` | Optional. One heads-up: the card rises by itself once to say something is about to start. It has `key`, `name`, `chip` (up to 18 characters: `"in 2 min"`), `text` (one quiet line) and optionally `open` (an `https://` link). It takes no tone. |
 | `fields` | Optional. Settings the user changes under the island's gear. See "Settings for your island" below. |
 
-A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`, `"music"`, or `"icon"` for the island's own icon), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
+A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`, `"music"`, `"mic"`, or `"icon"` for the island's own icon), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
 
 ### One example per kind
 

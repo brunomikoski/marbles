@@ -338,6 +338,10 @@ impl App {
 
     fn refresh(&mut self) -> Result<()> {
         let now = Instant::now();
+        let meeting = self.sources.iter().find_map(|source| source.meeting(now));
+        for source in &mut self.sources {
+            source.hear_meeting(meeting.as_deref());
+        }
         self.leave(now)?;
         self.project()?;
         let choices: Vec<Choice> = (0..self.lanes.len()).map(|lane| self.choice(&self.members(lane), now)).collect();

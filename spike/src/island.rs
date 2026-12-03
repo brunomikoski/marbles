@@ -335,6 +335,7 @@ pub fn draw_glyph(glyph: &Glyph, color: Rgba) -> Item {
         Glyph::Calendar => Item::Calendar(color),
         Glyph::Chart => Item::Chart(color),
         Glyph::Music => Item::Music(color),
+        Glyph::Mic => Item::Mic(color),
     }
 }
 

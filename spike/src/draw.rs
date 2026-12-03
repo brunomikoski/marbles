@@ -54,6 +54,7 @@ impl Rgba {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Symbol {
     Music,
+    Mic,
     Play,
     Pause,
     Previous,
@@ -65,6 +66,7 @@ pub enum Symbol {
 pub enum Item {
     Icon(Arc<Icon>, Rgba),
     Music(Rgba),
+    Mic(Rgba),
     Mark(Rgba),
     Star(Rgba),
     Check(Rgba),
@@ -226,6 +228,10 @@ impl Painter {
                     Item::Music(c) => {
                         let k = ICON * s / 16.0;
                         self.symbol_at(dc, Symbol::Music, Vector2::new(x, mid - 8.0 * k), k, *c)?
+                    }
+                    Item::Mic(c) => {
+                        let k = ICON * s / 16.0;
+                        self.symbol_at(dc, Symbol::Mic, Vector2::new(x, mid - 8.0 * k), k, *c)?
                     }
                     Item::Gear(c) => self.gear(dc, x, mid, *c)?,
                     Item::Close(c) => self.close(dc, x, mid, *c)?,
@@ -467,6 +473,23 @@ impl Painter {
                 dc.DrawLine(p(6.45, 12.0), p(6.45, 4.4), &brush, 1.3 * k, None);
                 dc.DrawLine(p(13.25, 10.6), p(13.25, 3.0), &brush, 1.3 * k, None);
                 polygon(&[(5.8, 5.4), (5.8, 3.3), (13.9, 1.7), (13.9, 3.8)])?;
+            }
+            Symbol::Mic => {
+                bar(5.7, 1.4, 10.3, 9.8, 2.3);
+                let geometry = self.factory.CreatePathGeometry()?;
+                let sink = geometry.Open()?;
+                sink.BeginFigure(p(3.4, 7.4), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.AddArc(&D2D1_ARC_SEGMENT {
+                    point: p(12.6, 7.4),
+                    size: D2D_SIZE_F { width: 4.6 * k, height: 4.6 * k },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                    arcSize: D2D1_ARC_SIZE_SMALL,
+                });
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.Close()?;
+                dc.DrawGeometry(&geometry, &brush, 1.4 * k, &self.round);
+                dc.DrawLine(p(8.0, 12.0), p(8.0, 14.6), &brush, 1.4 * k, &self.round);
             }
             Symbol::Play => polygon(&[(5.2, 3.0), (13.4, 8.0), (5.2, 13.0)])?,
             Symbol::Pause => {

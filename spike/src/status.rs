@@ -45,6 +45,7 @@ pub enum Glyph {
     Calendar,
     Chart,
     Music,
+    Mic,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -331,6 +332,10 @@ pub trait Integration {
         Vec::new()
     }
     fn wake(&self, now: Instant) -> Option<Duration>;
+    fn meeting(&self, _: Instant) -> Option<String> {
+        None
+    }
+    fn hear_meeting(&mut self, _: Option<&str>) {}
     fn gone(&self, _: Instant) -> bool {
         false
     }
