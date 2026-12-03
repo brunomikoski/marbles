@@ -899,6 +899,42 @@ fn a_pushed_widget_shows_its_agenda_and_rises_once_with_a_calm_heads_up() {
     assert!(run.err.contains("always calm"), "{}", run.err);
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_pushed_widget_shows_its_tiles_and_a_refusal_is_a_bad_request() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let visitors = json!({
+        "kind": "widget", "title": "Site visitors",
+        "parts": [["glyph", "chart"], ["detail", "shop"], ["title", "37 now"], ["divider"], ["detail", "blog"], ["title", "9 now"]],
+        "tiles": [
+            { "key": "shop", "label": "shop.example.com", "value": "1,284", "note": "today \u{25b2} 12.5%",
+              "open": "https://shop.example.com/stats" },
+            { "key": "blog", "label": "blog.example.com", "value": "311", "note": "today \u{25bc} 4.1%" },
+        ],
+    });
+    let run = dock.send("island/visitors", visitors);
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.run(&["pick", "show:island/visitors"]);
+    dock.wait_for("the visitors marble", |s| {
+        s["islands"].as_array().is_some_and(|l| l.iter().any(|i| i["ids"] == json!(["island/visitors"])))
+    });
+    let card: Value = serde_json::from_str(&dock.run(&["card", "open", "island/visitors"]).out).unwrap();
+    assert_eq!(card["source"], "island/visitors");
+    assert_eq!(labels(&card, 0), ["shop.example.com", "blog.example.com"]);
+    let tile = &card["sections"][0]["tiles"][0];
+    assert_eq!((tile["key"].as_str(), tile["value"].as_str()), (Some("island/visitors|shop"), Some("1,284")));
+    dock.run(&["card", "close"]);
+    let mut stream = TcpStream::connect(format!("127.0.0.1:{PORT}")).unwrap();
+    let body = r#"{"kind":"widget","title":"Site visitors","parts":[["glyph","chart"]],"tone":"alert"}"#;
+    let request = format!("POST /island/visitors HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(response.contains("always calm"), "{response}");
+}
+
 fn menu_after(dock: &Dock, key: &str) -> Value {
     let run = dock.run(&["menu", "key", key]);
     assert_eq!(run.code, 0, "{}", run.err);

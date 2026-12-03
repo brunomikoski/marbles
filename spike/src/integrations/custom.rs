@@ -8,7 +8,7 @@ use crate::fetch;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::settings::{Choice, Field, Kind as FieldKind};
-use crate::status::{Action, Glyph, Integration, Item, Notice, Part, Section, Slot, Status, Tone, MAX_SEGMENTS, TEXT_LIMIT};
+use crate::status::{Action, Glyph, Integration, Item, Notice, Part, Section, Slot, Status, Tile, Tone, MAX_SEGMENTS, TEXT_LIMIT};
 
 const PREFIX: &str = "island/";
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
@@ -20,10 +20,12 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 12] =
-    ["kind", "title", "summary", "accent", "icon", "app", "tone", "parts", "items", "agenda", "notice", "fields"];
+const ISLAND_FIELDS: [&str; 13] =
+    ["kind", "title", "summary", "accent", "icon", "app", "tone", "parts", "items", "agenda", "tiles", "notice", "fields"];
 const AGENDA_LIMIT: usize = 32;
 const AGENDA_FIELDS: [&str; 6] = ["key", "when", "name", "note", "hot", "open"];
+const TILE_LIMIT: usize = 6;
+const TILE_FIELDS: [&str; 5] = ["key", "label", "value", "note", "open"];
 const NOTICE_FIELDS: [&str; 5] = ["key", "name", "chip", "text", "open"];
 const ICON_FIELDS: [&str; 2] = ["path", "rule"];
 const APP_LIMIT: usize = 64;
@@ -55,6 +57,7 @@ pub struct Custom {
     resting: Option<Status>,
     entries: Vec<Entry>,
     agenda: Vec<(Slot, Action)>,
+    tiles: Vec<(Tile, Action)>,
     notice: Option<(Notice, Action)>,
     fields: Vec<Field>,
     values: Map<String, Value>,
@@ -93,6 +96,7 @@ struct Spec {
     resting: Option<Status>,
     entries: Vec<Entry>,
     agenda: Vec<(Slot, Action)>,
+    tiles: Vec<(Tile, Action)>,
     notice: Option<(Notice, Action)>,
     fields: Vec<(Field, Value)>,
 }
@@ -170,6 +174,7 @@ impl Custom {
             resting: None,
             entries: Vec::new(),
             agenda: Vec::new(),
+            tiles: Vec::new(),
             notice: None,
             fields: Vec::new(),
             values: Map::new(),
@@ -188,6 +193,7 @@ impl Custom {
                 self.resting = None;
                 self.entries.clear();
                 self.agenda.clear();
+                self.tiles.clear();
                 self.notice = None;
                 Ok("ok".into())
             }
@@ -212,6 +218,7 @@ impl Custom {
         self.resting = spec.resting;
         self.entries = entries;
         self.agenda = spec.agenda;
+        self.tiles = spec.tiles;
         self.notice = spec.notice;
         self.values = spec
             .fields
@@ -250,9 +257,10 @@ impl Custom {
     }
 
     fn linked(&self, key: &str) -> Action {
-        let slot = self.agenda.iter().find(|(slot, _)| slot.key == key);
-        let notice = self.notice.iter().find(|(notice, _)| notice.key == key);
-        let Some(action) = slot.map(|(_, action)| action).or(notice.map(|(_, action)| action)) else {
+        let slot = self.agenda.iter().find(|(slot, _)| slot.key == key).map(|(_, action)| action);
+        let tile = self.tiles.iter().find(|(tile, _)| tile.key == key).map(|(_, action)| action);
+        let notice = self.notice.iter().find(|(notice, _)| notice.key == key).map(|(_, action)| action);
+        let Some(action) = slot.or(tile).or(notice) else {
             return Action::None;
         };
         note!("{} open {key}", self.id);
@@ -301,14 +309,13 @@ impl Integration for Custom {
 
     fn sections(&self, now: Instant) -> Vec<Section> {
         let rows = Section::Rows(self.items(now));
-        if self.agenda.is_empty() {
-            return vec![rows];
-        }
         let agenda = Section::Agenda(self.agenda.iter().map(|(slot, _)| slot.clone()).collect());
-        if rows.is_empty() {
-            return vec![agenda];
+        let tiles = Section::Tiles(self.tiles.iter().map(|(tile, _)| tile.clone()).collect());
+        let shown: Vec<Section> = [rows, agenda, tiles].into_iter().filter(|section| !section.is_empty()).collect();
+        if shown.is_empty() {
+            return vec![Section::Rows(Vec::new())];
         }
-        vec![rows, agenda]
+        shown
     }
 
     fn notice(&self, _: Instant) -> Option<Notice> {
@@ -425,12 +432,13 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     let items = entries(map.get("items"), kind, &look)?;
     let (resting, entries) = shape(name, kind, &title, status, items)?;
     let agenda = agenda(map.get("agenda"))?;
+    let tiles = tiles(map.get("tiles"))?;
     let notice = match map.get("notice") {
         Some(value) => Some(notice(value)?),
         None => None,
     };
     let fields = declared(map.get("fields"))?;
-    Ok(Spec { kind, title, summary, look, app, resting, entries, agenda, notice, fields })
+    Ok(Spec { kind, title, summary, look, app, resting, entries, agenda, tiles, notice, fields })
 }
 
 fn agenda(value: Option<&Value>) -> Result<Vec<(Slot, Action)>, String> {
@@ -471,6 +479,42 @@ fn slot(index: usize, value: &Value) -> Result<(Slot, Action), String> {
     };
     let action = action(map, &place)?;
     Ok((Slot { key, when, name, note, hot }, action))
+}
+
+fn tiles(value: Option<&Value>) -> Result<Vec<(Tile, Action)>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = value.as_array() else {
+        return Err("tiles must be a list, such as [{\"key\": \"shop\", \"label\": \"Visitors today\", \"value\": \"1,284\"}]".into());
+    };
+    if list.len() > TILE_LIMIT {
+        return Err(format!("{} tiles; an island holds at most {TILE_LIMIT}", list.len()));
+    }
+    let mut out: Vec<(Tile, Action)> = Vec::new();
+    for (index, value) in list.iter().enumerate() {
+        let tile = tile(index, value)?;
+        if out.iter().any(|(other, _)| other.key == tile.0.key) {
+            return Err(format!("tile {}: key \"{}\" is used twice; keys must be unique", index + 1, tile.0.key));
+        }
+        out.push(tile);
+    }
+    Ok(out)
+}
+
+fn tile(index: usize, value: &Value) -> Result<(Tile, Action), String> {
+    let place = format!("tile {}", index + 1);
+    let Some(map) = value.as_object() else {
+        return Err(format!("{place} must be an object with key, label and value"));
+    };
+    let key = token(map.get("key"), &place, "key", "shop")?;
+    let place = format!("{place} ({key})");
+    known(map, &TILE_FIELDS, &place)?;
+    let label = words(map.get("label"), &place, "label", "Visitors today", DESC_LIMIT)?;
+    let value = words(map.get("value"), &place, "value", "1,284", DESC_LIMIT)?;
+    let note = optional_text(map.get("note"), &place, "note", DESC_LIMIT)?;
+    let action = action(map, &place)?;
+    Ok((Tile { key, label, value, note }, action))
 }
 
 fn notice(value: &Value) -> Result<(Notice, Action), String> {
@@ -1363,6 +1407,51 @@ mod tests {
         });
         let sections = island(value, now).sections(now);
         assert!(matches!(&sections[..], [Section::Rows(rows), Section::Agenda(slots)] if rows.len() == 1 && slots.len() == 1));
+    }
+
+    #[test]
+    fn tiles_follow_the_agenda_and_open_their_links() {
+        let now = Instant::now();
+        let tiles = json!([
+            { "key": "shop", "label": "shop.example.com", "value": "1,284", "note": "▲ 12.5%", "open": "https://shop.example.com/stats" },
+            { "key": "blog", "label": "blog.example.com", "value": "311" },
+        ]);
+        let mut island = island(day(json!({ "tiles": tiles })), now);
+        let sections = island.sections(now);
+        let [Section::Agenda(_), Section::Tiles(tiles)] = &sections[..] else {
+            panic!("the card shows the agenda, then the tiles: {sections:?}");
+        };
+        let shop = Tile { key: "shop".into(), label: "shop.example.com".into(), value: "1,284".into(), note: "▲ 12.5%".into() };
+        assert_eq!(tiles[0], shop);
+        assert_eq!(tiles[1].note, "");
+        assert_eq!(island.open("shop", now), Action::Open("https://shop.example.com/stats".into()));
+        assert_eq!(island.open("blog", now), Action::None);
+        island.take("clear", b"", now).unwrap();
+        assert!(island.sections(now).iter().all(Section::is_empty));
+    }
+
+    #[test]
+    fn tile_rules_refuse_with_plain_words() {
+        let tile = |extra: Value| {
+            let mut tile = json!({ "key": "a", "label": "A", "value": "1" });
+            tile.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            day(json!({ "tiles": [tile] }))
+        };
+        let crowd: Vec<Value> = (0..7).map(|n| json!({ "key": format!("k{n}"), "label": "K", "value": "1" })).collect();
+        let twice = json!([{ "key": "a", "label": "A", "value": "1" }, { "key": "a", "label": "B", "value": "2" }]);
+        let cases = [
+            (day(json!({ "tiles": "shop" })), "tiles must be a list"),
+            (day(json!({ "tiles": crowd })), "at most 6"),
+            (day(json!({ "tiles": twice })), "used twice"),
+            (tile(json!({ "value": "" })), "tile 1 (a): value must be text"),
+            (tile(json!({ "tone": "alert" })), "tile 1 (a): unknown field \"tone\""),
+            (tile(json!({ "focus": 4 })), "unknown field \"focus\""),
+            (tile(json!({ "open": "file:///C:/x" })), "never opens a file"),
+        ];
+        for (value, words) in cases {
+            let error = refusal(value);
+            assert!(error.contains(words), "expected \"{words}\" in: {error}");
+        }
     }
 
     #[test]

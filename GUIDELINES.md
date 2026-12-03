@@ -197,17 +197,22 @@ For an AI client (Claude Code, Codex) or a script asked to "show my render progr
 ### Route
 
 - `POST http://127.0.0.1:47821/island/<id>` with a JSON body. `<id>` is yours: up to 32 characters of `a-z`, `0-9` and `-`. Each post replaces the island's whole state.
+- Everywhere else (Show, Merge with, settings, `marbles-cli pick`) the island is named `island/<id>`.
 - `POST /island/<id>/clear` removes the island.
-- The reply is `ok`, or `{"error": "..."}` with the reason. Use the `marbles-cli` command: it prints the reason and exits 1 on a refusal.
+- The reply is `ok` with status 200, or `{"error": "..."}` with the reason and status 400. The `marbles-cli` command prints the reason and exits 1 on a refusal.
 - Post from a program (the `marbles-cli` command, curl, a script), not from a web page. The inbox answers 403 to any request whose `Host` or `Origin` is not this PC.
 
+`marbles-cli.exe` sits beside `Marbles.exe`: in `%LOCALAPPDATA%\Marbles\current\` for an installed Marbles.
+
 ```powershell
-dock send island/render '{"kind":"activity","title":"Blender","parts":[["glyph","spark"],["progress",0.4],["title","Shot 12"],["detail","40%"]]}'
-dock send island/render @render.json
-dock state
+marbles-cli send island/render '{"kind":"activity","title":"Blender","parts":[["glyph","spark"],["progress",0.4],["title","Shot 12"],["detail","40%"]]}'
+marbles-cli send island/render @render.json
+marbles-cli state
 ```
 
-`marbles-cli state` shows what the dock is drawing: `source` is the island on screen, `items` are its rows.
+`marbles-cli state` shows what the dock is drawing: `source` is the island on screen, `items` are its rows, and `islands` lists every island on the taskbar.
+
+A pushed activity or own island joins the taskbar by itself. A pushed widget waits until the user ticks it under "Show". When the user asked you for the widget, tick it for them once: `marbles-cli pick show:island/<id>`.
 
 ### Body
 
@@ -215,12 +220,14 @@ dock state
 |---|---|
 | `kind` | `activity` (a task with a start and an end), `own` (can need the user) or `widget` (a calm value). |
 | `title` | The island's name, shown in the card header and the tray menu. |
+| `summary` | Optional. One line under the island's name in Marbles Settings, up to 120 characters. |
 | `app` | Optional. The program the island belongs to, as its file name: `"blender.exe"`. The island then shows only while that program runs, unless it has a live item or the user keeps it (see "Islands follow their app"). Up to 64 characters of letters, digits, `.`, `_` and `-`, ending in `.exe`. |
 | `accent` | Optional glyph colour on calm glass, `"#rrggbb"`. |
 | `icon` | Optional. The island's own flat icon, such as your app's logo: the `d` text of an SVG path, up to 8,192 characters. Show it with `["glyph", "icon"]`. See "Your own icon" below. |
 | `tone`, `parts` | The island's status. `tone` is `calm` (the default), `attention`, `success` or `alert`. |
-| `items` | Several things at once. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
+| `items` | Several things at once, for an `own` or `activity` island. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
 | `agenda` | Optional. Lines at a time of day, shown on the card as an agenda under any rows. Each line has `key` (unique), `when` (the time column, up to 18 characters: `"14:00"`, `"all day"`), `name`, and optionally `note` (the right column: `"Room 4"`, `"in 12m"`), `hot` (`true` turns the note bold, for something about to start) and `open` (an `https://` link). |
+| `tiles` | Optional. Values shown on the card as tiles, three to a line, after any rows or agenda. Each tile has `key` (unique), `label` (the small line on top: `"shop.example.com"`), `value` (the large one: `"1,284"`), and optionally `note` (the small line under it: `"today ▲ 12.5%"`) and `open` (an `https://` link a click opens). |
 | `notice` | Optional. One heads-up: the card rises by itself once to say something is about to start. It has `key`, `name`, `chip` (up to 18 characters: `"in 2 min"`), `text` (one quiet line) and optionally `open` (an `https://` link). It takes no tone. |
 | `fields` | Optional. Settings the user changes under the island's gear. See "Settings for your island" below. |
 
@@ -256,11 +263,15 @@ An own island: its status is what it shows at rest; an item that needs the user 
       "parts": [["glyph", "spark"], ["title", "web #42"], ["detail", "approve"], ["beacon"]] } ] }
 ```
 
-A widget: calm values, no items. A divider puts two values side by side.
+A widget: calm values, no items. A divider puts two values side by side on the taskbar, and tiles carry the rest to its card.
 
 ```json
-{ "kind": "widget", "title": "Shop sales", "parts": [["glyph", "chart"], ["detail", "Today"], ["title", "R$ 4.210"],
-  ["divider"], ["detail", "Orders"], ["title", "38 ▲"]] }
+{ "kind": "widget", "title": "Site visitors", "summary": "Visitors on my two sites",
+  "parts": [["glyph", "chart"], ["detail", "shop"], ["title", "37 now"], ["divider"], ["detail", "blog"], ["title", "9 now"]],
+  "tiles": [
+    { "key": "shop", "label": "shop.example.com", "value": "1,284", "note": "today ▲ 12.5%",
+      "open": "https://shop.example.com/stats" },
+    { "key": "blog", "label": "blog.example.com", "value": "311", "note": "today ▼ 4.1%" } ] }
 ```
 
 A widget with a day: its card is an agenda, and a heads-up rises two minutes before the next shift. Post again as the minutes pass: turn `hot` on from 5 minutes before, add the `notice` when it should rise, and drop it once the shift has started.
@@ -321,7 +332,7 @@ Your island can have settings that the user changes under its gear: the same tog
 Read the values when you are about to use them, such as right before a render starts:
 
 ```powershell
-dock settings island/render
+marbles-cli settings island/render
 ```
 
 The reply is `{"island": "island/render", "fields": [...], "values": {"notify": true, "quality": "draft", "farm": null}}`. Without the `marbles-cli` command, post an empty body to `/settings/island/<id>`. A link value is an `https://` or `http://` link (a `webcal://` link is kept as `https://`), or `null`; a links value is a list of them, `[]` when empty.
@@ -331,6 +342,22 @@ The reply is `{"island": "island/render", "fields": [...], "values": {"notify": 
 - Values come back after the dock restarts, once your island posts again.
 - `marbles-cli settings island/render '{"quality":"final"}'` sets a value from your program or the command line, and `marbles-cli pick set:island/render:notify` flips a toggle as a click in the panel would.
 
+### Keep it up to date
+
+- Post when your data changes, not on a timer. A job that makes the data (a render, a script, a Claude task on this PC) posts as its last step. For a file that another program writes, watch it with Windows' file events (`FileSystemWatcher` in PowerShell or .NET) and post on each change; wait a few hundred milliseconds after an event, since one save can raise several.
+- The inbox takes requests only from this PC. A job that runs in the cloud, such as a Claude routine on claude.ai, cannot post: something on this PC has to read its result and post it.
+- The dock never starts your program. A watcher that must run whenever the user is signed in needs the user's own Startup shortcut or a scheduled task at logon; say so to the user rather than adding one unasked.
+- The dock keeps a pushed island only while it runs. After the dock restarts, the island is gone until your next post. A package (below) is loaded at every start.
+
+### Packages
+
+A package is an island kept as a file, so it is on the dock from the moment the dock starts, with no program running.
+
+- Put `<id>.json` in the dock's `packages` folder: `%LOCALAPPDATA%\Marbles\data\packages\` for an installed Marbles. Marbles Settings, Browse has "Open packages folder" and "Reload packages".
+- The file holds `"id"` (the `<id>` of the route) and the body fields above, and optionally `version` and `author`. `kind` is `widget` when left out.
+- The dock loads every package when it starts and on "Reload packages", and checks each one as it checks a post: a package that breaks a rule is skipped, and the log ("Open log" in the right-click menu) says why.
+- A package is fixed: the dock does not watch the file. To show data that changes, also post to `/island/<id>` with the same id; a post replaces what the package showed until the dock restarts.
+
 ### Rules the dock enforces
 
 The dock refuses a post that breaks one of these and says which:
@@ -338,15 +365,16 @@ The dock refuses a post that breaks one of these and says which:
 1. At most four parts, or four between each divider, and at most five dividers with parts on both sides. The first part is a glyph, usage or progress; a glyph only comes first; one meter, one title and one detail per segment.
 2. Meters are fractions from 0 to 1: 0.4 for 40%.
 3. Tones by kind: a widget is always calm; an activity is calm, success or alert; an own island may use all four. A beacon only with attention.
-4. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both. Agenda lines and the notice take `open` only.
-5. Unknown fields are refused, so a typo shows up at once. At most 32 items and 32 agenda lines per island, and 16 pushed islands.
-6. At most 8 settings fields, each a `toggle`, `pick`, `link` or `links` with a unique key and a label of up to 40 characters. A pick has 1 to 40 choices with unique values. A `default` must be a value the field accepts.
-7. An `icon` is SVG path text of at most 8,192 characters that starts with `M` and uses only the path commands `M L H V C S Q T A Z`. `["glyph", "icon"]` needs the island to have an `icon`.
-8. A heads-up is calm: `notice` is one object and takes no `tone`, so it never tints or pulses. Agenda keys are unique; `when` and a notice's `chip` are at most 18 characters; names, notes and the notice's `text` at most 120.
+4. A widget shows its value in `parts` and has no `items`; put more on its card with `tiles` or `agenda`. An activity sends `parts` or `items`, not both.
+5. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both. Agenda lines, tiles and the notice take `open` only.
+6. Unknown fields are refused, so a typo shows up at once. At most 32 items, 32 agenda lines and 6 tiles per island, and 16 pushed islands. Tile keys are unique; a tile's label, value and note are at most 120 characters.
+7. At most 8 settings fields, each a `toggle`, `pick`, `link` or `links` with a unique key and a label of up to 40 characters. A pick has 1 to 40 choices with unique values. A `default` must be a value the field accepts.
+8. An `icon` is SVG path text of at most 8,192 characters that starts with `M` and uses only the path commands `M L H V C S Q T A Z`. `["glyph", "icon"]` needs the island to have an `icon`.
+9. A heads-up is calm: `notice` is one object and takes no `tone`, so it never tints or pulses. Agenda keys are unique; `when` and a notice's `chip` are at most 18 characters; names, notes and the notice's `text` at most 120.
 
 ### What the dock does for you
 
-- Clips text: 18 characters on the island, 32 for a card row's name or an agenda line's name, 22 for an agenda line's note, 56 for a row's second line or a heads-up's line. Send the full text.
+- Clips text: 18 characters on the island, 32 for a card row's name or an agenda line's name, 22 for an agenda line's note and for each line of a tile, 56 for a row's second line or a heads-up's line. Send the full text.
 - Shows six agenda lines and a "+3 more" line under them, and holds a heads-up for 7 s or while the pointer is on it.
 - Fits your icon to the glyph box and colours it with your accent or the tone's ink.
 - Merges posts that come faster than once a second; the island shows the latest.

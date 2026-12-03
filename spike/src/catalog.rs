@@ -102,6 +102,8 @@ pub fn auto_setup(detected: &[String], lanes: &mut Vec<Vec<String>>) -> Vec<Stri
     added
 }
 
+const PACKAGE_ONLY: [&str; 3] = ["id", "version", "author"];
+
 pub fn packages_dir() -> Option<PathBuf> {
     let folder = match std::env::var("SMART_DOCK_PORT") {
         Ok(port) => format!("marbles.{port}.packages"),
@@ -160,11 +162,9 @@ fn manifest_payload(manifest: &Value) -> Option<(String, Value)> {
     if id.is_empty() {
         return None;
     }
-    let mut body = serde_json::Map::new();
-    for key in ["kind", "title", "summary", "accent", "app", "tone", "parts", "items", "fields"] {
-        if let Some(value) = map.get(key) {
-            body.insert(key.to_string(), value.clone());
-        }
+    let mut body = map.clone();
+    for key in PACKAGE_ONLY {
+        body.remove(key);
     }
     if !body.contains_key("kind") {
         body.insert("kind".to_string(), json!("widget"));
@@ -212,17 +212,24 @@ mod tests {
             "version": "1.0.0",
             "author": "Test",
             "kind": "widget",
-            "parts": [["glyph", "clock"], ["detail", "Focus"], ["title", "25:00"]],
+            "icon": "M2 2H22V22H2Z",
+            "parts": [["glyph", "icon"], ["detail", "Focus"], ["title", "25:00"]],
+            "tiles": [{ "key": "today", "label": "Today", "value": "4 rounds" }],
             "fields": [{ "key": "sound", "label": "Play chime", "kind": "toggle", "default": true }]
         });
         std::fs::write(dir.join("focus-timer.json"), pkg.to_string()).unwrap();
+        let typo = json!({ "id": "typo", "kind": "widget", "parts": [["glyph", "clock"]], "colour": "#ff0000" });
+        std::fs::write(dir.join("typo.json"), typo.to_string()).unwrap();
         let mut sources: Vec<Box<dyn Integration>> = Vec::new();
-        let loaded = load_packages_from(&dir, &mut sources, Instant::now());
-        assert_eq!(loaded, ["island/focus-timer"]);
+        let now = Instant::now();
+        let loaded = load_packages_from(&dir, &mut sources, now);
+        assert_eq!(loaded, ["island/focus-timer"], "a package with an unknown field is refused, as a post is");
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0].title(), "Focus Timer");
         assert_eq!(sources[0].summary(), "Pomodoro timer in your taskbar");
         assert_eq!(sources[0].fields().len(), 1);
+        let sections = sources[0].sections(now);
+        assert!(matches!(&sections[..], [crate::status::Section::Tiles(tiles)] if tiles[0].value == "4 rounds"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

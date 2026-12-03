@@ -139,12 +139,20 @@ fn serve(mut stream: TcpStream, post: &Post) -> std::io::Result<()> {
     if post.deliver(Letter { route, path, body, reply: Reply(reply) }) {
         text = answer.recv_timeout(HOLD_LIMIT).unwrap_or_default();
     }
+    let status = match refused(&text) {
+        true => "400 Bad Request",
+        false => "200 OK",
+    };
     let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         text.len()
     );
     stream.write_all(head.as_bytes())?;
     stream.write_all(text.as_bytes())
+}
+
+fn refused(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|reply| reply.get("error").is_some_and(serde_json::Value::is_string))
 }
 
 // Binding to 127.0.0.1 is not enough: any web page can post here, and DNS rebinding lets one read the replies too.
@@ -192,6 +200,14 @@ fn page(stream: &mut TcpStream, target: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_is_a_bad_request() {
+        assert!(refused(r#"{"error": "a widget is always calm"}"#));
+        assert!(!refused("ok"));
+        assert!(!refused(r#"{"island": "island/render", "values": {}}"#));
+        assert!(!refused(""));
+    }
 
     #[test]
     fn tools_on_this_pc_are_trusted() {
