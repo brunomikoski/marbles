@@ -520,14 +520,7 @@ fn shape(
         (Kind::Activity, None, Some(items)) => Ok((None, items)),
         (Kind::Activity, Some(status), None) => {
             let row = headline(&status).unwrap_or(title).to_string();
-            let entry = Entry {
-                key: name.to_string(),
-                name: row,
-                status,
-                activity: None,
-                action: Action::None,
-                ended: None,
-            };
+            let entry = Entry { key: name.to_string(), name: row, status, activity: None, action: Action::None, ended: None };
             Ok((None, vec![entry]))
         }
     }
@@ -552,7 +545,10 @@ fn kind(value: Option<&Value>) -> Result<Kind, String> {
         Some("activity") => Ok(Kind::Activity),
         Some("own") => Ok(Kind::Own),
         Some("widget") => Ok(Kind::Widget),
-        _ => Err("kind must be \"activity\" (a task with a start and an end), \"own\" (can need the user) or \"widget\" (a calm value)".into()),
+        _ => {
+            Err("kind must be \"activity\" (a task with a start and an end), \"own\" (can need the user) or \"widget\" (a calm value)"
+                .into())
+        }
     }
 }
 
@@ -864,9 +860,7 @@ fn allowed(kind: Kind, tone: Tone) -> Result<(), String> {
     match (kind, tone) {
         (_, Tone::Calm) => Ok(()),
         (Kind::Widget, _) => Err("a widget is always calm; a price or a KPI moving stays calm too".into()),
-        (Kind::Activity, Tone::Attention) => {
-            Err("attention means the user must act, and an activity cannot ask; use kind \"own\"".into())
-        }
+        (Kind::Activity, Tone::Attention) => Err("attention means the user must act, and an activity cannot ask; use kind \"own\"".into()),
         _ => Ok(()),
     }
 }
@@ -1128,7 +1122,10 @@ mod tests {
     #[test]
     fn the_rules_refuse_with_plain_words() {
         let cases = [
-            (json!({ "kind": "activity", "title": "a", "parts": [["progress", 0.4], ["title", "a"], ["detail", "b"], ["beacon"], ["title", "c"]] }), "at most four"),
+            (
+                json!({ "kind": "activity", "title": "a", "parts": [["progress", 0.4], ["title", "a"], ["detail", "b"], ["beacon"], ["title", "c"]] }),
+                "at most four",
+            ),
             (json!({ "kind": "activity", "title": "a", "parts": [["title", "a"]] }), "first part must be"),
             (json!({ "kind": "activity", "title": "a", "parts": [["progress", 0.4], ["glyph", "spark"]] }), "glyph may only be the first"),
             (json!({ "kind": "activity", "title": "a", "parts": [["progress", 0.4], ["usage", 0.5]] }), "one meter"),
@@ -1141,14 +1138,35 @@ mod tests {
             (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "spark", "#ffffff"]] }), "takes one value"),
             (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "icon"]] }), "this island has none"),
             (json!({ "kind": "activity", "title": "a", "icon": 4, "parts": [["glyph", "icon"]] }), "icon must be an SVG path"),
-            (json!({ "kind": "activity", "title": "a", "icon": "L2 2z", "parts": [["glyph", "icon"]] }), "icon: the path must start with M"),
-            (json!({ "kind": "activity", "title": "a", "icon": { "d": "M0 0h4v4z" }, "parts": [["glyph", "icon"]] }), "the icon: unknown field \"d\""),
-            (json!({ "kind": "activity", "title": "a", "icon": { "path": "M0 0h4v4z", "rule": "odd" }, "parts": [["glyph", "icon"]] }), "rule must be"),
+            (
+                json!({ "kind": "activity", "title": "a", "icon": "L2 2z", "parts": [["glyph", "icon"]] }),
+                "icon: the path must start with M",
+            ),
+            (
+                json!({ "kind": "activity", "title": "a", "icon": { "d": "M0 0h4v4z" }, "parts": [["glyph", "icon"]] }),
+                "the icon: unknown field \"d\"",
+            ),
+            (
+                json!({ "kind": "activity", "title": "a", "icon": { "path": "M0 0h4v4z", "rule": "odd" }, "parts": [["glyph", "icon"]] }),
+                "rule must be",
+            ),
             (json!({ "kind": "activity", "title": "a", "parts": [["ring", 0.4]] }), "unknown part"),
-            (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["divider"], ["title", "b"]] }), "both sides"),
-            (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["glyph", "chart"]] }), "glyph may only be the first"),
-            (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["title", "a"], ["detail", "b"], ["title", "c"], ["divider"], ["title", "d"]] }), "one title"),
-            (json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["title", "1"], ["divider"], ["title", "2"], ["divider"], ["title", "3"], ["divider"], ["title", "4"], ["divider"], ["title", "5"], ["divider"], ["title", "6"]] }), "at most 5"),
+            (
+                json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["divider"], ["title", "b"]] }),
+                "both sides",
+            ),
+            (
+                json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["glyph", "chart"]] }),
+                "glyph may only be the first",
+            ),
+            (
+                json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["title", "a"], ["detail", "b"], ["title", "c"], ["divider"], ["title", "d"]] }),
+                "one title",
+            ),
+            (
+                json!({ "kind": "widget", "title": "a", "parts": [["glyph", "clock"], ["divider"], ["title", "1"], ["divider"], ["title", "2"], ["divider"], ["title", "3"], ["divider"], ["title", "4"], ["divider"], ["title", "5"], ["divider"], ["title", "6"]] }),
+                "at most 5",
+            ),
             (json!({ "kind": "activity", "title": "a", "progress": 0.4 }), "unknown field \"progress\""),
             (json!({ "kind": "bar", "title": "a" }), "kind must be"),
             (json!({ "kind": "activity", "parts": [["glyph", "spark"]] }), "title must"),
@@ -1363,7 +1381,10 @@ mod tests {
         let cases = [
             (day(json!({ "agenda": "standup" })), "agenda must be a list"),
             (day(json!({ "agenda": crowd })), "at most 32"),
-            (day(json!({ "agenda": [{ "key": "a", "when": "9:00", "name": "A" }, { "key": "a", "when": "10:00", "name": "B" }] })), "used twice"),
+            (
+                day(json!({ "agenda": [{ "key": "a", "when": "9:00", "name": "A" }, { "key": "a", "when": "10:00", "name": "B" }] })),
+                "used twice",
+            ),
             (line(json!({ "tone": "alert" })), "agenda line 1 (a): unknown field \"tone\""),
             (line(json!({ "focus": 4 })), "unknown field \"focus\""),
             (line(json!({ "when": "the fourteenth hour of the day" })), "when is over 18 characters"),
@@ -1394,7 +1415,10 @@ mod tests {
         let FieldKind::Links { names, help } = &island.fields()[0].kind else {
             panic!("not a links field");
         };
-        assert_eq!((names.as_slice(), help.as_str()), (["cal.example".to_string(), "shifts.example".to_string()].as_slice(), "https://help.example"));
+        assert_eq!(
+            (names.as_slice(), help.as_str()),
+            (["cal.example".to_string(), "shifts.example".to_string()].as_slice(), "https://help.example")
+        );
         assert!(island.set("feeds", &json!(["file:///c:/x.ics"])).is_err());
         let text = Value::Array(crate::menu::island(&island).iter().map(crate::menu::Entry::describe).collect()).to_string();
         assert!(text.contains("drop:island/render:feeds:1"), "{text}");

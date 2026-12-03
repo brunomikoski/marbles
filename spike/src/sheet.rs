@@ -506,12 +506,7 @@ impl SettingsSheet {
     }
 
     pub fn busy(&self) -> bool {
-        self.dirty
-            || self.show_at.is_some()
-            || self.shrink_at.is_some()
-            || self.w.moving()
-            || self.h.moving()
-            || self.fade.moving()
+        self.dirty || self.show_at.is_some() || self.shrink_at.is_some() || self.w.moving() || self.h.moving() || self.fade.moving()
     }
 
     pub fn tick(&mut self) -> Result<()> {
@@ -1071,7 +1066,8 @@ impl SettingsSheet {
             y += 10.0;
         }
         if !drew && !island.has_app {
-            let line = self.painter.note("This marble has no configurable settings yet.", self.palette.ink2, (width - PAD * 2.0) * self.scale)?;
+            let line =
+                self.painter.note("This marble has no configurable settings yet.", self.palette.ink2, (width - PAD * 2.0) * self.scale)?;
             self.put(&self.body, &line, PAD, y)?;
             y += line.height / self.scale + PAD;
         }
@@ -1154,11 +1150,7 @@ impl SettingsSheet {
         let text_w = (inner_w - SWITCH_W - 14.0).max(80.0);
         let title = self.painter.block(label, false, self.palette.ink, text_w * s)?;
         let title_h = title.height / s;
-        let desc = if description.is_empty() {
-            None
-        } else {
-            Some(self.painter.note(description, self.palette.ink2, text_w * s)?)
-        };
+        let desc = if description.is_empty() { None } else { Some(self.painter.note(description, self.palette.ink2, text_w * s)?) };
         let desc_h = desc.as_ref().map_or(0.0, |d| d.height / s + 3.0);
         let content_h = (title_h + desc_h).max(SWITCH_H);
         let row_h = (content_h + 12.0).max(ROW_H);
@@ -1187,15 +1179,7 @@ impl SettingsSheet {
         self.plate(parent, thumb, THUMB / 2.0, thumb_color, None)
     }
 
-    fn draw_single_pick(
-        &mut self,
-        island_id: &str,
-        field: &Field,
-        choices: &[Choice],
-        value: &Value,
-        top: f32,
-        width: f32,
-    ) -> Result<f32> {
+    fn draw_single_pick(&mut self, island_id: &str, field: &Field, choices: &[Choice], value: &Value, top: f32, width: f32) -> Result<f32> {
         let s = self.scale;
         let line_h = self.painter.line_height();
         let inner_w = width - PAD * 2.0;
@@ -1255,15 +1239,7 @@ impl SettingsSheet {
         Ok(y + rows * (CHOICE_H + 6.0) - 6.0)
     }
 
-    fn draw_multi_pick(
-        &mut self,
-        island_id: &str,
-        field: &Field,
-        choices: &[Choice],
-        value: &Value,
-        top: f32,
-        width: f32,
-    ) -> Result<f32> {
+    fn draw_multi_pick(&mut self, island_id: &str, field: &Field, choices: &[Choice], value: &Value, top: f32, width: f32) -> Result<f32> {
         let s = self.scale;
         let line_h = self.painter.line_height();
         let inner_w = width - PAD * 2.0;
@@ -1540,12 +1516,7 @@ impl SettingsSheet {
             let bg = if active { self.palette.pill_active } else { self.palette.well };
             self.plate(&self.body, pill, PILL_H / 2.0, bg, if active { None } else { Some(self.palette.well_edge) })?;
             self.put(&self.body, &text, pill.x + 8.0, pill.y + (PILL_H - line_h / s) / 2.0)?;
-            self.hits.push(HitBox {
-                rect: pill,
-                radius: PILL_H / 2.0,
-                in_body: true,
-                kind: HitKind::BrowseCategory(category.to_string()),
-            });
+            self.hits.push(HitBox { rect: pill, radius: PILL_H / 2.0, in_body: true, kind: HitKind::BrowseCategory(category.to_string()) });
             gx += gw + 6.0;
         }
         y = gy + PILL_H + 10.0;
@@ -1569,7 +1540,10 @@ impl SettingsSheet {
         self.rule(&self.body, PAD, y, inner_w)?;
         y += 10.0;
         let pkg_note = self.painter.note(
-            &format!("Add custom marbles without rebuilding: drop JSON packages in {} or push via `marbles-cli send island/<id>`.", clip(&data.packages_dir, 36)),
+            &format!(
+                "Add custom marbles without rebuilding: drop JSON packages in {} or push via `marbles-cli send island/<id>`.",
+                clip(&data.packages_dir, 36)
+            ),
             self.palette.ink2,
             inner_w * s,
         )?;
@@ -1614,11 +1588,7 @@ impl SettingsSheet {
         let title_line = self.painter.line(&head_items, line_h)?;
         self.put(&self.body, &title_line, card.x + 12.0, card.y + 8.0)?;
 
-        let summary = if entry.summary.is_empty() {
-            entry.category.as_str()
-        } else {
-            entry.summary.as_str()
-        };
+        let summary = if entry.summary.is_empty() { entry.category.as_str() } else { entry.summary.as_str() };
         let sub_w = (inner_w - 110.0).max(120.0);
         let sub_line = self.painter.line(&[draw::Item::Small(clip(summary, 36), self.palette.ink2)], line_h)?;
         let sub_x = card.x + if item.glyph.is_some() { 35.0 } else { 12.0 };
@@ -1632,12 +1602,7 @@ impl SettingsSheet {
             let sw_y = card.y + (row_h - SWITCH_H) / 2.0;
             self.draw_switch(&self.body, sw_x, sw_y, entry.enabled)?;
             let sw_hit = Rect { x: sw_x - 4.0, y: sw_y - 6.0, w: SWITCH_W + 8.0, h: SWITCH_H + 12.0 };
-            self.hits.push(HitBox {
-                rect: sw_hit,
-                radius: 12.0,
-                in_body: true,
-                kind: HitKind::Pick(format!("show:{}", entry.id)),
-            });
+            self.hits.push(HitBox { rect: sw_hit, radius: 12.0, in_body: true, kind: HitKind::Pick(format!("show:{}", entry.id)) });
             right = sw_x - 8.0;
         } else {
             let label_text = if entry.enabled { "Added" } else { "Add" };
@@ -1661,13 +1626,13 @@ impl SettingsSheet {
         if entry.has_settings {
             let gear_rect = Rect { x: right - ICON_BTN, y: card.y + (row_h - ICON_BTN) / 2.0, w: ICON_BTN, h: ICON_BTN };
             let gear_icon = self.painter.line(&[draw::Item::Gear(self.palette.ink2)], line_h)?;
-            self.put(&self.body, &gear_icon, gear_rect.x + (ICON_BTN - gear_icon.width / s) / 2.0, gear_rect.y + (ICON_BTN - line_h / s) / 2.0)?;
-            self.hits.push(HitBox {
-                rect: gear_rect,
-                radius: ICON_BTN / 2.0,
-                in_body: true,
-                kind: HitKind::OpenIsland(entry.id.clone()),
-            });
+            self.put(
+                &self.body,
+                &gear_icon,
+                gear_rect.x + (ICON_BTN - gear_icon.width / s) / 2.0,
+                gear_rect.y + (ICON_BTN - line_h / s) / 2.0,
+            )?;
+            self.hits.push(HitBox { rect: gear_rect, radius: ICON_BTN / 2.0, in_body: true, kind: HitKind::OpenIsland(entry.id.clone()) });
         }
         Ok(top + row_h)
     }
@@ -1784,10 +1749,7 @@ impl SettingsSheet {
     }
 }
 
-fn make_hover(
-    comp: &Compositor,
-    color: Color,
-) -> Result<(ShapeVisual, CompositionRoundedRectangleGeometry, CompositionColorBrush)> {
+fn make_hover(comp: &Compositor, color: Color) -> Result<(ShapeVisual, CompositionRoundedRectangleGeometry, CompositionColorBrush)> {
     let geo = comp.CreateRoundedRectangleGeometry()?;
     geo.SetSize(Vector2::new(1.0, 1.0))?;
     let brush = comp.CreateColorBrushWithColor(color)?;
@@ -1833,11 +1795,7 @@ fn short_category(category: &str) -> &str {
 fn place_sheet(point: Vector2, size: Vector2, room: Vector2) -> (Rect, Vector2) {
     let x = (point.X - size.X / 2.0).clamp(MARGIN, (room.X - size.X - MARGIN).max(MARGIN));
     let above = point.Y - size.Y - 8.0;
-    let y = if above >= MARGIN {
-        above
-    } else {
-        (room.Y - size.Y - MARGIN).max(MARGIN)
-    };
+    let y = if above >= MARGIN { above } else { (room.Y - size.Y - MARGIN).max(MARGIN) };
     let anchor = Vector2::new(point.X.clamp(x + 24.0, x + size.X - 24.0), (y + size.Y).min(room.Y - MARGIN));
     (Rect { x: x.round(), y: y.round(), w: size.X, h: size.Y }, anchor)
 }

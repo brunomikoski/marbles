@@ -101,7 +101,9 @@ impl Report {
             Phase::Sending(Kind::Crash) => vec![self.row("sending", "Sending report", None, true)],
             Phase::Sending(Kind::Feedback) => vec![self.row("sending", "Opening feedback", None, true)],
             Phase::Done(Kind::Crash, _) => vec![self.row("done", "Report sent", Some("Thank you. We read every report."), false)],
-            Phase::Done(Kind::Feedback, _) => vec![self.row("done", "Feedback opened", Some("Write what happened on the page in your browser."), false)],
+            Phase::Done(Kind::Feedback, _) => {
+                vec![self.row("done", "Feedback opened", Some("Write what happened on the page in your browser."), false)]
+            }
             Phase::Failed(_, message) => vec![self.row("retry", "Try again", Some(message), false), self.row("skip", skip, None, false)],
             Phase::Dismissed => Vec::new(),
         }

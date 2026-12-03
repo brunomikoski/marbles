@@ -78,7 +78,9 @@ impl App {
             return Ok(Ok(()));
         }
         let Ok(offset) = x.parse::<f32>() else {
-            let reason = format!("\"{x}\" is not a place: give pixels from the start of the taskbar, a negative number to count from its end, or auto");
+            let reason = format!(
+                "\"{x}\" is not a place: give pixels from the start of the taskbar, a negative number to count from its end, or auto"
+            );
             return Ok(Err(reason));
         };
         let mut rail = self.lane_of(&id).map_or(0, |lane| self.lanes[lane].rail);

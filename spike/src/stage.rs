@@ -120,7 +120,8 @@ impl Stage {
         let thickness = bar.thickness(rect) as f32;
         let depth = depth as f32;
         self.morph.bar((depth - thickness) / s, (depth - thickness / 2.0) / s);
-        let (start, end) = if bar.horizontal() { (m.left - rect.left, m.right - rect.left) } else { (m.top - rect.top, m.bottom - rect.top) };
+        let (start, end) =
+            if bar.horizontal() { (m.left - rect.left, m.right - rect.left) } else { (m.top - rect.top, m.bottom - rect.top) };
         self.morph.lane(start as f32 / s + LANE_MARGIN, end as f32 / s - LANE_MARGIN);
         self.frame = Frame { edge: bar.edge, depth };
         self.dirty = true;

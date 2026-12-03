@@ -5,13 +5,11 @@ use std::time::{Duration, Instant};
 
 use windows::core::{h, Interface, Result};
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
-};
+use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    AnimationIterationBehavior, CompositionColorBrush, CompositionObject, CompositionRoundedRectangleGeometry,
-    CompositionStrokeCap, Compositor, ContainerVisual, ShapeVisual,
+    AnimationIterationBehavior, CompositionColorBrush, CompositionObject, CompositionRoundedRectangleGeometry, CompositionStrokeCap,
+    Compositor, ContainerVisual, ShapeVisual,
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -228,7 +226,16 @@ pub struct Asked {
 
 impl Content {
     pub fn empty() -> Self {
-        Self { head: Vec::new(), logos: Vec::new(), tail: Vec::new(), sections: Vec::new(), gear: false, asked: None, pager: None, noted: None }
+        Self {
+            head: Vec::new(),
+            logos: Vec::new(),
+            tail: Vec::new(),
+            sections: Vec::new(),
+            gear: false,
+            asked: None,
+            pager: None,
+            noted: None,
+        }
     }
 
     pub fn items(&self) -> Vec<Item> {
@@ -638,8 +645,7 @@ impl Card {
         let hair = s.max(1.0).round();
         let gear_room = gear_line.as_ref().map_or(0.0, |_| (GEAR * s).round());
         let width_of = |line: &Option<draw::Line>| line.as_ref().map_or(0.0, |l| l.width);
-        let mut width =
-            (MIN_WIDTH * s).round().max(pad * 2.0 + width_of(&head) + gutter + width_of(&tail) + gear_room);
+        let mut width = (MIN_WIDTH * s).round().max(pad * 2.0 + width_of(&head) + gutter + width_of(&tail) + gear_room);
         for block in &blocks {
             width = width.max(self.natural(block));
         }
@@ -1024,7 +1030,11 @@ impl Card {
             Block::Meters(meters) => {
                 let widest = |pick: fn(&PlannedMeter) -> f32| meters.iter().map(pick).fold(0.0, f32::max);
                 let gaps = (METER_GAP * s).round() * 3.0;
-                pad * 2.0 + widest(|m| m.label.width) + widest(|m| m.value.width) + widest(|m| m.note.width) + gaps
+                pad * 2.0
+                    + widest(|m| m.label.width)
+                    + widest(|m| m.value.width)
+                    + widest(|m| m.note.width)
+                    + gaps
                     + (METER_MIN_BAR * s).round()
             }
             Block::Player(player) => {
@@ -1167,7 +1177,14 @@ impl Card {
             self.plate(&level, Vector2::new(bar_left, bar_top), Vector2::new(filled.max(bar), bar), bar / 2.0, p.bar_fill, None)?;
         }
         let knob_left = (bar_left + filled - knob / 2.0).clamp(bar_left - knob / 2.0, bar_left + bar_w - knob / 2.0);
-        self.plate(&level, Vector2::new(knob_left, (mid - knob / 2.0).round()), Vector2::new(knob, knob), knob / 2.0, p.bar_fill, Some(p.hair))?;
+        self.plate(
+            &level,
+            Vector2::new(knob_left, (mid - knob / 2.0).round()),
+            Vector2::new(knob, knob),
+            knob / 2.0,
+            p.bar_fill,
+            Some(p.hair),
+        )?;
         let hit = Some(Hit::Slide(key("volume"), 0.0));
         spots.push(Spot { left: bar_left, top: y, width: bar_w, height: row, hit });
         if let Some(line) = &planned.level {
@@ -1334,14 +1351,7 @@ impl Card {
             let inset = Vector2::new((CODE_PAD.X * s).round(), (CODE_PAD.Y * s).round());
             let block = self.painter.code(code, self.palette.ink, room - inset.X * 2.0)?;
             let size = Vector2::new(block.width + inset.X * 2.0, block.height + inset.Y * 2.0);
-            self.plate(
-                sheet,
-                Vector2::new(left, y),
-                size,
-                (CODE_RADIUS * s).round(),
-                self.palette.code_bg,
-                Some(self.palette.code_edge),
-            )?;
+            self.plate(sheet, Vector2::new(left, y), size, (CODE_RADIUS * s).round(), self.palette.code_bg, Some(self.palette.code_edge))?;
             self.put(sheet, &block, left + inset.X, y + inset.Y)?;
             y += size.Y + gap;
         }
@@ -1517,9 +1527,7 @@ impl Card {
     }
 
     fn button_at(&self, x: f32, y: f32) -> Option<usize> {
-        self.buttons
-            .iter()
-            .position(|b| x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height)
+        self.buttons.iter().position(|b| x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height)
     }
 
     fn on_gear(&self, x: f32, y: f32) -> bool {
@@ -1530,9 +1538,7 @@ impl Card {
     }
 
     fn spot_at(&self, x: f32, y: f32) -> Option<usize> {
-        self.spots
-            .iter()
-            .position(|spot| x >= spot.left && x < spot.left + spot.width && y >= spot.top && y < spot.top + spot.height)
+        self.spots.iter().position(|spot| x >= spot.left && x < spot.left + spot.width && y >= spot.top && y < spot.top + spot.height)
     }
 
     fn header(&self, parts: &[Part]) -> Result<Option<draw::Line>> {
@@ -1785,7 +1791,9 @@ impl Card {
         for meter in meters {
             planned.push(PlannedMeter {
                 label: self.painter.line(&[draw::Item::Small(clip(&meter.label, TILE_TEXT_LIMIT), p.ink2)], line_h)?,
-                value: self.painter.line(&[draw::Item::Text { text: clip(&meter.value, TILE_TEXT_LIMIT), bold: true, color: p.ink }], line_h)?,
+                value: self
+                    .painter
+                    .line(&[draw::Item::Text { text: clip(&meter.value, TILE_TEXT_LIMIT), bold: true, color: p.ink }], line_h)?,
                 note: self.painter.line(&[draw::Item::Small(clip(&meter.note, TILE_TEXT_LIMIT), p.ink2)], line_h)?,
                 used: meter.used,
             });

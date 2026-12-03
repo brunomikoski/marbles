@@ -142,11 +142,23 @@ impl Integration for SignIn {
         match &self.phase {
             Phase::Out(said) => self.ways(said.as_deref()),
             Phase::Browser(Way::Email) => vec![
-                self.row("browser", "Finish in browser", "waiting for you", Some("Type your email and password on the page that opened."), true),
+                self.row(
+                    "browser",
+                    "Finish in browser",
+                    "waiting for you",
+                    Some("Type your email and password on the page that opened."),
+                    true,
+                ),
                 self.row("cancel", "Cancel", "", None, false),
             ],
             Phase::Browser(Way::Google) => vec![
-                self.row("browser", "Finish in browser", "waiting for Google", Some("Pick your account and allow Marbles to read your calendars."), true),
+                self.row(
+                    "browser",
+                    "Finish in browser",
+                    "waiting for Google",
+                    Some("Pick your account and allow Marbles to read your calendars."),
+                    true,
+                ),
                 self.row("cancel", "Cancel", "", None, false),
             ],
             Phase::Checking => vec![self.row(GOOGLE, "Checking sign-in", "", None, true)],
@@ -236,7 +248,11 @@ mod tests {
     #[test]
     fn an_uninvited_email_is_told_in_plain_words() {
         let mut signin = SignIn::new(None, None, false);
-        said(&mut signin, "refused", r#"{"email":"x@gmail.com","message":"Marbles is invite-only for now. x@gmail.com isn't on the list yet."}"#);
+        said(
+            &mut signin,
+            "refused",
+            r#"{"email":"x@gmail.com","message":"Marbles is invite-only for now. x@gmail.com isn't on the list yet."}"#,
+        );
         assert_eq!(signin.idle(Instant::now()).conform().summary(), "Attention [Not invited yet]");
         let rows = signin.items(Instant::now());
         assert_eq!(rows[1].activity.as_deref(), Some("Marbles is invite-only for now. x@gmail.com isn't on the list yet."));

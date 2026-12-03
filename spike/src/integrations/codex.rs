@@ -91,7 +91,8 @@ fn limits(codex: &mut Codex, event: &Value) {
     if limits["limit_id"] != "codex" {
         return;
     }
-    let windows = ["primary", "secondary"].map(|key| &limits[key]).into_iter().filter_map(|w| Window::read(w["window_minutes"].as_u64()?, w));
+    let windows =
+        ["primary", "secondary"].map(|key| &limits[key]).into_iter().filter_map(|w| Window::read(w["window_minutes"].as_u64()?, w));
     codex.limits_at(text(event, "timestamp"), windows.collect::<Vec<_>>());
 }
 
@@ -128,14 +129,7 @@ fn command(parsed: &Value) -> Option<String> {
 }
 
 fn valid_id(id: &str) -> bool {
-    id.len() == 36
-        && id.bytes().enumerate().all(|(i, b)| {
-            if [8, 13, 18, 23].contains(&i) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        })
+    id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
 }
 
 #[cfg(test)]
@@ -218,15 +212,33 @@ mod tests {
     #[test]
     fn a_step_names_what_the_command_or_change_does() {
         let item = |value: Value| step(&value);
-        assert_eq!(item(json!({"type":"CommandExecution", "parsed_cmd":[{"type":"unknown","cmd":"git status --short"}]})).as_deref(), Some("Running git status --short"));
-        assert_eq!(item(json!({"type":"CommandExecution", "parsed_cmd":[{"type":"read","cmd":"cat a","name":"NOTES.md","path":"D:/x/NOTES.md"}]})).as_deref(), Some("Reading NOTES.md"));
-        assert_eq!(item(json!({"type":"CommandExecution", "parsed_cmd":[{"type":"search","cmd":"rg x","query":"fn main"}]})).as_deref(), Some("Searching for fn main"));
+        assert_eq!(
+            item(json!({"type":"CommandExecution", "parsed_cmd":[{"type":"unknown","cmd":"git status --short"}]})).as_deref(),
+            Some("Running git status --short")
+        );
+        assert_eq!(
+            item(json!({"type":"CommandExecution", "parsed_cmd":[{"type":"read","cmd":"cat a","name":"NOTES.md","path":"D:/x/NOTES.md"}]}))
+                .as_deref(),
+            Some("Reading NOTES.md")
+        );
+        assert_eq!(
+            item(json!({"type":"CommandExecution", "parsed_cmd":[{"type":"search","cmd":"rg x","query":"fn main"}]})).as_deref(),
+            Some("Searching for fn main")
+        );
         assert_eq!(item(json!({"type":"FileChange", "changes":{"D:\\x\\src\\card.rs":null}})).as_deref(), Some("Editing card.rs"));
-        assert_eq!(item(json!({"type":"McpToolCall", "tool":"js", "arguments":{"title":"Abrindo a nova home"}})).as_deref(), Some("Abrindo a nova home"));
+        assert_eq!(
+            item(json!({"type":"McpToolCall", "tool":"js", "arguments":{"title":"Abrindo a nova home"}})).as_deref(),
+            Some("Abrindo a nova home")
+        );
         assert_eq!(item(json!({"type":"McpToolCall", "tool":"js", "arguments":{}})).as_deref(), Some("Using js"));
-        assert_eq!(item(json!({"type":"CommandExecution", "parsed_cmd":[{"type":"unknown","cmd":"
+        assert_eq!(
+            item(json!({"type":"CommandExecution", "parsed_cmd":[{"type":"unknown","cmd":"
 $dest = 'D:/x'
-Copy-Item a b"}]})).as_deref(), Some("Running $dest = 'D:/x'"), "a script shows its first line");
+Copy-Item a b"}]}))
+            .as_deref(),
+            Some("Running $dest = 'D:/x'"),
+            "a script shows its first line"
+        );
         assert_eq!(item(json!({"type":"ImageView", "path":"file:///D:/x/trofeu.webp"})).as_deref(), Some("Viewing trofeu.webp"));
         assert_eq!(item(json!({"type":"Reasoning"})), None);
     }

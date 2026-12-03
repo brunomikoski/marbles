@@ -610,7 +610,8 @@ mod tests {
     #[test]
     fn the_question_card_is_titled_with_the_session_name() {
         let mut item = asking("s", true);
-        item.status.parts = vec![Part::Glyph(crate::status::Glyph::Spark, crate::draw::Rgba(1.0, 0.5, 0.0, 1.0)), Part::Title("folder".into())];
+        item.status.parts =
+            vec![Part::Glyph(crate::status::Glyph::Spark, crate::draw::Rgba(1.0, 0.5, 0.0, 1.0)), Part::Title("folder".into())];
         assert_eq!(heading(&item)[1], Part::Title("folder".into()));
         item.name = "Fix the hover".into();
         assert_eq!(heading(&item)[1], Part::Title("Fix the hover".into()));

@@ -2,10 +2,9 @@ use std::ffi::c_void;
 
 use windows::core::PCSTR;
 use windows::Win32::Globalization::{
-    ucal_clear, ucal_close, ucal_get, ucal_getCanonicalTimeZoneID, ucal_getMillis, ucal_getTimeZoneIDForWindowsID,
-    ucal_open, ucal_setDateTime, ucal_setMillis, GetLocaleInfoEx, UCalendarDateFields, UErrorCode, LOCALE_SSHORTTIME,
-    UCAL_DATE, UCAL_DAY_OF_WEEK, UCAL_DST_OFFSET, UCAL_GREGORIAN, UCAL_HOUR_OF_DAY, UCAL_MINUTE, UCAL_MONTH,
-    UCAL_SECOND, UCAL_YEAR, UCAL_ZONE_OFFSET, U_ZERO_ERROR,
+    ucal_clear, ucal_close, ucal_get, ucal_getCanonicalTimeZoneID, ucal_getMillis, ucal_getTimeZoneIDForWindowsID, ucal_open,
+    ucal_setDateTime, ucal_setMillis, GetLocaleInfoEx, UCalendarDateFields, UErrorCode, LOCALE_SSHORTTIME, UCAL_DATE, UCAL_DAY_OF_WEEK,
+    UCAL_DST_OFFSET, UCAL_GREGORIAN, UCAL_HOUR_OF_DAY, UCAL_MINUTE, UCAL_MONTH, UCAL_SECOND, UCAL_YEAR, UCAL_ZONE_OFFSET, U_ZERO_ERROR,
 };
 
 const ID_CAPACITY: usize = 128;

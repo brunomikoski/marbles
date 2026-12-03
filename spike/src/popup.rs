@@ -8,8 +8,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_SHOWWINDOW,
-    SW_HIDE,
+    GetForegroundWindow, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_SHOWWINDOW, SW_HIDE,
 };
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
@@ -490,7 +489,8 @@ impl Popup {
             .iter()
             .map(|panel| {
                 let at = |v: f32| (v * s).round() as i32;
-                let rect = [r.left + at(panel.rect.x), r.top + at(panel.rect.y), r.left + at(panel.rect.right()), r.top + at(panel.rect.bottom())];
+                let rect =
+                    [r.left + at(panel.rect.x), r.top + at(panel.rect.y), r.left + at(panel.rect.right()), r.top + at(panel.rect.bottom())];
                 let hot = panel.hot.map(|index| panel.rows[index].label.clone());
                 json!({ "rect": rect, "hot": hot, "note": panel.note })
             })

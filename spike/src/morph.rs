@@ -4,16 +4,15 @@ use std::f32::consts::TAU;
 use windows::core::{h, implement, Interface, Ref, Result};
 use windows::Graphics::Effects::IGraphicsEffect;
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
-use windows::UI::Color;
-use windows::UI::Composition::{
-    CompositionBrush, CompositionColorGradientStop, CompositionEffectBrush, CompositionGradientBrush, CompositionLinearGradientBrush,
-    CompositionMappingMode, CompositionPath, CompositionPathGeometry, CompositionRadialGradientBrush,
-    CompositionSpriteShape, CompositionVisualSurface, Compositor, ContainerVisual, InsetClip, LayerVisual, ShapeVisual,
-    SpriteVisual,
-};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED};
 use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Factory, ID2D1Geometry, D2D1_FACTORY_TYPE_MULTI_THREADED};
 use windows::Win32::System::WinRT::Graphics::Direct2D::{IGeometrySource2DInterop, IGeometrySource2DInterop_Impl};
+use windows::UI::Color;
+use windows::UI::Composition::{
+    CompositionBrush, CompositionColorGradientStop, CompositionEffectBrush, CompositionGradientBrush, CompositionLinearGradientBrush,
+    CompositionMappingMode, CompositionPath, CompositionPathGeometry, CompositionRadialGradientBrush, CompositionSpriteShape,
+    CompositionVisualSurface, Compositor, ContainerVisual, InsetClip, LayerVisual, ShapeVisual, SpriteVisual,
+};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::Rgba;
@@ -740,14 +739,7 @@ impl Morph {
         let slack = ((width - nw) / 2.0).max(0.0);
         let nx = self.head.x.x.clamp(cx - slack, cx + slack);
         if gap > 1.0 && nw > 4.0 {
-            out.push(Shape {
-                cx: nx,
-                cy: (top + self.head.b.x) / 2.0,
-                hw: nw / 2.0,
-                hh: gap / 2.0 + 4.0,
-                r: (nw / 2.0).min(8.0),
-                group,
-            });
+            out.push(Shape { cx: nx, cy: (top + self.head.b.x) / 2.0, hw: nw / 2.0, hh: gap / 2.0 + 4.0, r: (nw / 2.0).min(8.0), group });
         }
         out
     }
@@ -1063,7 +1055,12 @@ impl Light {
     }
 }
 
-fn lights(comp: &Compositor, path: &CompositionPathGeometry, looks: &[(Color, f32, Vector2)], scale: f32) -> Result<(ShapeVisual, Vec<Light>)> {
+fn lights(
+    comp: &Compositor,
+    path: &CompositionPathGeometry,
+    looks: &[(Color, f32, Vector2)],
+    scale: f32,
+) -> Result<(ShapeVisual, Vec<Light>)> {
     let visual = comp.CreateShapeVisual()?;
     visual.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
     let mut list = Vec::new();
@@ -1082,7 +1079,14 @@ struct Band {
 }
 
 impl Band {
-    fn new(comp: &Compositor, path: &CompositionPathGeometry, looks: &[(Color, f32, Vector2)], effect: &CompositionEffectBrush, reach: f32, scale: f32) -> Result<Self> {
+    fn new(
+        comp: &Compositor,
+        path: &CompositionPathGeometry,
+        looks: &[(Color, f32, Vector2)],
+        effect: &CompositionEffectBrush,
+        reach: f32,
+        scale: f32,
+    ) -> Result<Self> {
         let (visual, lights) = lights(comp, path, looks, scale)?;
         let layer = comp.CreateLayerVisual()?;
         layer.SetEffect(effect)?;
@@ -1237,9 +1241,8 @@ impl Shell {
         };
 
         let host: CompositionBrush = comp.CreateHostBackdropBrush()?.cast()?;
-        let glass = comp
-            .CreateEffectFactory(&tone(desk_amp, desk_exp, desk_sat, bar_gain, bar_sat)?.cast::<IGraphicsEffect>()?)?
-            .CreateBrush()?;
+        let glass =
+            comp.CreateEffectFactory(&tone(desk_amp, desk_exp, desk_sat, bar_gain, bar_sat)?.cast::<IGraphicsEffect>()?)?.CreateBrush()?;
         backdrop(&glass, &host, &desk)?;
         let lens = Band::new(
             comp,
@@ -1251,8 +1254,7 @@ impl Shell {
         )?;
         let mirror = comp.CreateVisualSurface()?;
         mirror.SetSourceVisual(&lens.layer)?;
-        let bright: IGraphicsEffect =
-            alpha_mask(tone(lens_amp, desk_exp, desk_sat, lens_gain, bar_sat)?, input("band")?).cast()?;
+        let bright: IGraphicsEffect = alpha_mask(tone(lens_amp, desk_exp, desk_sat, lens_gain, bar_sat)?, input("band")?).cast()?;
         let lens_brush = comp.CreateEffectFactory(&bright)?.CreateBrush()?;
         backdrop(&lens_brush, &host, &lens_desk)?;
         lens_brush.SetSourceParameter(h!("band"), &comp.CreateSurfaceBrushWithSurface(&mirror)?)?;
@@ -1279,14 +1281,7 @@ impl Shell {
             true => [(white(68), BAND, along(DOWN, BAND * 0.75)), (argb(14, 15, 23, 42), BAND, along(DOWN, -BAND * 0.75))],
             false => [(white(26), BAND, along(DOWN, BAND * 0.75)), (black(26), BAND, along(DOWN, -BAND * 0.75))],
         };
-        let halo = Band::new(
-            comp,
-            &path,
-            &halo_looks,
-            &soften.brush(BAND_SOFTNESS * scale)?,
-            BAND * 1.75 + BAND_SOFTNESS * 3.0,
-            scale,
-        )?;
+        let halo = Band::new(comp, &path, &halo_looks, &soften.brush(BAND_SOFTNESS * scale)?, BAND * 1.75 + BAND_SOFTNESS * 3.0, scale)?;
         body.Children()?.InsertAtTop(&halo.layer)?;
 
         let hover_brush = comp.CreateRadialGradientBrush()?;
@@ -1308,16 +1303,8 @@ impl Shell {
         body.Children()?.InsertAtTop(&content)?;
 
         let rim_looks = match light {
-            true => [
-                (white(90), 0.45, Vector2::new(0.0, 0.0)),
-                (white(235), 0.75, KEY),
-                (argb(22, 15, 23, 42), 0.40, BACK),
-            ],
-            false => [
-                (white(20), 0.45, Vector2::new(0.0, 0.0)),
-                (white(135), 0.65, KEY),
-                (white(48), 0.40, BACK),
-            ],
+            true => [(white(90), 0.45, Vector2::new(0.0, 0.0)), (white(235), 0.75, KEY), (argb(22, 15, 23, 42), 0.40, BACK)],
+            false => [(white(20), 0.45, Vector2::new(0.0, 0.0)), (white(135), 0.65, KEY), (white(48), 0.40, BACK)],
         };
         let (edge, rim) = lights(comp, &path, &rim_looks, scale)?;
         body.Children()?.InsertAtTop(&edge)?;

@@ -9,8 +9,8 @@ pub mod demo;
 pub mod markets;
 pub mod media;
 pub mod news;
+#[cfg(test)]
+mod parity;
 pub mod report;
 pub mod signin;
 pub mod sim;
-#[cfg(test)]
-mod parity;

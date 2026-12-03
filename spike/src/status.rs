@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::draw::Rgba;
-use crate::icon::Icon;
 use crate::fetch::Fetch;
+use crate::icon::Icon;
 use crate::inbox::Reply;
 use crate::settings::Field;
 

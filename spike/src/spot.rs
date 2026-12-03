@@ -274,11 +274,8 @@ pub fn load(saved: &Value) -> Vec<(String, Spot)> {
     };
     map.iter()
         .filter_map(|(key, value)| {
-            let spot = Spot {
-                bar: value["bar"].as_str()?.to_string(),
-                from_end: value["end"].as_bool()?,
-                offset: value["at"].as_f64()? as f32,
-            };
+            let spot =
+                Spot { bar: value["bar"].as_str()?.to_string(), from_end: value["end"].as_bool()?, offset: value["at"].as_f64()? as f32 };
             Some((key.clone(), spot))
         })
         .collect()
@@ -378,7 +375,11 @@ mod tests {
         assert_eq!(aim(&free, &seats, &[true, true], 1, 1100.0, 20.0, SPACE), Aim::Onto(0));
         let small = row(&[(1000.0, 40.0), (1000.0, 60.0)]);
         assert_eq!(aim(&free, &small, &[true, true], 1, 1020.0, 20.0, SPACE), Aim::Onto(0), "a round island keeps a middle to drop on");
-        assert_eq!(aim(&free, &seats, &[true, true], 0, 1150.0, 20.0, SPACE), Aim::Slot(Place { along: 1150.0, end: false }), "not onto itself");
+        assert_eq!(
+            aim(&free, &seats, &[true, true], 0, 1150.0, 20.0, SPACE),
+            Aim::Slot(Place { along: 1150.0, end: false }),
+            "not onto itself"
+        );
     }
 
     #[test]

@@ -47,20 +47,14 @@ impl Approvals {
                 let Some(command) = text(params, "command") else {
                     return;
                 };
-                if !params["networkApprovalContext"].is_null()
-                    || !params["additionalPermissions"].is_null()
-                {
+                if !params["networkApprovalContext"].is_null() || !params["additionalPermissions"].is_null() {
                     return;
                 }
-                if !params["availableDecisions"].is_null()
-                    && !params["availableDecisions"].is_array()
-                {
+                if !params["availableDecisions"].is_null() && !params["availableDecisions"].is_array() {
                     return;
                 }
                 let decisions = params["availableDecisions"].as_array();
-                let supports = |decision| {
-                    decisions.is_none_or(|list| list.iter().any(|v| v.as_str() == Some(decision)))
-                };
+                let supports = |decision| decisions.is_none_or(|list| list.iter().any(|v| v.as_str() == Some(decision)));
                 let prompt = Prompt {
                     thread: thread.to_owned(),
                     turn: turn.to_owned(),
@@ -77,11 +71,7 @@ impl Approvals {
                 let Some(key) = id_key(&params["requestId"]) else {
                     return;
                 };
-                if self
-                    .pending
-                    .get(&key)
-                    .is_some_and(|p| Some(p.thread.as_str()) == text(params, "threadId"))
-                {
+                if self.pending.get(&key).is_some_and(|p| Some(p.thread.as_str()) == text(params, "threadId")) {
                     self.pending.remove(&key);
                 }
             }
@@ -92,8 +82,7 @@ impl Approvals {
                 let Some(turn) = text(&params["turn"], "id") else {
                     return;
                 };
-                self.pending
-                    .retain(|_, p| p.thread != thread || p.turn != turn);
+                self.pending.retain(|_, p| p.thread != thread || p.turn != turn);
             }
             _ => {}
         }
@@ -105,17 +94,11 @@ impl Approvals {
 
     pub fn decide(&mut self, thread: &str, request_id: &Value, allow: bool) -> Option<Value> {
         let prompt = self.pending.get_mut(&id_key(request_id)?)?;
-        if prompt.thread != thread
-            || prompt.sent
-            || (allow && !prompt.allow)
-            || (!allow && !prompt.deny)
-        {
+        if prompt.thread != thread || prompt.sent || (allow && !prompt.allow) || (!allow && !prompt.deny) {
             return None;
         }
         prompt.sent = true;
-        Some(
-            json!({"id": prompt.request_id, "result": {"decision": if allow { "accept" } else { "decline" }}}),
-        )
+        Some(json!({"id": prompt.request_id, "result": {"decision": if allow { "accept" } else { "decline" }}}))
     }
 
     pub fn disconnected(&mut self) {
@@ -137,10 +120,7 @@ mod tests {
         state.receive(&request(json!(5), "chat"));
         assert_eq!(state.prompts().count(), 1);
         assert!(state.decide("other", &json!(5), true).is_none());
-        assert_eq!(
-            state.decide("chat", &json!(5), true),
-            Some(json!({"id":5,"result":{"decision":"accept"}}))
-        );
+        assert_eq!(state.decide("chat", &json!(5), true), Some(json!({"id":5,"result":{"decision":"accept"}})));
         assert!(state.decide("chat", &json!(5), false).is_none());
         state.receive(&request(json!(5), "chat"));
         assert_eq!(state.prompts().count(), 0);
@@ -182,15 +162,7 @@ mod tests {
         let mut state = Approvals::default();
         state.receive(&request(json!(1), "one"));
         state.receive(&request(json!(2), "two"));
-        state.receive(
-            &json!({"method":"turn/completed","params":{"threadId":"one","turn":{"id":"turn-1"}}}),
-        );
-        assert_eq!(
-            state
-                .prompts()
-                .map(|p| p.thread.as_str())
-                .collect::<Vec<_>>(),
-            ["two"]
-        );
+        state.receive(&json!({"method":"turn/completed","params":{"threadId":"one","turn":{"id":"turn-1"}}}));
+        assert_eq!(state.prompts().map(|p| p.thread.as_str()).collect::<Vec<_>>(), ["two"]);
     }
 }

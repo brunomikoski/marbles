@@ -413,10 +413,8 @@ impl App {
                     Part::Glyph(g, color) => Some((g, color)),
                     _ => None,
                 });
-                let member_list: Vec<(String, String)> = members
-                    .iter()
-                    .filter_map(|mid| self.index(mid).map(|i| (mid.clone(), self.sources[i].title().to_string())))
-                    .collect();
+                let member_list: Vec<(String, String)> =
+                    members.iter().filter_map(|mid| self.index(mid).map(|i| (mid.clone(), self.sources[i].title().to_string()))).collect();
                 let commands = source.commands().into_iter().map(|c| (c.key.to_string(), c.label)).collect();
                 IslandSheet {
                     id: source.id().to_string(),
@@ -781,8 +779,8 @@ unsafe fn read_clipboard() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::integrations::clocks::Clocks;
     use crate::integrations::calendar::Calendar;
+    use crate::integrations::clocks::Clocks;
 
     fn ids(entries: &[Entry], out: &mut Vec<String>) {
         for entry in entries {

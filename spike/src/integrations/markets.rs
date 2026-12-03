@@ -340,8 +340,7 @@ impl Integration for Markets {
             Field::new("watch", "Coins & currencies", Kind::Pick { choices: choices(), many: true })
                 .with_description("Add assets to watch; more than two alternate on the bubble"),
             Field::new("money", "Show crypto in", Kind::Pick { choices: money, many: false }),
-            Field::new("rotate", "Alternate on bubble", Kind::Toggle)
-                .with_description("Cycle through every watched asset two at a time"),
+            Field::new("rotate", "Alternate on bubble", Kind::Toggle).with_description("Cycle through every watched asset two at a time"),
         ]
     }
 
@@ -415,10 +414,7 @@ mod tests {
         let urls: Vec<String> = markets.fetches().into_iter().map(|f| f.url).collect();
         assert_eq!(
             urls,
-            [
-                format!("{COINS_URL}?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true"),
-                format!("{PAIRS_URL}EUR-BRL,USD-BRL"),
-            ]
+            [format!("{COINS_URL}?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true"), format!("{PAIRS_URL}EUR-BRL,USD-BRL"),]
         );
     }
 

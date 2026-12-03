@@ -12,13 +12,12 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED, D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION,
 };
 use windows::Win32::System::WinRT::Graphics::Direct2D::{
-    IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
-    GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT,
+    IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING, GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT,
 };
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionEasingFunction, CompositionEffectBrush, CompositionEffectFactory, CompositionEffectSourceParameter,
-    CompositionObject, Compositor,
+    CompositionEasingFunction, CompositionEffectBrush, CompositionEffectFactory, CompositionEffectSourceParameter, CompositionObject,
+    Compositor,
 };
 use windows_collections::IIterable;
 use windows_numerics::Vector2;
@@ -34,9 +33,7 @@ pub struct Motion {
 
 impl Motion {
     pub fn new(comp: &Compositor) -> Result<Self> {
-        let ease = comp
-            .CreateCubicBezierEasingFunction(Vector2::new(0.16, 1.0), Vector2::new(0.3, 1.0))?
-            .cast()?;
+        let ease = comp.CreateCubicBezierEasingFunction(Vector2::new(0.16, 1.0), Vector2::new(0.3, 1.0))?.cast()?;
         Ok(Self { comp: comp.clone(), ease })
     }
 
@@ -108,11 +105,7 @@ pub fn gamma(source: Node, amplitude: f32, exponent: f32) -> Node {
 }
 
 pub fn color_matrix(source: Node, matrix: [f32; 20]) -> Node {
-    let values = vec![
-        Value::Floats(matrix.to_vec()),
-        Value::Uint(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED.0 as u32),
-        Value::Bool(true),
-    ];
+    let values = vec![Value::Floats(matrix.to_vec()), Value::Uint(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED.0 as u32), Value::Bool(true)];
     Effect { id: CLSID_D2D1ColorMatrix, name: unique("Matrix"), values, named: &[], sources: vec![source] }.into()
 }
 

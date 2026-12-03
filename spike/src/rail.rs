@@ -7,9 +7,8 @@ use windows::Win32::Graphics::Gdi::PtInRect;
 use windows::Win32::UI::Accessibility::UnhookWinEvent;
 use windows::Win32::UI::Shell::{ABM_NEW, ABM_REMOVE, NIM_MODIFY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetWindow, SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, GW_HWNDPREV, HWND_TOPMOST,
-    LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TRANSPARENT,
+    DestroyWindow, GetWindow, SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, GW_HWNDPREV, HWND_TOPMOST, LWA_ALPHA,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
 };
 use windows::UI::Composition::Compositor;
 
@@ -122,11 +121,7 @@ impl Rail {
 
     pub fn open_spans(&self) -> Vec<(f32, f32)> {
         let margin = crate::margin(&self.bar);
-        self.free
-            .iter()
-            .map(|gap| ((gap.start + margin) as f32, (gap.end - margin) as f32))
-            .filter(|(start, end)| end > start)
-            .collect()
+        self.free.iter().map(|gap| ((gap.start + margin) as f32, (gap.end - margin) as f32)).filter(|(start, end)| end > start).collect()
     }
 }
 
@@ -167,7 +162,6 @@ impl App {
     pub(crate) fn rail_of(&self, hwnd: HWND) -> Option<usize> {
         self.rails.iter().position(|rail| rail.hwnd == hwnd)
     }
-
 
     pub(crate) fn rail_under(&self, point: POINT) -> Option<usize> {
         self.rails.iter().position(|rail| unsafe { PtInRect(&rail.bar.monitor, point) }.as_bool())

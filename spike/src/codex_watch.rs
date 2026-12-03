@@ -5,9 +5,8 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use windows::core::{Result, HSTRING};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
-    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 
 const BUFFER: usize = 64 << 10;
@@ -98,9 +97,7 @@ fn initial(path: &Path) -> FileState {
         let p = &meta["payload"];
         state.id = p["id"].as_str().unwrap_or("").to_string();
         state.cwd = p["cwd"].as_str().unwrap_or("").to_string();
-        state.desktop = p["originator"]
-            .as_str()
-            .is_some_and(|s| s.contains("desktop"));
+        state.desktop = p["originator"].as_str().is_some_and(|s| s.contains("desktop"));
         state.excluded = p["source"].is_object();
     }
     state
@@ -221,9 +218,15 @@ mod tests {
     fn follows_appends_and_ignores_partial_lines_and_subagents() {
         let path = std::env::temp_dir().join(format!("marbles-codex-{}.jsonl", std::process::id()));
         let index = std::env::temp_dir().join(format!("marbles-codex-index-{}.jsonl", std::process::id()));
-        std::fs::write(&index, "{\"id\":\"abc\",\"thread_name\":\"Old name\"}\n{\"id\":\"abc\",\"thread_name\":\"Fix the dock\"}\n").unwrap();
+        std::fs::write(&index, "{\"id\":\"abc\",\"thread_name\":\"Old name\"}\n{\"id\":\"abc\",\"thread_name\":\"Fix the dock\"}\n")
+            .unwrap();
         let mut file = std::fs::File::create(&path).unwrap();
-        writeln!(file, "{}", json!({"type":"session_meta", "payload":{"id":"abc", "cwd":"D:/project", "originator":"codex_work_desktop", "source":"vscode"}})).unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"session_meta", "payload":{"id":"abc", "cwd":"D:/project", "originator":"codex_work_desktop", "source":"vscode"}})
+        )
+        .unwrap();
         write!(file, "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_").unwrap();
         let mut state = initial(&path);
         assert!(read_new(&path, &index, &mut state).is_empty());
@@ -256,4 +259,3 @@ mod tests {
         std::fs::remove_file(index).unwrap();
     }
 }
-

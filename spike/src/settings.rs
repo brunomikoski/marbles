@@ -57,8 +57,7 @@ impl Field {
             Kind::Pick { choices, many } => {
                 out["kind"] = json!("pick");
                 out["many"] = json!(many);
-                let list: Vec<Value> =
-                    choices.iter().map(|c| json!({ "value": c.value, "label": c.label, "group": c.group })).collect();
+                let list: Vec<Value> = choices.iter().map(|c| json!({ "value": c.value, "label": c.label, "group": c.group })).collect();
                 out["choices"] = Value::Array(list);
             }
             Kind::Link { help } => {

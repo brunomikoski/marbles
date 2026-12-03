@@ -350,7 +350,9 @@ fn link(cancel: &AtomicBool) -> Outcome {
     };
     let outcome = finish_link(&trip, secret);
     match &outcome {
-        Outcome::In(_) => answer(&mut trip.stream, "Google Calendar connected", "Your calendars are on their way to the taskbar. You can close this tab."),
+        Outcome::In(_) => {
+            answer(&mut trip.stream, "Google Calendar connected", "Your calendars are on their way to the taskbar. You can close this tab.")
+        }
         Outcome::Failed(message) | Outcome::Refused { message, .. } => answer(&mut trip.stream, "Connecting didn't work", message),
         Outcome::Cancelled => answer(&mut trip.stream, "Connecting cancelled", "You can close this tab."),
     }
@@ -663,14 +665,8 @@ mod tests {
 
     #[test]
     fn an_account_survives_its_json() {
-        let account = Account {
-            email: "a@b.c".into(),
-            calendar: true,
-            device: "d".into(),
-            google: "g".into(),
-            pass: "p".into(),
-            expires: 42,
-        };
+        let account =
+            Account { email: "a@b.c".into(), calendar: true, device: "d".into(), google: "g".into(), pass: "p".into(), expires: 42 };
         assert_eq!(Account::from_json(&account.to_json()), Some(account.clone()));
         assert!(account.fresh(41));
         assert!(!account.fresh(42));

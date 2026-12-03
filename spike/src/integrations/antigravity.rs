@@ -113,7 +113,12 @@ fn target_pid(session: &Session<Hooks>) -> Option<u32> {
 }
 
 fn learn(session: &mut Session<Hooks>, event: &Value, pid: u32) {
-    let root = event["workspacePaths"].as_array().and_then(|list| list.first()).and_then(Value::as_str).or_else(|| event["cwd"].as_str()).unwrap_or("");
+    let root = event["workspacePaths"]
+        .as_array()
+        .and_then(|list| list.first())
+        .and_then(Value::as_str)
+        .or_else(|| event["cwd"].as_str())
+        .unwrap_or("");
     if !root.is_empty() {
         session.folder(root);
     }
@@ -258,7 +263,12 @@ fn requests_feedback(args: &Value) -> bool {
 }
 
 fn question_prompt(args: &Value) -> String {
-    let prompt = args["questions"].as_array().and_then(|list| list.first()).and_then(|first| first["question"].as_str()).map(str::trim).unwrap_or("");
+    let prompt = args["questions"]
+        .as_array()
+        .and_then(|list| list.first())
+        .and_then(|first| first["question"].as_str())
+        .map(str::trim)
+        .unwrap_or("");
     if prompt.is_empty() {
         return "Antigravity has a question for you".to_string();
     }
@@ -642,11 +652,7 @@ mod tests {
 
         let mut agy = Antigravity::default();
         let now = Instant::now();
-        send(
-            &mut agy,
-            hook("PreInvocation", json!({ "conversationId": id, "transcriptPath": transcript.to_string_lossy() })),
-            now,
-        );
+        send(&mut agy, hook("PreInvocation", json!({ "conversationId": id, "transcriptPath": transcript.to_string_lossy() })), now);
         assert_eq!(texts(&only(&agy, now)), ["Smart Dock", "working"]);
 
         std::fs::write(annotations.join(format!("{id}.pbtxt")), "title: \"Antigravity Status\"\n").unwrap();

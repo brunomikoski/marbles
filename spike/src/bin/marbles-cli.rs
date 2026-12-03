@@ -7,8 +7,8 @@ use serde_json::Value;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::GENERIC_WRITE;
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject, CAPTUREBLT,
-    HPALETTE, SRCCOPY,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject, CAPTUREBLT, HPALETTE,
+    SRCCOPY,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, IWICImagingFactory, WICBitmapEncoderNoCache, WICBitmapIgnoreAlpha,
@@ -187,10 +187,8 @@ fn load(body: &str) -> Result<Vec<u8>, String> {
 
 fn shot(file: &str) -> Result<String, String> {
     let state: Value = serde_json::from_str(&post("dock/state", b"")?).map_err(|e| e.to_string())?;
-    let mut rects: Vec<[i32; 4]> = [&state["island"]["rect"], &state["card"]["rect"], &state["settings"]["rect"]]
-        .into_iter()
-        .filter_map(rect)
-        .collect();
+    let mut rects: Vec<[i32; 4]> =
+        [&state["island"]["rect"], &state["card"]["rect"], &state["settings"]["rect"]].into_iter().filter_map(rect).collect();
     let panels = state["menu"]["panels"].as_array().cloned().unwrap_or_default();
     rects.extend(panels.iter().filter_map(|panel| rect(&panel["rect"])));
     let Some(area) = rects.into_iter().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {

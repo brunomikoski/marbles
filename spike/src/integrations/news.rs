@@ -89,11 +89,7 @@ impl Integration for News {
     fn idle(&self, _: Instant) -> Status {
         Status::new(
             Tone::Calm,
-            vec![
-                Part::Glyph(Glyph::Check, GREEN),
-                Part::Title(format!("Updated to {}", self.version)),
-                Part::Detail("What's new".into()),
-            ],
+            vec![Part::Glyph(Glyph::Check, GREEN), Part::Title(format!("Updated to {}", self.version)), Part::Detail("What's new".into())],
         )
     }
 
@@ -157,10 +153,7 @@ mod tests {
     #[test]
     fn a_long_release_shows_six_changes_and_points_to_the_rest() {
         let news = News::new("0.2.0", LOG);
-        assert_eq!(
-            texts(&news),
-            ["Added", "One.", "Two.", "Three.", "Four.", "Five.", "Six.", "2 more changes. Click to read them all."]
-        );
+        assert_eq!(texts(&news), ["Added", "One.", "Two.", "Three.", "Four.", "Five.", "Six.", "2 more changes. Click to read them all."]);
     }
 
     #[test]

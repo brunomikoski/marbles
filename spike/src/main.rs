@@ -8,12 +8,12 @@ mod account;
 mod card;
 mod catalog;
 mod clock;
-mod control;
-mod crash;
-mod desktop;
 #[allow(dead_code)]
 mod codex_approval;
 mod codex_watch;
+mod control;
+mod crash;
+mod desktop;
 mod draw;
 mod fetch;
 mod gap;
@@ -62,27 +62,21 @@ use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, PtI
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
-use windows::Win32::System::WinRT::{
-    CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
-};
+use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ShellExecuteW, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE,
-    APPBARDATA, NIM_ADD,
+    SHAppBarMessage, ShellExecuteW, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, APPBARDATA, NIM_ADD,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, ASFW_ANY,
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW,
-    PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SetTimer, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_FOCUS, EVENT_OBJECT_LOCATIONCHANGE,
-    EVENT_SYSTEM_FOREGROUND, IDC_ARROW, MA_NOACTIVATE, MSG,
-    OBJID_WINDOW, PM_REMOVE, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_MOUSEWHEEL, WM_RBUTTONDOWN, SW_SHOWNORMAL,
-    WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowRect,
+    GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW, PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+    SetTimer, TranslateMessage, ASFW_ANY, CHILDID_SELF, EVENT_OBJECT_FOCUS, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
+    IDC_ARROW, MA_NOACTIVATE, MSG, OBJID_WINDOW, PM_REMOVE, SW_SHOWNORMAL, WA_INACTIVE, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMER, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, ContainerVisual};
@@ -92,15 +86,16 @@ use windows::Win32::Foundation::ERROR_CLASS_ALREADY_EXISTS;
 use windows::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED;
 
 use card::{Card, Content, Hit};
+use fetch::Fetcher;
 use gap::Scanner;
 use grab::Grab;
+use group::Lane;
 use inbox::Letter;
-use fetch::Fetcher;
 use integrations::antigravity::Antigravity;
-use integrations::codex::Codex;
 use integrations::calendar::Calendar;
 use integrations::claude::Claude;
 use integrations::clocks::Clocks;
+use integrations::codex::Codex;
 use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
 use integrations::markets::Markets;
@@ -109,7 +104,6 @@ use integrations::news::News;
 use integrations::report::Report;
 use integrations::signin::SignIn;
 use integrations::sim::Sim;
-use group::Lane;
 use island::Island;
 use menu::Answer;
 use popup::{Key, Popup};
@@ -1272,12 +1266,7 @@ fn schedule_layout(hwnd: HWND) {
 }
 
 fn track(hwnd: HWND) {
-    let mut event = TRACKMOUSEEVENT {
-        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-        dwFlags: TME_LEAVE,
-        hwndTrack: hwnd,
-        dwHoverTime: 0,
-    };
+    let mut event = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
     unsafe {
         let _ = TrackMouseEvent(&mut event);
     }
@@ -1299,12 +1288,7 @@ fn point_of(lparam: LPARAM) -> (f32, f32) {
 }
 
 fn appbar(hwnd: HWND, message: u32) {
-    let mut data = APPBARDATA {
-        cbSize: size_of::<APPBARDATA>() as u32,
-        hWnd: hwnd,
-        uCallbackMessage: APPBAR_MSG,
-        ..Default::default()
-    };
+    let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: APPBAR_MSG, ..Default::default() };
     unsafe { SHAppBarMessage(message, &mut data) };
 }
 
@@ -1996,5 +1980,4 @@ mod tests {
         assert_eq!(logged(&merged, &status), "Attention [calendar text not logged]");
         assert!(logged(&["claude".to_string()], &status).contains("Salary review"));
     }
-
 }

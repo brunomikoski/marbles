@@ -72,10 +72,7 @@ pub fn detect_with(
         }
         exists(&path)
     };
-    let claude = running("claude.exe")
-        || has(&appdata, &["Claude"])
-        || has(&local, &["AnthropicClaude"])
-        || has(&home, &[".claude"]);
+    let claude = running("claude.exe") || has(&appdata, &["Claude"]) || has(&local, &["AnthropicClaude"]) || has(&home, &[".claude"]);
     if claude {
         found.push("claude".to_string());
     }
@@ -184,13 +181,8 @@ mod tests {
         let home = Some(PathBuf::from("C:/Users/dev"));
         let appdata = Some(PathBuf::from("C:/Users/dev/AppData/Roaming"));
         let local = Some(PathBuf::from("C:/Users/dev/AppData/Local"));
-        let found = detect_with(
-            home.clone(),
-            appdata.clone(),
-            local.clone(),
-            |p| p.ends_with(".claude") || p.ends_with("antigravity"),
-            |_| false,
-        );
+        let found =
+            detect_with(home.clone(), appdata.clone(), local.clone(), |p| p.ends_with(".claude") || p.ends_with("antigravity"), |_| false);
         assert_eq!(found, ["claude", "antigravity"]);
 
         let none = detect_with(home.clone(), appdata.clone(), local.clone(), |_| false, |_| false);

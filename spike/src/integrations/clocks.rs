@@ -247,8 +247,7 @@ impl Integration for Clocks {
             Field::new("cities", "Cities", Kind::Pick { choices: choices(), many: true })
                 .with_description("Pick timezones to track; more than two alternate on the bubble"),
             Field::new("hour24", "24-hour clock", Kind::Toggle),
-            Field::new("rotate", "Alternate on bubble", Kind::Toggle)
-                .with_description("Cycle through every picked city two at a time"),
+            Field::new("rotate", "Alternate on bubble", Kind::Toggle).with_description("Cycle through every picked city two at a time"),
         ]
     }
 

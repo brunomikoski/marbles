@@ -7,8 +7,7 @@ use crate::inbox::Reply;
 use crate::status::{Action, Ask, Glyph, Integration, Item, Outcome, Part, Status, Tone};
 
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
-const TITLES: [&str; 9] =
-    ["Simulator", "Grok", "Slack", "Unity", "DaVinci render", "Calendar", "Clock", "Bitcoin", "Euro in reais"];
+const TITLES: [&str; 9] = ["Simulator", "Grok", "Slack", "Unity", "DaVinci render", "Calendar", "Clock", "Bitcoin", "Euro in reais"];
 const SOURCES: [&str; 6] = ["CLI", "Desktop", "Routine", "Work", "Personal", "Local"];
 
 pub struct Sim {
@@ -177,10 +176,8 @@ fn color(value: Option<&Value>) -> Rgba {
 
 fn ask(value: &Value) -> Option<Ask> {
     let text = value["text"].as_str()?.to_string();
-    let options = value["options"]
-        .as_array()
-        .map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
-        .unwrap_or_default();
+    let options =
+        value["options"].as_array().map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     let code = value["code"].as_str().map(str::to_string);
     Some(Ask { text, code, options, held: false, hint: None })
 }

@@ -62,34 +62,19 @@ impl Integration for Demo {
 impl Demo {
     fn status(&self, now: Instant) -> Status {
         match self.step {
-            1 => Status::new(
-                Tone::Attention,
-                vec![Part::Glyph(Glyph::Spark, ORANGE), Part::Title("Needs you".into()), Part::Beacon],
-            ),
+            1 => Status::new(Tone::Attention, vec![Part::Glyph(Glyph::Spark, ORANGE), Part::Title("Needs you".into()), Part::Beacon]),
             2 => {
                 let lit = self.finished.is_some_and(|at| now < at + LIT);
                 let tone = if lit { Tone::Success } else { Tone::Calm };
                 Status::new(
                     tone,
-                    vec![
-                        Part::Glyph(Glyph::Check, GREEN),
-                        Part::Title("superlativos".into()),
-                        Part::Detail("done in 4m 12s".into()),
-                    ],
+                    vec![Part::Glyph(Glyph::Check, GREEN), Part::Title("superlativos".into()), Part::Detail("done in 4m 12s".into())],
                 )
             }
-            3 => Status::new(
-                Tone::Alert,
-                vec![Part::Usage(1.0), Part::Title("Limit reached".into()), Part::Detail("resets 14:15".into())],
-            ),
+            3 => Status::new(Tone::Alert, vec![Part::Usage(1.0), Part::Title("Limit reached".into()), Part::Detail("resets 14:15".into())]),
             _ => Status::new(
                 Tone::Calm,
-                vec![
-                    Part::Glyph(Glyph::Spark, ORANGE),
-                    Part::Detail("5h".into()),
-                    Part::Title("62%".into()),
-                    Part::Usage(0.62),
-                ],
+                vec![Part::Glyph(Glyph::Spark, ORANGE), Part::Detail("5h".into()), Part::Title("62%".into()), Part::Usage(0.62)],
             ),
         }
     }

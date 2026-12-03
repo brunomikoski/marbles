@@ -16,7 +16,8 @@ pub(crate) static ROUTINE_ICON: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::bui
 const ROUTINE_PATH: &str = "M18.364 5.636A9 9 0 1 1 12 3L12 1L15.5 4L12 7L12 5A7 7 0 1 0 16.95 7.05ZM11.1 7.5H12.9V11.1H15.5V12.9H11.1Z";
 pub const ROUTINE: &str = "Routine";
 pub(crate) const ROUTINES_KEY: &str = "routines";
-const ROUTINE_STAYS: [(&str, &str, Option<u64>); 3] = [("60", "1 hour", Some(3600)), ("240", "4 hours", Some(4 * 3600)), ("click", "Until I click it", None)];
+const ROUTINE_STAYS: [(&str, &str, Option<u64>); 3] =
+    [("60", "1 hour", Some(3600)), ("240", "4 hours", Some(4 * 3600)), ("click", "Until I click it", None)];
 const ROUTINE_STAY: Option<Duration> = Some(Duration::from_secs(3600));
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
 pub(crate) const LIT: Duration = Duration::from_secs(8);
@@ -865,7 +866,8 @@ impl<T: Tool> Integration for Agents<T> {
             ROUTINES_KEY if T::ROUTINES => {
                 let allowed: Vec<&str> = ROUTINE_STAYS.iter().map(|(value, _, _)| *value).collect();
                 let picked = settings::one(&allowed, value)?;
-                self.routines = ROUTINE_STAYS.iter().find(|(value, _, _)| *value == picked).and_then(|(_, _, secs)| secs.map(Duration::from_secs));
+                self.routines =
+                    ROUTINE_STAYS.iter().find(|(value, _, _)| *value == picked).and_then(|(_, _, secs)| secs.map(Duration::from_secs));
             }
             _ => return Err(format!("{} has no setting \"{key}\"", T::TITLE)),
         }

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use windows::core::{h, IInspectable, Interface, Result};
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Composition::{
-    CompositionBatchCompletedEventArgs, CompositionBatchTypes, CompositionEffectBrush, Compositor, ContainerVisual,
-    LayerVisual, ShapeVisual,
+    CompositionBatchCompletedEventArgs, CompositionBatchTypes, CompositionEffectBrush, Compositor, ContainerVisual, LayerVisual,
+    ShapeVisual,
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -257,12 +257,7 @@ impl Island {
             dot = Some(v);
         }
         self.content.Children()?.InsertAtTop(&holder)?;
-        Ok(View {
-            holder,
-            blur: Arc::new(Mutex::new(None)),
-            dot,
-            active: Arc::new(AtomicBool::new(true)),
-        })
+        Ok(View { holder, blur: Arc::new(Mutex::new(None)), dot, active: Arc::new(AtomicBool::new(true)) })
     }
 
     fn sweep(&mut self) -> Result<()> {

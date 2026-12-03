@@ -509,7 +509,8 @@ impl Calendar {
     }
 
     fn rows(&self, now: i64) -> Vec<Item> {
-        let ical = || row("help", "Add your calendar", "click for help", Some("Copy its iCal link, then pick Paste link under the gear".into()));
+        let ical =
+            || row("help", "Add your calendar", "click for help", Some("Copy its iCal link, then pick Paste link under the gear".into()));
         if self.offer() {
             let how = "Tick both calendar boxes; Marbles only reads them.";
             return vec![row(CONNECT, "Connect calendar", "with Google", Some(how.into())), ical()];
@@ -1011,7 +1012,8 @@ fn google_raws(body: &str) -> Option<Vec<Raw>> {
 
 fn google_raw(item: &Value) -> Option<Raw> {
     let attendees = item["attendees"].as_array();
-    let declined = attendees.is_some_and(|people| people.iter().any(|person| person["self"] == true && person["responseStatus"] == "declined"));
+    let declined =
+        attendees.is_some_and(|people| people.iter().any(|person| person["self"] == true && person["responseStatus"] == "declined"));
     if declined {
         return None;
     }
@@ -1107,8 +1109,7 @@ fn read(text: &str) -> (String, Vec<Raw>) {
 
 fn expand(raws: &[Raw], from: i64, to: i64) -> Vec<Event> {
     let mut zones = HashMap::new();
-    let moved: HashSet<(String, i64)> =
-        raws.iter().filter_map(|raw| Some((raw.uid.clone(), raw.recurrence.as_ref()?.utc()?))).collect();
+    let moved: HashSet<(String, i64)> = raws.iter().filter_map(|raw| Some((raw.uid.clone(), raw.recurrence.as_ref()?.utc()?))).collect();
     let mut events = Vec::new();
     for raw in raws {
         if raw.cancelled {
@@ -1474,7 +1475,11 @@ mod tests {
             let rest = at.rem_euclid(DAY);
             format!("{year:04}{month:02}{day:02}T{:02}{:02}00Z", rest / 3600, rest % 3600 / 60)
         };
-        format!("BEGIN:VEVENT\r\nUID:{name}\r\nSUMMARY:{name}\r\nDTSTART:{}\r\nDTEND:{}\r\n{extra}END:VEVENT\r\n", stamp(start), stamp(start + 1800))
+        format!(
+            "BEGIN:VEVENT\r\nUID:{name}\r\nSUMMARY:{name}\r\nDTSTART:{}\r\nDTEND:{}\r\n{extra}END:VEVENT\r\n",
+            stamp(start),
+            stamp(start + 1800)
+        )
     }
 
     fn calendar(now: i64, events: &str) -> Calendar {
@@ -1562,7 +1567,11 @@ mod tests {
     fn a_signed_in_google_calendar_fills_the_card() {
         let now = noon();
         let start = now + 30 * MINUTE;
-        let event = format!(r#"{{"summary":"Design review","start":{{"dateTime":"{}"}},"end":{{"dateTime":"{}"}}}}"#, rfc3339(start), rfc3339(start + HOUR));
+        let event = format!(
+            r#"{{"summary":"Design review","start":{{"dateTime":"{}"}},"end":{{"dateTime":"{}"}}}}"#,
+            rfc3339(start),
+            rfc3339(start + HOUR)
+        );
         let calendar = google(now, &event);
         assert!(calendar.ready());
         assert_eq!(calendar.next(now).map(|event| event.name.as_str()), Some("Design review"));
@@ -1573,7 +1582,11 @@ mod tests {
     fn the_same_meeting_from_an_ical_link_and_google_shows_once() {
         let now = noon();
         let start = now + 30 * MINUTE;
-        let event = format!(r#"{{"summary":"Standup","start":{{"dateTime":"{}"}},"end":{{"dateTime":"{}"}}}}"#, rfc3339(start), rfc3339(start + 1800));
+        let event = format!(
+            r#"{{"summary":"Standup","start":{{"dateTime":"{}"}},"end":{{"dateTime":"{}"}}}}"#,
+            rfc3339(start),
+            rfc3339(start + 1800)
+        );
         let mut calendar = google(now, &event);
         calendar.connect(vec!["https://calendar.google.com/a.ics".into()], now);
         calendar.take("https://calendar.google.com/a.ics", Some(&ics(&meeting_at(start, "Standup", ""))), now);
@@ -1606,7 +1619,8 @@ mod tests {
     fn a_single_event_in_utc_with_a_folded_summary() {
         let text = ics("BEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Design\r\n  review\\, round 2\r\nDTSTART:20261201T150000Z\r\nDTEND:20261201T160000Z\r\nBEGIN:VALARM\r\nSUMMARY:alarm\r\nEND:VALARM\r\nEND:VEVENT\r\n");
         let events = parse(&text, at(2026, 12, 1, 0, 0), at(2026, 12, 9, 0, 0));
-        let expected = Event { name: "Design review, round 2".into(), start: at(2026, 12, 1, 15, 0), end: at(2026, 12, 1, 16, 0), ..Event::default() };
+        let expected =
+            Event { name: "Design review, round 2".into(), start: at(2026, 12, 1, 15, 0), end: at(2026, 12, 1, 16, 0), ..Event::default() };
         assert_eq!(events, [expected]);
     }
 
@@ -1616,7 +1630,9 @@ mod tests {
         let teams = "DESCRIPTION:Join here\\n<https://teams.microsoft.com/l/meetup-join/19%3a>.\\nBring notes https://evil.example/x\r\n";
         let gym = "LOCATION:Smart Fit\r\nDESCRIPTION:See https://evil.example/login\r\n";
         let start = at(2026, 12, 1, 15, 0);
-        let text = ics(&[meeting_at(start, "Standup", meet), meeting_at(start + 3600, "Review", teams), meeting_at(start + 7200, "Gym", gym)].concat());
+        let text =
+            ics(&[meeting_at(start, "Standup", meet), meeting_at(start + 3600, "Review", teams), meeting_at(start + 7200, "Gym", gym)]
+                .concat());
         assert_eq!(read(&text).0, "Work");
         let events = parse(&text, start - DAY, start + DAY);
         assert_eq!(events[0].place, "Google Meet");
@@ -1710,7 +1726,10 @@ mod tests {
         let mut calendar = calendar(now, &meeting_at(now + 10 * MINUTE, "Standup", extra));
         assert_eq!(calendar.heads_up(now + 7 * MINUTE), None);
         let notice = calendar.heads_up(now + 8 * MINUTE).unwrap();
-        assert_eq!((notice.name.as_str(), notice.chip.as_str(), notice.text.as_str()), ("Standup", "in 2 min", "Google Meet \u{b7} 3 people"));
+        assert_eq!(
+            (notice.name.as_str(), notice.chip.as_str(), notice.text.as_str()),
+            ("Standup", "in 2 min", "Google Meet \u{b7} 3 people")
+        );
         assert_eq!(calendar.heads_up(now + 10 * MINUTE + 30).unwrap().chip, "now");
         assert_eq!(calendar.heads_up(now + 11 * MINUTE), None);
         let join = calendar.open(&notice.key, Instant::now());
@@ -1735,7 +1754,10 @@ mod tests {
         .concat();
         let mut calendar = calendar(now, &events);
         let names = |calendar: &Calendar| calendar.slots(now).into_iter().map(|slot| (slot.name, slot.note, slot.hot)).collect::<Vec<_>>();
-        assert_eq!(names(&calendar), [("Standup".to_string(), "in 30m".to_string(), false), ("Review".to_string(), "Zoom".to_string(), false)]);
+        assert_eq!(
+            names(&calendar),
+            [("Standup".to_string(), "in 30m".to_string(), false), ("Review".to_string(), "Zoom".to_string(), false)]
+        );
         assert_eq!(calendar.pages(now).unwrap().title, "Today");
         assert_eq!(calendar.tail(now), [Part::Detail("2 events".into())]);
         calendar.flip(1, now);
@@ -1777,7 +1799,9 @@ mod tests {
 
     #[test]
     fn a_zoned_event_follows_its_zone() {
-        let text = ics("BEGIN:VEVENT\r\nUID:b\r\nSUMMARY:Call\r\nDTSTART;TZID=America/Sao_Paulo:20261202T090000\r\nDURATION:PT30M\r\nEND:VEVENT\r\n");
+        let text = ics(
+            "BEGIN:VEVENT\r\nUID:b\r\nSUMMARY:Call\r\nDTSTART;TZID=America/Sao_Paulo:20261202T090000\r\nDURATION:PT30M\r\nEND:VEVENT\r\n",
+        );
         let events = parse(&text, at(2026, 12, 1, 0, 0), at(2026, 12, 9, 0, 0));
         assert_eq!(events[0].start, at(2026, 12, 2, 12, 0));
         assert_eq!(events[0].end, at(2026, 12, 2, 12, 30));
@@ -1790,11 +1814,7 @@ mod tests {
         let starts: Vec<(i64, &str)> = events.iter().map(|e| (e.start, e.name.as_str())).collect();
         assert_eq!(
             starts,
-            [
-                (at(2026, 11, 30, 10, 0), "Standup"),
-                (at(2026, 12, 4, 14, 0), "Standup (moved)"),
-                (at(2026, 12, 7, 10, 0), "Standup"),
-            ]
+            [(at(2026, 11, 30, 10, 0), "Standup"), (at(2026, 12, 4, 14, 0), "Standup (moved)"), (at(2026, 12, 7, 10, 0), "Standup"),]
         );
     }
 

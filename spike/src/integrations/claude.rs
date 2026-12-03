@@ -204,7 +204,9 @@ fn follow(session: &mut Session<Hooks>, tool: &str, input: &Value) {
     match tool {
         PLAN_TOOL => {
             if let Some(items) = input["items"].as_array() {
-                session.set_plan(items.iter().map(|i| Step { text: text(i, "content").to_string(), mark: Mark::named(text(i, "status")) }).collect());
+                session.set_plan(
+                    items.iter().map(|i| Step { text: text(i, "content").to_string(), mark: Mark::named(text(i, "status")) }).collect(),
+                );
             }
             let plan = &mut session.plan;
             if input["advance"].as_bool() == Some(true) {

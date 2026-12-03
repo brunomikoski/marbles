@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::mem::size_of;
 use std::time::Duration;
 
-use windows::core::{BOOL, BSTR, PWSTR, Result};
+use windows::core::{Result, BOOL, BSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, STILL_ACTIVE};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -14,15 +14,14 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_I4};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement, IUIAutomationInvokePattern,
-    IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollItemPattern, IUIAutomationSelectionItemPattern,
-    TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_HyperlinkControlTypeId,
-    UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId, UIA_ListItemControlTypeId, UIA_NamePropertyId,
-    UIA_ScrollItemPatternId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
-    UIA_TreeItemControlTypeId,
+    IUIAutomationLegacyIAccessiblePattern, IUIAutomationScrollItemPattern, IUIAutomationSelectionItemPattern, TreeScope_Descendants,
+    UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId,
+    UIA_ListItemControlTypeId, UIA_NamePropertyId, UIA_ScrollItemPatternId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
+    UIA_TextControlTypeId, UIA_TreeItemControlTypeId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-    ShowWindow, GW_OWNER, SW_RESTORE,
+    EnumWindows, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, GW_OWNER,
+    SW_RESTORE,
 };
 
 const ANCESTORS: usize = 8;
@@ -345,11 +344,7 @@ fn in_sidebar(rect: RECT, win: RECT) -> bool {
 }
 
 fn pick_best(candidates: &[(u8, bool, i32)]) -> Option<usize> {
-    candidates
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, (rank, interactive, left))| (*rank, !*interactive, *left))
-        .map(|(index, _)| index)
+    candidates.iter().enumerate().min_by_key(|(_, (rank, interactive, left))| (*rank, !*interactive, *left)).map(|(index, _)| index)
 }
 
 #[cfg(test)]

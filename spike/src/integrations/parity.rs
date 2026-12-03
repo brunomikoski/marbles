@@ -218,7 +218,11 @@ fn a_full_window_says_the_limit_is_reached<S: Script>() -> Option<()> {
     let mut run = Run::<S>::new();
     run.go(Move::Limits(100.0, 40.0))?;
     let items = run.island.items(run.now);
-    assert!(items.iter().any(|item| item.status.tone == Tone::Alert && texts(item).contains(&"Limit reached".to_string())), "{}", S::T::TITLE);
+    assert!(
+        items.iter().any(|item| item.status.tone == Tone::Alert && texts(item).contains(&"Limit reached".to_string())),
+        "{}",
+        S::T::TITLE
+    );
     Some(())
 }
 
@@ -388,7 +392,9 @@ impl Script for CodexScript {
             }
             Move::Plan | Move::Ask | Move::Hold | Move::Permit | Move::Fail => return None,
             Move::Finish => Self::event("task_complete", json!({ "msg": { "last_agent_message": "All done." } })),
-            Move::Close => Self::event("task_complete", json!({ "msg": { "last_agent_message": "Both fixes work.\n\n**Commit both fixes?**" } })),
+            Move::Close => {
+                Self::event("task_complete", json!({ "msg": { "last_agent_message": "Both fixes work.\n\n**Commit both fixes?**" } }))
+            }
             Move::Cancel => Self::event("turn_aborted", json!({ "msg": { "reason": "interrupted" } })),
             Move::Title => Self::event("task_started", json!({ "title": TITLE })),
             Move::Limits(five, week) => {

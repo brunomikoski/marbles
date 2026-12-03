@@ -592,8 +592,11 @@ fn a_pushed_island_that_breaks_the_rules_is_refused() {
     let run = dock.send("island/render", five);
     assert_eq!(run.code, 1);
     assert!(run.err.contains("at most four"), "{}", run.err);
-    let run = dock.send("island/render", json!({ "kind": "activity", "title": "Blender", "tone": "attention",
-        "parts": [["glyph", "spark"], ["beacon"]] }));
+    let run = dock.send(
+        "island/render",
+        json!({ "kind": "activity", "title": "Blender", "tone": "attention",
+        "parts": [["glyph", "spark"], ["beacon"]] }),
+    );
     assert_eq!(run.code, 1);
     assert!(run.err.contains("use kind \"own\""), "{}", run.err);
     let state = dock.state();
@@ -782,7 +785,8 @@ fn serve_calendar(events: &[(&str, u64, &str)]) -> String {
             };
             let mut request = [0u8; 2048];
             let _ = stream.read(&mut request);
-            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/calendar\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", text.len());
+            let head =
+                format!("HTTP/1.1 200 OK\r\nContent-Type: text/calendar\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", text.len());
             let _ = stream.write_all(head.as_bytes());
             let _ = stream.write_all(text.as_bytes());
         }
@@ -876,15 +880,21 @@ fn a_pushed_widget_shows_its_agenda_and_rises_once_with_a_calm_heads_up() {
     assert_eq!(island(&state, "island/shifts")["status"]["tone"], "Calm", "a heads-up never tints the island");
     let agenda = &state["sections"][0]["agenda"];
     assert_eq!(agenda[0]["key"], "island/shifts|standup");
-    assert_eq!((agenda[0]["when"].as_str(), agenda[0]["name"].as_str(), agenda[0]["hot"].as_bool()), (Some("14:00"), Some("Standup"), Some(true)));
+    assert_eq!(
+        (agenda[0]["when"].as_str(), agenda[0]["name"].as_str(), agenda[0]["hot"].as_bool()),
+        (Some("14:00"), Some("Standup"), Some(true))
+    );
     assert_eq!((agenda[1]["name"].as_str(), agenda[1]["note"].as_str()), (Some("Design review"), Some("Room 4")));
     dock.run(&["card", "close"]);
     let run = dock.send("island/shifts", shifts);
     assert_eq!(run.code, 0, "{}", run.err);
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(dock.state()["card"]["open"], false, "the same heads-up rises once");
-    let run = dock.send("island/shifts", json!({ "kind": "widget", "title": "Shifts", "parts": [["glyph", "calendar"]],
-        "notice": { "key": "late", "name": "Late shift", "chip": "now", "text": "Bay 2", "tone": "attention" } }));
+    let run = dock.send(
+        "island/shifts",
+        json!({ "kind": "widget", "title": "Shifts", "parts": [["glyph", "calendar"]],
+        "notice": { "key": "late", "name": "Late shift", "chip": "now", "text": "Bay 2", "tone": "attention" } }),
+    );
     assert_eq!(run.code, 1);
     assert!(run.err.contains("always calm"), "{}", run.err);
 }
@@ -961,7 +971,11 @@ fn web_pages_cannot_reach_the_inbox() {
 fn codex_turns_drive_its_island() {
     let dock = Dock::start();
     assert_eq!(dock.run(&["pick", "show:codex"]).code, 0);
-    assert_eq!(dock.run(&["pick", "pin:codex"]).code, 0, "a finished turn is not live, so only a pin keeps the island while Codex is closed");
+    assert_eq!(
+        dock.run(&["pick", "pin:codex"]).code,
+        0,
+        "a finished turn is not live, so only a pin keeps the island while Codex is closed"
+    );
     let event = |kind| json!({"id": "codex-e2e", "cwd": "D:/Projects/Example", "desktop": true, "event": kind});
     assert_eq!(dock.send("codex/event", event("task_started")).code, 0);
     assert_eq!(dock.run(&["card", "open", "codex"]).code, 0);
@@ -978,7 +992,11 @@ fn codex_turns_drive_its_island() {
 fn antigravity_events_drive_its_own_island() {
     let dock = Dock::start();
     assert_eq!(dock.run(&["pick", "show:antigravity"]).code, 0);
-    assert_eq!(dock.run(&["pick", "pin:antigravity"]).code, 0, "a finished run is not live, so only a pin keeps the island while Antigravity is closed");
+    assert_eq!(
+        dock.run(&["pick", "pin:antigravity"]).code,
+        0,
+        "a finished run is not live, so only a pin keeps the island while Antigravity is closed"
+    );
     let reply = dock.send(
         "antigravity/event",
         json!({
@@ -1046,7 +1064,8 @@ impl RealRun {
         let log = self.folder.join("output.txt");
         let out = std::fs::File::create(&log).expect("make the run's log");
         let err = out.try_clone().unwrap();
-        let mut child = tool.current_dir(&self.folder).stdin(Stdio::null()).stdout(out).stderr(err).spawn().expect("start the tool: is it installed?");
+        let mut child =
+            tool.current_dir(&self.folder).stdin(Stdio::null()).stdout(out).stderr(err).spawn().expect("start the tool: is it installed?");
         let deadline = Instant::now() + Duration::from_secs(120);
         let mut worked = false;
         while child.try_wait().unwrap().is_none() {
@@ -1142,7 +1161,9 @@ fn a_real_claude_code_run_goes_from_working_to_done() {
             claude.env_remove(key);
         }
     }
-    claude.args(["-p", "Read note.txt and reply with its contents only.", "--model", "haiku", "--setting-sources", "project", "--settings"]).arg(&settings);
+    claude
+        .args(["-p", "Read note.txt and reply with its contents only.", "--model", "haiku", "--setting-sources", "project", "--settings"])
+        .arg(&settings);
     let row = check.run(&dock, claude, "ran ");
     assert_eq!(row["source"], "Routine", "a headless run is unattended");
 }
