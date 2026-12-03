@@ -117,22 +117,26 @@ fn account_file() -> std::path::PathBuf {
 
 impl Dock {
     fn start() -> Self {
-        Self::launch(true, None, false)
+        Self::launch(true, None, false, None)
     }
 
     fn again() -> Self {
-        Self::launch(false, None, false)
+        Self::launch(false, None, false, None)
     }
 
     fn updated(from: &str) -> Self {
-        Self::launch(true, Some(from), false)
+        Self::launch(true, Some(from), false, None)
     }
 
     fn signed_out() -> Self {
-        Self::launch(true, None, true)
+        Self::launch(true, None, true, None)
     }
 
-    fn launch(clean: bool, from: Option<&str>, gate: bool) -> Self {
+    fn laid_out(dock: Value) -> Self {
+        Self::launch(true, None, false, Some(&json!({ "dock": dock })))
+    }
+
+    fn launch(clean: bool, from: Option<&str>, gate: bool, settings: Option<&Value>) -> Self {
         let turn = ONE_DOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if clean {
             let _ = std::fs::remove_file(settings_file());
@@ -141,6 +145,9 @@ impl Dock {
         }
         if let Some(from) = from {
             std::fs::write(version_file(), from).expect("write the last version that ran");
+        }
+        if let Some(settings) = settings {
+            std::fs::write(settings_file(), settings.to_string()).expect("write the saved settings");
         }
         std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
         let mut command = Command::new(env!("CARGO_BIN_EXE_Marbles"));
@@ -544,6 +551,18 @@ fn widgets_show_tiles_alone_and_stacked_in_one_merged_card() {
 
 fn shown(state: &Value, id: &str) -> bool {
     state["visible"].as_array().is_some_and(|lanes| lanes.iter().any(|lane| lane.as_array().is_some_and(|ids| ids.contains(&json!(id)))))
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_dock_that_starts_empty_shows_the_first_marble_added() {
+    let dock = Dock::laid_out(json!({ "lanes": [["antigravity"]], "auto_detect": false }));
+    let state = dock.state();
+    assert!(state["visible"].as_array().is_some_and(|lanes| lanes.is_empty()), "the dock starts with nothing on it: {state}");
+    dock.run(&["pick", "show:clocks"]);
+    let state = dock.wait_for("the clocks on the taskbar", |s| s["islands"][0]["rect"].is_array());
+    assert_eq!(state["islands"][0]["ids"], json!(["clocks"]));
+    assert_eq!(state["island"]["shown"], true, "{state}");
 }
 
 #[test]

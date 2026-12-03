@@ -387,7 +387,10 @@ impl App {
         if !self.shown() {
             self.stop(WAKE_TIMER);
             self.stop(FETCH_TIMER);
-            return Ok(());
+            if !std::mem::take(&mut self.arranged) {
+                return Ok(());
+            }
+            return self.place(choices.into_iter().map(|choice| choice.status).collect());
         }
         self.fetch(&shown, now);
         match wake {

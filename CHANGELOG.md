@@ -87,6 +87,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- A taskbar with no marbles on it now shows the first one you add. Before, when Marbles started with nothing to show (say, your only marble belongs to an app that is closed), a marble picked under Show never appeared.
 - A marble that leaves once you have seen it, such as a beta sign-up or "What's new", no longer vanishes the moment its card closes. It stays 30 seconds after you last looked, so you can hover it again, and it never leaves while its card is open.
 - A marble from a package file, or one your own program pushed, keeps its place on the taskbar after Marbles restarts. Before, one that first arrived while Marbles ran was left off the taskbar after the next start until you added it under Show again.
 - A marble leaves as smoothly as it arrives. Its text stays inside its glass as the glass shrinks to a dot, instead of vanishing first, and a neighbour sliding into its place covers that text instead of printing over it, the same as when a marble arrives; the last marble on a taskbar shrinks away too, instead of disappearing at once; and a taskbar that gets a marble again no longer flashes an empty capsule first. This covers a marble resting after its `show_for`, an app marble whose app closed and a finished activity.
