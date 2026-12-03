@@ -923,8 +923,12 @@ fn part(value: &Value, look: &Look) -> Result<Part, String> {
     let Some(name) = value.get(0).and_then(Value::as_str) else {
         return Err("a part looks like [\"title\", \"Shot 12\"]".into());
     };
-    if value.as_array().map_or(0, Vec::len) > 2 {
-        return Err(format!("\"{name}\" takes one value; the glyph colour is the island's accent"));
+    let count = value.as_array().map_or(0, Vec::len);
+    if count > 2 && name == "glyph" {
+        return Err("\"glyph\" takes one value; the glyph colour is the island's accent".into());
+    }
+    if count > 2 {
+        return Err(format!("\"{name}\" takes one value, and this part has {}: join the text into one string", count - 1));
     }
     let argument = value.get(1);
     match name {
@@ -1179,7 +1183,11 @@ mod tests {
             (json!({ "kind": "activity", "title": "a", "tone": "attention", "parts": [["glyph", "spark"]] }), "use kind \"own\""),
             (json!({ "kind": "widget", "title": "a", "tone": "success", "parts": [["glyph", "spark"]] }), "always calm"),
             (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "film"]] }), "\"spark\", \"star\", \"check\""),
-            (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "spark", "#ffffff"]] }), "takes one value"),
+            (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "spark", "#ffffff"]] }), "glyph colour is the island's accent"),
+            (
+                json!({ "kind": "activity", "title": "a", "parts": [["glyph", "spark"], ["title", "blog", " slow"]] }),
+                "\"title\" takes one value, and this part has 2: join the text into one string",
+            ),
             (json!({ "kind": "activity", "title": "a", "parts": [["glyph", "icon"]] }), "this island has none"),
             (json!({ "kind": "activity", "title": "a", "icon": 4, "parts": [["glyph", "icon"]] }), "icon must be an SVG path"),
             (

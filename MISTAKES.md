@@ -2,6 +2,11 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## A marble jumped past its neighbour when its text grew
+
+The solver ordered each group by the centre of every saved spot, and the centre was worked out at each marble's current width. A spot only saves the edge the marble hugs, so a marble whose text grew moved its centre inward, past the next marble's, and the two swapped. An AI that moved its new marble beside the user's saw the user's marble pushed 184 px aside once its own text changed. The drag tests never caught it, because they never change a text after a drop.
+**Rule:** anything that orders marbles from saved spots works at one width for all (`capsule` in `rail.rs`), never at a width that follows the text. A placement test changes a marble's text after it is placed.
+
 ## A package marble left when its file was replaced
 
 The packages watcher read the folder as soon as Windows reported a change. Windows PowerShell's `Move-Item -Force` deletes the old file before it moves the new one in, so the dock sometimes saw `visitors.json` missing, removed the marble and moved the others into its place. The end-to-end test, which renames with Rust, never hit it; one run of a real PowerShell script did.

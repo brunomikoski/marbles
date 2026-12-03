@@ -959,6 +959,47 @@ fn state_says_which_marbles_went_round_for_lack_of_room() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_group_keeps_its_order_when_a_marble_s_text_grows() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    for id in ["island/near", "island/far"] {
+        let run = dock.send(id, json!({ "kind": "activity", "title": "Short", "parts": [["glyph", "spark"]] }));
+        assert_eq!(run.code, 0, "{}", run.err);
+    }
+    let state =
+        dock.wait_for("both marbles", |s| !island(s, "island/near")["rect"].is_null() && !island(s, "island/far")["rect"].is_null());
+    if state["bars"][0]["edge"] == "Left" || state["bars"][0]["edge"] == "Right" {
+        return;
+    }
+    let bar = numbers(&state["bars"][0]["rect"]);
+    let scale = state["bars"][0]["scale"].as_f64().unwrap();
+    let stretches: Vec<Vec<i64>> = state["bars"][0]["free"].as_array().into_iter().flatten().map(numbers).collect();
+    let free = stretches.into_iter().max_by_key(|free| free[2] - free[0]).expect("a free stretch");
+    let x = |px: i64| (((px - bar[0]) as f64) / scale).round().to_string();
+    let run = dock.run(&["move", "island/near", &x(free[2] - (60.0 * scale) as i64)]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let near = rect_of(&serde_json::from_str(&run.out).unwrap(), "island/near");
+    let run = dock.run(&["move", "island/far", &x(near[0] - (70.0 * scale) as i64)]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state: Value = serde_json::from_str(&run.out).unwrap();
+    let (near, far) = (rect_of(&state, "island/near"), rect_of(&state, "island/far"));
+    assert!(far[2] <= near[0], "put beside it, the far marble sits left of the near one: {far:?} {near:?}");
+
+    let long = json!({ "kind": "activity", "title": "Long",
+        "parts": [["glyph", "spark"], ["title", "Rendering shot twelve"], ["detail", "frame 96 of 240"]] });
+    let run = dock.send("island/near", long);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let width = near[2] - near[0];
+    let state = dock.wait_for("the near marble to grow", |s| {
+        let rect = rect_of(s, "island/near");
+        rect.len() == 4 && rect[2] - rect[0] > width * 3
+    });
+    let (near, far) = (rect_of(&state, "island/near"), rect_of(&state, "island/far"));
+    assert!(far[2] <= near[0], "a longer text keeps the order: {far:?} {near:?}");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_package_file_shows_updates_and_leaves_while_the_dock_runs() {
     let folder = std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.packages"));
     std::fs::create_dir_all(&folder).unwrap();

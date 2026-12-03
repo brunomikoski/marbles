@@ -362,7 +362,8 @@ impl App {
             for (slot, &at) in on.iter().enumerate() {
                 let key = self.lanes[at].key();
                 let (roomy, full) = self.widths(at, &statuses[at])?;
-                let place = self.spot(key).filter(|spot| spot.bar == rail.bar.id).map(|spot| spot.place(length, full, scale));
+                // At one width for all, a group keeps the order of its saved spots however long each text grows.
+                let place = self.spot(key).filter(|spot| spot.bar == rail.bar.id).map(|spot| spot.place(length, capsule, scale));
                 wants.push(Want { place, roomy, full, least: capsule });
                 ends.push(self.hugs_end(key, r));
                 if held.is_some_and(|grab| grab.key == key) {

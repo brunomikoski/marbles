@@ -79,6 +79,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Marbles in a group keep their order when one's text grows or shrinks. A marble whose value got longer could jump past its neighbour and push your own marble aside. A refused pushed part now says what is wrong with it ("title" takes one value, and this part has 2: join the text into one string) instead of mentioning the glyph colour.
 - Marbles no longer vanish when you open or close the hidden-icons arrow (^) by the clock. The taskbar slipped above the marbles, and they stayed hidden until another app came to the front. Now they come back within 3 ms, well under one screen refresh.
 - Marbles no longer blink out while you hold the mouse on the hidden-icons arrow (^) to close its flyout. The taskbar rose at the press and the marbles came back only when you let go, up to 170 ms later. Now they come back within 10 ms.
 - Marbles no longer close by themselves now and then. When Windows reported a change to your audio devices, it called back into a listener Marbles had already let go of, and the app crashed. Three crashes on 2 and 3 December came from this.
