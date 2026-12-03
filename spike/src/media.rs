@@ -1,5 +1,6 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use windows::core::{implement, Result, PCWSTR};
@@ -163,7 +164,11 @@ struct Watcher {
     sound: Option<Sound>,
     posted: Option<Value>,
     art: Option<Vec<u8>>,
+    sounding: HashSet<String>,
+    stopped: HashMap<String, Instant>,
 }
+
+type Mark = (bool, Option<Instant>, bool);
 
 fn run(listener: Listener, post: &Post) -> Result<()> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
@@ -180,8 +185,18 @@ fn run(listener: Listener, post: &Post) -> Result<()> {
         Ok(())
     }))?;
     let devices = Endpoints::open(&sender);
-    let mut watcher =
-        Watcher { manager, sender, devices, watched: Vec::new(), shown: None, sound: None, posted: None, art: None };
+    let mut watcher = Watcher {
+        manager,
+        sender,
+        devices,
+        watched: Vec::new(),
+        shown: None,
+        sound: None,
+        posted: None,
+        art: None,
+        sounding: HashSet::new(),
+        stopped: HashMap::new(),
+    };
     let (mut sessions, mut device, mut track) = (true, true, true);
     loop {
         if sessions {
@@ -244,16 +259,38 @@ impl Watcher {
         }
     }
 
+    fn observe(&mut self, at: Instant) {
+        for watched in &self.watched {
+            let id = source(&watched.session);
+            if playing(&watched.session) {
+                self.sounding.insert(id);
+                continue;
+            }
+            if self.sounding.remove(&id) {
+                self.stopped.insert(id, at);
+            }
+        }
+    }
+
     fn pick(&self) -> Option<Session> {
         let current = self.manager.GetCurrentSession().ok();
         if current.as_ref().is_some_and(playing) {
             return current;
         }
-        let marks: Vec<(bool, i64)> = self.watched.iter().map(|w| (playing(&w.session), touched(&w.session))).collect();
+        let current = current.as_ref().map(source);
+        let marks: Vec<Mark> = self
+            .watched
+            .iter()
+            .map(|w| {
+                let id = source(&w.session);
+                (playing(&w.session), self.stopped.get(&id).copied(), current.as_ref() == Some(&id))
+            })
+            .collect();
         latest(&marks).map(|index| self.watched[index].session.clone())
     }
 
     fn publish(&mut self, post: &Post, track: bool) {
+        self.observe(Instant::now());
         self.shown = self.pick();
         let now = read(self.shown.as_ref(), self.sound.as_ref());
         let moved = self.posted.as_ref().is_none_or(|before| song(before) != song(&now));
@@ -314,11 +351,7 @@ fn playing(session: &Session) -> bool {
     session.GetPlaybackInfo().and_then(|info| info.PlaybackStatus()).is_ok_and(|status| status == Playback::Playing)
 }
 
-fn touched(session: &Session) -> i64 {
-    session.GetTimelineProperties().and_then(|line| line.LastUpdatedTime()).map(|t| t.UniversalTime).unwrap_or(0)
-}
-
-fn latest(marks: &[(bool, i64)]) -> Option<usize> {
+fn latest(marks: &[Mark]) -> Option<usize> {
     (0..marks.len()).max_by_key(|&index| marks[index])
 }
 
@@ -487,13 +520,21 @@ mod tests {
 
     #[test]
     fn with_nothing_playing_the_one_paused_last_is_shown() {
-        assert_eq!(latest(&[(false, 50), (false, 90), (false, 70)]), Some(1));
+        let at = Instant::now();
+        let later = at + Duration::from_secs(60);
+        assert_eq!(latest(&[(false, Some(at), true), (false, Some(later), false), (false, None, false)]), Some(1));
         assert_eq!(latest(&[]), None);
     }
 
     #[test]
     fn a_playing_session_beats_one_paused_later() {
-        assert_eq!(latest(&[(false, 90), (true, 10), (false, 95)]), Some(1));
+        let at = Instant::now();
+        assert_eq!(latest(&[(false, Some(at), true), (true, None, false)]), Some(1));
+    }
+
+    #[test]
+    fn with_no_pause_seen_yet_windows_current_session_is_shown() {
+        assert_eq!(latest(&[(false, None, false), (false, None, true), (false, None, false)]), Some(1));
     }
 
     #[test]
