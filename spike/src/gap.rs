@@ -13,6 +13,28 @@ pub struct Gap {
     pub end: i32,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Reading {
+    Same,
+    Sliding,
+    Moved,
+}
+
+// The taskbar's buttons slide and spring for up to 700 ms after the event that announces a change, so a reading
+// counts only once the next one agrees with it, or once there is no time left to wait.
+pub fn settle(free: &mut Vec<Gap>, seen: &mut Vec<Gap>, gaps: Vec<Gap>, last: bool) -> Reading {
+    let agreed = gaps == *seen || last;
+    *seen = gaps;
+    if !agreed {
+        return Reading::Sliding;
+    }
+    if seen == free {
+        return Reading::Same;
+    }
+    free.clone_from(seen);
+    Reading::Moved
+}
+
 pub struct Scanner {
     uia: IUIAutomation,
     cache: IUIAutomationCacheRequest,
@@ -95,5 +117,22 @@ mod tests {
         assert_eq!(gaps, [Gap { start: 120, end: 900 }, Gap { start: 1500, end: 3500 }]);
         assert_eq!(between(&[(100, 130)], (0, 200), 64), [Gap { start: 0, end: 100 }, Gap { start: 130, end: 200 }]);
         assert_eq!(between(&[(40, 180)], (0, 200), 64), []);
+    }
+
+    #[test]
+    fn free_space_moves_only_once_the_sliding_buttons_come_to_rest() {
+        let before = vec![Gap { start: 0, end: 1449 }, Gap { start: 2391, end: 3558 }];
+        let sliding = vec![Gap { start: 0, end: 1477 }, Gap { start: 2336, end: 3558 }];
+        let after = vec![Gap { start: 0, end: 1477 }, Gap { start: 2363, end: 3558 }];
+        let (mut free, mut seen) = (before.clone(), before.clone());
+        assert_eq!(settle(&mut free, &mut seen, before.clone(), false), Reading::Same);
+        assert_eq!(settle(&mut free, &mut seen, sliding.clone(), false), Reading::Sliding);
+        assert_eq!(settle(&mut free, &mut seen, after.clone(), false), Reading::Sliding);
+        assert_eq!(free, before, "a reading taken mid-slide never seats a marble");
+        assert_eq!(settle(&mut free, &mut seen, after.clone(), false), Reading::Moved);
+        assert_eq!(free, after);
+        assert_eq!(settle(&mut free, &mut seen, after.clone(), false), Reading::Same);
+        assert_eq!(settle(&mut free, &mut seen, sliding.clone(), true), Reading::Moved, "out of time, the last reading counts");
+        assert_eq!(free, sliding);
     }
 }

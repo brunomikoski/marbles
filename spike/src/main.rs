@@ -157,6 +157,8 @@ const HIDE_MS: u32 = 160;
 const LAYOUT_DEBOUNCE_MS: u32 = 300;
 const WATCH_QUIET_MS: u32 = 200;
 const WATCH_MAX: Duration = Duration::from_millis(1000);
+const WATCH_SETTLE_MS: u32 = 150;
+const WATCH_SETTLE_MAX: Duration = Duration::from_millis(2000);
 const TOP_SOON_MS: u32 = 300;
 // Windows raises no event when another window moves above ours, and the taskbar sometimes rises with no click,
 // so this slow check backs up the checks that follow every foreground and taskbar event.
@@ -267,6 +269,7 @@ struct App {
     paused: bool,
     drops: u32,
     nudged: Option<Instant>,
+    settling: Option<Instant>,
     top_after: u32,
     updater: update::Updater,
     gated: bool,
@@ -1860,6 +1863,7 @@ fn run() -> Result<()> {
             paused: false,
             drops: 0,
             nudged: None,
+            settling: None,
             top_after: TOP_FALLBACK_MS,
             updater: update::Updater::default(),
             gated,

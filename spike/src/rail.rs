@@ -14,13 +14,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::UI::Composition::Compositor;
 
 use crate::draw::Painter;
-use crate::gap::{Gap, Scanner};
+use crate::gap::{self, Gap, Reading, Scanner};
 use crate::island::{self, Island};
 use crate::spot::{self, Aim, Place, Seat, Spot, Want};
 use crate::stage::{Look, Stage};
 use crate::status::{Status, TEXT_LIMIT};
 use crate::taskbar::Taskbar;
-use crate::{morph, tray, App, TOP_FALLBACK_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS, WATCH_TIMER};
+use crate::{
+    morph, tray, App, TOP_FALLBACK_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS, WATCH_SETTLE_MAX,
+    WATCH_SETTLE_MS, WATCH_TIMER,
+};
 
 // One taskbar's share of the dock: the invisible window that takes the pointer over that taskbar, the stage
 // that draws on it, and the free stretches between its buttons.
@@ -32,6 +35,7 @@ pub(crate) struct Rail {
     pub capsule: f32,
     pub thickness: i32,
     pub free: Vec<Gap>,
+    seen: Vec<Gap>,
     pub hit_rects: Vec<RECT>,
     pub shown: bool,
     pub fullscreen: bool,
@@ -57,6 +61,7 @@ impl Rail {
             painter,
             capsule,
             free: Vec::new(),
+            seen: Vec::new(),
             hit_rects: Vec::new(),
             shown: false,
             fullscreen: false,
@@ -95,12 +100,12 @@ impl Rail {
     }
 
     pub fn scan(&mut self, scanner: &Scanner) -> Result<bool> {
+        Ok(self.read(scanner, true)? == Reading::Moved)
+    }
+
+    fn read(&mut self, scanner: &Scanner, last: bool) -> Result<Reading> {
         let gaps = self.bar.gaps(scanner, self.capsule as i32 + crate::margin(&self.bar) * 2)?;
-        if gaps == self.free {
-            return Ok(false);
-        }
-        self.free = gaps;
-        Ok(true)
+        Ok(gap::settle(&mut self.free, &mut self.seen, gaps, last))
     }
 
     pub fn open_spans(&self) -> Vec<(f32, f32)> {
@@ -517,7 +522,10 @@ impl App {
     pub(crate) fn watch(&mut self) -> Result<()> {
         self.nudged = None;
         let started = Instant::now();
+        let waited = started - *self.settling.get_or_insert(started);
+        let last = waited >= WATCH_SETTLE_MAX;
         let mut changed = false;
+        let mut sliding = false;
         for r in 0..self.rails.len() {
             if self.rails[r].fullscreen {
                 continue;
@@ -526,12 +534,23 @@ impl App {
             if !used {
                 continue;
             }
-            if !self.rails[r].scan(&self.scanner)? {
-                continue;
+            match self.rails[r].read(&self.scanner, last)? {
+                Reading::Same => continue,
+                Reading::Sliding => {
+                    sliding = true;
+                    continue;
+                }
+                Reading::Moved => {}
             }
             let rail = &self.rails[r];
-            note!("free space on {} changed: {:?} (scan {} ms)", rail.bar.id, rail.free, started.elapsed().as_millis());
+            let scan = started.elapsed().as_millis();
+            note!("free space on {} changed: {:?} (scan {scan} ms, settled after {} ms)", rail.bar.id, rail.free, waited.as_millis());
             changed = true;
+        }
+        if sliding {
+            unsafe { SetTimer(Some(self.hwnd), WATCH_TIMER, WATCH_SETTLE_MS, None) };
+        } else {
+            self.settling = None;
         }
         if !changed {
             return Ok(());

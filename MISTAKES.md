@@ -92,6 +92,11 @@ An ExpressionAnimation copies scalar parameters when it starts, so a window-widt
 The taskbar gap was only measured again when the taskbar moved, so a wider tray (the Do Not Disturb bell) slid under the island.
 **Rule:** measure the gap again whenever a taskbar child window moves (`EVENT_OBJECT_LOCATIONCHANGE` on `MSTaskSwWClass`, `ReBarWindow32` or `TrayNotifyWnd`), once per burst, and apply the result only when it changes. Never on a timer.
 
+## A marble sat on an app icon after an app closed
+
+The free space was measured once, 200 ms after the taskbar's last event. Windows 11 fires that event when a button is added or removed, then slides and springs the buttons into place for up to 700 ms more with no further event, so the scan often read the buttons mid-slide (`[1477..2336]` when they came to rest at `[1477..2363]`) and the marbles stayed 27 px over the last icon until the next taskbar change.
+**Rule:** never trust one reading of a moving taskbar. After each taskbar event, read again every 150 ms and apply a reading only once the next one agrees (`gap::settle`), giving up and taking the last after 2 s.
+
 ## The taskbar rose above the island
 
 The taskbar sometimes moves above other topmost windows with no click at all.

@@ -1019,6 +1019,22 @@ fn with_calendar(dock: &Dock) -> Value {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn free_space_moves_once_an_app_button_has_finished_sliding_in_or_out() {
+    let dock = Dock::start();
+    let before = with_calendar(&dock)["bars"][0]["free"].clone();
+    let mut app = Command::new("charmap.exe").spawn().expect("start Character Map");
+    let opened = dock.wait_for("room for Character Map's button", |s| s["bars"][0]["free"] != before)["bars"][0]["free"].clone();
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(dock.state()["bars"][0]["free"], opened, "the first move is the last: nothing read mid-slide seats a marble");
+    let _ = app.kill();
+    let _ = app.wait();
+    dock.wait_for("the free space from before Character Map", |s| s["bars"][0]["free"] == before);
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(dock.state()["bars"][0]["free"], before);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn an_island_goes_where_it_is_put_but_never_onto_the_taskbar_s_buttons() {
     let dock = Dock::start();
     let state = with_calendar(&dock);
