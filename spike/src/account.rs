@@ -25,11 +25,18 @@ const TOKEN: &str = "https://oauth2.googleapis.com/token";
 const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
 const CALENDAR_SCOPES: [&str; 2] =
     ["https://www.googleapis.com/auth/calendar.calendarlist.readonly", "https://www.googleapis.com/auth/calendar.events.readonly"];
+const NO_SECRET: &str = "This copy of Marbles was built without its Google sign-in key.";
 const FILE: &str = "account";
 const WAIT: Duration = Duration::from_secs(5 * 60);
 const POLL: Duration = Duration::from_millis(150);
 const EARLY: Duration = Duration::from_secs(60);
 const REQUEST_LIMIT: usize = 16 << 10;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Way {
+    Email,
+    Google,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Account {
@@ -62,7 +69,7 @@ impl Account {
             email: value["email"].as_str()?.to_string(),
             calendar: value["calendar"].as_bool().unwrap_or(false),
             device: value["device"].as_str()?.to_string(),
-            google: value["google"].as_str()?.to_string(),
+            google: value["google"].as_str().unwrap_or("").to_string(),
             pass: value["pass"].as_str()?.to_string(),
             expires: value["expires"].as_u64()?,
         })
@@ -113,6 +120,9 @@ pub fn bearer() -> Option<String> {
     let mut held = GOOGLE.lock().unwrap_or_else(|e| e.into_inner());
     if held.is_none() {
         let account = load()?;
+        if account.google.is_empty() {
+            return None;
+        }
         *held = Some(Token { refresh: account.google, access: None });
     }
     let token = held.as_mut()?;
@@ -157,7 +167,15 @@ fn reply_letter(post: &Post, path: &str, body: Value) {
     post.send(ROUTE, path, body.to_string().into_bytes());
 }
 
-pub fn sign_in(post: Post) -> Arc<AtomicBool> {
+pub fn sign_in(post: Post, way: Way) -> Arc<AtomicBool> {
+    run(post, move |stop| flow(way, stop))
+}
+
+pub fn connect(post: Post) -> Arc<AtomicBool> {
+    run(post, link)
+}
+
+fn run(post: Post, flow: impl FnOnce(&AtomicBool) -> Outcome + Send + 'static) -> Arc<AtomicBool> {
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     std::thread::spawn(move || {
@@ -220,7 +238,9 @@ pub fn sign_out() {
     std::thread::spawn(move || {
         let bearer = format!("Bearer {}", account.device);
         let _ = fetch::call("DELETE", &format!("{API}/v1/session"), &[("Authorization", &bearer)], b"");
-        revoke(&account.google);
+        if !account.google.is_empty() {
+            revoke(&account.google);
+        }
         note!("signed out {}", account.email);
     });
 }
@@ -250,13 +270,12 @@ fn pkce() -> Option<Pkce> {
     Some(Pkce { verifier, challenge, state })
 }
 
-pub fn consent_url(redirect: &str, challenge: &str, state: &str) -> String {
-    let scope = format!("openid email profile {}", CALENDAR_SCOPES.join(" "));
+pub fn consent_url(scope: &str, redirect: &str, challenge: &str, state: &str) -> String {
     let query = secure::form(&[
         ("client_id", CLIENT_ID),
         ("redirect_uri", redirect),
         ("response_type", "code"),
-        ("scope", &scope),
+        ("scope", scope),
         ("code_challenge", challenge),
         ("code_challenge_method", "S256"),
         ("state", state),
@@ -266,119 +285,221 @@ pub fn consent_url(redirect: &str, challenge: &str, state: &str) -> String {
     format!("{AUTH}?{query}")
 }
 
-fn flow(cancel: &AtomicBool) -> Outcome {
-    let Some(secret) = SECRET else {
-        return Outcome::Failed("This copy of Marbles was built without its Google sign-in key.".into());
+pub fn email_url(redirect: &str, challenge: &str, state: &str) -> String {
+    let query = secure::form(&[("redirect", redirect), ("challenge", challenge), ("state", state)]);
+    format!("{API}/signin?{query}")
+}
+
+fn sign_in_scope() -> String {
+    format!("openid email profile {}", CALENDAR_SCOPES.join(" "))
+}
+
+struct Trip {
+    stream: TcpStream,
+    code: String,
+    redirect: String,
+    verifier: String,
+}
+
+struct Grant {
+    refresh: String,
+    calendar: bool,
+    access: Option<(String, Instant)>,
+}
+
+fn flow(way: Way, cancel: &AtomicBool) -> Outcome {
+    let trip = match way {
+        Way::Email => browse(cancel, |redirect, pkce| email_url(redirect, &pkce.challenge, &pkce.state)),
+        Way::Google => {
+            if SECRET.is_none() {
+                return Outcome::Failed(NO_SECRET.into());
+            }
+            browse(cancel, |redirect, pkce| consent_url(&sign_in_scope(), redirect, &pkce.challenge, &pkce.state))
+        }
     };
-    let Some(pkce) = pkce() else {
-        return Outcome::Failed("Windows could not make a sign-in code.".into());
-    };
-    let listener = match TcpListener::bind(("127.0.0.1", 0)) {
-        Ok(listener) => listener,
-        Err(e) => return Outcome::Failed(format!("Marbles could not listen for Google's answer: {e}")),
-    };
-    let Ok(port) = listener.local_addr().map(|addr| addr.port()) else {
-        return Outcome::Failed("Marbles could not listen for Google's answer.".into());
-    };
-    let redirect = format!("http://127.0.0.1:{port}");
-    open_browser(&consent_url(&redirect, &pkce.challenge, &pkce.state));
-    let (mut stream, query) = match wait(&listener, cancel) {
-        Ok(found) => found,
+    let mut trip = match trip {
+        Ok(trip) => trip,
         Err(outcome) => return outcome,
     };
-    let params = parse_query(&query);
-    let param = |key: &str| params.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str());
-    if param("state") != Some(pkce.state.as_str()) {
-        answer(&mut stream, "Sign-in didn't match", "This answer was not for this sign-in. Go back to Marbles and try again.");
-        return Outcome::Failed("Google's answer did not match this sign-in. Try again.".into());
-    }
-    if let Some(error) = param("error") {
-        answer(&mut stream, "Sign-in cancelled", "Nothing was shared with Marbles. You can close this tab.");
-        note!("sign-in: Google said {error}");
-        return Outcome::Cancelled;
-    }
-    let Some(code) = param("code") else {
-        answer(&mut stream, "Sign-in didn't work", "Google sent no sign-in code. Go back to Marbles and try again.");
-        return Outcome::Failed("Google sent no sign-in code. Try again.".into());
+    let outcome = match (way, SECRET) {
+        (Way::Email, _) => session(json!({ "code": trip.code, "verifier": trip.verifier }), None),
+        (Way::Google, Some(secret)) => finish_google(&trip, secret),
+        (Way::Google, None) => Outcome::Failed(NO_SECRET.into()),
     };
-    let outcome = finish(code, secret, &redirect, &pkce.verifier);
     match &outcome {
         Outcome::In(account) => answer(
-            &mut stream,
+            &mut trip.stream,
             "You're signed in to Marbles",
             &format!("Signed in as {}. You can close this tab; Marbles is filling your taskbar.", account.email),
         ),
-        Outcome::Refused { message, .. } => answer(&mut stream, "Not on the list yet", message),
-        Outcome::Failed(message) => answer(&mut stream, "Sign-in didn't work", message),
-        Outcome::Cancelled => answer(&mut stream, "Sign-in cancelled", "You can close this tab."),
+        Outcome::Refused { message, .. } => answer(&mut trip.stream, "Not on the list yet", message),
+        Outcome::Failed(message) => answer(&mut trip.stream, "Sign-in didn't work", message),
+        Outcome::Cancelled => answer(&mut trip.stream, "Sign-in cancelled", "You can close this tab."),
     }
     outcome
 }
 
-fn finish(code: &str, secret: &str, redirect: &str, verifier: &str) -> Outcome {
+fn link(cancel: &AtomicBool) -> Outcome {
+    let Some(secret) = SECRET else {
+        return Outcome::Failed(NO_SECRET.into());
+    };
+    let scope = CALENDAR_SCOPES.join(" ");
+    let mut trip = match browse(cancel, |redirect, pkce| consent_url(&scope, redirect, &pkce.challenge, &pkce.state)) {
+        Ok(trip) => trip,
+        Err(outcome) => return outcome,
+    };
+    let outcome = finish_link(&trip, secret);
+    match &outcome {
+        Outcome::In(_) => answer(&mut trip.stream, "Google Calendar connected", "Your calendars are on their way to the taskbar. You can close this tab."),
+        Outcome::Failed(message) | Outcome::Refused { message, .. } => answer(&mut trip.stream, "Connecting didn't work", message),
+        Outcome::Cancelled => answer(&mut trip.stream, "Connecting cancelled", "You can close this tab."),
+    }
+    outcome
+}
+
+fn browse(cancel: &AtomicBool, url: impl Fn(&str, &Pkce) -> String) -> Result<Trip, Outcome> {
+    let Some(pkce) = pkce() else {
+        return Err(Outcome::Failed("Windows could not make a sign-in code.".into()));
+    };
+    let listener = match TcpListener::bind(("127.0.0.1", 0)) {
+        Ok(listener) => listener,
+        Err(e) => return Err(Outcome::Failed(format!("Marbles could not listen for the browser's answer: {e}"))),
+    };
+    let Ok(port) = listener.local_addr().map(|addr| addr.port()) else {
+        return Err(Outcome::Failed("Marbles could not listen for the browser's answer.".into()));
+    };
+    let redirect = format!("http://127.0.0.1:{port}");
+    open_browser(&url(&redirect, &pkce));
+    let (mut stream, query) = wait(&listener, cancel)?;
+    let params = parse_query(&query);
+    let param = |key: &str| params.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str());
+    if param("state") != Some(pkce.state.as_str()) {
+        answer(&mut stream, "Sign-in didn't match", "This answer was not for this sign-in. Go back to Marbles and try again.");
+        return Err(Outcome::Failed("The browser's answer did not match this sign-in. Try again.".into()));
+    }
+    if let Some(error) = param("error") {
+        answer(&mut stream, "Sign-in cancelled", "Nothing was shared with Marbles. You can close this tab.");
+        note!("sign-in: the browser said {error}");
+        return Err(Outcome::Cancelled);
+    }
+    let Some(code) = param("code").map(str::to_string) else {
+        answer(&mut stream, "Sign-in didn't work", "The browser sent no sign-in code. Go back to Marbles and try again.");
+        return Err(Outcome::Failed("The browser sent no sign-in code. Try again.".into()));
+    };
+    Ok(Trip { stream, code, redirect, verifier: pkce.verifier })
+}
+
+fn google_tokens(trip: &Trip, secret: &str) -> Result<Value, Outcome> {
     let body = secure::form(&[
-        ("code", code),
+        ("code", &trip.code),
         ("client_id", CLIENT_ID),
         ("client_secret", secret),
-        ("redirect_uri", redirect),
+        ("redirect_uri", &trip.redirect),
         ("grant_type", "authorization_code"),
-        ("code_verifier", verifier),
+        ("code_verifier", &trip.verifier),
     ]);
-    let tokens = match fetch::call("POST", TOKEN, &[("Content-Type", "application/x-www-form-urlencoded")], body.as_bytes()) {
-        Ok((200, text)) => serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+    match fetch::call("POST", TOKEN, &[("Content-Type", "application/x-www-form-urlencoded")], body.as_bytes()) {
+        Ok((200, text)) => Ok(serde_json::from_str::<Value>(&text).unwrap_or(Value::Null)),
         Ok((code, text)) => {
             let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
             note!("sign-in: token exchange refused (HTTP {code}): {}", reply["error"].as_str().unwrap_or("?"));
-            return Outcome::Failed("Google did not accept the sign-in. Try again.".into());
+            Err(Outcome::Failed("Google did not accept the sign-in. Try again.".into()))
         }
-        Err(e) => return Outcome::Failed(format!("Marbles couldn't reach Google ({e}). Check your connection and try again.")),
-    };
-    let (Some(id_token), Some(refresh)) = (tokens["id_token"].as_str(), tokens["refresh_token"].as_str()) else {
-        return Outcome::Failed("Google didn't give Marbles lasting access. Try again.".into());
-    };
+        Err(e) => Err(Outcome::Failed(format!("Marbles couldn't reach Google ({e}). Check your connection and try again."))),
+    }
+}
+
+fn grant(tokens: &Value) -> Option<Grant> {
+    let refresh = tokens["refresh_token"].as_str()?.to_string();
     let granted = tokens["scope"].as_str().unwrap_or("");
     let calendar = CALENDAR_SCOPES.iter().all(|scope| granted.split(' ').any(|given| given == *scope));
-    let device = std::env::var("COMPUTERNAME").unwrap_or_default();
-    let request = json!({ "id_token": id_token, "device": device }).to_string();
-    let (code, text) = match fetch::call("POST", &format!("{API}/v1/session"), &[("Content-Type", "application/json")], request.as_bytes()) {
+    let access = tokens["access_token"].as_str().map(|access| {
+        let life = Duration::from_secs(tokens["expires_in"].as_u64().unwrap_or(3600));
+        (access.to_string(), Instant::now() + life)
+    });
+    Some(Grant { refresh, calendar, access })
+}
+
+fn finish_google(trip: &Trip, secret: &str) -> Outcome {
+    let tokens = match google_tokens(trip, secret) {
+        Ok(tokens) => tokens,
+        Err(outcome) => return outcome,
+    };
+    let (Some(id_token), Some(grant)) = (tokens["id_token"].as_str(), grant(&tokens)) else {
+        return Outcome::Failed("Google didn't give Marbles lasting access. Try again.".into());
+    };
+    session(json!({ "id_token": id_token }), Some(grant))
+}
+
+fn finish_link(trip: &Trip, secret: &str) -> Outcome {
+    let tokens = match google_tokens(trip, secret) {
+        Ok(tokens) => tokens,
+        Err(outcome) => return outcome,
+    };
+    let Some(grant) = grant(&tokens) else {
+        return Outcome::Failed("Google didn't give Marbles lasting access. Try again.".into());
+    };
+    let Some(mut account) = load() else {
+        revoke(&grant.refresh);
+        return Outcome::Failed("Sign in to Marbles first, then connect your calendar.".into());
+    };
+    account.google = grant.refresh.clone();
+    account.calendar = grant.calendar;
+    if let Err(e) = store(&account) {
+        revoke(&grant.refresh);
+        return Outcome::Failed(format!("Marbles couldn't save the calendar access: {e}"));
+    }
+    *GOOGLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Token { refresh: grant.refresh, access: grant.access });
+    note!("connected Google (calendar {})", account.calendar);
+    Outcome::In(account)
+}
+
+fn session(mut request: Value, google: Option<Grant>) -> Outcome {
+    let drop_grant = || {
+        if let Some(grant) = &google {
+            revoke(&grant.refresh);
+        }
+    };
+    request["device"] = json!(std::env::var("COMPUTERNAME").unwrap_or_default());
+    let body = request.to_string();
+    let (code, text) = match fetch::call("POST", &format!("{API}/v1/session"), &[("Content-Type", "application/json")], body.as_bytes()) {
         Ok(reply) => reply,
         Err(e) => {
-            revoke(refresh);
+            drop_grant();
             return Outcome::Failed(format!("Marbles couldn't reach its server ({e}). Try again in a minute."));
         }
     };
     let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let message = reply["message"].as_str().unwrap_or("Sign-in didn't go through. Try again.").to_string();
     if code == 403 {
-        revoke(refresh);
+        drop_grant();
         let email = reply["email"].as_str().unwrap_or("").to_string();
         return Outcome::Refused { email, message };
     }
     if code != 200 {
-        revoke(refresh);
+        drop_grant();
         return Outcome::Failed(message);
     }
     let fields = (reply["email"].as_str(), reply["device_token"].as_str(), reply["pass"].as_str(), reply["expires_at"].as_u64());
     let (Some(email), Some(device), Some(pass), Some(expires)) = fields else {
-        revoke(refresh);
+        drop_grant();
         return Outcome::Failed("Marbles' server sent an answer it couldn't read. Try again.".into());
     };
     let account = Account {
         email: email.to_string(),
-        calendar,
+        calendar: google.as_ref().is_some_and(|grant| grant.calendar),
         device: device.to_string(),
-        google: refresh.to_string(),
+        google: google.as_ref().map(|grant| grant.refresh.clone()).unwrap_or_default(),
         pass: pass.to_string(),
         expires,
     };
     if let Err(e) = store(&account) {
+        drop_grant();
         return Outcome::Failed(format!("Marbles couldn't save the sign-in: {e}"));
     }
-    let access = tokens["access_token"].as_str().map(|access| {
-        let life = Duration::from_secs(tokens["expires_in"].as_u64().unwrap_or(3600));
-        (access.to_string(), Instant::now() + life)
-    });
-    *GOOGLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Token { refresh: account.google.clone(), access });
+    if let Some(grant) = google {
+        *GOOGLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Token { refresh: grant.refresh, access: grant.access });
+    }
     note!("signed in as {} (calendar {}, pass until {})", account.email, account.calendar, account.expires.saturating_sub(epoch()));
     Outcome::In(account)
 }
@@ -491,7 +612,7 @@ mod tests {
 
     #[test]
     fn the_consent_url_asks_for_read_only_calendars_with_pkce() {
-        let url = consent_url("http://127.0.0.1:5000", "challenge", "state-1");
+        let url = consent_url(&sign_in_scope(), "http://127.0.0.1:5000", "challenge", "state-1");
         assert!(url.starts_with(AUTH));
         let query = url.split_once('?').map(|(_, query)| query).unwrap_or("");
         let params = parse_query(query);
@@ -504,6 +625,40 @@ mod tests {
         assert!(scope.contains("calendar.events.readonly"));
         assert!(scope.contains("calendar.calendarlist.readonly"));
         assert!(!scope.split(' ').any(|scope| scope.ends_with("/calendar")), "never the full calendar scope");
+    }
+
+    #[test]
+    fn connecting_a_calendar_asks_google_for_the_calendars_only() {
+        let url = consent_url(&CALENDAR_SCOPES.join(" "), "http://127.0.0.1:5000", "challenge", "state-1");
+        let query = url.split_once('?').map(|(_, query)| query).unwrap_or("");
+        let params = parse_query(query);
+        let scope = params.iter().find(|(name, _)| name == "scope").map(|(_, value)| value.clone()).unwrap_or_default();
+        assert_eq!(scope.split(' ').collect::<Vec<_>>(), CALENDAR_SCOPES);
+    }
+
+    #[test]
+    fn the_email_sign_in_page_gets_the_loopback_and_pkce_but_no_google() {
+        let url = email_url("http://127.0.0.1:5000", "chal-lenge_1", "state-1");
+        let (page, query) = url.split_once('?').unwrap_or_default();
+        assert_eq!(page, format!("{API}/signin"));
+        let params = parse_query(query);
+        assert_eq!(
+            params,
+            [
+                ("redirect".to_string(), "http://127.0.0.1:5000".to_string()),
+                ("challenge".to_string(), "chal-lenge_1".to_string()),
+                ("state".to_string(), "state-1".to_string()),
+            ]
+        );
+        assert!(!url.contains(CLIENT_ID));
+    }
+
+    #[test]
+    fn an_email_account_has_no_google_token() {
+        let saved = json!({ "email": "a@b.c", "device": "d", "pass": "p", "expires": 42 });
+        let account = Account::from_json(&saved).expect("an account without Google still loads");
+        assert_eq!(account.google, "");
+        assert!(!account.calendar);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 import { verify } from "./google";
-import { encode } from "./jwt";
+import { encode, sha256 } from "./jwt";
 import { home, privacy } from "./pages";
 import { issue } from "./pass";
+import { passwordPage, redeem, setPassword, signInPage, signInWithPassword } from "./password";
 import { answer, Device, file, form } from "./reports";
 import { html, reply } from "./respond";
 
@@ -13,6 +14,7 @@ export interface Env {
 
 const NAME_LIMIT = 64;
 const FEEDBACK = /^\/feedback\/([0-9a-f-]{36})$/;
+const PASSWORD = /^\/password\/([A-Za-z0-9_-]{43})$/;
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -26,6 +28,13 @@ export default {
 		if (feedback && request.method === "POST") {
 			return answer(feedback[1], request, env.DB, now);
 		}
+		const password = PASSWORD.exec(path);
+		if (password && request.method === "GET") {
+			return passwordPage(password[1], env.DB, now);
+		}
+		if (password && request.method === "POST") {
+			return setPassword(password[1], request, env.DB, now);
+		}
 		switch (`${request.method} ${path}`) {
 			case "POST /v1/session":
 				return signIn(request, env, now);
@@ -35,6 +44,10 @@ export default {
 				return signOut(request, env);
 			case "POST /v1/report":
 				return report(request, env, url.origin, now);
+			case "GET /signin":
+				return signInPage(url);
+			case "POST /signin":
+				return signInWithPassword(request, env.DB, now);
 			case "GET /":
 				return html(home);
 			case "GET /privacy":
@@ -47,13 +60,28 @@ export default {
 
 async function signIn(request: Request, env: Env, now: number): Promise<Response> {
 	const body = await read(request);
+	if (typeof body.code === "string") {
+		return signInWithCode(body, body.code, env, now);
+	}
 	if (typeof body.id_token !== "string") {
-		return reply(400, "bad_request", "Send the Google ID token as id_token.");
+		return reply(400, "bad_request", "Send the Google ID token as id_token, or the sign-in code as code.");
 	}
 	const email = await verify(body.id_token, audiences(env), now);
 	if (!email) {
 		return reply(401, "bad_token", "Google sign-in didn't go through. Try again.");
 	}
+	return admit(email, body.device, env, now);
+}
+
+async function signInWithCode(body: Record<string, unknown>, code: string, env: Env, now: number): Promise<Response> {
+	const email = await redeem(code, body.verifier, env.DB, now);
+	if (!email) {
+		return reply(401, "bad_code", "Sign-in took too long or didn't match. Try again.");
+	}
+	return admit(email, body.device, env, now);
+}
+
+async function admit(email: string, device: unknown, env: Env, now: number): Promise<Response> {
 	const invited = await env.DB.prepare("select email from invites where email = ?").bind(email).first();
 	if (!invited) {
 		return reply(403, "not_invited", `Marbles is invite-only for now. ${email} isn't on the list yet.`, { email });
@@ -61,11 +89,11 @@ async function signIn(request: Request, env: Env, now: number): Promise<Response
 	const id = crypto.randomUUID();
 	const token = encode(crypto.getRandomValues(new Uint8Array(32)));
 	let name = "";
-	if (typeof body.device === "string") {
-		name = body.device.slice(0, NAME_LIMIT);
+	if (typeof device === "string") {
+		name = device.slice(0, NAME_LIMIT);
 	}
 	await env.DB.prepare("insert into devices (id, email, token_hash, name, created_at, seen_at) values (?, ?, ?, ?, ?, ?)")
-		.bind(id, email, await hash(token), name, now, now)
+		.bind(id, email, await sha256(token), name, now, now)
 		.run();
 	const pass = await issue(email, id, env.PASS_KEY, now);
 	return Response.json({ email, device_token: token, pass: pass.token, expires_at: pass.expires });
@@ -97,7 +125,7 @@ async function signedIn(request: Request, env: Env): Promise<Device | null> {
 	return env.DB.prepare(
 		"select devices.id as id, devices.email as email from devices join invites on invites.email = devices.email where devices.token_hash = ?",
 	)
-		.bind(await hash(token))
+		.bind(await sha256(token))
 		.first<Device>();
 }
 
@@ -106,7 +134,7 @@ async function signOut(request: Request, env: Env): Promise<Response> {
 	if (!token) {
 		return new Response(null, { status: 204 });
 	}
-	await env.DB.prepare("delete from devices where token_hash = ?").bind(await hash(token)).run();
+	await env.DB.prepare("delete from devices where token_hash = ?").bind(await sha256(token)).run();
 	return new Response(null, { status: 204 });
 }
 
@@ -142,9 +170,4 @@ function audiences(env: Env): string[] {
 	return env.GOOGLE_CLIENT_IDS.split(",")
 		.map((id) => id.trim())
 		.filter((id) => id.length > 0);
-}
-
-async function hash(token: string): Promise<string> {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-	return encode(new Uint8Array(digest));
 }

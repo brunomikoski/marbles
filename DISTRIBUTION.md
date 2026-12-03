@@ -15,7 +15,7 @@ How Smart Dock reaches users, keeps itself up to date and resists tampering. Sta
 | Changelog | Keep the hand-written `CHANGELOG.md`; CI checks it and copies the version's section | Release notes and "What's new" come from one file, in human words. |
 | Security | The server is the lock; the binary is only the door | A client binary can always be patched. What a crack cannot fake is the server. |
 | Online services | One Cloudflare account: a Worker, D1, Durable Objects and the domain (decided 2026-12-02) | One dashboard and one bill for the API, the invite list, the website and the cloud bridge. Free for the beta. See "Private beta". |
-| Sign-in | Google sign-in from the dock; our Worker checks the invite list and signs a 24-hour pass | One consent screen covers the account and the calendar. The founder invites people by email. |
+| Sign-in | Email and password, or Google, from the dock; our Worker checks the invite list and signs a 24-hour pass | Nobody has to use Google. With Google, one consent screen covers the account and the calendar. The founder invites people by email. |
 | Google Calendar | The dock reads Google Calendar directly with the user's own token | Calendar data and Google tokens never reach our server. |
 
 ## Updates
@@ -222,13 +222,15 @@ dock ──4. every 5 min: calendar list and events, Google token ──▶ Goog
 1. **Sign in.** The dock opens the browser at Google's sign-in with a desktop OAuth client, PKCE and a one-shot listener on `127.0.0.1` at a random port. One consent screen asks for the email and to read calendars. The tab then says "You're signed in to Marbles. You can close this tab." The dock trades the code for Google's tokens itself.
 2. **Check the invite.** The dock sends Google's ID token to the Worker. The Worker checks its signature against Google's published keys, its audience (our client ID) and `email_verified`, then looks the email up in `invites`. Invited: it returns a device token, stored hashed in `devices`, and a 24-hour pass signed with Ed25519, as in "Accounts". Not invited: "Marbles is invite-only for now. <email> isn't on the list yet."
 3. **Stay signed in.** The device token and Google's refresh token are kept encrypted for the Windows user (DPAPI) under `%LocalAppData%\Marbles`. At start and every 6 hours, the dock trades the device token for a new pass. A refusal signs out at once. No answer keeps everything running until the pass runs out, 24 hours after the last success.
-4. **Gate.** Signed out, the dock shows one marble, "Sign in to Marbles", and runs nothing else: no integrations and no inbox.
+4. **Gate.** Signed out, the dock shows one marble, "Sign in to Marbles", and runs nothing else: no integrations and no inbox. Its card offers "Sign in with email" and "Sign in with Google".
 5. **Calendar.** The Calendar marble gains Google as a source beside iCal links. It reads the calendar list, then the chosen calendars' events for the days it shows, straight from Google, every 5 minutes, the same timer as iCal links today. Sync tokens make a quiet calendar cost one small call. Google pushes changes only to a public web address, so the dock polls.
+6. **Email and password** (added 2026-12-03). The dock opens our own sign-in page at `/signin` with the same PKCE and `127.0.0.1` listener as Google's. The page stretches the password in the browser (PBKDF2, 600,000 rounds) and sends only the result; the Worker checks it, then sends the browser back to the listener with a code good once for 5 minutes, and the dock trades code and verifier for the device token and pass. The first password comes from the link `invite.ps1` prints, good once for 7 days. An email account has no Google token: the Calendar marble offers "Connect calendar · with Google", which asks Google for the two calendar scopes only and keeps the Marbles sign-in as it is.
 
 Founder admin, from the repo:
 
 - Give access: `./server/invite.ps1 name@gmail.com`. It wraps `wrangler d1 execute`. The same insert also works from the D1 console in the Cloudflare dashboard.
-- Take access away: `./server/invite.ps1 -Remove name@gmail.com`. It deletes the invite and that email's devices; the dock signs out at its next check, within 6 hours.
+- Take access away: `./server/invite.ps1 -Remove name@gmail.com`. It deletes the invite, its password and that email's devices; the dock signs out at its next check, within 6 hours.
+- A forgotten password: run `./server/invite.ps1 name@gmail.com` again and send the new link. Before the public launch, the server sends that link by email itself; that needs the domain and an email sender.
 
 Google's rules that shape this, checked 2026-12-02:
 

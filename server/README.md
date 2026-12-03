@@ -1,6 +1,6 @@
 # Marbles API
 
-The Cloudflare Worker behind sign-in, crash reports and feedback. It checks a Google ID token, looks the email up in the invite list, and signs the dock's 24-hour pass. The plan is in `DISTRIBUTION.md`, "Private beta".
+The Cloudflare Worker behind sign-in, crash reports and feedback. It checks a Google ID token or an email and password, looks the email up in the invite list, and signs the dock's 24-hour pass. The plan is in `DISTRIBUTION.md`, "Private beta".
 
 ## Invite people
 
@@ -11,6 +11,8 @@ From `server/`:
 ./invite.ps1 name@gmail.com -Remove
 ./invite.ps1 -List
 ```
+
+Inviting prints a link that sets a password for email sign-in. It works once, for 7 days; send it with the installer. Someone who signs in with Google can ignore it. For a forgotten password or a lapsed link, run the same invite again: it prints a fresh link and keeps everything else.
 
 Removing an invite also forgets that email's PCs; each one signs out at its next check, within 6 hours. Add `-Local` to work on the local test database.
 
@@ -29,7 +31,11 @@ The first lists the 30 latest crash reports and feedback. The second saves one r
 
 | Route | Send | Answer |
 |---|---|---|
-| `POST /v1/session` | `{"id_token": "<Google ID token>", "device": "<PC name>"}` | 200 `{email, device_token, pass, expires_at}`; 403 `not_invited`; 401 `bad_token`; 400 `bad_request` |
+| `POST /v1/session` | `{"id_token": "<Google ID token>", "device": "<PC name>"}`, or `{"code": "<sign-in code>", "verifier": "<PKCE verifier>", "device": "<PC name>"}` | 200 `{email, device_token, pass, expires_at}`; 403 `not_invited`; 401 `bad_token` or `bad_code`; 400 `bad_request` |
+| `GET /signin` | Query `redirect` (`http://127.0.0.1:<port>` only), `challenge` (PKCE S256), `state` | The email and password form |
+| `POST /signin` | Form fields `email`, `key`, and the three above | 303 to `<redirect>/?code=…&state=…`, the code good once for 5 minutes; else the form again with the reason |
+| `GET /password/<token>` | | The set-password form, from the invite link |
+| `POST /password/<token>` | Form field `key` | "Your password is set"; 404 once used or 7 days old |
 | `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` |
 | `DELETE /v1/session` | `Authorization: Bearer <device_token>` | 204 |
 | `POST /v1/report` | `Authorization: Bearer <device_token>`, `{"kind": "crash" or "feedback", version, log, dump}` (dump is the minidump in base64url) | 201 `{id}`, for feedback `{id, url}`; 401 `removed`; 400 `bad_request`; 413 `too_large` |
@@ -37,6 +43,8 @@ The first lists the 30 latest crash reports and feedback. The second saves one r
 | `POST /feedback/<id>` | Form fields `message`, and `log=on` to keep the log | The thank-you page; 404 once answered or a day old |
 
 Every refusal is `{"error": "<code>", "message": "<words to show the user>"}`.
+
+Passwords never reach the server. The page runs PBKDF2-SHA256 over the password, 600,000 rounds salted with `marbles:<email>`, and sends that key; the server keeps a salted SHA-256 of the key (`invites.password`). The stretching runs in the browser because the Workers Free plan allows 10 ms of CPU a request, and 100,000 rounds alone take 15 ms on a fast PC. Ten wrong passwords in a row lock that email for 15 minutes. A wrong password, an email with no password yet and an email that is not invited all get the same answer.
 
 The pass is a JWT signed with Ed25519 (`alg: EdDSA`): `sub` is the email, `dev` the device id, `exp` 24 hours after `iat`. The dock checks it with the key in `pass-public-key.txt`. Device tokens are stored only as SHA-256 hashes.
 

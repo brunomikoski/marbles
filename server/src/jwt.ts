@@ -18,6 +18,11 @@ export function encode(bytes: Uint8Array): string {
 	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+export async function sha256(text: string): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", encoder.encode(text));
+	return encode(new Uint8Array(digest));
+}
+
 export function decode(text: string): Uint8Array {
 	const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
 	const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);

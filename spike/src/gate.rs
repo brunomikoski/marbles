@@ -66,8 +66,8 @@ impl App {
         let Some(post) = self.post.clone() else {
             return;
         };
-        note!("asking Google again for calendar access");
-        account::sign_in(post);
+        note!("asking Google for calendar access");
+        account::connect(post);
     }
 
     pub(crate) fn account_letter(&mut self, path: &str) {

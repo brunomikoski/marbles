@@ -8,10 +8,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function ConvertTo-Base64Url([byte[]]$Bytes) {
+    [Convert]::ToBase64String($Bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+
 $target = '--remote'
+$api = 'https://marbles-api.badawe.workers.dev'
 if ($Local) {
     $target = '--local'
+    $api = 'http://127.0.0.1:8787'
 }
+$link = $null
 
 if ($List) {
     $sql = 'select invites.email, count(devices.id) as devices, max(devices.seen_at) as last_seen from invites left join devices on devices.email = invites.email group by invites.email order by invites.email;'
@@ -21,9 +28,15 @@ if ($List) {
         throw "Give an email address, for example: ./invite.ps1 name@gmail.com"
     }
     if ($Remove) {
-        $sql = "delete from devices where email = '$address'; delete from invites where email = '$address';"
+        $sql = "delete from devices where email = '$address'; delete from codes where email = '$address'; delete from invites where email = '$address';"
     } else {
-        $sql = "insert or ignore into invites (email) values ('$address');"
+        $bytes = [byte[]]::new(32)
+        [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+        $token = ConvertTo-Base64Url $bytes
+        $hash = ConvertTo-Base64Url ([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($token)))
+        $expires = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 7 * 24 * 3600
+        $sql = "insert or ignore into invites (email) values ('$address'); delete from codes where expires_at < unixepoch(); insert into codes (hash, kind, email, expires_at) values ('$hash', 'setup', '$address', $expires);"
+        $link = "$api/password/$token"
     }
 }
 
@@ -35,4 +48,10 @@ try {
     }
 } finally {
     Pop-Location
+}
+
+if ($link) {
+    Write-Host ''
+    Write-Host "Invited $address. Send them this link to set a password for email sign-in. It works once, for 7 days:"
+    Write-Host $link
 }

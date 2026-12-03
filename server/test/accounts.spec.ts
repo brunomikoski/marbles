@@ -187,3 +187,156 @@ it("serves the homepage and the privacy policy Google's consent screen links to"
 	expect(privacy.status).toBe(200);
 	expect(await privacy.text()).toContain("Limited Use requirements");
 });
+
+describe("email and password", () => {
+	const REDIRECT = "http://127.0.0.1:5123";
+
+	function random(): string {
+		return encode(crypto.getRandomValues(new Uint8Array(32)));
+	}
+
+	async function sha(text: string): Promise<string> {
+		return encode(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
+	}
+
+	async function setupLink(email: string, expires = now() + 7 * 24 * HOUR): Promise<string> {
+		const token = random();
+		await env.DB.prepare("insert into codes (hash, kind, email, expires_at) values (?, 'setup', ?, ?)").bind(await sha(token), email, expires).run();
+		return token;
+	}
+
+	function post(path: string, fields: Record<string, string>): Promise<Response> {
+		const request = new Request(`https://api.test${path}`, { method: "POST", body: new URLSearchParams(fields), redirect: "manual" });
+		return worker.fetch(request, env);
+	}
+
+	async function setPassword(email: string, key: string): Promise<Response> {
+		return post(`/password/${await setupLink(email)}`, { key });
+	}
+
+	async function pkce(): Promise<{ verifier: string; challenge: string }> {
+		const verifier = random();
+		return { verifier, challenge: await sha(verifier) };
+	}
+
+	function signInForm(email: string, key: string, challenge: string, redirect = REDIRECT): Promise<Response> {
+		return post("/signin", { email, key, redirect, challenge, state: "state-1" });
+	}
+
+	async function code(email: string, key: string, challenge: string): Promise<string> {
+		const response = await signInForm(email, key, challenge);
+		expect(response.status).toBe(303);
+		const location = new URL(response.headers.get("location") ?? "");
+		expect(location.origin).toBe(REDIRECT);
+		expect(location.searchParams.get("state")).toBe("state-1");
+		return location.searchParams.get("code") ?? "";
+	}
+
+	beforeEach(async () => {
+		await env.DB.prepare("delete from codes").run();
+		await invite("friend@example.com");
+	});
+
+	it("sets a password from the invite link, once", async () => {
+		const token = await setupLink("friend@example.com");
+		const page = await call("GET", `/password/${token}`);
+		expect(page.status).toBe(200);
+		expect(await page.text()).toContain("For friend@example.com.");
+		expect((await post(`/password/${token}`, { key: random() })).status).toBe(200);
+		const stored = await env.DB.prepare("select password from invites").first<{ password: string }>();
+		expect(stored?.password).toMatch(/^[\w-]{22}\.[\w-]{43}$/);
+		expect((await call("GET", `/password/${token}`)).status).toBe(404);
+		expect((await post(`/password/${token}`, { key: random() })).status).toBe(404);
+	});
+
+	it("refuses an expired password link", async () => {
+		const token = await setupLink("friend@example.com", now() - 1);
+		expect((await call("GET", `/password/${token}`)).status).toBe(404);
+	});
+
+	it("signs in with the right password and trades the code for a pass", async () => {
+		const key = random();
+		await setPassword("friend@example.com", key);
+		const { verifier, challenge } = await pkce();
+		const given = await code("Friend@Example.com", key, challenge);
+		const response = await call("POST", "/v1/session", { body: { code: given, verifier, device: "Laptop" } });
+		expect(response.status).toBe(200);
+		const body = await response.json<{ email: string; device_token: string; pass: string }>();
+		expect(body.email).toBe("friend@example.com");
+		expect((await passClaims(body.pass)).sub).toBe("friend@example.com");
+		const device = await env.DB.prepare("select name from devices").first<{ name: string }>();
+		expect(device?.name).toBe("Laptop");
+		const again = await call("POST", "/v1/session", { body: { code: given, verifier } });
+		expect(again.status).toBe(401);
+	});
+
+	it("refuses a code without the verifier that asked for it", async () => {
+		const key = random();
+		await setPassword("friend@example.com", key);
+		const { challenge } = await pkce();
+		const given = await code("friend@example.com", key, challenge);
+		const response = await call("POST", "/v1/session", { body: { code: given, verifier: random() } });
+		expect(response.status).toBe(401);
+		expect((await response.json<{ error: string }>()).error).toBe("bad_code");
+	});
+
+	it("refuses a code once the invite is removed", async () => {
+		const key = random();
+		await setPassword("friend@example.com", key);
+		const { verifier, challenge } = await pkce();
+		const given = await code("friend@example.com", key, challenge);
+		await env.DB.prepare("delete from invites").run();
+		expect((await call("POST", "/v1/session", { body: { code: given, verifier } })).status).toBe(403);
+	});
+
+	it("says the same thing for a wrong password, no password yet and an unknown email", async () => {
+		await setPassword("friend@example.com", random());
+		await invite("nopassword@example.com");
+		const { challenge } = await pkce();
+		for (const email of ["friend@example.com", "nopassword@example.com", "stranger@example.com"]) {
+			const response = await signInForm(email, random(), challenge);
+			expect(response.status).toBe(401);
+			expect(await response.text()).toContain("That email and password don't match.");
+		}
+	});
+
+	it("waits 15 minutes after 10 wrong passwords, even for the right one", async () => {
+		const key = random();
+		await setPassword("friend@example.com", key);
+		const { challenge } = await pkce();
+		for (let i = 0; i < 10; i++) {
+			expect((await signInForm("friend@example.com", random(), challenge)).status).toBe(401);
+		}
+		const locked = await signInForm("friend@example.com", key, challenge);
+		expect(locked.status).toBe(429);
+		expect(await locked.text()).toContain("Wait 15 minutes");
+		await env.DB.prepare("update invites set failed_at = ?").bind(now() - 16 * 60).run();
+		expect((await signInForm("friend@example.com", key, challenge)).status).toBe(303);
+	});
+
+	it.each([
+		["a web address", "https://evil.example"],
+		["another host", "http://localhost:5000"],
+		["a path", "http://127.0.0.1:5000/steal"],
+	])("never sends a code to %s", async (_, redirect) => {
+		const key = random();
+		await setPassword("friend@example.com", key);
+		const { challenge } = await pkce();
+		const response = await signInForm("friend@example.com", key, challenge, redirect);
+		expect(response.status).toBe(400);
+		expect(response.headers.get("location")).toBeNull();
+		expect((await call("GET", `/signin?redirect=${encodeURIComponent(redirect)}&challenge=${challenge}&state=s`)).status).toBe(400);
+	});
+
+	it("shows the sign-in page with the email escaped and no password field name", async () => {
+		const { challenge } = await pkce();
+		const page = await call("GET", `/signin?redirect=${encodeURIComponent(REDIRECT)}&challenge=${challenge}&state=s1`);
+		expect(page.status).toBe(200);
+		const text = await page.text();
+		expect(text).toContain(`value="${challenge}"`);
+		expect(text).toContain('<input type="password" id="password" autocomplete="current-password"');
+		expect(text).not.toContain('name="password"');
+		const echoed = await signInForm('<b>"x"</b>@example.com', random(), challenge);
+		expect(await echoed.text()).toContain("&lt;b&gt;&quot;x&quot;&lt;/b&gt;@example.com");
+	});
+});

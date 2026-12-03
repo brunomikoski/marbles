@@ -505,13 +505,13 @@ impl Calendar {
     }
 
     fn rows(&self, now: i64) -> Vec<Item> {
+        let ical = || row("help", "Add your calendar", "click for help", Some("Copy its iCal link, then pick Paste link under the gear".into()));
         if self.offer() {
-            let how = "Google asks again. Tick both calendar boxes; Marbles only reads them.";
-            return vec![row(CONNECT, "Connect calendar", "with Google", Some(how.into()))];
+            let how = "Tick both calendar boxes; Marbles only reads them.";
+            return vec![row(CONNECT, "Connect calendar", "with Google", Some(how.into())), ical()];
         }
         if self.empty() {
-            let how = "Copy its iCal link, then pick Paste link under the gear";
-            return vec![row("help", "Add your calendar", "click for help", Some(how.into()))];
+            return vec![ical()];
         }
         if !self.ready() {
             let only = match self.problem() {
@@ -1582,11 +1582,12 @@ mod tests {
     }
 
     #[test]
-    fn signed_in_without_calendar_access_offers_to_ask_google_again() {
+    fn signed_in_without_calendar_access_offers_google_or_an_ical_link() {
         let now = noon();
         let mut calendar = Calendar::new().google(Some(false));
         assert_eq!(calendar.status(now).conform().summary(), "Calm [Connect calendar]");
-        assert_eq!(calendar.rows(now)[0].key, CONNECT);
+        let keys: Vec<String> = calendar.rows(now).into_iter().map(|row| row.key).collect();
+        assert_eq!(keys, [CONNECT, "help"]);
         assert_eq!(calendar.open(CONNECT, Instant::now()), Action::Connect);
         assert!(calendar.fetches().is_empty());
         let plain = Calendar::new().google(None);

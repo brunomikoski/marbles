@@ -203,15 +203,16 @@ fn an_update_shows_what_s_new_once() {
 fn a_signed_out_dock_shows_only_the_sign_in_marble() {
     let dock = Dock::signed_out();
     let state = dock.wait_for("the sign-in marble", |s| shown(s, "account"));
-    assert_eq!(texts_of(&state, "account"), ["Sign in to Marbles", "with Google"]);
+    assert_eq!(texts_of(&state, "account"), ["Sign in to Marbles"]);
     assert!(!shown(&state, "claude"), "nothing else runs before sign-in: {state}");
     let refused = dock.send("island", json!({ "kind": "own", "title": "Sneaky" }));
     assert_eq!(refused.code, 1);
     assert!(refused.err.contains("Sign in to Marbles first."), "{}", refused.err);
     let open: Value = serde_json::from_str(&dock.run(&["card", "open", "account"]).out).unwrap();
     assert_eq!(open["source"], "account");
-    assert_eq!(open["sections"][0]["rows"], json!(["account|google"]), "{open}");
-    assert_eq!(open["items"][0]["name"], "Sign in to Marbles", "{open}");
+    assert_eq!(open["sections"][0]["rows"], json!(["account|email", "account|google"]), "{open}");
+    assert_eq!(open["items"][0]["status"]["texts"], json!(["Sign in", "with email"]), "{open}");
+    assert_eq!(open["items"][1]["status"]["texts"], json!(["Sign in", "with Google"]), "{open}");
     dock.run(&["card", "close"]);
     assert!(!settings_file().exists(), "a signed-out dock never writes settings");
 }
