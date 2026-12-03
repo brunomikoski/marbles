@@ -21,6 +21,7 @@ const LEAVE_AFTER: Duration = Duration::from_millis(400);
 const SWAP_BLUR: f32 = 5.0;
 const BLUR_ROOM: f32 = 10.0;
 const USAGE_WARN: f32 = 0.8;
+const DIVIDER_WEIGHT: f32 = 0.75;
 
 pub const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 pub const INK2: Rgba = Rgba(0.922, 0.922, 0.961, 0.74);
@@ -349,8 +350,12 @@ pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) ->
         Part::Detail(text) => Item::Text { text: text.clone(), bold: false, color: ink2 },
         Part::Beacon => Item::Slot(7.0),
         Part::Count(more) => Item::Text { text: format!("+{more}"), bold: false, color: ink2 },
-        Part::Divider => Item::Rule(track),
+        Part::Divider => Item::Rule(divider(track)),
     }
+}
+
+fn divider(track: Rgba) -> Rgba {
+    Rgba(track.0, track.1, track.2, track.3 * DIVIDER_WEIGHT)
 }
 
 pub fn tint(tone: Tone) -> Option<(Rgba, f32)> {
@@ -375,6 +380,21 @@ mod tests {
         let Item::Text { color: light_ink, .. } = &light[0] else { panic!("expected title text") };
         assert_eq!(*dark_ink, INK);
         assert_eq!(*light_ink, LIGHT_INK);
+    }
+
+    #[test]
+    fn dividers_are_raised_fill_on_neutral_glass_and_lighter_than_the_ring_on_state_glass() {
+        let parts = vec![Part::Title("a".into()), Part::Divider, Part::Title("b".into())];
+        let calm = items(&Status::new(Tone::Calm, parts.clone()), 3, false);
+        let Item::Rule(rule) = &calm[1] else { panic!("expected a divider") };
+        assert_eq!((rule.0, rule.1, rule.2), (1.0, 1.0, 1.0));
+        assert!((rule.3 - 0.15).abs() < 1e-6, "neutral divider alpha {}", rule.3);
+        for (tone, track) in [(Tone::Attention, DARK_TRACK), (Tone::Success, DARK_TRACK), (Tone::Alert, RED_TRACK)] {
+            let tinted = items(&Status::new(tone, parts.clone()), 3, false);
+            let Item::Rule(rule) = &tinted[1] else { panic!("expected a divider") };
+            assert_eq!((rule.0, rule.1, rule.2), (track.0, track.1, track.2));
+            assert!(rule.3 < track.3, "{tone:?} divider alpha {} not under its ring track {}", rule.3, track.3);
+        }
     }
 
     #[test]

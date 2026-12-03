@@ -199,7 +199,7 @@ A white-on-glass world with four state colours, each with exactly one meaning. N
 - **Secondary Ink** (ink-secondary): labels such as city names, "5h", relative times, muted card text. Raised from 64% to 74% for glass.
 - **Tertiary Ink** (ink-tertiary): idle session dot.
 - **Quiet Fill** (fill-quiet): the command block background.
-- **Raised Fill** (fill-raised): usage track, strip separators (1 x 14 px), the denied cross's circle.
+- **Raised Fill** (fill-raised): usage track, strip separators (1 x 14 px), the denied cross's circle. Raised fill is three quarters of the ring track, so on state glass a separator takes the state's ring track at that same 75%.
 - **Ring Track** (ring-track): the unfilled arc of the usage ring.
 - **Hairline** (hairline): the 1 px rule between card sections and the ghost button's inset ring.
 - **Platter** (platter): a 28% black pad under chips, so their text sits on a known dark ground whatever the glass shows.
