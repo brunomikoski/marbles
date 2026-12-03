@@ -1,6 +1,6 @@
 ---
 name: marbles
-description: Put things on the Windows taskbar with Marbles, the glass widget bar in the taskbar's empty space. Use when the user asks to add, change, remove or fix a marble; to show a price, an exchange rate, a number, headlines, a countdown or a job's progress on the taskbar; asks how Marbles works; or mentions Marbles, Smart Dock or marbles-cli. Also in Portuguese ("colocar na barra de tarefas", "criar uma marble", "mostrar a cotação", "como funciona o Marbles").
+description: Put things on the Windows taskbar with Marbles, the glass widget bar in the taskbar's empty space. Use when the user asks to add, change, remove or fix a marble; to show a price, an exchange rate, a number, headlines, a countdown or a job's progress on the taskbar; asks which marbles would suit them; asks how Marbles works; or mentions Marbles, Smart Dock or marbles-cli. Also in Portuguese ("colocar na barra de tarefas", "criar uma marble", "mostrar a cotação", "que marbles eu poderia ter", "como funciona o Marbles").
 ---
 
 # Marbles
@@ -114,6 +114,13 @@ Then check the room. A new marble joins the group by the tray when that stretch 
 - PowerShell: `ConvertTo-Json` needs `-Depth 6`, or deeper lists come out as text, and `@(@("glyph","chart"))` flattens to one list: write `@(,@("glyph","chart"))`, or write the JSON as a here-string. In a list the comma binds before `+`, so `@('title', $a + ' slow')` has three elements and the dock refuses it: write `@('title', "$a slow")`.
 - Windows PowerShell 5.1 (`powershell.exe`, which Task Scheduler runs) reads a `.ps1` saved without a byte order mark as ANSI, so a literal ▲ in the script reaches the marble as "â–²". In a script, spell symbols out (`[char]0x25B2` for ▲, `[char]0x25BC` for ▼, `[char]0x2026` for …), or save the `.ps1` as UTF-8 with a byte order mark. JSON files are safe either way.
 - Text over the limits is cut with "…" by the dock. Send the full text and put the most useful words first.
+
+## When the user asks which marbles to make
+
+1. Start from what you already know about them: this conversation, your memory and their instruction files. Never read their browser history, mail or files to find ideas.
+2. Ask at most three short questions, in one message: what they look up several times a day (a price, a rate, a site, a delivery, a build), which places and meetings matter to them, and what they wait on. Skip a question you can already answer.
+3. Suggest up to five marbles, cheapest first, in the order of "Pick the road": settings for a built-in marble, then a script that Task Scheduler runs for free, then an AI task, which spends some of their AI usage on every run. Give each one line: what it shows, where the data comes from, how often it updates and what that costs.
+4. Build only the ones they pick, one at a time.
 
 ## When the user asks how Marbles works
 

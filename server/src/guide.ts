@@ -107,6 +107,7 @@ function command(text: string): string {
 export function guide(origin: string): string {
 	const line = `irm ${origin}/install.ps1 | iex`;
 	const prompt = `Install Marbles on this PC: run "${line}" in Windows PowerShell, then tell me what it printed.`;
+	const suggest = "Suggest a few marbles for my taskbar that I'd use every day. Ask me what I check often first, and build only the ones I pick.";
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -176,6 +177,8 @@ ${command(prompt)}
 <li>"Every evening, show me the price of the arroba do boi and whether it went up or down."</li>
 <li>"Show the top 5 AI and tech stories on my taskbar, updated a few times a day."</li>
 </ul>
+<p class="say" style="margin-top:18px">Not sure what to ask for? Paste this and Claude suggests marbles for your day:</p>
+${command(suggest)}
 <p class="say" style="margin-top:18px">Claude first checks whether a marble you already have can do it. It asks you before it sets up anything that runs on a schedule. A marble that Claude itself refreshes uses a little of your Claude usage each time it runs.</p>
 <p class="note">Claude learns about Marbles from the install line. Installed Claude Code after Marbles? Paste the install line again.</p>
 </div></section>

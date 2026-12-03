@@ -25,6 +25,11 @@ describe("getting started", () => {
 		expect(page).toContain(`run "irm ${ORIGIN}/install.ps1 | iex" in Windows PowerShell`);
 	});
 
+	it("gives Claude a sentence that asks it to suggest marbles", async () => {
+		const page = await (await get("/guide")).text();
+		expect(page).toContain("<pre>Suggest a few marbles for my taskbar that I'd use every day.");
+	});
+
 	it("serves the install script, plain ASCII so Windows PowerShell 5.1 reads it right", async () => {
 		const response = await get("/install.ps1");
 		const script = await response.text();
