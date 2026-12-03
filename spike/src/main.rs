@@ -1086,6 +1086,12 @@ impl App {
                 if !self.over_island {
                     return Ok(());
                 }
+                if self.popup.is_open() {
+                    return Ok(());
+                }
+                if self.sheet.is_open() {
+                    return Ok(());
+                }
                 self.open_card()
             }
             CLOSE_TIMER => {
@@ -1448,6 +1454,13 @@ fn island_input(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
         }
         WM_CAPTURECHANGED => {
             with_app(|app| app.release(false));
+            Some(LRESULT(0))
+        }
+        WM_RBUTTONDOWN => {
+            with_app(|app| {
+                app.stop(OPEN_TIMER);
+                Ok(())
+            });
             Some(LRESULT(0))
         }
         WM_RBUTTONUP => {
