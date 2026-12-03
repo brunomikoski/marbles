@@ -85,22 +85,31 @@ function Get-Newest($Rows, [string]$Field) {
     return [long]$Rows[0].$Field
 }
 
+function Add-Empty($Body, [string]$Label) {
+    if ($Body.agenda.Count -gt 0) {
+        return $Body
+    }
+    $Body.Remove('agenda')
+    $Body.tiles = @([ordered]@{ key = 'none'; label = $Label; value = 'None yet' })
+    return $Body
+}
+
 function New-Signups([string]$Title) {
     $agenda = @()
     foreach ($row in $signups.rows) {
         $agenda += New-Line "s$($agenda.Count + 1)" $row.added_at $signups.since $row.email
     }
-    return [ordered]@{
-        kind     = 'own'
-        title    = 'Beta sign-ups'
-        summary  = 'New emails on the beta waitlist'
-        accent   = '#4f8cff'
-        icon     = $signupIcon
-        show_for = 'seen'
-        parts    = @(@('glyph', 'icon'), @('title', $Title), @('detail', "$($signups.tally.total) total"))
-        agenda   = $agenda
-        refresh  = [ordered]@{ script = $PSCommandPath; every = $every }
-    }
+    return Add-Empty ([ordered]@{
+            kind     = 'own'
+            title    = 'Beta sign-ups'
+            summary  = 'New emails on the beta waitlist'
+            accent   = '#4f8cff'
+            icon     = $signupIcon
+            show_for = 'seen'
+            parts    = @(@('glyph', 'icon'), @('title', $Title), @('detail', "$($signups.tally.total) total"))
+            agenda   = $agenda
+            refresh  = [ordered]@{ script = $PSCommandPath; every = $every }
+        }) 'Sign-ups'
 }
 
 function New-Crashes([string]$Title) {
@@ -116,17 +125,17 @@ function New-Crashes([string]$Title) {
     if ($crashes.rows.Count -gt 0 -and $crashes.rows[0].version) {
         $parts += , @('detail', "v$($crashes.rows[0].version)")
     }
-    return [ordered]@{
-        kind     = 'own'
-        title    = 'Crash reports'
-        summary  = 'New crash reports sent from Marbles; read one with server/reports.ps1'
-        accent   = '#ff5f57'
-        icon     = $crashIcon
-        show_for = 'seen'
-        parts    = $parts
-        agenda   = $agenda
-        refresh  = [ordered]@{ script = $PSCommandPath; every = $every }
-    }
+    return Add-Empty ([ordered]@{
+            kind     = 'own'
+            title    = 'Crash reports'
+            summary  = 'New crash reports sent from Marbles; read one with server/reports.ps1'
+            accent   = '#ff5f57'
+            icon     = $crashIcon
+            show_for = 'seen'
+            parts    = $parts
+            agenda   = $agenda
+            refresh  = [ordered]@{ script = $PSCommandPath; every = $every }
+        }) 'Crash reports'
 }
 
 $state = $null
