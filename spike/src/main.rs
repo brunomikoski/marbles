@@ -60,7 +60,7 @@ use std::io::Write;
 use std::mem::size_of;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::core::{w, Interface, Result, BOOL, HSTRING, PCWSTR};
@@ -98,6 +98,7 @@ use windows::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED;
 use card::{Card, Content, Hit};
 use fetch::Fetcher;
 use gap::Scanner;
+use glass::Shared;
 use grab::Grab;
 use group::Lane;
 use inbox::Letter;
@@ -226,22 +227,62 @@ fn save(sources: &[Box<dyn Integration>]) {
     }
 }
 
+static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
+
 fn write_note(text: String) {
     static START: OnceLock<Instant> = OnceLock::new();
     let ms = START.get_or_init(Instant::now).elapsed().as_millis();
     let line = format!("{ms:>7} {text}\n");
     eprint!("{line}");
-    let Some(path) = data_path(LOG_FILE) else {
+    let mut guard = LOG.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        let Some(path) = data_path(LOG_FILE) else {
+            return;
+        };
+        *guard = std::fs::OpenOptions::new().create(true).append(true).open(path).ok();
+    }
+    let Some(file) = guard.as_mut() else {
         return;
     };
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = file.write_all(line.as_bytes());
+    if file.write_all(line.as_bytes()).is_err() {
+        *guard = None;
+    }
+}
+
+pub(crate) struct Watchers {
+    post: Option<inbox::Post>,
+    media: Option<media::Listener>,
+    claude: bool,
+    codex: bool,
+}
+
+impl Watchers {
+    pub(crate) fn ensure(&mut self, plan: &[Vec<String>]) {
+        let Some(post) = &self.post else {
+            return;
+        };
+        if !self.claude && group::of(plan, "claude").is_some() {
+            self.claude = true;
+            desktop::watch(post.clone());
+        }
+        if !self.codex && group::of(plan, "codex").is_some() {
+            self.codex = true;
+            codex_watch::watch(post.clone());
+        }
+        if group::of(plan, "media").is_none() {
+            return;
+        }
+        let Some(listener) = self.media.take() else {
+            return;
+        };
+        media::watch(listener, post.clone());
     }
 }
 
 struct App {
     hwnd: HWND,
     comp: Compositor,
+    shared: Shared,
     rails: Vec<Rail>,
     scanner: Scanner,
     lanes: Vec<Lane>,
@@ -295,6 +336,7 @@ struct App {
     rest: Option<rest::Rest>,
     pass_due: bool,
     refreshers: refresh::Refreshers,
+    watchers: Watchers,
 }
 
 impl App {
@@ -305,8 +347,9 @@ impl App {
             lane.island.tick(now, seen)?;
         }
         self.card.roll(now)?;
-        for rail in &mut self.rails {
-            rail.stage.tick(&self.card)?;
+        for (at, rail) in self.rails.iter_mut().enumerate() {
+            let card = (at == self.card_rail).then_some(&mut self.card);
+            rail.stage.tick(card)?;
         }
         // Focus handed back to the taskbar raises it over the dock, and the foreground hook skips our own process.
         let menu = self.popup.take_handed_back();
@@ -368,8 +411,61 @@ impl App {
         }
         self.leave(now)?;
         self.project()?;
-        let choices: Vec<Choice> = (0..self.lanes.len()).map(|lane| self.choice(&self.members(lane), now)).collect();
-        let shown: Vec<usize> = (0..self.lanes.len()).flat_map(|lane| self.members(lane)).collect();
+        let mut choices = Vec::with_capacity(self.lanes.len());
+        let mut shown = Vec::new();
+        let mut asking = Vec::new();
+        let mut calling = None;
+        let mut noticed = Vec::new();
+        let mut noting = None;
+        for lane in 0..self.lanes.len() {
+            let members = self.members(lane);
+            let mut statuses = Vec::with_capacity(members.len());
+            let mut key = None;
+            let mut rotating = false;
+            for &index in &members {
+                shown.push(index);
+                let source = &self.sources[index];
+                if let Some(notice) = source.notice(now) {
+                    let notice_key = format!("{}|{}", source.id(), notice.key);
+                    if noting.is_none() && !self.noticed.contains(&notice_key) {
+                        noting = Some(lane);
+                    }
+                    noticed.push(notice_key);
+                }
+                let mut items = source.items(now);
+                for item in &items {
+                    if item.status.tone != Tone::Attention {
+                        continue;
+                    }
+                    let ask_key = format!("{}|{}", source.id(), item.key);
+                    if calling.is_none() && !self.asking.contains(&ask_key) {
+                        calling = Some(lane);
+                    }
+                    asking.push(ask_key);
+                }
+                if source.widget() {
+                    let pages = source.pages(now);
+                    if pages.len() > 1 {
+                        rotating = true;
+                    }
+                    let page = pages.get(self.turn % pages.len().max(1)).cloned().unwrap_or_else(|| source.idle(now));
+                    statuses.push(page);
+                    continue;
+                }
+                items.sort_by_key(Item::rank);
+                let picked = choose(&items, source.idle(now), self.turn);
+                rotating |= picked.rotating;
+                if key.is_none() {
+                    key = picked.key.map(|k| format!("{}|{k}", source.id()));
+                }
+                statuses.push(picked.status);
+            }
+            let choice = match statuses.len() {
+                1 => Choice { status: statuses.remove(0), key, rotating },
+                _ => Choice { status: Status::join(statuses), key, rotating },
+            };
+            choices.push(choice);
+        }
         let wake = self
             .sources
             .iter()
@@ -377,32 +473,6 @@ impl App {
             .filter(|(index, source)| !source.widget() || shown.contains(index))
             .filter_map(|(_, source)| source.wake(now))
             .min();
-        let mut asking = Vec::new();
-        let mut calling = None;
-        let mut noticed = Vec::new();
-        let mut noting = None;
-        for lane in 0..self.lanes.len() {
-            for index in self.members(lane) {
-                let source = &self.sources[index];
-                if let Some(notice) = source.notice(now) {
-                    let key = format!("{}|{}", source.id(), notice.key);
-                    if noting.is_none() && !self.noticed.contains(&key) {
-                        noting = Some(lane);
-                    }
-                    noticed.push(key);
-                }
-                for item in source.items(now) {
-                    if item.status.tone != Tone::Attention {
-                        continue;
-                    }
-                    let key = format!("{}|{}", source.id(), item.key);
-                    if calling.is_none() && !self.asking.contains(&key) {
-                        calling = Some(lane);
-                    }
-                    asking.push(key);
-                }
-            }
-        }
         self.asking = group::queue(&self.asking, asking);
         self.noticed = noticed;
         let watched = self.card.open.then_some(self.focus);
@@ -1823,6 +1893,18 @@ fn create_window(class: PCWSTR, proc: WNDPROC, owner: Option<HWND>, extra: WINDO
     }
 }
 
+fn menu_host(comp: &Compositor) -> Result<(HWND, DesktopWindowTarget, ContainerVisual)> {
+    let hwnd = create_window(w!("IslandSpikeMenu"), Some(menu_proc), None, WINDOW_EX_STYLE(0))?;
+    let (target, root) = host(comp, hwnd)?;
+    Ok((hwnd, target, root))
+}
+
+fn sheet_host(comp: &Compositor) -> Result<(HWND, DesktopWindowTarget, ContainerVisual)> {
+    let hwnd = create_window(w!("IslandSpikeSettings"), Some(sheet_proc), None, WINDOW_EX_STYLE(0))?;
+    let (target, root) = host(comp, hwnd)?;
+    Ok((hwnd, target, root))
+}
+
 fn host(comp: &Compositor, hwnd: HWND) -> Result<(DesktopWindowTarget, ContainerVisual)> {
     unsafe {
         let on = BOOL(1);
@@ -1855,15 +1937,12 @@ fn run() -> Result<()> {
     }
     note!("{:?}", Quiet::read());
     let comp = Compositor::new()?;
+    let shared = Shared::new(&comp)?;
     let scanner = Scanner::new()?;
 
     let owned = std::env::args().any(|a| a == "owned");
     let hwnd = create_window(w!("IslandSpike"), Some(wndproc), owned.then_some(bars[0].hwnd), WS_EX_NOACTIVATE)?;
     let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None, WS_EX_NOACTIVATE)?;
-    let menu_hwnd = create_window(w!("IslandSpikeMenu"), Some(menu_proc), None, WINDOW_EX_STYLE(0))?;
-    let (menu_target, menu_root) = host(&comp, menu_hwnd)?;
-    let sheet_hwnd = create_window(w!("IslandSpikeSettings"), Some(sheet_proc), None, WINDOW_EX_STYLE(0))?;
-    let (sheet_target, sheet_root) = host(&comp, sheet_hwnd)?;
 
     let signed = account::load();
     let gated = account::required() && !signed.as_ref().is_some_and(|account| account.fresh(clock::epoch()));
@@ -1880,11 +1959,11 @@ fn run() -> Result<()> {
     let saved = settings::load();
     let mut offered = group::offered(&saved);
     let offering = offered.len();
-    let (mut sources, packages, updated, mut plan) = match gated {
+    let (mut sources, packages, updated, mut plan, media_listener) = match gated {
         true => {
             note!("signed out: only the sign-in marble runs");
             let signin: Box<dyn Integration> = Box::new(SignIn::new(post.clone(), gate::said(), signed.is_some()));
-            (vec![signin], Vec::new(), None, vec![vec![SignIn::ID.to_string()]])
+            (vec![signin], Vec::new(), None, vec![vec![SignIn::ID.to_string()]], None)
         }
         false => {
             let calendar = signed.as_ref().map(|account| account.calendar);
@@ -1910,9 +1989,6 @@ fn run() -> Result<()> {
                 Box::new(Feedback::new(post.clone())),
             ];
             if let Some(post) = &post {
-                desktop::watch(post.clone());
-                media::watch(listener, post.clone());
-                codex_watch::watch(post.clone());
                 catalog::watch(post.clone());
             }
             let updated = update::updated_from();
@@ -1938,9 +2014,10 @@ fn run() -> Result<()> {
             if update::develop() && group::offer(&mut plan, &mut offered, Feedback::ID) {
                 note!("develop build: the feedback marble is on the dock by default");
             }
-            (sources, packages, updated, plan)
+            (sources, packages, updated, plan, Some(listener))
         }
     };
+    let watchers = Watchers { post: (!gated).then(|| post.clone()).flatten(), media: media_listener, claude: false, codex: false };
     let watched = watched(&sources);
     let auto_detect = saved[settings::DOCK]["auto_detect"].as_bool().unwrap_or(true);
     if let Some(id) = pick_start().filter(|_| !gated) {
@@ -1954,10 +2031,10 @@ fn run() -> Result<()> {
     for bar in bars {
         let id = bar.id.clone();
         if rails.is_empty() {
-            rails.push(Rail::new(&comp, bar, hwnd)?);
+            rails.push(Rail::new(&comp, &shared, bar, hwnd)?);
             continue;
         }
-        match Rail::open(&comp, bar) {
+        match Rail::open(&comp, &shared, bar) {
             Ok(rail) => rails.push(rail),
             Err(e) => note!("the taskbar on {id} gets no dock: {e:?}"),
         }
@@ -1971,9 +2048,9 @@ fn run() -> Result<()> {
     }
     let (scale, theme) = (rails[0].bar.scale, rails[0].bar.theme);
     let painter = rails[0].painter.clone();
-    let popup = Popup::new(&comp, menu_hwnd, menu_target, menu_root, painter.clone(), scale, theme)?;
-    let sheet = SettingsSheet::new(&comp, sheet_hwnd, sheet_target, sheet_root, painter.clone(), scale, theme)?;
-    let card = Card::new(&comp, card_hwnd, painter, scale, theme.light)?;
+    let popup = Popup::new(&comp, &shared, menu_host, painter.clone(), scale, theme)?;
+    let sheet = SettingsSheet::new(&comp, &shared, sheet_host, painter.clone(), scale, theme)?;
+    let card = Card::new(&comp, &shared, card_hwnd, painter, scale, theme.light)?;
     note!("window owned={owned} taskbars={} build {} ms", rails.len(), started.elapsed().as_millis());
 
     tray::show(hwnd, NIM_ADD, &rails[0].bar);
@@ -2012,6 +2089,7 @@ fn run() -> Result<()> {
         *cell.borrow_mut() = Some(App {
             hwnd,
             comp,
+            shared,
             rails,
             scanner,
             lanes: Vec::new(),
@@ -2065,6 +2143,7 @@ fn run() -> Result<()> {
             rest: None,
             pass_due: false,
             refreshers: refresh::Refreshers::new(hwnd, REFRESH_MSG, &saved[settings::DOCK]["refresh"]),
+            watchers,
         })
     });
     if let Err(e) = unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } {
@@ -2133,6 +2212,7 @@ fn start_log() {
     let Some(previous) = data_path(PREVIOUS_LOG_FILE) else {
         return;
     };
+    *LOG.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let _ = std::fs::rename(log, previous);
     note!("session {} (version {}, pid {})", clock::stamp(), update::VERSION, std::process::id());
 }

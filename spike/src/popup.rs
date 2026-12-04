@@ -17,7 +17,7 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::card::clip;
 use crate::draw::{self, Painter, Rgba};
-use crate::glass::{Blur, Motion, BLUR_AMOUNT};
+use crate::glass::{Host, Shared, BLUR_AMOUNT};
 use crate::island::{INK, INK2, LIGHT_INK, LIGHT_INK2};
 use crate::menu::Entry;
 use crate::morph::{Frame, Shape, Shell, Spring, K, TEMPO};
@@ -219,18 +219,23 @@ impl Panel {
     }
 }
 
+struct PopupUi {
+    hwnd: HWND,
+    shell: Shell,
+    root: ContainerVisual,
+    _target: DesktopWindowTarget,
+}
+
 // The right-click menu, drawn in the island's glass in a window of its own over the work area, so a click
 // anywhere off the panels lands here and closes the menu.
 pub struct Popup {
-    hwnd: HWND,
     comp: Compositor,
+    shared: Shared,
+    make: Host,
     painter: Rc<Painter>,
-    motion: Motion,
-    blur: Blur,
-    shell: Shell,
-    root: ContainerVisual,
+    ui: Option<PopupUi>,
     scale: f32,
-    light: bool,
+    theme: Theme,
     entries: Vec<Entry>,
     live: Vec<Panel>,
     leaving: Vec<Panel>,
@@ -244,32 +249,18 @@ pub struct Popup {
     last: Instant,
     dirty: bool,
     shown: bool,
-    _target: DesktopWindowTarget,
 }
 
 impl Popup {
-    pub fn new(
-        comp: &Compositor,
-        hwnd: HWND,
-        target: DesktopWindowTarget,
-        root: ContainerVisual,
-        painter: Rc<Painter>,
-        scale: f32,
-        theme: Theme,
-    ) -> Result<Self> {
-        let light = theme.light;
-        let shell = Shell::new(comp, scale, theme)?;
-        root.Children()?.InsertAtTop(&shell.root)?;
+    pub fn new(comp: &Compositor, shared: &Shared, make: Host, painter: Rc<Painter>, scale: f32, theme: Theme) -> Result<Self> {
         Ok(Self {
-            hwnd,
             comp: comp.clone(),
+            shared: shared.clone(),
+            make,
             painter,
-            motion: Motion::new(comp)?,
-            blur: Blur::new(comp)?,
-            shell,
-            root,
+            ui: None,
             scale,
-            light,
+            theme,
             entries: Vec::new(),
             live: Vec::new(),
             leaving: Vec::new(),
@@ -283,23 +274,35 @@ impl Popup {
             last: Instant::now(),
             dirty: false,
             shown: false,
-            _target: target,
         })
+    }
+
+    fn ensure_ui(&mut self) -> Result<()> {
+        if self.ui.is_some() {
+            return Ok(());
+        }
+        let (hwnd, target, root) = (self.make)(&self.comp)?;
+        let shell = Shell::new(&self.comp, &self.shared, self.scale, self.theme)?;
+        root.Children()?.InsertAtTop(&shell.root)?;
+        self.ui = Some(PopupUi { hwnd, shell, root, _target: target });
+        Ok(())
     }
 
     pub fn rescale(&mut self, painter: Rc<Painter>, scale: f32, theme: Theme) -> Result<()> {
         self.reset()?;
-        self.root.Children()?.RemoveAll()?;
-        self.shell = Shell::new(&self.comp, scale, theme)?;
-        self.root.Children()?.InsertAtTop(&self.shell.root)?;
         self.painter = painter;
         self.scale = scale;
-        self.light = theme.light;
+        self.theme = theme;
+        if let Some(ui) = &mut self.ui {
+            ui.root.Children()?.RemoveAll()?;
+            ui.shell = Shell::new(&self.comp, &self.shared, scale, theme)?;
+            ui.root.Children()?.InsertAtTop(&ui.shell.root)?;
+        }
         Ok(())
     }
 
     fn ink(&self) -> (Rgba, Rgba) {
-        if self.light {
+        if self.theme.light {
             return (LIGHT_INK, LIGHT_INK2);
         }
         (INK, INK2)
@@ -310,6 +313,7 @@ impl Popup {
     }
 
     pub fn open(&mut self, entries: Vec<Entry>, at: POINT, region: RECT) -> Result<()> {
+        self.ensure_ui()?;
         self.reset()?;
         self.entries = entries;
         self.region = region;
@@ -320,11 +324,14 @@ impl Popup {
         panel.settle(rect, anchor, s)?;
         self.launch(panel)?;
         self.draw()?;
+        let Some(hwnd) = self.ui.as_ref().map(|ui| ui.hwnd) else {
+            return Ok(());
+        };
         unsafe {
             let previous = GetForegroundWindow();
-            self.previous = Some(previous).filter(|hwnd| !hwnd.is_invalid() && *hwnd != self.hwnd);
+            self.previous = Some(previous).filter(|was| !was.is_invalid() && *was != hwnd);
             SetWindowPos(
-                self.hwnd,
+                hwnd,
                 Some(HWND_TOPMOST),
                 region.left,
                 region.top,
@@ -332,7 +339,7 @@ impl Popup {
                 region.bottom - region.top,
                 SWP_SHOWWINDOW,
             )?;
-            let _ = SetForegroundWindow(self.hwnd);
+            let _ = SetForegroundWindow(hwnd);
         }
         self.shown = true;
         Ok(())
@@ -357,8 +364,11 @@ impl Popup {
         let Some(previous) = previous else {
             return;
         };
+        let Some(hwnd) = self.ui.as_ref().map(|ui| ui.hwnd) else {
+            return;
+        };
         unsafe {
-            if GetForegroundWindow() != self.hwnd {
+            if GetForegroundWindow() != hwnd {
                 return;
             }
             let _ = SetForegroundWindow(previous);
@@ -394,7 +404,9 @@ impl Popup {
             return Ok(());
         }
         self.pending = Some((level, row));
-        unsafe { SetTimer(Some(self.hwnd), SUB_TIMER, SUB_MS, None) };
+        if let Some(hwnd) = self.ui.as_ref().map(|ui| ui.hwnd) {
+            unsafe { SetTimer(Some(hwnd), SUB_TIMER, SUB_MS, None) };
+        }
         Ok(())
     }
 
@@ -478,9 +490,11 @@ impl Popup {
         }
         let (gone, kept): (Vec<Panel>, Vec<Panel>) = self.leaving.drain(..).partition(Panel::gone);
         self.leaving = kept;
-        let children = self.shell.content.Children()?;
-        for panel in gone {
-            children.Remove(&panel.layer)?;
+        if let Some(ui) = &self.ui {
+            let children = ui.shell.content.Children()?;
+            for panel in gone {
+                children.Remove(&panel.layer)?;
+            }
         }
         if self.live.is_empty() && self.leaving.is_empty() {
             self.hide();
@@ -511,9 +525,14 @@ impl Popup {
         self.previous = None;
         self.picked = None;
         self.focus = 0;
-        let children = self.shell.content.Children()?;
-        for panel in self.live.drain(..).chain(self.leaving.drain(..)) {
-            children.Remove(&panel.layer)?;
+        if let Some(ui) = &self.ui {
+            let children = ui.shell.content.Children()?;
+            for panel in self.live.drain(..).chain(self.leaving.drain(..)) {
+                children.Remove(&panel.layer)?;
+            }
+        } else {
+            self.live.clear();
+            self.leaving.clear();
         }
         self.hide();
         Ok(())
@@ -524,15 +543,21 @@ impl Popup {
             return;
         }
         self.shown = false;
+        let Some(hwnd) = self.ui.as_ref().map(|ui| ui.hwnd) else {
+            return;
+        };
         unsafe {
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
+            let _ = ShowWindow(hwnd, SW_HIDE);
         }
     }
 
     fn stop(&mut self) {
         self.pending = None;
+        let Some(hwnd) = self.ui.as_ref().map(|ui| ui.hwnd) else {
+            return;
+        };
         unsafe {
-            let _ = KillTimer(Some(self.hwnd), SUB_TIMER);
+            let _ = KillTimer(Some(hwnd), SUB_TIMER);
         }
     }
 
@@ -666,15 +691,15 @@ impl Popup {
         panel.hot = row;
         let glow: CompositionObject = panel.glow.cast()?;
         let Some(index) = row else {
-            return self.motion.fade(&glow, 0.0, 140, 0);
+            return self.shared.motion.fade(&glow, 0.0, 140, 0);
         };
         let top = (panel.rows[index].top * s).round();
         if was.is_some() {
-            return self.motion.spring(&glow, h!("Offset.Y"), top, 0.32, 0.86);
+            return self.shared.motion.spring(&glow, h!("Offset.Y"), top, 0.32, 0.86);
         }
         panel.glow.StopAnimation(h!("Offset.Y"))?;
         panel.glow.SetOffset(Vector3::new((PAD * s).round(), top, 0.0))?;
-        self.motion.fade(&glow, 1.0, 120, 0)
+        self.shared.motion.fade(&glow, 1.0, 120, 0)
     }
 
     fn attach(&mut self, level: usize, row: usize, mut panel: Panel) -> Result<()> {
@@ -697,17 +722,23 @@ impl Popup {
         panel.show_at = Some(self.clock + SHOW_AFTER_MS * TEMPO / 1000.0);
         panel.want = true;
         panel.place(self.scale)?;
-        self.shell.content.Children()?.InsertAtTop(&panel.layer)?;
+        let Some(ui) = &self.ui else {
+            return Ok(());
+        };
+        ui.shell.content.Children()?.InsertAtTop(&panel.layer)?;
         self.live.push(panel);
         self.wake();
         Ok(())
     }
 
     fn draw(&self) -> Result<()> {
+        let Some(ui) = &self.ui else {
+            return Ok(());
+        };
         let s = self.scale;
         let shapes: Vec<Shape> = self.live.iter().chain(&self.leaving).map(Panel::shape).collect();
         let below = self.room().Y + RADIUS * 8.0;
-        self.shell.paint(&shapes, below, None, &[], FLAT, s)?;
+        ui.shell.paint(&shapes, below, None, &[], FLAT, s)?;
         for panel in self.live.iter().chain(&self.leaving) {
             panel.place(s)?;
         }
@@ -797,7 +828,7 @@ impl Popup {
         shape.SetCornerRadius(Vector2::new(r, r))?;
         shape.SetSize(span)?;
         let fill = self.comp.CreateSpriteShapeWithGeometry(&shape)?;
-        let glow_tone = if self.light { LIGHT_GLOW } else { GLOW };
+        let glow_tone = if self.theme.light { LIGHT_GLOW } else { GLOW };
         fill.SetFillBrush(&self.comp.CreateColorBrushWithColor(glow_tone)?)?;
         let glow = self.comp.CreateShapeVisual()?;
         glow.SetSize(span)?;
@@ -822,7 +853,7 @@ impl Popup {
             want: true,
             hot: None,
             layer,
-            blur: self.blur.brush(0.0)?,
+            blur: self.shared.blur.brush(0.0)?,
             glow,
         };
         Ok((panel, sheet))
@@ -832,7 +863,7 @@ impl Popup {
         let s = self.scale;
         let hair = s.max(1.0).round();
         let rule = self.comp.CreateSpriteVisual()?;
-        let hair_tone = if self.light { LIGHT_HAIR } else { HAIR };
+        let hair_tone = if self.theme.light { LIGHT_HAIR } else { HAIR };
         rule.SetBrush(&self.comp.CreateColorBrushWithColor(hair_tone)?)?;
         rule.SetSize(Vector2::new(((width - RULE_INSET * 2.0) * s).round(), hair))?;
         rule.SetOffset(Vector3::new((RULE_INSET * s).round(), (mid - hair / 2.0).round(), 0.0))?;

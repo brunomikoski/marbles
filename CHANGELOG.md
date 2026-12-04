@@ -82,6 +82,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- Marbles uses much less CPU and memory across the board, with the same glass and motion: opening cards, menus and settings uses roughly five times less CPU, session turns use under a fifth as much, idle memory drops by about 1.5–2 MB, and closed cards and settings release their visuals right away.
 - Numbers count to their new value. When a price, a rate or any other number changes on a marble or on an open card (its tiles and usage meters), it runs through the values in between and settles on the new one, while everything else holds still. A usage bar grows or shrinks along with its number. Changed words still crossfade, now without the moment where the marble looked empty, and an update that changes nothing on screen no longer redraws it.
 - Marbles works less hard while your AI sessions take turns on the Claude marble: it uses less than half the CPU it did, with the same look.
 - A card now rises out of its marble as one liquid shape: the join flares smoothly into the card and into the marble, and a small round marble stretches up into its card like a drop instead of hanging from a thin stalk. A marble that needs you lets its colour climb the join and fade softly into the bottom of its card, instead of stopping in a hard line under it.

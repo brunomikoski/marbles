@@ -14,7 +14,7 @@ use windows::UI::Composition::{
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::{self, Painter, Rgba, Symbol};
-use crate::glass::{argb, color, ms, Motion};
+use crate::glass::{argb, color, ms, Motion, Shared};
 use crate::icon::Icon;
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{Ask, Compose, Delivery, Glyph, Item, Meter, Note, Outcome, Pager, Part, Player, Section, Slot, Tile, Timeline, Tone};
@@ -458,7 +458,7 @@ enum Block {
 pub struct Card {
     hwnd: HWND,
     comp: Compositor,
-    motion: Motion,
+    motion: Rc<Motion>,
     painter: Rc<Painter>,
     scale: f32,
     palette: Palette,
@@ -489,13 +489,13 @@ pub struct Card {
 }
 
 impl Card {
-    pub fn new(comp: &Compositor, hwnd: HWND, painter: Rc<Painter>, scale: f32, light: bool) -> Result<Self> {
+    pub fn new(comp: &Compositor, shared: &Shared, hwnd: HWND, painter: Rc<Painter>, scale: f32, light: bool) -> Result<Self> {
         let palette = Palette::new(light);
         let (holder, glow, glow_shape) = dress(comp, scale, palette.glow)?;
         Ok(Self {
             hwnd,
             comp: comp.clone(),
-            motion: Motion::new(comp)?,
+            motion: shared.motion.clone(),
             painter,
             scale,
             palette,
@@ -556,15 +556,51 @@ impl Card {
         self.gear = None;
         self.chip = None;
         self.clock = None;
+        self.counters.clear();
         self.held = None;
         self.art.replace(None);
         self.hot = None;
         self.hot_button = None;
         self.hot_gear = false;
         self.pressed = None;
+        self.slide = None;
         self.seen.clear();
         self.field = None;
         self.typing = None;
+        self.landed = false;
+        Ok(())
+    }
+
+    pub fn clear(&mut self) -> Result<()> {
+        if self.sheet.is_none()
+            && self.content.is_none()
+            && self.spots.is_empty()
+            && self.buttons.is_empty()
+            && self.counters.is_empty()
+            && self.field.is_none()
+        {
+            return Ok(());
+        }
+        if let Some(sheet) = self.sheet.take() {
+            self.holder.Children()?.Remove(&sheet)?;
+        }
+        self.glow.SetOpacity(0.0)?;
+        self.content = None;
+        self.spots.clear();
+        self.buttons.clear();
+        self.gear = None;
+        self.chip = None;
+        self.clock = None;
+        self.counters.clear();
+        self.held = None;
+        self.hot = None;
+        self.hot_button = None;
+        self.hot_gear = false;
+        self.pressed = None;
+        self.slide = None;
+        self.field = None;
+        self.typing = None;
+        self.landed = false;
         Ok(())
     }
 

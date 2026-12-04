@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
@@ -170,6 +171,29 @@ impl Drop for Handle {
     }
 }
 
+struct Session(*mut c_void);
+
+unsafe impl Send for Session {}
+
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+fn session() -> Result<*mut c_void, String> {
+    let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(session) = guard.as_ref() {
+        return Ok(session.0);
+    }
+    let handle = unsafe { WinHttpOpen(w!("SmartDock/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0) };
+    if handle.is_null() {
+        return Err("no session".into());
+    }
+    unsafe {
+        let _ = WinHttpSetTimeouts(handle, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS);
+        let _ = WinHttpSetOption(Some(handle), WINHTTP_OPTION_DECOMPRESSION, Some(&DECOMPRESS_ALL.to_ne_bytes()));
+    }
+    *guard = Some(Session(handle));
+    Ok(handle)
+}
+
 pub fn google(url: &str) -> bool {
     host(url) == GOOGLE_API
 }
@@ -226,14 +250,9 @@ pub fn call(method: &str, url: &str, headers: &[(&str, &str)], body: &[u8]) -> R
     }
     path.push(0);
     let secure = url.starts_with("https://");
+    let session = session()?;
     unsafe {
-        let session = Handle(WinHttpOpen(w!("SmartDock/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
-        if session.0.is_null() {
-            return Err("no session".into());
-        }
-        let _ = WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS);
-        let _ = WinHttpSetOption(Some(session.0), WINHTTP_OPTION_DECOMPRESSION, Some(&DECOMPRESS_ALL.to_ne_bytes()));
-        let connect = Handle(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), parts.nPort, 0));
+        let connect = Handle(WinHttpConnect(session, PCWSTR(host.as_ptr()), parts.nPort, 0));
         if connect.0.is_null() {
             return Err("no connection".into());
         }

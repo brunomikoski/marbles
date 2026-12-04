@@ -14,6 +14,7 @@ use windows::UI::Composition::Compositor;
 
 use crate::draw::Painter;
 use crate::gap::{self, Gap, Reading, Scanner};
+use crate::glass::Shared;
 use crate::island::{self, Island};
 use crate::spot::{self, Aim, Place, Seat, Spot, Want};
 use crate::stage::{Look, Stage};
@@ -41,7 +42,7 @@ pub(crate) struct Rail {
 }
 
 impl Rail {
-    pub fn new(comp: &Compositor, bar: Taskbar, hwnd: HWND) -> Result<Rail> {
+    pub fn new(comp: &Compositor, shared: &Shared, bar: Taskbar, hwnd: HWND) -> Result<Rail> {
         let style = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
         let stage_hwnd = crate::create_window(w!("IslandSpikeStage"), Some(crate::stage_proc), None, style)?;
         unsafe { SetLayeredWindowAttributes(stage_hwnd, COLORREF(0), 255, LWA_ALPHA)? };
@@ -50,7 +51,7 @@ impl Rail {
         let capsule = crate::capsule(&bar, &rect);
         let painter = Rc::new(Painter::new(comp, bar.scale)?);
         let look = Look { scale: bar.scale, stem: capsule, theme: bar.theme };
-        let stage = Stage::new(comp, stage_hwnd, target, root, look)?;
+        let stage = Stage::new(comp, shared, stage_hwnd, target, root, look)?;
         crate::appbar(hwnd, ABM_NEW);
         Ok(Rail {
             thickness: bar.thickness(&rect),
@@ -67,9 +68,9 @@ impl Rail {
         })
     }
 
-    pub fn open(comp: &Compositor, bar: Taskbar) -> Result<Rail> {
+    pub fn open(comp: &Compositor, shared: &Shared, bar: Taskbar) -> Result<Rail> {
         let hwnd = crate::create_window(w!("IslandSpikeRail"), Some(crate::rail_proc), None, WS_EX_NOACTIVATE)?;
-        Rail::new(comp, bar, hwnd)
+        Rail::new(comp, shared, bar, hwnd)
     }
 
     fn close(self) {
@@ -235,7 +236,8 @@ impl App {
         let rail = &self.rails[lane.rail];
         let status = lane.island.status().clone();
         let quiet = lane.island.quiet;
-        let mut island = Island::new(&self.comp, rail.painter.clone(), rail.bar.scale, rail.capsule, status, rail.bar.theme.light)?;
+        let mut island =
+            Island::new(&self.comp, &self.shared, rail.painter.clone(), rail.bar.scale, rail.capsule, status, rail.bar.theme.light)?;
         island.quiet = quiet;
         self.lanes[at].island = island;
         Ok(())
@@ -302,7 +304,7 @@ impl App {
                 continue;
             }
             let id = bar.id.clone();
-            match Rail::open(&self.comp, bar) {
+            match Rail::open(&self.comp, &self.shared, bar) {
                 Ok(rail) => {
                     note!("a taskbar on {id} joined");
                     rebuilt.push(true);

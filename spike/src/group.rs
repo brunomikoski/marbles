@@ -249,6 +249,7 @@ impl App {
             plan.push(vec![FIRST.to_string()]);
         }
         self.layout = plan;
+        self.watchers.ensure(&self.layout);
         self.project()
     }
 
@@ -279,7 +280,15 @@ impl App {
                     let status = self.choice(&members, Instant::now()).status;
                     let at = self.rail_for(&ids[0]);
                     let rail = &self.rails[at];
-                    let island = Island::new(&self.comp, rail.painter.clone(), rail.bar.scale, rail.capsule, status, rail.bar.theme.light)?;
+                    let island = Island::new(
+                        &self.comp,
+                        &self.shared,
+                        rail.painter.clone(),
+                        rail.bar.scale,
+                        rail.capsule,
+                        status,
+                        rail.bar.theme.light,
+                    )?;
                     Lane { ids, island, current: None, rail: at, seat: None }
                 }
             };

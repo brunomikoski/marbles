@@ -1,23 +1,24 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f32::consts::{PI, TAU};
+use std::rc::Rc;
 
 use windows::core::{implement, Interface, Ref, Result};
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FILL_MODE, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING,
+    D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FILL_MODE, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING,
 };
-use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Factory, ID2D1Geometry, D2D1_FACTORY_TYPE_MULTI_THREADED};
+use windows::Win32::Graphics::Direct2D::{ID2D1Factory, ID2D1Geometry};
 use windows::Win32::System::WinRT::Graphics::Direct2D::{IGeometrySource2DInterop, IGeometrySource2DInterop_Impl};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionColorGradientStop, CompositionGradientBrush, CompositionLinearGradientBrush, CompositionMappingMode,
-    CompositionMaskBrush, CompositionPath, CompositionPathGeometry, CompositionRadialGradientBrush, CompositionSpriteShape, Compositor,
-    ContainerVisual, InsetClip, ShapeVisual, SpriteVisual,
+    CompositionColorGradientStop, CompositionGradientBrush, CompositionLinearGradientBrush, CompositionMappingMode, CompositionMaskBrush,
+    CompositionPath, CompositionPathGeometry, CompositionRadialGradientBrush, CompositionSpriteShape, Compositor, ContainerVisual,
+    InsetClip, ShapeVisual, SpriteVisual,
 };
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::Rgba;
-use crate::glass::{argb, color, Blur, Motion};
+use crate::glass::{argb, color, Blur, Motion, Shared};
 use crate::shade;
 use crate::taskbar::{Edge, Theme};
 
@@ -52,28 +53,13 @@ const POP_END: f32 = BURST_AT + BURST_TIME;
 pub type Tinted = (f32, f32, (Rgba, f32), Option<f32>);
 const TINT_TOP: f32 = -4.0;
 const TINT_FULL: f32 = 7.5;
-const TINT_RAMP: [(f32, f32); 7] = [
-    (0.0, 0.0),
-    (0.18, 0.06),
-    (0.36, 0.25),
-    (0.52, 0.52),
-    (0.68, 0.78),
-    (0.85, 0.95),
-    (1.0, 1.0),
-];
+const TINT_RAMP: [(f32, f32); 7] = [(0.0, 0.0), (0.18, 0.06), (0.36, 0.25), (0.52, 0.52), (0.68, 0.78), (0.85, 0.95), (1.0, 1.0)];
 const GLOW_REACH: f32 = 96.0;
 const GLOW_RISE: f32 = 46.0;
 const GLOW_BASE: f32 = 6.0;
 const GLOW_PEAK: f32 = 0.22;
 const GLOW_LIGHT_SCALE: f32 = 0.7;
-const GLOW: [(f32, f32); 6] = [
-    (0.0, 1.0),
-    (0.22, 0.76),
-    (0.45, 0.44),
-    (0.68, 0.18),
-    (0.86, 0.05),
-    (1.0, 0.0),
-];
+const GLOW: [(f32, f32); 6] = [(0.0, 1.0), (0.22, 0.76), (0.45, 0.44), (0.68, 0.18), (0.86, 0.05), (1.0, 0.0)];
 const SHEEN_CUTOUT: [(f32, f32); 4] = [(0.0, 1.0), (0.45, 0.85), (0.75, 0.35), (1.0, 0.0)];
 const SEAM_RAMP: [(f32, f32); 5] = [(0.0, 0.0), (0.25, 0.16), (0.5, 0.5), (0.75, 0.84), (1.0, 1.0)];
 const CLEAR: Rgba = Rgba(0.0, 0.0, 0.0, 0.0);
@@ -335,12 +321,8 @@ fn burst(out: &mut Vec<Shape>, cx: f32, cy: f32, t: f32, at: usize) {
     }
 }
 
-fn reach(spring: &Spring, target: bool) -> f32 {
-    if target {
-        return spring.target().max(0.0);
-    }
-    spring.x.max(0.0)
-}
+// Islands may sit at both ends of a taskbar. Tracing each cluster of touching shapes on its own keeps the
+// work to the pixels around the glass, not the whole stretch between them.
 
 // The islands of one taskbar in edge space, in logical px: u runs along the taskbar, v grows towards the
 // screen edge, so the head always rises towards smaller v whichever edge the taskbar is on. Each segment is
@@ -628,18 +610,26 @@ impl Morph {
         self.head.x.to(to, 0.36, 0.82);
     }
 
+    #[cfg(test)]
     pub fn tints(&self) -> Vec<Tinted> {
-        self.layout(false)
-            .into_iter()
-            .zip(&self.segments)
-            .filter(|((_, width), _)| *width > 0.5)
-            .map(|((cx, width), segment)| {
-                let (ink, amount) = segment.tint.tinted();
-                let on = (1.0 - segment.hang.x / self.float_height()).clamp(0.0, 1.0) * segment.ink();
-                let neck = (self.head.on && segment.key == self.focus).then(|| self.neck(cx, width).0);
-                (cx, width / 2.0, (ink, amount * on), neck)
-            })
-            .collect()
+        let mut out = Vec::with_capacity(self.segments.len());
+        self.tints_into(&mut out);
+        out
+    }
+
+    pub fn tints_into(&self, out: &mut Vec<Tinted>) {
+        out.clear();
+        for segment in &self.segments {
+            let width = segment.width.x.max(0.0);
+            if width <= 0.5 {
+                continue;
+            }
+            let cx = segment.x.x;
+            let (ink, amount) = segment.tint.tinted();
+            let on = (1.0 - segment.hang.x / self.float_height()).clamp(0.0, 1.0) * segment.ink();
+            let neck = (self.head.on && segment.key == self.focus).then(|| self.neck(cx, width).0);
+            out.push((cx, width / 2.0, (ink, amount * on), neck));
+        }
     }
 
     pub fn veil(&self, key: &str) -> f32 {
@@ -652,21 +642,24 @@ impl Morph {
 
     pub fn segment(&self, key: &str) -> Option<(f32, f32)> {
         let at = self.showing(key)?;
-        self.layout(false).get(at).copied()
+        let segment = &self.segments[at];
+        Some((segment.x.x, segment.width.x.max(0.0)))
     }
 
     pub fn room(&self, key: &str) -> Option<(f32, f32)> {
         let at = self.showing(key)?;
-        let placed = self.layout(false);
-        let (cx, width) = placed[at];
+        let segment = &self.segments[at];
+        let (cx, width) = (segment.x.x, segment.width.x.max(0.0));
         let (mut low, mut high) = (cx - width / 2.0, cx + width / 2.0);
-        if !self.segments[at].width.moving() {
+        if !segment.width.moving() {
             return Some((low, high));
         }
-        for (&(x, other), segment) in placed.iter().zip(&self.segments) {
-            if segment.width.moving() {
+        for other_seg in &self.segments {
+            if other_seg.width.moving() {
                 continue;
             }
+            let x = other_seg.x.x;
+            let other = other_seg.width.x.max(0.0);
             if x < cx {
                 low = low.max(x + other / 2.0);
                 continue;
@@ -681,58 +674,56 @@ impl Morph {
         staying.or_else(|| self.segments.iter().position(|segment| segment.key == key && segment.kin.is_none()))
     }
 
-    fn layout(&self, target: bool) -> Vec<(f32, f32)> {
-        self.segments
-            .iter()
-            .map(|segment| {
-                let mut x = segment.x.x;
-                if target {
-                    x = segment.x.target();
-                }
-                (x, reach(&segment.width, target))
-            })
-            .collect()
-    }
-
     pub fn cx(&self) -> f32 {
-        let placed = self.layout(false);
-        if placed.is_empty() {
+        if self.segments.is_empty() {
             return 0.0;
         }
-        let low = placed.iter().map(|(x, width)| x - width / 2.0).fold(f32::MAX, f32::min);
-        let high = placed.iter().map(|(x, width)| x + width / 2.0).fold(f32::MIN, f32::max);
+        let mut low = f32::MAX;
+        let mut high = f32::MIN;
+        for segment in &self.segments {
+            let x = segment.x.x;
+            let width = segment.width.x.max(0.0);
+            low = low.min(x - width / 2.0);
+            high = high.max(x + width / 2.0);
+        }
         (low + high) / 2.0
     }
 
     fn part(&mut self) {
-        let placed = self.layout(false);
-        let keys: Vec<String> = self.segments.iter().map(|segment| segment.key.clone()).collect();
-        let hint = self.hint.clone();
-        for (at, segment) in self.segments.iter_mut().enumerate() {
-            if segment.gone {
+        if !self.segments.iter().any(|segment| !segment.gone && segment.kin.is_some()) {
+            return;
+        }
+        for at in 0..self.segments.len() {
+            if self.segments[at].gone {
                 continue;
             }
-            let Some(kin) = segment.kin.as_ref() else {
+            let Some(kin) = self.segments[at].kin.as_deref() else {
                 continue;
             };
-            if *kin == hint {
+            if kin == self.hint {
                 continue;
             }
-            let Some(other) = keys.iter().position(|key| key == kin) else {
-                segment.kin = None;
+            let Some(other) = self.segments.iter().position(|segment| segment.key == kin) else {
+                self.segments[at].kin = None;
                 continue;
             };
-            let gap = (placed[at].0 - placed[other].0).abs() - (placed[at].1 + placed[other].1) / 2.0;
+            let gap = (self.segments[at].x.x - self.segments[other].x.x).abs()
+                - (self.segments[at].width.x.max(0.0) + self.segments[other].width.x.max(0.0)) / 2.0;
             if gap >= SPACE - 0.5 {
-                segment.kin = None;
+                self.segments[at].kin = None;
             }
         }
     }
 
     fn focus_cx(&self, target: bool) -> f32 {
-        let at = self.segments.iter().position(|segment| segment.key == self.focus);
-        match at.and_then(|at| self.layout(target).get(at).copied()) {
-            Some((cx, _)) => cx,
+        match self.segments.iter().find(|segment| segment.key == self.focus) {
+            Some(segment) => {
+                if target {
+                    segment.x.target()
+                } else {
+                    segment.x.x
+                }
+            }
             None => self.cx(),
         }
     }
@@ -845,10 +836,16 @@ impl Morph {
     pub fn step(&mut self, dt: f32) {
         self.clock += dt;
         let now = self.clock;
-        let (due, waiting): (Vec<_>, Vec<_>) = self.cues.drain(..).partition(|(at, _)| *at <= now);
-        self.cues = waiting;
-        for (_, cue) in due {
-            self.cue(cue);
+        if !self.cues.is_empty() {
+            let mut i = 0;
+            while i < self.cues.len() {
+                if self.cues[i].0 <= now {
+                    let (_, cue) = self.cues.remove(i);
+                    self.cue(cue);
+                } else {
+                    i += 1;
+                }
+            }
         }
         if self.relax.is_some_and(|at| at <= now) {
             self.relax = None;
@@ -876,14 +873,23 @@ impl Morph {
         }
     }
 
+    #[cfg(test)]
     pub fn shapes(&self) -> Vec<Shape> {
+        let mut out = Vec::with_capacity(self.segments.len() + 2);
+        self.shapes_into(&mut out);
+        out
+    }
+
+    pub fn shapes_into(&self, out: &mut Vec<Shape>) {
+        out.clear();
         let g = self.bulge.x;
-        let mut out = Vec::new();
         let mut focus = None;
-        for (at, ((cx, width), segment)) in self.layout(false).into_iter().zip(&self.segments).enumerate() {
+        for (at, segment) in self.segments.iter().enumerate() {
+            let width = segment.width.x.max(0.0);
             if width < 0.5 {
                 continue;
             }
+            let cx = segment.x.x;
             let kin = segment.kin.as_ref().and_then(|kin| self.segments.iter().position(|other| other.key == *kin));
             let group = kin.unwrap_or(at) as u32;
             let mut swell = segment.lift.x * LIFT;
@@ -900,14 +906,14 @@ impl Morph {
             let cy = self.bar_mid - self.height(segment);
             out.push(Shape { cx, cy, hw, hh: half, r: half, group, k: K });
             if let Some(pop) = &segment.pop {
-                burst(&mut out, cx, cy, pop.t, at);
+                burst(out, cx, cy, pop.t, at);
             }
             if segment.key == self.focus {
                 focus = Some((cx, width, half, group));
             }
         }
         if !self.head.on {
-            return out;
+            return;
         }
         let (hw, hh) = (self.head.w.x, self.head.h.x);
         let centre = self.head_centre();
@@ -915,7 +921,7 @@ impl Morph {
         let head_group = focus.map_or(u32::MAX, |f| f.3);
         out.push(Shape { cx: centre.X, cy: centre.Y, hw: hw / 2.0, hh: hh / 2.0, r, group: head_group, k: K });
         let Some((cx, width, half, group)) = focus else {
-            return out;
+            return;
         };
         let top = self.bar_mid - half;
         let gap = top - self.head.b.x;
@@ -924,7 +930,6 @@ impl Morph {
             let cy = (top + self.head.b.x) / 2.0;
             out.push(Shape { cx: nx, cy, hw: nw / 2.0, hh: gap / 2.0 + 4.0, r: (nw / 2.0).min(8.0), group, k: NECK_BLEND });
         }
-        out
     }
 
     fn neck(&self, cx: f32, width: f32) -> (f32, f32) {
@@ -990,7 +995,14 @@ impl Frame {
 fn rbox(x: f32, y: f32, s: &Shape) -> f32 {
     let qx = (x - s.cx).abs() - s.hw + s.r;
     let qy = (y - s.cy).abs() - s.hh + s.r;
-    qx.max(qy).min(0.0) + qx.max(0.0).hypot(qy.max(0.0)) - s.r
+    let inside = qx.max(qy).min(0.0);
+    let outside = match (qx > 0.0, qy > 0.0) {
+        (true, true) => (qx * qx + qy * qy).sqrt(),
+        (true, false) => qx,
+        (false, true) => qy,
+        (false, false) => 0.0,
+    };
+    inside + outside - s.r
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
@@ -998,6 +1010,20 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
     a.min(b) - h * h * k * 0.25
 }
 
+fn field_grouped(grouped: &[Shape], spans: &[(usize, usize)], x: f32, y: f32) -> f32 {
+    let mut best = 1e4f32;
+    for &(start, end) in spans {
+        let first = &grouped[start];
+        let mut d = rbox(x, y, first);
+        for other in &grouped[start + 1..end] {
+            d = smin(d, rbox(x, y, other), first.k.max(other.k));
+        }
+        best = best.min(d);
+    }
+    best
+}
+
+#[cfg(test)]
 fn field(shapes: &[Shape], x: f32, y: f32) -> f32 {
     let mut best = 1e4f32;
     for (i, shape) in shapes.iter().enumerate() {
@@ -1015,42 +1041,158 @@ fn field(shapes: &[Shape], x: f32, y: f32) -> f32 {
     best
 }
 
+const KAPPA: f32 = 0.552_284_8;
+const BLOCK: usize = 8;
+
+#[derive(Clone, Copy)]
+struct Capsule {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    r: f32,
+}
+
+impl Capsule {
+    fn from_shape(s: &Shape, frame: Frame, scale: f32) -> Option<Self> {
+        if s.hw <= 0.0 || s.hh <= 0.0 {
+            return None;
+        }
+        let p0 = frame.point(Vector2::new((s.cx - s.hw) * scale, (s.cy - s.hh) * scale));
+        let p1 = frame.point(Vector2::new((s.cx + s.hw) * scale, (s.cy + s.hh) * scale));
+        let (left, right) = (p0.X.min(p1.X), p0.X.max(p1.X));
+        let (top, bottom) = (p0.Y.min(p1.Y), p0.Y.max(p1.Y));
+        let r = (s.r.max(0.0).min(s.hw).min(s.hh) * scale).min((right - left) * 0.5).min((bottom - top) * 0.5);
+        Some(Self { left, top, right, bottom, r })
+    }
+
+    #[cfg(test)]
+    fn sample(self) -> Vec<Vector2> {
+        const STEPS: usize = 16;
+        let mut out = Vec::with_capacity(STEPS * 4 + 4);
+        if self.r <= 1e-4 {
+            out.push(Vector2::new(self.left, self.top));
+            out.push(Vector2::new(self.right, self.top));
+            out.push(Vector2::new(self.right, self.bottom));
+            out.push(Vector2::new(self.left, self.bottom));
+            return out;
+        }
+        let r = self.r;
+        let corners = [
+            (self.right - r, self.top + r, -PI * 0.5, 0.0),
+            (self.right - r, self.bottom - r, 0.0, PI * 0.5),
+            (self.left + r, self.bottom - r, PI * 0.5, PI),
+            (self.left + r, self.top + r, PI, PI * 1.5),
+        ];
+        for (cx, cy, a0, a1) in corners {
+            for step in 0..=STEPS {
+                let a = a0 + (a1 - a0) * (step as f32 / STEPS as f32);
+                out.push(Vector2::new(cx + r * a.cos(), cy + r * a.sin()));
+            }
+        }
+        out
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum Piece {
+    Capsule(Shape),
+    Loops(Vec<Vec<Vector2>>),
+}
+
+#[derive(Default)]
+struct Scratch {
+    grouped: Vec<Shape>,
+    spans: Vec<(usize, usize)>,
+    values: Vec<f32>,
+    vert_stamp: Vec<u32>,
+    stamp: u32,
+    links: Vec<[u32; 2]>,
+    seen: Vec<bool>,
+    active_edges: Vec<u32>,
+}
+
+impl Scratch {
+    fn shrink(&mut self) {
+        self.values = Vec::new();
+        self.vert_stamp = Vec::new();
+        self.stamp = 0;
+        self.links = Vec::new();
+        self.seen = Vec::new();
+        self.active_edges = Vec::new();
+    }
+}
+
 // Marching squares over the same smooth-union field the mock's shader draws, so the outline
-// keeps the mock's blob-like rise; returns closed loops in physical pixels.
+// keeps the mock's blob-like rise; returns closed loops or analytic capsules in physical pixels.
 #[derive(Default)]
 pub struct Tracer {
     scale: f32,
-    traced: Vec<(Vec<Shape>, Vec<Vec<Vector2>>)>,
+    traced: Vec<(Vec<Shape>, Piece)>,
+    scratch: Scratch,
 }
 
 impl Tracer {
+    #[cfg(test)]
     pub fn trace(&mut self, shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
+        self.trace_pieces(shapes, scale);
+        let flat = Frame { edge: Edge::Bottom, depth: 0.0 };
+        let mut out = Vec::new();
+        for piece in self.pieces() {
+            match piece {
+                Piece::Capsule(s) => {
+                    if let Some(c) = Capsule::from_shape(s, flat, scale) {
+                        out.push(c.sample());
+                    }
+                }
+                Piece::Loops(loops) => out.extend(loops.iter().cloned()),
+            }
+        }
+        out
+    }
+
+    pub(crate) fn trace_pieces(&mut self, shapes: &[Shape], scale: f32) -> bool {
         if scale != self.scale {
             self.traced.clear();
             self.scale = scale;
         }
-        let traced: Vec<(Vec<Shape>, Vec<Vec<Vector2>>)> = clusters(shapes)
-            .into_iter()
-            .map(|cluster| {
-                let loops = match self.traced.iter().find(|(known, _)| *known == cluster) {
-                    Some((_, loops)) => loops.clone(),
-                    None => outline(&cluster, scale).into_iter().map(straighten).collect(),
-                };
-                (cluster, loops)
-            })
-            .collect();
-        self.traced = traced;
-        self.traced.iter().flat_map(|(_, loops)| loops.iter().cloned()).collect()
+        let grouped = clusters(shapes);
+        let unchanged =
+            grouped.len() == self.traced.len() && grouped.iter().zip(&self.traced).all(|(cluster, (known, _))| cluster == known);
+        if unchanged {
+            return false;
+        }
+        let mut next: Vec<(Vec<Shape>, Piece)> = Vec::with_capacity(grouped.len());
+        let mut multi = false;
+        for cluster in grouped {
+            let piece = if cluster.len() == 1 {
+                Piece::Capsule(cluster[0])
+            } else {
+                multi = true;
+                match self.traced.iter().find(|(known, _)| *known == cluster) {
+                    Some((_, piece)) => piece.clone(),
+                    None => Piece::Loops(outline_fast(&cluster, scale, &mut self.scratch).into_iter().map(straighten).collect()),
+                }
+            };
+            next.push((cluster, piece));
+        }
+        if !multi && self.scratch.links.capacity() > 16_384 {
+            self.scratch.shrink();
+        }
+        self.traced = next;
+        true
+    }
+
+    fn pieces(&self) -> impl Iterator<Item = &Piece> {
+        self.traced.iter().map(|(_, piece)| piece)
     }
 }
 
 fn touching(a: &Shape, b: &Shape) -> bool {
-    let reach = a.k.max(b.k) + 4.0;
+    let reach = if a.group == b.group { a.k.max(b.k) + 4.0 } else { 2.0 };
     (a.cx - b.cx).abs() <= a.hw + b.hw + reach && (a.cy - b.cy).abs() <= a.hh + b.hh + reach
 }
 
-// Islands may sit at both ends of a taskbar. Tracing each cluster of touching shapes on its own keeps the
-// work to the pixels around the glass, not the whole stretch between them.
 fn clusters(shapes: &[Shape]) -> Vec<Vec<Shape>> {
     let mut of: Vec<usize> = (0..shapes.len()).collect();
     for a in 0..shapes.len() {
@@ -1073,7 +1215,24 @@ fn clusters(shapes: &[Shape]) -> Vec<Vec<Shape>> {
         .collect()
 }
 
-fn outline(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
+fn group_shapes(shapes: &[Shape], grouped: &mut Vec<Shape>, spans: &mut Vec<(usize, usize)>) {
+    grouped.clear();
+    spans.clear();
+    grouped.extend_from_slice(shapes);
+    grouped.sort_unstable_by_key(|s| s.group);
+    let mut start = 0;
+    while start < grouped.len() {
+        let g = grouped[start].group;
+        let mut end = start + 1;
+        while end < grouped.len() && grouped[end].group == g {
+            end += 1;
+        }
+        spans.push((start, end));
+        start = end;
+    }
+}
+
+fn outline_fast(shapes: &[Shape], scale: f32, scratch: &mut Scratch) -> Vec<Vec<Vector2>> {
     let pad = shapes.iter().map(|s| s.k).fold(K, f32::max) / 2.0 + 2.0;
     let left = shapes.iter().map(|s| s.cx - s.hw).fold(f32::MAX, f32::min) - pad;
     let right = shapes.iter().map(|s| s.cx + s.hw).fold(f32::MIN, f32::max) + pad;
@@ -1083,92 +1242,155 @@ fn outline(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
     let (x0, y0) = ((left * scale).floor(), (top * scale).floor());
     let w = ((right * scale - x0) / cell).ceil() as usize + 1;
     let h = ((bottom * scale - y0) / cell).ceil() as usize + 1;
-    let mut values = vec![0f32; w * h];
-    for j in 0..h {
-        for i in 0..w {
-            values[j * w + i] = field(shapes, (x0 + i as f32 * cell) / scale, (y0 + j as f32 * cell) / scale);
-        }
+    if w < 2 || h < 2 {
+        return Vec::new();
     }
 
+    group_shapes(shapes, &mut scratch.grouped, &mut scratch.spans);
+    let vlen = w * h;
+    let elen = vlen * 2;
     let none = u32::MAX;
-    let mut links = vec![[none; 2]; w * h * 2];
+    if scratch.values.len() < vlen {
+        scratch.values.resize(vlen, 0.0);
+        scratch.vert_stamp.resize(vlen, 0);
+    }
+    if scratch.links.len() < elen {
+        scratch.links.resize(elen, [none; 2]);
+        scratch.seen.resize(elen, false);
+    }
+    scratch.stamp = scratch.stamp.wrapping_add(1);
+    if scratch.stamp == 0 {
+        scratch.vert_stamp.fill(0);
+        scratch.stamp = 1;
+    }
+    let stamp = scratch.stamp;
+    let h_step = cell / scale;
+    let grouped = &scratch.grouped;
+    let spans = &scratch.spans;
+    let values = &mut scratch.values;
+    let vert_stamp = &mut scratch.vert_stamp;
+    let links = &mut scratch.links;
+    let active_edges = &mut scratch.active_edges;
+    active_edges.clear();
+
     let mut link = |a: usize, b: usize| {
         for (from, to) in [(a, b), (b, a)] {
             let slot = &mut links[from];
             if slot[0] == none {
                 slot[0] = to as u32;
+                active_edges.push(from as u32);
             } else {
                 slot[1] = to as u32;
             }
         }
     };
-    for j in 0..h - 1 {
-        for i in 0..w - 1 {
-            let at = j * w + i;
-            let (a, b, c, d) = (values[at], values[at + 1], values[at + w + 1], values[at + w]);
-            let case = (((a < 0.0) as u8) << 3) | (((b < 0.0) as u8) << 2) | (((c < 0.0) as u8) << 1) | (d < 0.0) as u8;
-            let (t, r, bo, l) = (at * 2, (at + 1) * 2 + 1, (at + w) * 2, at * 2 + 1);
-            let centre = (a + b + c + d) < 0.0;
-            match case {
-                1 | 14 => link(l, bo),
-                2 | 13 => link(bo, r),
-                3 | 12 => link(l, r),
-                4 | 11 => link(t, r),
-                6 | 9 => link(t, bo),
-                7 | 8 => link(t, l),
-                5 if centre => {
-                    link(t, l);
-                    link(r, bo);
+
+    for j0 in (0..h - 1).step_by(BLOCK) {
+        let j1 = (j0 + BLOCK).min(h - 1);
+        let cy = (y0 + (j0 + j1) as f32 * 0.5 * cell) / scale;
+        let dy_span = (j1 - j0) as f32 * h_step;
+        for i0 in (0..w - 1).step_by(BLOCK) {
+            let i1 = (i0 + BLOCK).min(w - 1);
+            let cx = (x0 + (i0 + i1) as f32 * 0.5 * cell) / scale;
+            let dx_span = (i1 - i0) as f32 * h_step;
+            let bound = 0.5 * (dx_span * dx_span + dy_span * dy_span).sqrt() + 0.25 * h_step;
+            if field_grouped(grouped, spans, cx, cy).abs() > bound {
+                continue;
+            }
+            for j in j0..=j1 {
+                let y = (y0 + j as f32 * cell) / scale;
+                let row = j * w;
+                for i in i0..=i1 {
+                    let v = row + i;
+                    if vert_stamp[v] != stamp {
+                        vert_stamp[v] = stamp;
+                        values[v] = field_grouped(grouped, spans, (x0 + i as f32 * cell) / scale, y);
+                    }
                 }
-                5 => {
-                    link(t, r);
-                    link(l, bo);
+            }
+            for j in j0..j1 {
+                for i in i0..i1 {
+                    let at = j * w + i;
+                    let (a, b, c, d) = (values[at], values[at + 1], values[at + w + 1], values[at + w]);
+                    let case = (((a < 0.0) as u8) << 3) | (((b < 0.0) as u8) << 2) | (((c < 0.0) as u8) << 1) | (d < 0.0) as u8;
+                    if case == 0 || case == 15 {
+                        continue;
+                    }
+                    let (t, r, bo, l) = (at * 2, (at + 1) * 2 + 1, (at + w) * 2, at * 2 + 1);
+                    let centre = (a + b + c + d) < 0.0;
+                    match case {
+                        1 | 14 => link(l, bo),
+                        2 | 13 => link(bo, r),
+                        3 | 12 => link(l, r),
+                        4 | 11 => link(t, r),
+                        6 | 9 => link(t, bo),
+                        7 | 8 => link(t, l),
+                        5 if centre => {
+                            link(t, l);
+                            link(r, bo);
+                        }
+                        5 => {
+                            link(t, r);
+                            link(l, bo);
+                        }
+                        10 if centre => {
+                            link(t, r);
+                            link(l, bo);
+                        }
+                        10 => {
+                            link(t, l);
+                            link(r, bo);
+                        }
+                        _ => {}
+                    }
                 }
-                10 if centre => {
-                    link(t, r);
-                    link(l, bo);
-                }
-                10 => {
-                    link(t, l);
-                    link(r, bo);
-                }
-                _ => {}
             }
         }
     }
 
-    let point = |id: usize| {
-        let vertex = id / 2;
-        let (i, j) = ((vertex % w) as f32, (vertex / w) as f32);
-        let v0 = values[vertex];
-        let (v1, dx, dy) = if id.is_multiple_of(2) { (values[vertex + 1], 1.0, 0.0) } else { (values[vertex + w], 0.0, 1.0) };
-        let t = v0 / (v0 - v1);
-        Vector2::new(x0 + (i + t * dx) * cell, y0 + (j + t * dy) * cell)
-    };
-    let mut seen = vec![false; links.len()];
+    let seen = &mut scratch.seen;
     let mut loops = Vec::new();
-    for start in 0..links.len() {
-        if seen[start] || links[start][0] == none {
-            continue;
-        }
-        let mut points = Vec::new();
-        let (mut previous, mut at) = (none, start);
-        loop {
-            seen[at] = true;
-            points.push(point(at));
-            let [p, q] = links[at];
-            let next = if p != previous { p } else { q };
-            if next == none || seen[next as usize] {
-                break;
+    if !active_edges.is_empty() {
+        active_edges.sort_unstable();
+        for &start_u32 in active_edges.iter() {
+            let start = start_u32 as usize;
+            if seen[start] || links[start][0] == none {
+                continue;
             }
-            previous = at as u32;
-            at = next as usize;
+            let mut points = Vec::new();
+            let (mut previous, mut at) = (none, start);
+            loop {
+                seen[at] = true;
+                let vertex = at / 2;
+                let (i, j) = ((vertex % w) as f32, (vertex / w) as f32);
+                let v0 = values[vertex];
+                let (v1, dx, dy) = if at.is_multiple_of(2) { (values[vertex + 1], 1.0, 0.0) } else { (values[vertex + w], 0.0, 1.0) };
+                let t = v0 / (v0 - v1);
+                points.push(Vector2::new(x0 + (i + t * dx) * cell, y0 + (j + t * dy) * cell));
+                let [p, q] = links[at];
+                let next = if p != previous { p } else { q };
+                if next == none || seen[next as usize] {
+                    break;
+                }
+                previous = at as u32;
+                at = next as usize;
+            }
+            if points.len() > 2 {
+                loops.push(points);
+            }
         }
-        if points.len() > 2 {
-            loops.push(points);
+        for &e in active_edges.iter() {
+            links[e as usize] = [none; 2];
+            seen[e as usize] = false;
         }
     }
     loops
+}
+
+#[cfg(test)]
+fn outline(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
+    let mut scratch = Scratch::default();
+    outline_fast(shapes, scale, &mut scratch)
 }
 
 const STRAIGHT: f32 = 0.02;
@@ -1201,17 +1423,24 @@ fn straighten(points: Vec<Vector2>) -> Vec<Vector2> {
     kept
 }
 
+#[derive(Clone)]
+enum Contour {
+    Capsule(Capsule),
+    RimBand(Capsule, f32),
+    Polygon(Vec<Vector2>),
+}
+
 #[implement(IGeometrySource2D, IGeometrySource2DInterop)]
 struct Outline {
-    loops: Vec<Vec<Vector2>>,
+    contours: Vec<Contour>,
     fill: D2D1_FILL_MODE,
     geometry: ID2D1Geometry,
 }
 
 impl Outline {
-    fn new(factory: &ID2D1Factory, loops: Vec<Vec<Vector2>>, fill: D2D1_FILL_MODE) -> Result<Self> {
-        let geometry = build(factory, &loops, fill)?;
-        Ok(Self { loops, fill, geometry })
+    fn new(factory: &ID2D1Factory, contours: Vec<Contour>, fill: D2D1_FILL_MODE) -> Result<Self> {
+        let geometry = build(factory, &contours, fill)?;
+        Ok(Self { contours, fill, geometry })
     }
 }
 
@@ -1223,27 +1452,133 @@ impl IGeometrySource2DInterop_Impl for Outline_Impl {
     }
 
     fn TryGetGeometryUsingFactory(&self, factory: Ref<'_, ID2D1Factory>) -> Result<ID2D1Geometry> {
-        build(factory.ok()?, &self.loops, self.fill)
+        build(factory.ok()?, &self.contours, self.fill)
     }
 }
 
-fn build(factory: &ID2D1Factory, loops: &[Vec<Vector2>], fill: D2D1_FILL_MODE) -> Result<ID2D1Geometry> {
+fn bezier(c1: Vector2, c2: Vector2, end: Vector2) -> D2D1_BEZIER_SEGMENT {
+    D2D1_BEZIER_SEGMENT { point1: c1, point2: c2, point3: end }
+}
+
+fn build(factory: &ID2D1Factory, contours: &[Contour], fill: D2D1_FILL_MODE) -> Result<ID2D1Geometry> {
     unsafe {
         let path = factory.CreatePathGeometry()?;
         let sink = path.Open()?;
         sink.SetFillMode(fill);
-        for points in loops {
-            sink.BeginFigure(points[0], D2D1_FIGURE_BEGIN_FILLED);
-            sink.AddLines(&points[1..]);
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        for contour in contours {
+            match contour {
+                Contour::Capsule(c) => {
+                    if c.right <= c.left || c.bottom <= c.top {
+                        continue;
+                    }
+                    let r = c.r;
+                    if r <= 1e-4 {
+                        sink.BeginFigure(Vector2::new(c.left, c.top), D2D1_FIGURE_BEGIN_FILLED);
+                        sink.AddLines(&[Vector2::new(c.right, c.top), Vector2::new(c.right, c.bottom), Vector2::new(c.left, c.bottom)]);
+                        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                        continue;
+                    }
+                    let k = r * KAPPA;
+                    let flat_x = c.right - r > c.left + r + 1e-4;
+                    let flat_y = c.bottom - r > c.top + r + 1e-4;
+                    sink.BeginFigure(Vector2::new(c.left + r, c.top), D2D1_FIGURE_BEGIN_FILLED);
+                    if flat_x {
+                        sink.AddLine(Vector2::new(c.right - r, c.top));
+                    }
+                    sink.AddBezier(&bezier(
+                        Vector2::new(c.right - r + k, c.top),
+                        Vector2::new(c.right, c.top + r - k),
+                        Vector2::new(c.right, c.top + r),
+                    ));
+                    if flat_y {
+                        sink.AddLine(Vector2::new(c.right, c.bottom - r));
+                    }
+                    sink.AddBezier(&bezier(
+                        Vector2::new(c.right, c.bottom - r + k),
+                        Vector2::new(c.right - r + k, c.bottom),
+                        Vector2::new(c.right - r, c.bottom),
+                    ));
+                    if flat_x {
+                        sink.AddLine(Vector2::new(c.left + r, c.bottom));
+                    }
+                    sink.AddBezier(&bezier(
+                        Vector2::new(c.left + r - k, c.bottom),
+                        Vector2::new(c.left, c.bottom - r + k),
+                        Vector2::new(c.left, c.bottom - r),
+                    ));
+                    if flat_y {
+                        sink.AddLine(Vector2::new(c.left, c.top + r));
+                    }
+                    sink.AddBezier(&bezier(
+                        Vector2::new(c.left, c.top + r - k),
+                        Vector2::new(c.left + r - k, c.top),
+                        Vector2::new(c.left + r, c.top),
+                    ));
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                }
+                Contour::RimBand(c, lip) => {
+                    if c.right <= c.left || c.bottom <= c.top || *lip <= 0.0 {
+                        continue;
+                    }
+                    let r = c.r;
+                    if r <= 1e-4 {
+                        sink.BeginFigure(Vector2::new(c.left, c.top), D2D1_FIGURE_BEGIN_FILLED);
+                        sink.AddLines(&[
+                            Vector2::new(c.right, c.top),
+                            Vector2::new(c.right, c.top + lip),
+                            Vector2::new(c.left, c.top + lip),
+                        ]);
+                        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                        continue;
+                    }
+                    let k = r * KAPPA;
+                    let flat_x = c.right - r > c.left + r + 1e-4;
+                    sink.BeginFigure(Vector2::new(c.left, c.top + r), D2D1_FIGURE_BEGIN_FILLED);
+                    sink.AddBezier(&bezier(
+                        Vector2::new(c.left, c.top + r - k),
+                        Vector2::new(c.left + r - k, c.top),
+                        Vector2::new(c.left + r, c.top),
+                    ));
+                    if flat_x {
+                        sink.AddLine(Vector2::new(c.right - r, c.top));
+                    }
+                    sink.AddBezier(&bezier(
+                        Vector2::new(c.right - r + k, c.top),
+                        Vector2::new(c.right, c.top + r - k),
+                        Vector2::new(c.right, c.top + r),
+                    ));
+                    sink.AddLine(Vector2::new(c.right, c.top + r + lip));
+                    sink.AddBezier(&bezier(
+                        Vector2::new(c.right, c.top + r - k + lip),
+                        Vector2::new(c.right - r + k, c.top + lip),
+                        Vector2::new(c.right - r, c.top + lip),
+                    ));
+                    if flat_x {
+                        sink.AddLine(Vector2::new(c.left + r, c.top + lip));
+                    }
+                    sink.AddBezier(&bezier(
+                        Vector2::new(c.left + r - k, c.top + lip),
+                        Vector2::new(c.left, c.top + r - k + lip),
+                        Vector2::new(c.left, c.top + r + lip),
+                    ));
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                }
+                Contour::Polygon(points) => {
+                    if points.len() < 3 {
+                        continue;
+                    }
+                    sink.BeginFigure(points[0], D2D1_FIGURE_BEGIN_FILLED);
+                    sink.AddLines(&points[1..]);
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                }
+            }
         }
         sink.Close()?;
         path.cast()
     }
 }
 
-// Built from the traced points, because Direct2D's CombineWithGeometry cost 0.7 ms a frame.
-fn top_edge(loops: &[Vec<Vector2>], lip: f32) -> Vec<Vec<Vector2>> {
+fn top_edge(loops: &[Vec<Vector2>], lip: f32) -> Vec<Contour> {
     let mut bands = Vec::new();
     for (at, points) in loops.iter().enumerate() {
         let depth = loops.iter().enumerate().filter(|&(other, around)| other != at && contains(around, points[0])).count();
@@ -1267,7 +1602,7 @@ fn top_edge(loops: &[Vec<Vector2>], lip: f32) -> Vec<Vec<Vector2>> {
                 continue;
             }
             if !run.is_empty() {
-                bands.push(band(std::mem::take(&mut run), lip));
+                bands.push(Contour::Polygon(band(std::mem::take(&mut run), lip)));
             }
         }
     }
@@ -1398,6 +1733,8 @@ impl Material {
     }
 }
 
+type SheenKey = (Option<(f32, f32)>, Option<(f32, f32, f32)>, Vector2);
+
 pub struct Shell {
     pub root: ContainerVisual,
     pub content: ContainerVisual,
@@ -1411,9 +1748,16 @@ pub struct Shell {
     glaze: SpriteVisual,
     hover: SpriteVisual,
     hover_brush: CompositionRadialGradientBrush,
-    hover_on: std::cell::Cell<bool>,
-    hover_point: std::cell::Cell<Option<Vector2>>,
-    origin: std::cell::Cell<Vector2>,
+    hover_on: Cell<bool>,
+    hover_point: Cell<Option<Vector2>>,
+    origin: Cell<Vector2>,
+    has_geometry: Cell<bool>,
+    root_visible: Cell<Option<bool>>,
+    last_frame: Cell<Option<(Frame, f32)>>,
+    last_bar: Cell<Option<(f32, Vector2)>>,
+    last_sheen: Cell<Option<SheenKey>>,
+    glaze_visible: Cell<bool>,
+    glaze_masked: Cell<bool>,
     edge: ShapeVisual,
     ring: Ring,
     sheen: CompositionLinearGradientBrush,
@@ -1424,7 +1768,7 @@ pub struct Shell {
     wash: ContainerVisual,
     washes: RefCell<Vec<Wash>>,
     tracer: RefCell<Tracer>,
-    motion: Motion,
+    motion: Rc<Motion>,
     comp: Compositor,
     factory: ID2D1Factory,
 }
@@ -1433,9 +1777,21 @@ struct Wash {
     tint: SpriteVisual,
     brush: CompositionLinearGradientBrush,
     stops: Vec<(CompositionColorGradientStop, f32)>,
+    visible: bool,
+    corner: Vector2,
+    extent: Vector2,
+    aim_from: Vector2,
+    aim_to: Vector2,
+    stop_colors: Vec<Color>,
     glow: SpriteVisual,
     glow_brush: CompositionRadialGradientBrush,
     glow_stops: Vec<(CompositionColorGradientStop, f32)>,
+    glow_visible: bool,
+    glow_corner: Vector2,
+    glow_extent: Vector2,
+    glow_center: Vector2,
+    glow_radius: Vector2,
+    glow_colors: Vec<Color>,
 }
 
 impl Wash {
@@ -1448,19 +1804,52 @@ impl Wash {
         }
         let glow = comp.CreateSpriteVisual()?;
         glow.SetBrush(&glow_brush)?;
+        glow.SetIsVisible(false)?;
         wash.Children()?.InsertAtTop(&glow)?;
-        let glow_stops = gradient_stops(&glow_brush.cast()?)?.into_iter().zip(GLOW.map(|(_, weight)| weight)).collect();
+        let glow_stops: Vec<_> = gradient_stops(&glow_brush.cast()?)?.into_iter().zip(GLOW.map(|(_, weight)| weight)).collect();
         let brush = linear(comp, &TINT_RAMP.map(|(offset, _)| (offset, clear)))?;
         let tint = comp.CreateSpriteVisual()?;
         tint.SetBrush(&brush)?;
+        tint.SetIsVisible(false)?;
         wash.Children()?.InsertAtTop(&tint)?;
-        let stops = gradient_stops(&brush.cast()?)?.into_iter().zip(TINT_RAMP.map(|(_, weight)| weight)).collect();
-        Ok(Self { tint, brush, stops, glow, glow_brush, glow_stops })
+        let stops: Vec<_> = gradient_stops(&brush.cast()?)?.into_iter().zip(TINT_RAMP.map(|(_, weight)| weight)).collect();
+        Ok(Self {
+            tint,
+            brush,
+            stop_colors: vec![clear; stops.len()],
+            stops,
+            visible: false,
+            corner: Vector2::new(0.0, 0.0),
+            extent: Vector2::new(0.0, 0.0),
+            aim_from: Vector2::new(0.0, 0.0),
+            aim_to: Vector2::new(0.0, 0.0),
+            glow,
+            glow_brush,
+            glow_colors: vec![clear; glow_stops.len()],
+            glow_stops,
+            glow_visible: false,
+            glow_corner: Vector2::new(0.0, 0.0),
+            glow_extent: Vector2::new(0.0, 0.0),
+            glow_center: Vector2::new(0.0, 0.0),
+            glow_radius: Vector2::new(0.0, 0.0),
+        })
+    }
+
+    fn hide(&mut self) -> Result<()> {
+        if self.visible {
+            self.tint.SetIsVisible(false)?;
+            self.visible = false;
+        }
+        if self.glow_visible {
+            self.glow.SetIsVisible(false)?;
+            self.glow_visible = false;
+        }
+        Ok(())
     }
 }
 
 impl Shell {
-    pub fn new(comp: &Compositor, scale: f32, theme: Theme) -> Result<Self> {
+    pub fn new(comp: &Compositor, shared: &Shared, scale: f32, theme: Theme) -> Result<Self> {
         let look = Material::new(theme);
         let root = comp.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
@@ -1468,7 +1857,7 @@ impl Shell {
         body.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
         let path = comp.CreatePathGeometry()?;
         body.SetClip(&comp.CreateGeometricClipWithGeometry(&path)?)?;
-        let shadow = Shadow::new(comp, &Blur::new(comp)?, &path, look.shadow, scale)?;
+        let shadow = Shadow::new(comp, &shared.blur, &path, look.shadow, scale)?;
         root.Children()?.InsertAtTop(&shadow.host)?;
         root.Children()?.InsertAtTop(&body)?;
 
@@ -1494,8 +1883,7 @@ impl Shell {
         for (offset, _) in SHEEN_CUTOUT {
             sheen_cutout.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(offset, solid)?)?;
         }
-        let sheen_cutout_stops =
-            gradient_stops(&sheen_cutout.cast()?)?.into_iter().zip(SHEEN_CUTOUT.map(|(_, cut)| cut)).collect();
+        let sheen_cutout_stops = gradient_stops(&sheen_cutout.cast()?)?.into_iter().zip(SHEEN_CUTOUT.map(|(_, cut)| cut)).collect();
         let sheen_masked = comp.CreateMaskBrush()?;
         sheen_masked.SetSource(&sheen)?;
         sheen_masked.SetMask(&sheen_cutout)?;
@@ -1526,9 +1914,9 @@ impl Shell {
         content.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
         body.Children()?.InsertAtTop(&content)?;
 
-        let factory = unsafe { D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
+        let factory = shared.d2d.clone();
         let washes = RefCell::new(Vec::new());
-        let motion = Motion::new(comp)?;
+        let motion = shared.motion.clone();
         let comp = comp.clone();
         Ok(Self {
             root,
@@ -1543,9 +1931,16 @@ impl Shell {
             glaze,
             hover,
             hover_brush,
-            hover_on: std::cell::Cell::new(false),
-            hover_point: std::cell::Cell::new(None),
-            origin: std::cell::Cell::new(Vector2::new(0.0, 0.0)),
+            hover_on: Cell::new(false),
+            hover_point: Cell::new(None),
+            origin: Cell::new(Vector2::new(0.0, 0.0)),
+            has_geometry: Cell::new(false),
+            root_visible: Cell::new(None),
+            last_frame: Cell::new(None),
+            last_bar: Cell::new(None),
+            last_sheen: Cell::new(None),
+            glaze_visible: Cell::new(true),
+            glaze_masked: Cell::new(false),
             edge,
             ring,
             sheen,
@@ -1577,76 +1972,129 @@ impl Shell {
         Ok(())
     }
 
-    pub fn draw(&self, morph: &Morph, frame: Frame, scale: f32) -> Result<()> {
-        self.paint(&morph.shapes(), morph.bar_top(), Some(morph.sheen()), &morph.tints(), frame, scale)
-    }
-
     pub fn paint(&self, shapes: &[Shape], bar: f32, sheen: Option<(f32, f32)>, tints: &[Tinted], frame: Frame, scale: f32) -> Result<()> {
-        let traced = self.tracer.borrow_mut().trace(shapes, scale);
-        let loops: Vec<Vec<Vector2>> = traced.into_iter().map(|points| points.into_iter().map(|p| frame.point(p)).collect()).collect();
-        let Some(first) = loops.first().and_then(|points| points.first()) else {
-            return self.root.SetIsVisible(false);
-        };
-        self.root.SetIsVisible(true)?;
-        let (mut low, mut high) = (*first, *first);
-        for p in loops.iter().flatten() {
-            low = Vector2::new(low.X.min(p.X), low.Y.min(p.Y));
-            high = Vector2::new(high.X.max(p.X), high.Y.max(p.Y));
-        }
-        let low = Vector2::new(low.X.floor() - 2.0, low.Y.floor() - 2.0);
-        let size = Vector2::new(high.X.ceil() + 2.0 - low.X, high.Y.ceil() + 2.0 - low.Y);
-        let rim: IGeometrySource2D = Outline::new(&self.factory, top_edge(&loops, scale), D2D1_FILL_MODE_WINDING)?.into();
-        self.rim.SetPath(&CompositionPath::Create(&rim)?)?;
-        let source: IGeometrySource2D = Outline::new(&self.factory, loops, D2D1_FILL_MODE_ALTERNATE)?.into();
-        self.path.SetPath(&CompositionPath::Create(&source)?)?;
-        self.origin.set(low);
-        for layer in [&self.backdrop, &self.base, &self.glaze, &self.hover] {
-            layer.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
-            layer.SetSize(size)?;
-        }
-        if let Some(point) = self.hover_point.get() {
-            self.hover_brush.SetEllipseCenter(hover_center(point, low))?;
-        }
-        let room = (SHADOW_ROOM * scale).ceil();
-        let origin = Vector2::new(low.X - room, low.Y - room);
-        let reach = Vector2::new(size.X + room * 2.0, size.Y + room * 2.0);
-        let base = frame.point(Vector2::new(0.0, 0.0));
-        let fall = frame.point(Vector2::new(0.0, SHADOW_DROP * scale));
-        let drop = Vector2::new(fall.X - base.X, fall.Y - base.Y);
-        self.shadow.place(origin, reach, drop)?;
-        let line = frame.point(Vector2::new(0.0, (bar - SHADOW_LINE) * scale));
-        self.shadow.above(frame.edge, line, origin, reach)?;
-        self.edge.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
-        self.edge.SetSize(size)?;
-        self.ring.place(low)?;
-        self.rim_shape.SetOffset(Vector2::new(-low.X, -low.Y))?;
+        let mut tracer = self.tracer.borrow_mut();
+        let traced_changed = tracer.trace_pieces(shapes, scale);
+        let geometry_changed = traced_changed || self.last_frame.get() != Some((frame, scale)) || !self.has_geometry.get();
 
+        if geometry_changed {
+            let mut body_contours = Vec::new();
+            let mut rim_contours = Vec::new();
+            let mut poly_loops = Vec::new();
+            let mut low = Vector2::new(f32::MAX, f32::MAX);
+            let mut high = Vector2::new(f32::MIN, f32::MIN);
+            let mut has_any = false;
+            for piece in tracer.pieces() {
+                match piece {
+                    Piece::Capsule(s) => {
+                        let Some(c) = Capsule::from_shape(s, frame, scale) else {
+                            continue;
+                        };
+                        has_any = true;
+                        low = Vector2::new(low.X.min(c.left), low.Y.min(c.top));
+                        high = Vector2::new(high.X.max(c.right), high.Y.max(c.bottom));
+                        body_contours.push(Contour::Capsule(c));
+                        rim_contours.push(Contour::RimBand(c, scale));
+                    }
+                    Piece::Loops(loops) => {
+                        poly_loops.clear();
+                        for pts in loops {
+                            let mapped: Vec<Vector2> = pts.iter().map(|p| frame.point(*p)).collect();
+                            for &p in &mapped {
+                                has_any = true;
+                                low = Vector2::new(low.X.min(p.X), low.Y.min(p.Y));
+                                high = Vector2::new(high.X.max(p.X), high.Y.max(p.Y));
+                            }
+                            poly_loops.push(mapped);
+                        }
+                        rim_contours.extend(top_edge(&poly_loops, scale));
+                        for mapped in poly_loops.drain(..) {
+                            body_contours.push(Contour::Polygon(mapped));
+                        }
+                    }
+                }
+            }
+            if !has_any {
+                self.has_geometry.set(false);
+                if self.root_visible.replace(Some(false)) != Some(false) {
+                    self.root.SetIsVisible(false)?;
+                }
+                return Ok(());
+            }
+            if self.root_visible.replace(Some(true)) != Some(true) {
+                self.root.SetIsVisible(true)?;
+            }
+            let low = Vector2::new(low.X.floor() - 2.0, low.Y.floor() - 2.0);
+            let size = Vector2::new(high.X.ceil() + 2.0 - low.X, high.Y.ceil() + 2.0 - low.Y);
+            let rim: IGeometrySource2D = Outline::new(&self.factory, rim_contours, D2D1_FILL_MODE_WINDING)?.into();
+            self.rim.SetPath(&CompositionPath::Create(&rim)?)?;
+            let source: IGeometrySource2D = Outline::new(&self.factory, body_contours, D2D1_FILL_MODE_ALTERNATE)?.into();
+            self.path.SetPath(&CompositionPath::Create(&source)?)?;
+            self.origin.set(low);
+            self.last_frame.set(Some((frame, scale)));
+            self.has_geometry.set(true);
+            for layer in [&self.backdrop, &self.base, &self.glaze, &self.hover] {
+                layer.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
+                layer.SetSize(size)?;
+            }
+            if let Some(point) = self.hover_point.get() {
+                self.hover_brush.SetEllipseCenter(hover_center(point, low))?;
+            }
+            let room = (SHADOW_ROOM * scale).ceil();
+            let origin = Vector2::new(low.X - room, low.Y - room);
+            let reach = Vector2::new(size.X + room * 2.0, size.Y + room * 2.0);
+            let base = frame.point(Vector2::new(0.0, 0.0));
+            let fall = frame.point(Vector2::new(0.0, SHADOW_DROP * scale));
+            let drop = Vector2::new(fall.X - base.X, fall.Y - base.Y);
+            self.shadow.place(origin, reach, drop)?;
+            let line = frame.point(Vector2::new(0.0, (bar - SHADOW_LINE) * scale));
+            self.shadow.above(frame.edge, line, origin, reach)?;
+            self.edge.SetOffset(Vector3::new(low.X, low.Y, 0.0))?;
+            self.edge.SetSize(size)?;
+            self.ring.place(low)?;
+            self.rim_shape.SetOffset(Vector2::new(-low.X, -low.Y))?;
+        }
+        drop(tracer);
+
+        let low = self.origin.get();
         let window = |u: f32, v: f32| frame.point(Vector2::new(u * scale, v * scale));
         let from = |at: Vector2, u: f32, v: f32| {
             let p = window(u, v);
             Vector2::new(p.X - at.X, p.Y - at.Y)
         };
-        aim(&self.fill, from(low, 0.0, bar - CARD_SEAM), from(low, 0.0, bar))?;
+        if self.last_bar.get() != Some((bar, low)) {
+            aim(&self.fill, from(low, 0.0, bar - CARD_SEAM), from(low, 0.0, bar))?;
+            self.last_bar.set(Some((bar, low)));
+        }
         let neck_shape = shapes.iter().find(|s| s.k == NECK_BLEND);
         let neck_open = neck_shape.map_or(0.0, |n| (((n.hh - 4.0) * 2.0).max(0.0) / 10.0).clamp(0.0, 1.0));
-        self.glaze.SetIsVisible(sheen.is_some())?;
-        if let Some((start, end)) = sheen {
-            aim(&self.sheen, from(low, 0.0, start - (end - start) * SHEEN_LEAD), from(low, 0.0, end))?;
-            if let Some(neck) = neck_shape.filter(|_| neck_open > 0.01) {
-                let centre = window(neck.cx, start);
-                let rx = neck.hw + NECK_BLEND * 0.9;
-                let ry = (end - start) * 1.25;
-                let rim = window(neck.cx + rx, start + ry);
-                let radius = Vector2::new((rim.X - centre.X).abs(), (rim.Y - centre.Y).abs());
-                self.sheen_cutout.SetEllipseCenter(Vector2::new(centre.X - low.X, centre.Y - low.Y))?;
-                self.sheen_cutout.SetEllipseRadius(radius)?;
-                for (stop, cut) in &self.sheen_cutout_stops {
-                    let a = ((1.0 - neck_open * cut).clamp(0.0, 1.0) * 255.0).round() as u8;
-                    stop.SetColor(argb(a, 255, 255, 255))?;
+        let neck_key = neck_shape.filter(|_| neck_open > 0.01).map(|n| (n.cx, n.hw, neck_open));
+        if self.glaze_visible.replace(sheen.is_some()) != sheen.is_some() {
+            self.glaze.SetIsVisible(sheen.is_some())?;
+        }
+        let sheen_key = (sheen, neck_key, low);
+        if self.last_sheen.get() != Some(sheen_key) {
+            self.last_sheen.set(Some(sheen_key));
+            if let Some((start, end)) = sheen {
+                aim(&self.sheen, from(low, 0.0, start - (end - start) * SHEEN_LEAD), from(low, 0.0, end))?;
+                if let Some((ncx, nhw, open)) = neck_key {
+                    let centre = window(ncx, start);
+                    let rx = nhw + NECK_BLEND * 0.9;
+                    let ry = (end - start) * 1.25;
+                    let rim = window(ncx + rx, start + ry);
+                    let radius = Vector2::new((rim.X - centre.X).abs(), (rim.Y - centre.Y).abs());
+                    self.sheen_cutout.SetEllipseCenter(Vector2::new(centre.X - low.X, centre.Y - low.Y))?;
+                    self.sheen_cutout.SetEllipseRadius(radius)?;
+                    for (stop, cut) in &self.sheen_cutout_stops {
+                        let a = ((1.0 - open * cut).clamp(0.0, 1.0) * 255.0).round() as u8;
+                        stop.SetColor(argb(a, 255, 255, 255))?;
+                    }
+                    if !self.glaze_masked.replace(true) {
+                        self.glaze.SetBrush(&self.sheen_masked)?;
+                    }
+                } else if self.glaze_masked.replace(false) {
+                    self.glaze.SetBrush(&self.sheen)?;
                 }
-                self.glaze.SetBrush(&self.sheen_masked)?;
-            } else {
-                self.glaze.SetBrush(&self.sheen)?;
             }
         }
         let top = shapes.iter().map(|s| s.cy - s.hh).fold(f32::MAX, f32::min);
@@ -1655,15 +2103,13 @@ impl Shell {
         while washes.len() < tints.len() {
             washes.push(Wash::new(&self.comp, &self.wash)?);
         }
-        for (at, wash) in washes.iter().enumerate() {
+        for (at, wash) in washes.iter_mut().enumerate() {
             let Some(&(tx, half, (ink, amount), neck)) = tints.get(at) else {
-                wash.tint.SetIsVisible(false)?;
-                wash.glow.SetIsVisible(false)?;
+                wash.hide()?;
                 continue;
             };
             if amount <= 0.0 {
-                wash.tint.SetIsVisible(false)?;
-                wash.glow.SetIsVisible(false)?;
+                wash.hide()?;
                 continue;
             }
             let reach = half + K / 2.0;
@@ -1671,23 +2117,55 @@ impl Shell {
             let b = window(tx + reach, bottom + K);
             let corner = Vector2::new(a.X.min(b.X).floor(), a.Y.min(b.Y).floor());
             let extent = Vector2::new(a.X.max(b.X).ceil() - corner.X, a.Y.max(b.Y).ceil() - corner.Y);
-            wash.tint.SetIsVisible(true)?;
-            wash.tint.SetOffset(Vector3::new(corner.X, corner.Y, 0.0))?;
-            wash.tint.SetSize(extent)?;
-            aim(&wash.brush, from(corner, tx, bar + TINT_TOP), from(corner, tx, bar + TINT_FULL))?;
+            if !wash.visible {
+                wash.tint.SetIsVisible(true)?;
+                wash.visible = true;
+            }
+            if wash.corner != corner {
+                wash.tint.SetOffset(Vector3::new(corner.X, corner.Y, 0.0))?;
+                wash.corner = corner;
+            }
+            if wash.extent != extent {
+                wash.tint.SetSize(extent)?;
+                wash.extent = extent;
+            }
+            let aim_from = from(corner, tx, bar + TINT_TOP);
+            let aim_to = from(corner, tx, bar + TINT_FULL);
+            if wash.aim_from != aim_from {
+                wash.brush.SetStartPoint(aim_from)?;
+                wash.aim_from = aim_from;
+            }
+            if wash.aim_to != aim_to {
+                wash.brush.SetEndPoint(aim_to)?;
+                wash.aim_to = aim_to;
+            }
             let Some(nx) = neck else {
-                for (stop, _) in &wash.stops {
-                    stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount)))?;
+                let c = color(Rgba(ink.0, ink.1, ink.2, amount));
+                for (i, (stop, _)) in wash.stops.iter().enumerate() {
+                    if wash.stop_colors[i] != c {
+                        stop.SetColor(c)?;
+                        wash.stop_colors[i] = c;
+                    }
                 }
-                wash.glow.SetIsVisible(false)?;
+                if wash.glow_visible {
+                    wash.glow.SetIsVisible(false)?;
+                    wash.glow_visible = false;
+                }
                 continue;
             };
-            for (stop, weight) in &wash.stops {
+            for (i, (stop, weight)) in wash.stops.iter().enumerate() {
                 let tone = neck_ink(ink, (1.0 - weight) * 0.85, self.light);
-                stop.SetColor(color(Rgba(tone.0, tone.1, tone.2, amount * weight)))?;
+                let c = color(Rgba(tone.0, tone.1, tone.2, amount * weight));
+                if wash.stop_colors[i] != c {
+                    stop.SetColor(c)?;
+                    wash.stop_colors[i] = c;
+                }
             }
             if neck_open <= 0.01 {
-                wash.glow.SetIsVisible(false)?;
+                if wash.glow_visible {
+                    wash.glow.SetIsVisible(false)?;
+                    wash.glow_visible = false;
+                }
                 continue;
             }
             let a = window(nx - GLOW_REACH, bar - GLOW_RISE);
@@ -1697,15 +2175,35 @@ impl Shell {
             let centre = window(nx, bar);
             let rim = window(nx + GLOW_REACH, bar + GLOW_RISE);
             let radius = Vector2::new((rim.X - centre.X).abs(), (rim.Y - centre.Y).abs());
-            wash.glow.SetIsVisible(true)?;
-            wash.glow.SetOffset(Vector3::new(corner.X, corner.Y, 0.0))?;
-            wash.glow.SetSize(extent)?;
-            wash.glow_brush.SetEllipseCenter(Vector2::new(centre.X - corner.X, centre.Y - corner.Y))?;
-            wash.glow_brush.SetEllipseRadius(radius)?;
+            let center = Vector2::new(centre.X - corner.X, centre.Y - corner.Y);
+            if !wash.glow_visible {
+                wash.glow.SetIsVisible(true)?;
+                wash.glow_visible = true;
+            }
+            if wash.glow_corner != corner {
+                wash.glow.SetOffset(Vector3::new(corner.X, corner.Y, 0.0))?;
+                wash.glow_corner = corner;
+            }
+            if wash.glow_extent != extent {
+                wash.glow.SetSize(extent)?;
+                wash.glow_extent = extent;
+            }
+            if wash.glow_center != center {
+                wash.glow_brush.SetEllipseCenter(center)?;
+                wash.glow_center = center;
+            }
+            if wash.glow_radius != radius {
+                wash.glow_brush.SetEllipseRadius(radius)?;
+                wash.glow_radius = radius;
+            }
             let peak = if self.light { GLOW_PEAK * GLOW_LIGHT_SCALE } else { GLOW_PEAK };
             let glow_tone = neck_ink(ink, 0.9, self.light);
-            for (stop, weight) in &wash.glow_stops {
-                stop.SetColor(color(Rgba(glow_tone.0, glow_tone.1, glow_tone.2, amount * neck_open * peak * weight)))?;
+            for (i, (stop, weight)) in wash.glow_stops.iter().enumerate() {
+                let c = color(Rgba(glow_tone.0, glow_tone.1, glow_tone.2, amount * neck_open * peak * weight));
+                if wash.glow_colors[i] != c {
+                    stop.SetColor(c)?;
+                    wash.glow_colors[i] = c;
+                }
             }
         }
         Ok(())
@@ -2235,9 +2733,16 @@ mod tests {
         let b = Shape { cx: 3000.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 1, k: K };
         let near = Shape { cx: 172.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 2, k: K };
         let found = clusters(&[a, b, near]);
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[0].len(), 2);
+        assert_eq!(found.len(), 3, "adjacent islands with different groups stay in separate clusters");
         assert_eq!(trace(&[a, b, near], 1.25).len(), 3);
+
+        let same_group = Shape { group: 0, ..near };
+        let merged = clusters(&[a, b, same_group]);
+        assert_eq!(merged.len(), 2, "same-group shapes within K+4 merge into one cluster");
+        assert_eq!(merged[0].len(), 2);
+
+        let overlap = Shape { cx: 161.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 2, k: K };
+        assert_eq!(clusters(&[a, b, overlap]).len(), 2, "overlapping different-group shapes within 2 px still cluster");
     }
 
     #[test]
@@ -2297,7 +2802,13 @@ mod tests {
     }
 
     fn assert_glass_minus_itself_moved_down(loops: &[Vec<Vector2>], lip: f32) {
-        let bands = top_edge(loops, lip);
+        let bands: Vec<Vec<Vector2>> = top_edge(loops, lip)
+            .into_iter()
+            .filter_map(|c| match c {
+                Contour::Polygon(pts) => Some(pts),
+                _ => None,
+            })
+            .collect();
         let all = || loops.iter().flatten();
         let (left, right) = (all().map(|p| p.X).fold(f32::MAX, f32::min), all().map(|p| p.X).fold(f32::MIN, f32::max));
         let (top, bottom) = (all().map(|p| p.Y).fold(f32::MAX, f32::min), all().map(|p| p.Y).fold(f32::MIN, f32::max));
@@ -2446,5 +2957,182 @@ mod tests {
         assert_eq!(at(Edge::Left), Vector2::new(80.0, 10.0));
         assert_eq!(at(Edge::Right), Vector2::new(20.0, 10.0));
         assert_eq!(Frame { edge: Edge::Left, depth }.size(Vector2::new(3.0, 4.0)), Vector2::new(4.0, 3.0));
+    }
+
+    fn reference_outline(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
+        let pad = shapes.iter().map(|s| s.k).fold(K, f32::max) / 2.0 + 2.0;
+        let left = shapes.iter().map(|s| s.cx - s.hw).fold(f32::MAX, f32::min) - pad;
+        let right = shapes.iter().map(|s| s.cx + s.hw).fold(f32::MIN, f32::max) + pad;
+        let top = shapes.iter().map(|s| s.cy - s.hh).fold(f32::MAX, f32::min) - pad;
+        let bottom = shapes.iter().map(|s| s.cy + s.hh).fold(f32::MIN, f32::max) + pad;
+        let cell = scale.max(1.0);
+        let (x0, y0) = ((left * scale).floor(), (top * scale).floor());
+        let w = ((right * scale - x0) / cell).ceil() as usize + 1;
+        let h = ((bottom * scale - y0) / cell).ceil() as usize + 1;
+        let mut values = vec![0f32; w * h];
+        for j in 0..h {
+            for i in 0..w {
+                values[j * w + i] = field(shapes, (x0 + i as f32 * cell) / scale, (y0 + j as f32 * cell) / scale);
+            }
+        }
+        let none = u32::MAX;
+        let mut links = vec![[none; 2]; w * h * 2];
+        let mut link = |a: usize, b: usize| {
+            for (from, to) in [(a, b), (b, a)] {
+                let slot = &mut links[from];
+                if slot[0] == none {
+                    slot[0] = to as u32;
+                } else {
+                    slot[1] = to as u32;
+                }
+            }
+        };
+        for j in 0..h - 1 {
+            for i in 0..w - 1 {
+                let at = j * w + i;
+                let (a, b, c, d) = (values[at], values[at + 1], values[at + w + 1], values[at + w]);
+                let case = (((a < 0.0) as u8) << 3) | (((b < 0.0) as u8) << 2) | (((c < 0.0) as u8) << 1) | (d < 0.0) as u8;
+                let (t, r, bo, l) = (at * 2, (at + 1) * 2 + 1, (at + w) * 2, at * 2 + 1);
+                let centre = (a + b + c + d) < 0.0;
+                match case {
+                    1 | 14 => link(l, bo),
+                    2 | 13 => link(bo, r),
+                    3 | 12 => link(l, r),
+                    4 | 11 => link(t, r),
+                    6 | 9 => link(t, bo),
+                    7 | 8 => link(t, l),
+                    5 if centre => {
+                        link(t, l);
+                        link(r, bo);
+                    }
+                    5 => {
+                        link(t, r);
+                        link(l, bo);
+                    }
+                    10 if centre => {
+                        link(t, r);
+                        link(l, bo);
+                    }
+                    10 => {
+                        link(t, l);
+                        link(r, bo);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut seen = vec![false; links.len()];
+        let mut loops = Vec::new();
+        for start in 0..links.len() {
+            if seen[start] || links[start][0] == none {
+                continue;
+            }
+            let mut points = Vec::new();
+            let (mut previous, mut at) = (none, start);
+            loop {
+                seen[at] = true;
+                let vertex = at / 2;
+                let (i, j) = ((vertex % w) as f32, (vertex / w) as f32);
+                let v0 = values[vertex];
+                let (v1, dx, dy) = if at.is_multiple_of(2) { (values[vertex + 1], 1.0, 0.0) } else { (values[vertex + w], 0.0, 1.0) };
+                let t = v0 / (v0 - v1);
+                points.push(Vector2::new(x0 + (i + t * dx) * cell, y0 + (j + t * dy) * cell));
+                let [p, q] = links[at];
+                let next = if p != previous { p } else { q };
+                if next == none || seen[next as usize] {
+                    break;
+                }
+                previous = at as u32;
+                at = next as usize;
+            }
+            if points.len() > 2 {
+                loops.push(points);
+            }
+        }
+        loops
+    }
+
+    #[test]
+    fn fast_block_skip_outline_matches_reference_marching_squares() {
+        let mut m = morph();
+        m.rise(CARD);
+        for _ in 0..25 {
+            m.step(STEP);
+        }
+        let rising = m.shapes();
+        settle(&mut m);
+        let settled = m.shapes();
+
+        let mut merge = morph();
+        merge.fit(&row(&[("a", 200.0, 120.0), ("b", 260.0, 80.0)]));
+        merge.near(Some("a"));
+        merge.lift(Some("b"));
+        for _ in 0..20 {
+            merge.step(STEP);
+        }
+        let merging = merge.shapes();
+
+        for shapes in [&rising, &settled, &merging] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let fast = outline(shapes, scale);
+                let ref_loops = reference_outline(shapes, scale);
+                assert_eq!(fast.len(), ref_loops.len(), "loop count at {scale}");
+                for (a, b) in fast.iter().zip(&ref_loops) {
+                    assert_eq!(a.len(), b.len(), "point count at {scale}");
+                    for (pa, pb) in a.iter().zip(b) {
+                        assert!((pa.X - pb.X).abs() < 1e-4 && (pa.Y - pb.Y).abs() < 1e-4, "{pa:?} vs {pb:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn analytic_capsule_and_rim_match_rbox_across_all_edges() {
+        let shape = Shape { cx: 140.0, cy: 50.0, hw: 65.0, hh: 16.0, r: 16.0, group: 0, k: K };
+        let scale = 1.25;
+        for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+            let frame = Frame { edge, depth: 300.0 };
+            let c = Capsule::from_shape(&shape, frame, scale).unwrap();
+            let k = c.r * KAPPA;
+            let eval = |p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: f32| {
+                let u = 1.0 - t;
+                Vector2::new(
+                    u * u * u * p0.X + 3.0 * u * u * t * p1.X + 3.0 * u * t * t * p2.X + t * t * t * p3.X,
+                    u * u * u * p0.Y + 3.0 * u * u * t * p1.Y + 3.0 * u * t * t * p2.Y + t * t * t * p3.Y,
+                )
+            };
+            let inv = |p: Vector2| -> Vector2 {
+                match edge {
+                    Edge::Bottom => p,
+                    Edge::Top => Vector2::new(p.X, frame.depth - p.Y),
+                    Edge::Left => Vector2::new(p.Y, frame.depth - p.X),
+                    Edge::Right => Vector2::new(p.Y, p.X),
+                }
+            };
+            let corners = [
+                (
+                    Vector2::new(c.right - c.r, c.top),
+                    Vector2::new(c.right - c.r + k, c.top),
+                    Vector2::new(c.right, c.top + c.r - k),
+                    Vector2::new(c.right, c.top + c.r),
+                ),
+                (
+                    Vector2::new(c.left, c.top + c.r),
+                    Vector2::new(c.left, c.top + c.r - k),
+                    Vector2::new(c.left + c.r - k, c.top),
+                    Vector2::new(c.left + c.r, c.top),
+                ),
+            ];
+            for (p0, p1, p2, p3) in corners {
+                for step in 0..=8 {
+                    let pt = inv(eval(p0, p1, p2, p3, step as f32 / 8.0));
+                    let d = edge_distance(&shape, pt.X / scale, pt.Y / scale);
+                    assert!(d.abs() < 0.01, "edge {edge:?} bezier error {d} px");
+                }
+            }
+            let sampled = c.sample();
+            assert_glass_minus_itself_moved_down(&[sampled], scale);
+        }
     }
 }

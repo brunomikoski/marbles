@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
 
 use windows::core::PCSTR;
@@ -99,12 +101,46 @@ fn failed(status: UErrorCode) -> bool {
     status.0 > 0
 }
 
+#[derive(Default)]
+struct Cache {
+    local: Option<Calendar>,
+    named: HashMap<String, Calendar>,
+}
+
+thread_local! {
+    static CALENDARS: RefCell<Cache> = RefCell::new(Cache::default());
+}
+
+fn with_calendar<T>(zone: Option<&str>, f: impl FnOnce(&Calendar) -> Option<T>) -> Option<T> {
+    CALENDARS.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        match zone {
+            None => {
+                if cache.local.is_none() {
+                    cache.local = Calendar::open(None);
+                }
+                f(cache.local.as_ref()?)
+            }
+            Some(name) => {
+                if !cache.named.contains_key(name) {
+                    let cal = Calendar::open(Some(name))?;
+                    if cache.named.len() >= 64 {
+                        cache.named.clear();
+                    }
+                    cache.named.insert(name.to_string(), cal);
+                }
+                f(cache.named.get(name)?)
+            }
+        }
+    })
+}
+
 pub fn wall(zone: Option<&str>, utc: i64) -> Option<Wall> {
-    Calendar::open(zone)?.wall(utc)
+    with_calendar(zone, |cal| cal.wall(utc))
 }
 
 pub fn utc(zone: Option<&str>, year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> Option<i64> {
-    Calendar::open(zone)?.utc(year, month, day, hour, minute, second)
+    with_calendar(zone, |cal| cal.utc(year, month, day, hour, minute, second))
 }
 
 pub fn known(zone: &str) -> Option<String> {

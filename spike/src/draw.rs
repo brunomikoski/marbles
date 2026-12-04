@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::sync::{Arc, Weak};
 
 use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Foundation::Size;
@@ -9,17 +10,17 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
-    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND, D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1PathGeometry1, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
+    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND, D2D1_QUADRATIC_BEZIER_SEGMENT,
+    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
     D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE,
-    DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, IDWriteTypography, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
@@ -143,7 +144,10 @@ pub struct Painter {
     small: IDWriteTextFormat,
     small_bold: IDWriteTextFormat,
     mono: IDWriteTextFormat,
+    typography: IDWriteTypography,
     round: ID2D1StrokeStyle,
+    wic: RefCell<Option<IWICImagingFactory>>,
+    icons: RefCell<Vec<(Weak<Icon>, ID2D1PathGeometry1, D2D_RECT_F)>>,
     scale: f32,
 }
 
@@ -185,6 +189,8 @@ impl Painter {
             let small = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 12.0)?;
             let small_bold = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.0)?;
             let mono = format(w!("Cascadia Mono"), DWRITE_FONT_WEIGHT_NORMAL, 12.5)?;
+            let typography = dwrite.CreateTypography()?;
+            typography.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
             let round = factory.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES1 {
                     startCap: D2D1_CAP_STYLE_ROUND,
@@ -198,7 +204,23 @@ impl Painter {
                 },
                 None,
             )?;
-            Ok(Self { factory, dwrite, device, regular, bold, big, heading, small, small_bold, mono, round: round.into(), scale })
+            Ok(Self {
+                factory,
+                dwrite,
+                device,
+                regular,
+                bold,
+                big,
+                heading,
+                small,
+                small_bold,
+                mono,
+                typography,
+                round: round.into(),
+                wic: RefCell::new(None),
+                icons: RefCell::new(Vec::new()),
+                scale,
+            })
         }
     }
 
@@ -298,7 +320,17 @@ impl Painter {
     pub fn art(&self, bytes: &[u8], size: f32, radius: f32) -> Result<Line> {
         let side = size.ceil();
         unsafe {
-            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let wic = {
+                let mut slot = self.wic.borrow_mut();
+                match slot.as_ref() {
+                    Some(cached) => cached.clone(),
+                    None => {
+                        let fresh: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+                        *slot = Some(fresh.clone());
+                        fresh
+                    }
+                }
+            };
             let stream = wic.CreateStream()?;
             stream.InitializeFromMemory(bytes)?;
             let decoder = wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
@@ -430,47 +462,60 @@ impl Painter {
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             let layout = self.dwrite.CreateTextLayout(&wide, format, 4096.0, 4096.0)?;
-            let typography = self.dwrite.CreateTypography()?;
-            typography.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            layout.SetTypography(&typography, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
+            layout.SetTypography(&self.typography, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
             Ok((layout, metrics.widthIncludingTrailingWhitespace, metrics.height))
         }
     }
 
-    unsafe fn icon(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, icon: &Icon, color: Rgba) -> Result<()> {
-        let v = |point: Point| Vector2::new(point.x, point.y);
-        let geometry = self.factory.CreatePathGeometry()?;
-        let sink = geometry.Open()?;
-        sink.SetFillMode(match icon.rule {
-            Rule::NonZero => D2D1_FILL_MODE_WINDING,
-            Rule::EvenOdd => D2D1_FILL_MODE_ALTERNATE,
+    unsafe fn icon(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, icon: &Arc<Icon>, color: Rgba) -> Result<()> {
+        let hit = self.icons.borrow().iter().find_map(|(key, geometry, bounds)| {
+            (key.as_ptr() == Arc::as_ptr(icon) && key.strong_count() > 0).then(|| (geometry.clone(), *bounds))
         });
-        for figure in &icon.figures {
-            sink.BeginFigure(v(figure.start), D2D1_FIGURE_BEGIN_FILLED);
-            for segment in &figure.segments {
-                match *segment {
-                    Segment::Line(end) => sink.AddLine(v(end)),
-                    Segment::Quad(control, end) => {
-                        sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: v(control), point2: v(end) })
+        let (geometry, bounds) = match hit {
+            Some(found) => found,
+            None => {
+                let v = |point: Point| Vector2::new(point.x, point.y);
+                let geometry = self.factory.CreatePathGeometry()?;
+                let sink = geometry.Open()?;
+                sink.SetFillMode(match icon.rule {
+                    Rule::NonZero => D2D1_FILL_MODE_WINDING,
+                    Rule::EvenOdd => D2D1_FILL_MODE_ALTERNATE,
+                });
+                for figure in &icon.figures {
+                    sink.BeginFigure(v(figure.start), D2D1_FIGURE_BEGIN_FILLED);
+                    for segment in &figure.segments {
+                        match *segment {
+                            Segment::Line(end) => sink.AddLine(v(end)),
+                            Segment::Quad(control, end) => {
+                                sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: v(control), point2: v(end) })
+                            }
+                            Segment::Cubic(first, second, end) => {
+                                sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v(first), point2: v(second), point3: v(end) })
+                            }
+                            Segment::Arc { radius, turn, large, sweep, end } => sink.AddArc(&D2D1_ARC_SEGMENT {
+                                point: v(end),
+                                size: D2D_SIZE_F { width: radius.x, height: radius.y },
+                                rotationAngle: turn,
+                                sweepDirection: if sweep { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
+                                arcSize: if large { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                            }),
+                        }
                     }
-                    Segment::Cubic(first, second, end) => {
-                        sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v(first), point2: v(second), point3: v(end) })
-                    }
-                    Segment::Arc { radius, turn, large, sweep, end } => sink.AddArc(&D2D1_ARC_SEGMENT {
-                        point: v(end),
-                        size: D2D_SIZE_F { width: radius.x, height: radius.y },
-                        rotationAngle: turn,
-                        sweepDirection: if sweep { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
-                        arcSize: if large { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
-                    }),
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
                 }
+                sink.Close()?;
+                let bounds = geometry.GetBounds(None)?;
+                let mut cache = self.icons.borrow_mut();
+                cache.retain(|(key, ..)| key.strong_count() > 0);
+                if cache.len() >= 32 {
+                    cache.remove(0);
+                }
+                cache.push((Arc::downgrade(icon), geometry.clone(), bounds));
+                (geometry, bounds)
             }
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        }
-        sink.Close()?;
-        let bounds = geometry.GetBounds(None)?;
+        };
         let span = (bounds.right - bounds.left).max(bounds.bottom - bounds.top);
         if span <= 0.0 {
             return Ok(());

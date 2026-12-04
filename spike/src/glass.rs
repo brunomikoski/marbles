@@ -1,18 +1,22 @@
+use std::rc::Rc;
+
 use windows::core::{h, implement, Interface, Result, GUID, HSTRING, PCWSTR};
 use windows::Foundation::{IPropertyValue, IReference, PropertyValue, TimeSpan};
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
-use windows::Win32::Foundation::E_INVALIDARG;
+use windows::Win32::Foundation::{E_INVALIDARG, HWND};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_BORDER_MODE_SOFT;
 use windows::Win32::Graphics::Direct2D::{
-    CLSID_D2D1GaussianBlur, D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED, D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION,
+    CLSID_D2D1GaussianBlur, D2D1CreateFactory, ID2D1Factory, D2D1_FACTORY_TYPE_MULTI_THREADED, D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED,
+    D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION,
 };
 use windows::Win32::System::WinRT::Graphics::Direct2D::{
     IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING, GRAPHICS_EFFECT_PROPERTY_MAPPING_DIRECT,
 };
 use windows::UI::Color;
+use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
     CompositionEasingFunction, CompositionEffectBrush, CompositionEffectFactory, CompositionEffectSourceParameter, CompositionObject,
-    Compositor,
+    Compositor, ContainerVisual,
 };
 use windows_collections::IIterable;
 use windows_numerics::Vector2;
@@ -71,6 +75,22 @@ impl Blur {
         let brush = self.factory.CreateBrush()?;
         brush.Properties()?.InsertScalar(BLUR_AMOUNT, amount)?;
         Ok(brush)
+    }
+}
+
+pub type Host = fn(&Compositor) -> Result<(HWND, DesktopWindowTarget, ContainerVisual)>;
+
+#[derive(Clone)]
+pub struct Shared {
+    pub blur: Rc<Blur>,
+    pub motion: Rc<Motion>,
+    pub d2d: ID2D1Factory,
+}
+
+impl Shared {
+    pub fn new(comp: &Compositor) -> Result<Self> {
+        let d2d = unsafe { D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_MULTI_THREADED, None)? };
+        Ok(Self { blur: Rc::new(Blur::new(comp)?), motion: Rc::new(Motion::new(comp)?), d2d })
     }
 }
 

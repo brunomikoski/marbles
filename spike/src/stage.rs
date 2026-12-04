@@ -11,9 +11,9 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::card::Card;
 use crate::draw::Rgba;
-use crate::glass::{Blur, BLUR_AMOUNT};
+use crate::glass::{Shared, BLUR_AMOUNT};
 use crate::island::Island;
-use crate::morph::{Frame, Morph, Shell};
+use crate::morph::{Frame, Morph, Shape, Shell, Tinted};
 use crate::taskbar::{Edge, Taskbar, Theme};
 
 const REACH: f32 = 0.7;
@@ -47,6 +47,7 @@ impl Held {
 pub struct Stage {
     hwnd: HWND,
     comp: Compositor,
+    shared: Shared,
     root: ContainerVisual,
     shell: Shell,
     morph: Morph,
@@ -62,22 +63,32 @@ pub struct Stage {
     last: Instant,
     held: Vec<Held>,
     ghosts: Vec<Held>,
+    shapes: Vec<Shape>,
+    tints: Vec<Tinted>,
     _target: DesktopWindowTarget,
 }
 
 impl Stage {
-    pub fn new(comp: &Compositor, hwnd: HWND, target: DesktopWindowTarget, root: ContainerVisual, look: Look) -> Result<Self> {
-        let shell = Shell::new(comp, look.scale, look.theme)?;
+    pub fn new(
+        comp: &Compositor,
+        shared: &Shared,
+        hwnd: HWND,
+        target: DesktopWindowTarget,
+        root: ContainerVisual,
+        look: Look,
+    ) -> Result<Self> {
+        let shell = Shell::new(comp, shared, look.scale, look.theme)?;
         root.Children()?.InsertAtTop(&shell.root)?;
         Ok(Self {
             hwnd,
             comp: comp.clone(),
+            shared: shared.clone(),
             root,
             shell,
             morph: Morph::new(look.stem / look.scale),
             frame: Frame { edge: Edge::Bottom, depth: 0.0 },
             card: comp.CreateLayerVisual()?,
-            blur: Blur::new(comp)?.brush(0.0)?,
+            blur: shared.blur.brush(0.0)?,
             clip: comp.CreateInsetClip()?,
             rect: RECT::default(),
             scale: look.scale,
@@ -87,13 +98,15 @@ impl Stage {
             last: Instant::now(),
             held: Vec::new(),
             ghosts: Vec::new(),
+            shapes: Vec::new(),
+            tints: Vec::new(),
             _target: target,
         })
     }
 
     pub fn rebuild(&mut self, scale: f32, stem: f32, theme: Theme) -> Result<()> {
         self.root.Children()?.RemoveAll()?;
-        self.shell = Shell::new(&self.comp, scale, theme)?;
+        self.shell = Shell::new(&self.comp, &self.shared, scale, theme)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;
         self.morph = Morph::new(stem / scale);
         self.scale = scale;
@@ -311,7 +324,7 @@ impl Stage {
         self.dirty || self.morph.moving()
     }
 
-    pub fn tick(&mut self, card: &Card) -> Result<()> {
+    pub fn tick(&mut self, card: Option<&mut Card>) -> Result<()> {
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f32().min(LONGEST_FRAME);
         self.last = now;
@@ -326,7 +339,14 @@ impl Stage {
         if !full {
             return Ok(());
         }
-        self.draw(card)?;
+        self.draw(card.as_deref())?;
+        if !self.morph.head.on {
+            if let Some(card) = card {
+                if !card.open {
+                    card.clear()?;
+                }
+            }
+        }
         if !self.retiring {
             return Ok(());
         }
@@ -343,9 +363,11 @@ impl Stage {
         self.dirty = true;
     }
 
-    fn draw(&mut self, card: &Card) -> Result<()> {
+    fn draw(&mut self, card: Option<&Card>) -> Result<()> {
         let s = self.scale;
-        self.shell.draw(&self.morph, self.frame, s)?;
+        self.morph.shapes_into(&mut self.shapes);
+        self.morph.tints_into(&mut self.tints);
+        self.shell.paint(&self.shapes, self.morph.bar_top(), Some(self.morph.sheen()), &self.tints, self.frame, s)?;
 
         let (ghosts, faded): (Vec<Held>, Vec<Held>) =
             std::mem::take(&mut self.ghosts).into_iter().partition(|held| self.morph.segment(&held.key).is_some());
@@ -376,6 +398,9 @@ impl Stage {
         if !head.on {
             return Ok(());
         }
+        let Some(card) = card else {
+            return Ok(());
+        };
         let size = card.size();
         let f = self.morph.fade.x.clamp(0.0, 1.0);
         let grow = 0.94 + 0.06 * f;

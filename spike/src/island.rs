@@ -13,7 +13,7 @@ use windows::UI::Composition::{
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::{Item, Painter, Rgba};
-use crate::glass::{argb, ms, Blur, Motion, BLUR_AMOUNT};
+use crate::glass::{argb, ms, Blur, Motion, Shared, BLUR_AMOUNT};
 use crate::spot;
 use crate::status::{Glyph, Part, Status, Tone, TEXT_LIMIT};
 use crate::tally::{self, Tally};
@@ -53,8 +53,8 @@ struct View {
 pub struct Island {
     comp: Compositor,
     painter: Rc<Painter>,
-    motion: Motion,
-    blur: Blur,
+    motion: Rc<Motion>,
+    blur: Rc<Blur>,
     content: ContainerVisual,
     view: Option<View>,
     leaving: Vec<(LayerVisual, Instant)>,
@@ -73,7 +73,15 @@ pub struct Island {
 }
 
 impl Island {
-    pub fn new(comp: &Compositor, painter: Rc<Painter>, scale: f32, height: f32, status: Status, light: bool) -> Result<Self> {
+    pub fn new(
+        comp: &Compositor,
+        shared: &Shared,
+        painter: Rc<Painter>,
+        scale: f32,
+        height: f32,
+        status: Status,
+        light: bool,
+    ) -> Result<Self> {
         let pad = (height * 14.0 / 32.0).round();
         let mut line_h = painter.line_height();
         if (height - line_h) as i32 % 2 != 0 {
@@ -85,8 +93,8 @@ impl Island {
         Ok(Self {
             comp: comp.clone(),
             painter,
-            motion: Motion::new(comp)?,
-            blur: Blur::new(comp)?,
+            motion: shared.motion.clone(),
+            blur: shared.blur.clone(),
             content,
             view: None,
             leaving: Vec::new(),

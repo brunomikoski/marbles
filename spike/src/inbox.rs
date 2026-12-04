@@ -1,12 +1,15 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 const PORT: u16 = 47821;
+const WORKERS: usize = 2;
+const STACK_SIZE: usize = 128 * 1024;
 const BODY_LIMIT: usize = 32 << 20;
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 const HOLD_LIMIT: Duration = Duration::from_secs(600);
@@ -69,16 +72,34 @@ pub fn start(hwnd: HWND, message: u32) -> std::io::Result<(Receiver<Letter>, Pos
     let listener = TcpListener::bind(("127.0.0.1", port()))?;
     let (sender, receiver) = mpsc::channel();
     let post = Post { sender, window: hwnd.0 as isize, message };
-    let serving = post.clone();
-    std::thread::spawn(move || {
+    dispatch_pool(listener, post.clone());
+    Ok((receiver, post))
+}
+
+fn dispatch_pool(listener: TcpListener, post: Post) {
+    let (tx, rx) = mpsc::sync_channel::<TcpStream>(0);
+    let rx = Arc::new(Mutex::new(rx));
+    for _ in 0..WORKERS {
+        let rx = Arc::clone(&rx);
+        let post = post.clone();
+        let _ = std::thread::Builder::new().name("inbox-worker".into()).stack_size(STACK_SIZE).spawn(move || loop {
+            let next = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+            let Ok(stream) = next else {
+                break;
+            };
+            let _ = serve(stream, &post);
+        });
+    }
+    let _ = std::thread::Builder::new().name("inbox-accept".into()).stack_size(STACK_SIZE).spawn(move || {
         for stream in listener.incoming().flatten() {
-            let post = serving.clone();
-            std::thread::spawn(move || {
-                let _ = serve(stream, &post);
-            });
+            if let Err(mpsc::TrySendError::Full(stream)) = tx.try_send(stream) {
+                let post = post.clone();
+                let _ = std::thread::Builder::new().name("inbox-overflow".into()).stack_size(STACK_SIZE).spawn(move || {
+                    let _ = serve(stream, &post);
+                });
+            }
         }
     });
-    Ok((receiver, post))
 }
 
 fn serve(mut stream: TcpStream, post: &Post) -> std::io::Result<()> {
@@ -234,5 +255,42 @@ mod tests {
         assert!(!trusted(Some("127.0.0.1:47821"), Some("https://evil.example"), 47821));
         assert!(!trusted(Some("127.0.0.1:47821"), Some("null"), 47821));
         assert!(!trusted(Some("127.0.0.1:47821"), Some("http://localhost:3000"), 47821));
+    }
+
+    #[test]
+    fn held_requests_do_not_block_concurrent_posts() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let post = Post { sender, window: 0, message: 0 };
+        dispatch_pool(listener, post);
+        std::thread::sleep(Duration::from_millis(20));
+
+        let send_post = |path: &str| {
+            let path = path.to_string();
+            std::thread::spawn(move || {
+                let mut stream = TcpStream::connect(addr).unwrap();
+                let req = format!("POST /{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\n\r\nhi");
+                stream.write_all(req.as_bytes()).unwrap();
+                let mut out = String::new();
+                stream.read_to_string(&mut out).unwrap();
+                out
+            })
+        };
+
+        let h1 = send_post("claude/ask/1");
+        let l1 = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        let h2 = send_post("claude/ask/2");
+        let l2 = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let h3 = send_post("claude/done");
+        let l3 = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        l3.reply.send("fast".into());
+        assert!(h3.join().unwrap().ends_with("fast"));
+
+        l1.reply.send("one".into());
+        l2.reply.send("two".into());
+        assert!(h1.join().unwrap().ends_with("one"));
+        assert!(h2.join().unwrap().ends_with("two"));
     }
 }
