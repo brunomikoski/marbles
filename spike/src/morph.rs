@@ -10,9 +10,9 @@ use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Factory, ID2D1G
 use windows::Win32::System::WinRT::Graphics::Direct2D::{IGeometrySource2DInterop, IGeometrySource2DInterop_Impl};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionColorGradientStop, CompositionGradientBrush, CompositionLinearGradientBrush, CompositionMappingMode, CompositionPath,
-    CompositionPathGeometry, CompositionRadialGradientBrush, CompositionSpriteShape, Compositor, ContainerVisual, InsetClip, ShapeVisual,
-    SpriteVisual,
+    CompositionColorGradientStop, CompositionGradientBrush, CompositionLinearGradientBrush, CompositionMappingMode,
+    CompositionMaskBrush, CompositionPath, CompositionPathGeometry, CompositionRadialGradientBrush, CompositionSpriteShape, Compositor,
+    ContainerVisual, InsetClip, ShapeVisual, SpriteVisual,
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -28,8 +28,8 @@ const SEED_W: f32 = 28.0;
 const SEED_H: f32 = 20.0;
 const RISE_GAP: f32 = 3.0;
 const SINK_DEPTH: f32 = 10.0;
-const NECK: f32 = 38.0;
-const NECK_BLEND: f32 = 28.0;
+const NECK: f32 = 18.0;
+const NECK_BLEND: f32 = 18.0;
 pub const SPACE: f32 = 12.0;
 const LIFT: f32 = 2.0;
 const PULL: f32 = 2.5;
@@ -50,18 +50,38 @@ const BURST_DOT: f32 = 4.5;
 const POP_END: f32 = BURST_AT + BURST_TIME;
 
 pub type Tinted = (f32, f32, (Rgba, f32), Option<f32>);
-const TINT_EDGE: f32 = 2.0;
-const TINT_FULL: f32 = 8.0;
-const TINT_RAMP: [(f32, f32); 5] = [(0.0, 0.0), (0.25, 0.16), (0.5, 0.5), (0.75, 0.84), (1.0, 1.0)];
-const GLOW_REACH: f32 = 44.0;
-const GLOW_RISE: f32 = 34.0;
-const GLOW: [(f32, f32); 7] = [(0.0, 1.0), (0.2, 0.9), (0.4, 0.68), (0.6, 0.4), (0.8, 0.15), (0.92, 0.04), (1.0, 0.0)];
+const TINT_TOP: f32 = -4.0;
+const TINT_FULL: f32 = 7.5;
+const TINT_RAMP: [(f32, f32); 7] = [
+    (0.0, 0.0),
+    (0.18, 0.06),
+    (0.36, 0.25),
+    (0.52, 0.52),
+    (0.68, 0.78),
+    (0.85, 0.95),
+    (1.0, 1.0),
+];
+const GLOW_REACH: f32 = 96.0;
+const GLOW_RISE: f32 = 46.0;
+const GLOW_BASE: f32 = 6.0;
+const GLOW_PEAK: f32 = 0.22;
+const GLOW_LIGHT_SCALE: f32 = 0.7;
+const GLOW: [(f32, f32); 6] = [
+    (0.0, 1.0),
+    (0.22, 0.76),
+    (0.45, 0.44),
+    (0.68, 0.18),
+    (0.86, 0.05),
+    (1.0, 0.0),
+];
+const SHEEN_CUTOUT: [(f32, f32); 4] = [(0.0, 1.0), (0.45, 0.85), (0.75, 0.35), (1.0, 0.0)];
+const SEAM_RAMP: [(f32, f32); 5] = [(0.0, 0.0), (0.25, 0.16), (0.5, 0.5), (0.75, 0.84), (1.0, 1.0)];
 const CLEAR: Rgba = Rgba(0.0, 0.0, 0.0, 0.0);
 const SHEEN: f32 = 0.6;
 const SHEEN_LEAD: f32 = 0.2;
 const CARD_ALPHA: u8 = 219;
 const LIGHT_CARD_ALPHA: u8 = 232;
-const CARD_SEAM: f32 = 6.0;
+const CARD_SEAM: f32 = 14.0;
 const SHADOW_DROP: f32 = 6.0;
 const SHADOW_SOFTNESS: f32 = 12.0;
 const SHADOW_ROOM: f32 = 48.0;
@@ -908,9 +928,9 @@ impl Morph {
     }
 
     fn neck(&self, cx: f32, width: f32) -> (f32, f32) {
-        let room = (width - 30.0).max(width * 0.75);
+        let room = (width - 32.0).max(width * 0.30);
         let nw = NECK.min(self.head.w.x - 8.0).min(room);
-        let slack = ((width - nw) / 2.0).max(0.0);
+        let slack = ((width - (nw + NECK_BLEND)) / 2.0).max(0.0);
         (self.head.x.x.clamp(cx - slack, cx + slack), nw)
     }
 
@@ -1025,7 +1045,7 @@ impl Tracer {
 }
 
 fn touching(a: &Shape, b: &Shape) -> bool {
-    let reach = K + 4.0;
+    let reach = a.k.max(b.k) + 4.0;
     (a.cx - b.cx).abs() <= a.hw + b.hw + reach && (a.cy - b.cy).abs() <= a.hh + b.hh + reach
 }
 
@@ -1054,7 +1074,7 @@ fn clusters(shapes: &[Shape]) -> Vec<Vec<Shape>> {
 }
 
 fn outline(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
-    let pad = K / 2.0 + 2.0;
+    let pad = shapes.iter().map(|s| s.k).fold(K, f32::max) / 2.0 + 2.0;
     let left = shapes.iter().map(|s| s.cx - s.hw).fold(f32::MAX, f32::min) - pad;
     let right = shapes.iter().map(|s| s.cx + s.hw).fold(f32::MIN, f32::max) + pad;
     let top = shapes.iter().map(|s| s.cy - s.hh).fold(f32::MAX, f32::min) - pad;
@@ -1397,6 +1417,10 @@ pub struct Shell {
     edge: ShapeVisual,
     ring: Ring,
     sheen: CompositionLinearGradientBrush,
+    sheen_masked: CompositionMaskBrush,
+    sheen_cutout: CompositionRadialGradientBrush,
+    sheen_cutout_stops: Vec<(CompositionColorGradientStop, f32)>,
+    light: bool,
     wash: ContainerVisual,
     washes: RefCell<Vec<Wash>>,
     tracer: RefCell<Tracer>,
@@ -1417,11 +1441,6 @@ struct Wash {
 impl Wash {
     fn new(comp: &Compositor, wash: &ContainerVisual) -> Result<Self> {
         let clear = argb(0, 0, 0, 0);
-        let brush = linear(comp, &TINT_RAMP.map(|(offset, _)| (offset, clear)))?;
-        let tint = comp.CreateSpriteVisual()?;
-        tint.SetBrush(&brush)?;
-        wash.Children()?.InsertAtTop(&tint)?;
-        let stops = gradient_stops(&brush.cast()?)?.into_iter().zip(TINT_RAMP.map(|(_, weight)| weight)).collect();
         let glow_brush = comp.CreateRadialGradientBrush()?;
         glow_brush.SetMappingMode(CompositionMappingMode::Absolute)?;
         for (offset, _) in GLOW {
@@ -1431,6 +1450,11 @@ impl Wash {
         glow.SetBrush(&glow_brush)?;
         wash.Children()?.InsertAtTop(&glow)?;
         let glow_stops = gradient_stops(&glow_brush.cast()?)?.into_iter().zip(GLOW.map(|(_, weight)| weight)).collect();
+        let brush = linear(comp, &TINT_RAMP.map(|(offset, _)| (offset, clear)))?;
+        let tint = comp.CreateSpriteVisual()?;
+        tint.SetBrush(&brush)?;
+        wash.Children()?.InsertAtTop(&tint)?;
+        let stops = gradient_stops(&brush.cast()?)?.into_iter().zip(TINT_RAMP.map(|(_, weight)| weight)).collect();
         Ok(Self { tint, brush, stops, glow, glow_brush, glow_stops })
     }
 }
@@ -1452,7 +1476,11 @@ impl Shell {
         let backdrop = comp.CreateSpriteVisual()?;
         backdrop.SetBrush(&comp.CreateHostBackdropBrush()?)?;
         body.Children()?.InsertAtTop(&backdrop)?;
-        let fill = linear(comp, &[(0.0, look.lifted), (1.0, look.fill)])?;
+        let fill_stops = SEAM_RAMP.map(|(offset, weight)| {
+            let a = (look.lifted.A as f32 + (look.fill.A as f32 - look.lifted.A as f32) * weight).round() as u8;
+            (offset, argb(a, look.fill.R, look.fill.G, look.fill.B))
+        });
+        let fill = linear(comp, &fill_stops)?;
         let base = comp.CreateSpriteVisual()?;
         base.SetBrush(&fill)?;
         body.Children()?.InsertAtTop(&base)?;
@@ -1460,6 +1488,17 @@ impl Shell {
         wash.SetRelativeSizeAdjustment(Vector2::new(1.0, 1.0))?;
         body.Children()?.InsertAtTop(&wash)?;
         let sheen = linear(comp, &[(0.0, clear(look.glaze)), (SHEEN_LEAD / (1.0 + SHEEN_LEAD), look.glaze), (1.0, clear(look.glaze))])?;
+        let sheen_cutout = comp.CreateRadialGradientBrush()?;
+        sheen_cutout.SetMappingMode(CompositionMappingMode::Absolute)?;
+        let solid = argb(255, 255, 255, 255);
+        for (offset, _) in SHEEN_CUTOUT {
+            sheen_cutout.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(offset, solid)?)?;
+        }
+        let sheen_cutout_stops =
+            gradient_stops(&sheen_cutout.cast()?)?.into_iter().zip(SHEEN_CUTOUT.map(|(_, cut)| cut)).collect();
+        let sheen_masked = comp.CreateMaskBrush()?;
+        sheen_masked.SetSource(&sheen)?;
+        sheen_masked.SetMask(&sheen_cutout)?;
         let glaze = comp.CreateSpriteVisual()?;
         glaze.SetBrush(&sheen)?;
         body.Children()?.InsertAtTop(&glaze)?;
@@ -1510,6 +1549,10 @@ impl Shell {
             edge,
             ring,
             sheen,
+            sheen_masked,
+            sheen_cutout,
+            sheen_cutout_stops,
+            light: theme.light,
             wash,
             washes,
             tracer: RefCell::new(Tracer::default()),
@@ -1584,9 +1627,27 @@ impl Shell {
             Vector2::new(p.X - at.X, p.Y - at.Y)
         };
         aim(&self.fill, from(low, 0.0, bar - CARD_SEAM), from(low, 0.0, bar))?;
+        let neck_shape = shapes.iter().find(|s| s.k == NECK_BLEND);
+        let neck_open = neck_shape.map_or(0.0, |n| (((n.hh - 4.0) * 2.0).max(0.0) / 10.0).clamp(0.0, 1.0));
         self.glaze.SetIsVisible(sheen.is_some())?;
         if let Some((start, end)) = sheen {
             aim(&self.sheen, from(low, 0.0, start - (end - start) * SHEEN_LEAD), from(low, 0.0, end))?;
+            if let Some(neck) = neck_shape.filter(|_| neck_open > 0.01) {
+                let centre = window(neck.cx, start);
+                let rx = neck.hw + NECK_BLEND * 0.9;
+                let ry = (end - start) * 1.25;
+                let rim = window(neck.cx + rx, start + ry);
+                let radius = Vector2::new((rim.X - centre.X).abs(), (rim.Y - centre.Y).abs());
+                self.sheen_cutout.SetEllipseCenter(Vector2::new(centre.X - low.X, centre.Y - low.Y))?;
+                self.sheen_cutout.SetEllipseRadius(radius)?;
+                for (stop, cut) in &self.sheen_cutout_stops {
+                    let a = ((1.0 - neck_open * cut).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    stop.SetColor(argb(a, 255, 255, 255))?;
+                }
+                self.glaze.SetBrush(&self.sheen_masked)?;
+            } else {
+                self.glaze.SetBrush(&self.sheen)?;
+            }
         }
         let top = shapes.iter().map(|s| s.cy - s.hh).fold(f32::MAX, f32::min);
         let bottom = shapes.iter().map(|s| s.cy + s.hh).fold(f32::MIN, f32::max);
@@ -1613,26 +1674,38 @@ impl Shell {
             wash.tint.SetIsVisible(true)?;
             wash.tint.SetOffset(Vector3::new(corner.X, corner.Y, 0.0))?;
             wash.tint.SetSize(extent)?;
-            aim(&wash.brush, from(corner, tx, bar + TINT_EDGE), from(corner, tx, bar + TINT_FULL))?;
-            for (stop, weight) in &wash.stops {
-                stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount * weight)))?;
-            }
+            aim(&wash.brush, from(corner, tx, bar + TINT_TOP), from(corner, tx, bar + TINT_FULL))?;
             let Some(nx) = neck else {
+                for (stop, _) in &wash.stops {
+                    stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount)))?;
+                }
                 wash.glow.SetIsVisible(false)?;
                 continue;
             };
-            let centre = window(nx, bar + TINT_EDGE);
-            let rim = window(nx + GLOW_REACH, bar + TINT_EDGE + GLOW_RISE);
+            for (stop, weight) in &wash.stops {
+                let tone = neck_ink(ink, (1.0 - weight) * 0.85, self.light);
+                stop.SetColor(color(Rgba(tone.0, tone.1, tone.2, amount * weight)))?;
+            }
+            if neck_open <= 0.01 {
+                wash.glow.SetIsVisible(false)?;
+                continue;
+            }
+            let a = window(nx - GLOW_REACH, bar - GLOW_RISE);
+            let b = window(nx + GLOW_REACH, bar + GLOW_BASE);
+            let corner = Vector2::new(a.X.min(b.X).floor(), a.Y.min(b.Y).floor());
+            let extent = Vector2::new(a.X.max(b.X).ceil() - corner.X, a.Y.max(b.Y).ceil() - corner.Y);
+            let centre = window(nx, bar);
+            let rim = window(nx + GLOW_REACH, bar + GLOW_RISE);
             let radius = Vector2::new((rim.X - centre.X).abs(), (rim.Y - centre.Y).abs());
-            let corner = Vector2::new((centre.X - radius.X).floor(), (centre.Y - radius.Y).floor());
-            let extent = Vector2::new((centre.X + radius.X).ceil() - corner.X, (centre.Y + radius.Y).ceil() - corner.Y);
             wash.glow.SetIsVisible(true)?;
             wash.glow.SetOffset(Vector3::new(corner.X, corner.Y, 0.0))?;
             wash.glow.SetSize(extent)?;
             wash.glow_brush.SetEllipseCenter(Vector2::new(centre.X - corner.X, centre.Y - corner.Y))?;
             wash.glow_brush.SetEllipseRadius(radius)?;
+            let peak = if self.light { GLOW_PEAK * GLOW_LIGHT_SCALE } else { GLOW_PEAK };
+            let glow_tone = neck_ink(ink, 0.9, self.light);
             for (stop, weight) in &wash.glow_stops {
-                stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount * weight)))?;
+                stop.SetColor(color(Rgba(glow_tone.0, glow_tone.1, glow_tone.2, amount * neck_open * peak * weight)))?;
             }
         }
         Ok(())
@@ -1660,6 +1733,21 @@ fn gradient_stops(brush: &CompositionGradientBrush) -> Result<Vec<CompositionCol
 
 fn hover_center(point: Vector2, low: Vector2) -> Vector2 {
     Vector2::new(point.X - low.X, point.Y - low.Y)
+}
+
+fn neck_ink(ink: Rgba, shift: f32, light: bool) -> Rgba {
+    if light || shift <= 0.0 {
+        return ink;
+    }
+    let floor = ink.0.min(ink.1).min(ink.2) * 0.85;
+    let span = (1.0 - floor).max(1e-4);
+    let mut pure = Rgba((ink.0 - floor) / span, (ink.1 - floor) / span, (ink.2 - floor) / span, ink.3);
+    // Warm light yellow toward amber-gold as it fades into dark/accent glass, avoiding olive-gray mud.
+    if ink.0 > 0.8 && ink.1 > 0.7 && ink.2 < 0.5 {
+        pure = Rgba(pure.0, pure.1 * 0.78, pure.2 * 0.35, ink.3);
+    }
+    let mix = |a: f32, b: f32| a + (b - a) * shift;
+    Rgba(mix(ink.0, pure.0), mix(ink.1, pure.1), mix(ink.2, pure.2), ink.3)
 }
 
 #[cfg(test)]
@@ -2285,6 +2373,67 @@ mod tests {
         morph.rise(CARD);
         settle(&mut morph);
         assert_eq!(trace(&morph.shapes(), 1.5).len(), 1);
+    }
+
+    fn span_at(loops: &[Vec<Vector2>], y: f32) -> f32 {
+        let mut xs = Vec::new();
+        for points in loops {
+            for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
+                if (a.Y > y) != (b.Y > y) {
+                    xs.push(a.X + (y - a.Y) / (b.Y - a.Y) * (b.X - a.X));
+                }
+            }
+        }
+        let low = xs.iter().copied().fold(f32::MAX, f32::min);
+        let high = xs.iter().copied().fold(f32::MIN, f32::max);
+        high - low
+    }
+
+    #[test]
+    fn a_round_marble_grows_a_slim_neck_and_keeps_its_circular_belly() {
+        let mut morph = Morph::new(32.0);
+        morph.bar(BAR_TOP, BAR_TOP + 24.0);
+        morph.fit(&row(&[("a", 200.0, 32.0)]));
+        morph.rise(CARD);
+        settle(&mut morph);
+        let loops = trace(&morph.shapes(), 1.0);
+        assert_eq!(loops.len(), 1);
+        let waist = (-2..=8).map(|dy| span_at(&loops, BAR_TOP + dy as f32)).fold(f32::MAX, f32::min);
+        let belly = span_at(&loops, BAR_TOP + 24.0);
+        assert!(waist < 24.0, "expected round waist < 24 px, got {waist}");
+        assert!((belly - 32.0).abs() < 0.5, "expected circular mid-width ~32 px, got {belly}");
+    }
+
+    #[test]
+    fn a_wide_pill_grows_a_trim_neck() {
+        let mut morph = Morph::new(32.0);
+        morph.bar(BAR_TOP, BAR_TOP + 24.0);
+        morph.fit(&row(&[("a", 200.0, 200.0)]));
+        morph.rise(CARD);
+        settle(&mut morph);
+        let loops = trace(&morph.shapes(), 1.0);
+        assert_eq!(loops.len(), 1);
+        let waist = (-2..=8).map(|dy| span_at(&loops, BAR_TOP + dy as f32)).fold(f32::MAX, f32::min);
+        assert!(waist < 38.0, "expected pill waist < 38 px, got {waist}");
+    }
+
+    #[test]
+    fn neck_ink_warms_yellow_on_dark_themes_and_keeps_light_themes_unchanged() {
+        let yellow = Rgba(1.0, 0.831, 0.361, 1.0);
+        let warmed = neck_ink(yellow, 0.85, false);
+        assert!(warmed.0 >= yellow.0 - 0.01);
+        assert!(warmed.1 < yellow.1, "green drops toward amber: {warmed:?}");
+        assert!(warmed.2 < yellow.2, "blue drops toward amber: {warmed:?}");
+        assert_eq!(neck_ink(yellow, 0.85, true), yellow);
+    }
+
+    #[test]
+    fn touching_respects_per_shape_blend_radius() {
+        let a = Shape { cx: 0.0, cy: 0.0, hw: 10.0, hh: 10.0, r: 10.0, group: 0, k: K };
+        let b = Shape { cx: 38.0, cy: 0.0, hw: 10.0, hh: 10.0, r: 10.0, group: 0, k: K };
+        assert!(!touching(&a, &b));
+        let b_wide = Shape { k: NECK_BLEND, ..b };
+        assert!(touching(&a, &b_wide));
     }
 
     #[test]
