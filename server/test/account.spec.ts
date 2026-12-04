@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { COOKIE, RESET_GAP, SESSION_SECONDS } from "../src/account";
+import { COOKIE, NOT_CURRENT, RESET_GAP, SESSION_SECONDS } from "../src/account";
 import worker from "../src/index";
 import { encode, encodeJson, sha256 } from "../src/jwt";
 
@@ -201,7 +201,7 @@ describe("signing in on the website", () => {
 		expect(page).toContain("accounts.google.com/gsi/client");
 		const without = await (await get("/account", "", "")).text();
 		expect(without).not.toContain("accounts.google.com/gsi/client");
-		expect(without).toContain('<form class="signin" method="post" action="/account" data-derive>');
+		expect(without).toContain('<form class="task" method="post" action="/account" data-derive>');
 	});
 
 	it("links Forgot your password from both sign-in pages", async () => {
@@ -362,6 +362,112 @@ describe("forgot password", () => {
 	it("shows the form", async () => {
 		const page = await get("/forgot");
 		expect(page.status).toBe(200);
-		expect(await page.text()).toContain('<form class="signin" method="post" action="/forgot">');
+		expect(await page.text()).toContain('<form class="task" method="post" action="/forgot">');
+	});
+});
+
+describe("changing the password", () => {
+	async function stored(): Promise<string> {
+		const row = await env.DB.prepare("select password from invites where email = 'friend@example.com'").first<{ password: string }>();
+		return row?.password ?? "";
+	}
+
+	it("changes it with the current one, signs other browsers out and keeps the PCs", async () => {
+		const old = random();
+		await setPassword("friend@example.com", old);
+		await addPc("pc-desk", "friend@example.com", "Desk PC", now());
+		const other = await signedIn();
+		const cookie = await signedIn();
+		const fresh = random();
+		const response = await post("/account/password", { old, key: fresh }, cookie);
+		expect(response.status).toBe(200);
+		const page = await response.text();
+		expect(page).toContain('id="account"');
+		expect(page).toContain("Password changed");
+		expect(await (await get("/account", other)).text()).not.toContain("Signed in as");
+		expect(await (await get("/account", cookie)).text()).toContain("Signed in as friend@example.com.");
+		expect(await devices()).toEqual(["pc-desk"]);
+		expect((await post("/account", { email: "friend@example.com", key: old })).status).toBe(401);
+		expect((await post("/account", { email: "friend@example.com", key: fresh })).status).toBe(303);
+	});
+
+	it("refuses a wrong current password, keeps the form open and counts it toward the lockout", async () => {
+		const old = random();
+		await setPassword("friend@example.com", old);
+		const cookie = await signedIn();
+		const before = await stored();
+		const wrong = await post("/account/password", { old: random(), key: random() }, cookie);
+		expect(wrong.status).toBe(401);
+		const page = await wrong.text();
+		expect(page).toContain(NOT_CURRENT);
+		expect(page).toMatch(/<details class="change"[^>]* open>/);
+		for (let i = 0; i < 9; i++) {
+			expect((await post("/account/password", { old: random(), key: random() }, cookie)).status).toBe(401);
+		}
+		const locked = await post("/account/password", { old, key: random() }, cookie);
+		expect(locked.status).toBe(429);
+		expect(await locked.text()).toContain("Wait 15 minutes");
+		expect(await stored()).toBe(before);
+	});
+
+	it("asks for the current password once one is set, and never names a password field", async () => {
+		await setPassword("friend@example.com", random());
+		const page = await (await get("/account", await signedIn())).text();
+		expect(page).toContain("Change password");
+		expect(page).toContain('id="current" autocomplete="current-password"');
+		expect(page).toContain('action="/account/password" data-derive data-swap');
+		expect(page).not.toContain('name="password"');
+		expect(page).not.toMatch(/<details class="change"[^>]* open>/);
+	});
+
+	it("lets someone who signs in with Google set a first password without a current one", async () => {
+		const cookie = await signedIn();
+		const page = await (await get("/account", cookie)).text();
+		expect(page).toContain("Set a password");
+		expect(page).not.toContain('id="current"');
+		const key = random();
+		const response = await post("/account/password", { key }, cookie);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toContain("Password set");
+		expect((await post("/account", { email: "friend@example.com", key })).status).toBe(303);
+	});
+
+	it("changes nothing for a broken form or a visitor who isn't signed in", async () => {
+		const old = random();
+		await setPassword("friend@example.com", old);
+		const before = await stored();
+		const stranger = await post("/account/password", { old, key: random() });
+		expect(stranger.status).toBe(303);
+		const cookie = await signedIn();
+		expect((await post("/account/password", { old, key: "short" }, cookie)).status).toBe(400);
+		expect((await post("/account/password", { key: random() }, cookie)).status).toBe(400);
+		expect(await stored()).toBe(before);
+	});
+});
+
+describe("the website's pages", () => {
+	it("all share the site's header and footer", async () => {
+		const loopback = `/signin?redirect=${encodeURIComponent("http://127.0.0.1:5123")}&challenge=${random()}&state=s1`;
+		for (const path of ["/privacy", "/signin", loopback, `/password/${random()}`, "/showcase", "/forgot", "/account", `/mail/off/${"a".repeat(22)}`]) {
+			const page = await (await get(path)).text();
+			expect(page).toContain('<header class="top">');
+			expect(page).toContain('<a href="/privacy">Privacy policy</a>');
+		}
+	});
+
+	it("offers a new link when a password link no longer works", async () => {
+		const page = await get(`/password/${random()}`);
+		expect(page.status).toBe(404);
+		expect(await page.text()).toContain('<a class="get" href="/forgot">');
+	});
+
+	it("points a newly set password at Marbles and at the account page", async () => {
+		const token = random();
+		await env.DB.prepare("insert into codes (hash, kind, email, expires_at) values (?, 'setup', ?, ?)")
+			.bind(await sha256(token), "friend@example.com", now() + DAY)
+			.run();
+		const page = await (await post(`/password/${token}`, { key: random() })).text();
+		expect(page).toContain("Sign in with email");
+		expect(page).toContain('href="/account"');
 	});
 });

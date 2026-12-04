@@ -94,6 +94,10 @@ The browser keeps a random token in a `__Host-account` cookie: HttpOnly, Secure,
 
 "Forgot your password?" on both sign-in pages opens `/forgot`. It emails the same one-time, 7-day set-password link as an invite, through the `EMAIL` binding, at most once every 10 minutes per address (`invites.reset_at`), and gives the same answer whether or not the email is invited. A send Cloudflare refuses is logged as `password email not sent: <code>`; until Workers Paid, only verified addresses get it, as with release emails.
 
+Change password, in the Password row, takes the current password and the new one, both scrambled in the browser like at sign-in (`old` and `key`). A wrong current password counts toward the same lockout. Someone who has only used Google has no password yet; the row offers Set a password, which needs no current one. Either way the Worker deletes every other `sessions` row of that email, so other browsers sign out; PCs stay signed in. The form posts with `fetch` and the page swaps in the answer, like the PC and email buttons.
+
+Every page the Worker serves except the homepage and the guide uses one layout, `shell` in `src/pages.ts`, with the guide's colours: the sign-in pages, set-password, the stop-email pages, the showcase door and the privacy policy.
+
 Google sign-in on the website uses its own OAuth client, of type Web application, so a token made for the app never opens the site. The button shows once its ID is in `GOOGLE_WEB_CLIENT_ID`; until then the page offers email only. One-time setup, about 10 minutes:
 
 1. In Google Cloud, project `marbles-app-516520`: APIs & Services, Credentials, Create credentials, OAuth client ID, Web application. Under Authorized JavaScript origins add `https://marbles.bar`, plus `http://localhost` and `http://localhost:8787` to try it with `npm run dev`. It needs no redirect URI.
@@ -114,6 +118,7 @@ Google sign-in on the website uses its own OAuth client, of type Web application
 | `POST /account/google` | Form field `credential`, Google's ID token for the Web client | 303 to `/account` with the cookie; 401 for a bad token, 403 with "isn't on the list yet" |
 | `POST /account/pc` | The cookie, form field `id` | Deletes that PC of the signed-in email; 303 to `/account` |
 | `POST /account/mail` | The cookie, form field `mail`: `on` or `off` | Sets `invites.mail_off`; 303 to `/account` |
+| `POST /account/password` | The cookie, form fields `key` (the new password) and `old` (the current one, once a password is set) | The account page with "Password changed" or "Password set", other browsers signed out; 401 for a wrong current password, 429 while locked, 400 for a broken form; 303 to `/account` when signed out |
 | `POST /account/signout` | The cookie | Deletes the session and clears the cookie; 303 to `/account` |
 | `GET /forgot` | | The "Forgot your password?" form |
 | `POST /forgot` | Form field `email` | "Check your email", the same for any email; mails a set-password link to an invited one, once per 10 minutes; 400 with the form for what isn't an email |

@@ -5,7 +5,7 @@ export const icon = /<link rel="icon" href="([^"]+)"/.exec(showcase)?.[1] ?? "";
 
 const clock = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75V8l2.25 1.5"/></svg>`;
 const calendar = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2.5"/><path d="M2 6.75h12M5.25 1.5v3M10.75 1.5v3"/></svg>`;
-const check = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>`;
+export const check = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>`;
 const chart = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12.5l4-4 3 2.5 5-6"/></svg>`;
 
 export const style = `
@@ -13,7 +13,10 @@ export const style = `
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:72px}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 var(--ui);overflow-x:clip;-webkit-font-smoothing:antialiased}
-a{color:var(--acc)}
+a{color:var(--acc);text-underline-offset:.18em}
+::selection{background:rgba(159,212,255,.3);color:#fff}
+input{caret-color:var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
 p{margin:0 0 14px;max-width:62ch}
 .top{position:sticky;top:0;z-index:20;background:rgba(7,11,20,.86);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid var(--rule)}
 .nav{display:flex;align-items:center;gap:24px;height:56px;padding:0 max(5vw,16px)}
@@ -194,6 +197,7 @@ ${command(suggest)}
 <li><b>The marbles turned into small circles.</b> Every stretch of the taskbar ran out of room. Close a few apps, or pull a marble you don't need up off the taskbar.</li>
 <li><b>"isn't on the list yet" when you sign in.</b> That email wasn't invited. Pick Switch account and use the email your invite went to.</li>
 <li><b>Forgot your password.</b> Pick Forgot your password on the sign-in page, or open <a href="/forgot">marbles.bar/forgot</a>, and we email you a link to set a new one.</li>
+<li><b>A new password, or one for email sign-in.</b> On <a href="/account">your account</a>, pick Change password. Only used Google so far? Pick Set a password.</li>
 <li><b>An old PC still signed in.</b> <a href="/account">Your account</a> lists every PC signed in to Marbles, with when each was last seen. Pick Sign out this PC.</li>
 <li><b>The Claude marble stays empty while Claude Code works.</b> Hover it and pick <b>Connect Claude Code</b>. No button? Claude Code came after Marbles started: right-click a marble, pick Quit, and open Marbles again from the Start menu.</li>
 <li><b>The Antigravity marble stays empty while Antigravity works.</b> Hover it and pick <b>Connect Antigravity</b>. Marbles saves a backup of Antigravity's hooks first, and Antigravity keeps asking for permission as before.</li>

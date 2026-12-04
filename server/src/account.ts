@@ -1,16 +1,17 @@
 import { verify } from "./google";
-import { icon, style } from "./guide";
+import { check as checkmark } from "./guide";
 import { EMAIL } from "./home";
 import { encode, sha256 } from "./jwt";
 import { reset } from "./mail";
-import { CONTACT, derive, escape } from "./pages";
-import { BROKEN_FORM, check, EMAIL_LIMIT, LOCKED, matching, MISMATCH, text, TOKEN } from "./password";
+import { CONTACT, derive, escape, guideLink, monitor, shell } from "./pages";
+import { BROKEN_FORM, check, EMAIL_LIMIT, LOCKED, matching, MISMATCH, seal, text, TOKEN } from "./password";
 import { failure, FROM, setupLink } from "./release";
 import { html } from "./respond";
 
 export const COOKIE = "__Host-account";
 export const SESSION_SECONDS = 30 * 24 * 3600;
 export const RESET_GAP = 10 * 60;
+export const NOT_CURRENT = "That's not your current password.";
 const CLEAR = `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 const MINUTE = 60;
 const HOUR = 3600;
@@ -18,7 +19,7 @@ const DAY = 24 * HOUR;
 const GOOGLE_FAILED = "Google sign-in didn't go through. Try again.";
 const OWNER = "select sessions.email from sessions join invites on invites.email = sessions.email where sessions.token_hash = ? and sessions.expires_at > ?";
 const HOLDER =
-	"select invites.email as email, invites.access_until as access_until, invites.mail_off as mail_off from sessions join invites on invites.email = sessions.email where sessions.token_hash = ? and sessions.expires_at > ?";
+	"select invites.email as email, invites.access_until as access_until, invites.mail_off as mail_off, invites.password != '' as has_password from sessions join invites on invites.email = sessions.email where sessions.token_hash = ? and sessions.expires_at > ?";
 const PCS =
 	"select devices.id as id, devices.name as name, devices.seen_at as seen_at from devices join sessions on sessions.email = devices.email where sessions.token_hash = ? and sessions.expires_at > ? order by devices.seen_at desc";
 
@@ -26,6 +27,7 @@ interface Holder {
 	email: string;
 	access_until: number | null;
 	mail_off: number;
+	has_password: number;
 }
 
 interface Pc {
@@ -34,60 +36,15 @@ interface Pc {
 	seen_at: number;
 }
 
-const look = `
-.nav .out{margin-left:auto}
-.out button{font:15px var(--ui);color:var(--ink2);background:none;border:0;padding:16px 0;cursor:pointer}
-.out button:hover{color:var(--ink)}
-.acct{max-width:640px}
-.acct h1{font-size:clamp(44px,7vw,72px)}
-.acct h2{margin:44px 0 14px;font-size:24px}
-.access{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-top:24px}
-.access .mb{height:40px;padding:0 18px;border-radius:20px;font-size:15px}
-.access p{margin:0;color:var(--ink2)}
-.get{margin:0 0 10px}
-.rows{list-style:none;margin:0;padding:0;border-top:1px solid var(--rule)}
-.rows li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:10px 16px;padding:14px 0;border-bottom:1px solid var(--rule)}
-.toggle{display:flex;align-items:center;gap:16px;padding:14px 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
-@media (max-width:520px){.rows li{grid-template-columns:16px minmax(0,1fr)}.rows li form{grid-column:2}}
-.rows .g{color:var(--ink2)}
-.what{flex:1 1 200px;display:flex;flex-direction:column}
-.what b{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
-.what span{color:var(--ink3);font-size:14px}
-.rows+.note{margin-top:12px}
-.ghost{height:36px;padding:0 16px;font:600 14px var(--ui);color:var(--ink);background:var(--glass);border:0;border-radius:18px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14);cursor:pointer;transition:background .2s,transform .2s}
-.ghost:hover{background:#262f42}
-.ghost:active{transform:scale(.97)}
-.ghost:disabled{opacity:.6;cursor:default}
-.switch{position:relative;flex:none;width:52px;height:32px;padding:0;border:0;border-radius:16px;background:#2a3142;box-shadow:inset 0 0 0 1px var(--rule);cursor:pointer;transition:background .25s}
-.switch[aria-checked=true]{background:var(--done)}
-.switch i{position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:13px;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.35);transition:transform .3s cubic-bezier(.34,1.56,.64,1)}
-.switch[aria-checked=true] i{transform:translateX(20px)}
-.signin{display:flex;flex-direction:column;gap:14px;max-width:340px;margin-top:8px}
-.field{display:flex;flex-direction:column;gap:6px;color:var(--ink2);font-size:15px}
-.field input{height:48px;padding:0 20px;font:17px var(--ui);color:var(--ink);background:#0f1522;border:0;border-radius:24px;box-shadow:inset 0 0 0 1px var(--rule);transition:box-shadow .2s}
-.field input:focus{outline:none;box-shadow:inset 0 0 0 1px var(--acc),0 0 0 4px rgba(159,212,255,.18)}
-.signin button{align-self:flex-start;height:48px;margin-top:6px;padding:0 28px;font:600 16px var(--ui);color:#0b111d;background:var(--acc);border:0;border-radius:24px;cursor:pointer;transition:background .2s,transform .2s}
-.signin button:hover{background:#c4e4ff}
-.signin button:active{transform:scale(.97)}
-.signin button:disabled{opacity:.6;cursor:default}
-.signin+.note{margin-top:22px}
-.error{margin:18px 0 0;color:var(--red)}
-.error:empty{display:none}
-.google{min-height:44px;margin-top:26px}
-.or{display:flex;align-items:center;gap:14px;max-width:340px;margin:22px 0 6px;color:var(--ink3);font-size:14px}
-.or::before,.or::after{content:"";flex:1;height:1px;background:var(--rule)}
-@media (prefers-reduced-motion:no-preference){.access .mb{animation:pop .6s cubic-bezier(.34,1.56,.64,1) both}.swapped .access .mb{animation:none}}
-@keyframes pop{from{opacity:0;transform:scale(.6)}}
-::view-transition-group(*){animation-duration:.35s;animation-timing-function:cubic-bezier(.22,1,.36,1)}
-`;
+interface Change {
+	error: string;
+	done: string;
+}
 
-const monitor = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5"/><path d="M5.5 13.75h5M8 11v2.75"/></svg>`;
+const CLOSED: Change = { error: "", done: "" };
 
 const swap = `<script>
-document.addEventListener("submit", async (event) => {
-	const form = event.target.closest("form[data-swap]");
-	if (!form) return;
-	event.preventDefault();
+async function send(form) {
 	const button = form.querySelector("button");
 	const flip = form.querySelector("[role=switch]");
 	let slide = 0;
@@ -107,7 +64,10 @@ document.addEventListener("submit", async (event) => {
 			return;
 		}
 		next.classList.add("swapped");
-		const change = () => document.getElementById("account").replaceWith(next);
+		const change = () => {
+			document.getElementById("account").replaceWith(next);
+			next.querySelector("[autofocus]")?.focus();
+		};
 		if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) {
 			change();
 			return;
@@ -116,7 +76,25 @@ document.addEventListener("submit", async (event) => {
 	} catch {
 		location.reload();
 	}
+}
+document.addEventListener("submit", (event) => {
+	const form = event.target.closest("form[data-swap]");
+	if (!form) return;
+	if (form.hasAttribute("data-derive")) return;
+	event.preventDefault();
+	send(form);
 });
+function reveal(details) {
+	if (!details.open) return;
+	if (details.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+	details.querySelector("input:not([type=hidden]):not([hidden])")?.focus();
+}
+document.addEventListener("toggle", (event) => reveal(event.target), true);
+// While the open transition starts, the panel is still content-visibility: hidden, so focus waits for its end.
+document.addEventListener("transitionend", (event) => {
+	if (event.target.tagName !== "DETAILS") return;
+	reveal(event.target);
+}, true);
 </script>`;
 
 export async function accountPage(request: Request, db: D1Database, clientId: string, now: number): Promise<Response> {
@@ -124,12 +102,11 @@ export async function accountPage(request: Request, db: D1Database, clientId: st
 	if (!hash) {
 		return page(signInView(clientId, "", ""));
 	}
-	const [found, pcs] = await db.batch([db.prepare(HOLDER).bind(hash, now), db.prepare(PCS).bind(hash, now)]);
-	const holder = found.results[0] as Holder | undefined;
-	if (!holder) {
+	const shown = await show(hash, db, now, CLOSED, 200);
+	if (!shown) {
 		return page(signInView(clientId, "", ""), 200, { "set-cookie": CLEAR });
 	}
-	return page(accountView(holder, pcs.results as Pc[], now));
+	return shown;
 }
 
 export async function signInToAccount(request: Request, db: D1Database, clientId: string, now: number): Promise<Response> {
@@ -202,6 +179,42 @@ export async function setMail(request: Request, db: D1Database, now: number): Pr
 	return back();
 }
 
+export async function changePassword(request: Request, db: D1Database, now: number): Promise<Response> {
+	const hash = await session(request);
+	if (!hash) {
+		return back();
+	}
+	const holder = await db.prepare(HOLDER).bind(hash, now).first<Holder>();
+	if (!holder) {
+		return back(CLEAR);
+	}
+	const fields = await form(request);
+	const key = matching(fields.get("key"), TOKEN);
+	if (key === null) {
+		return answer(hash, db, now, { error: BROKEN_FORM, done: "" }, 400);
+	}
+	let done = "Password set";
+	if (holder.has_password) {
+		const old = matching(fields.get("old"), TOKEN);
+		if (old === null) {
+			return answer(hash, db, now, { error: BROKEN_FORM, done: "" }, 400);
+		}
+		const checked = await check(holder.email, old, db, now);
+		if (checked === "locked") {
+			return answer(hash, db, now, { error: LOCKED, done: "" }, 429);
+		}
+		if (checked === "mismatch") {
+			return answer(hash, db, now, { error: NOT_CURRENT, done: "" }, 401);
+		}
+		done = "Password changed";
+	}
+	await db.batch([
+		db.prepare("update invites set password = ?, failed = 0 where email = ?").bind(await seal(key), holder.email),
+		db.prepare("delete from sessions where email = ? and token_hash <> ?").bind(holder.email, hash),
+	]);
+	return answer(hash, db, now, { error: "", done }, 200);
+}
+
 export function forgotPage(): Response {
 	return page(forgotView("", ""));
 }
@@ -236,6 +249,19 @@ export async function forgot(request: Request, db: D1Database, mail: SendEmail, 
 
 export function day(seconds: number): string {
 	return new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+async function show(hash: string, db: D1Database, now: number, change: Change, status: number): Promise<Response | null> {
+	const [found, pcs] = await db.batch([db.prepare(HOLDER).bind(hash, now), db.prepare(PCS).bind(hash, now)]);
+	const holder = found.results[0] as Holder | undefined;
+	if (!holder) {
+		return null;
+	}
+	return page(accountView(holder, pcs.results as Pc[], now, change), status);
+}
+
+async function answer(hash: string, db: D1Database, now: number, change: Change, status: number): Promise<Response> {
+	return (await show(hash, db, now, change, status)) ?? back(CLEAR);
 }
 
 async function open(email: string, db: D1Database, now: number): Promise<Response> {
@@ -278,27 +304,6 @@ function page(body: string, status = 200, headers: Record<string, string> = {}):
 	return html(body, status, { "cache-control": "no-store", ...headers });
 }
 
-function shell(title: string, nav: string, main: string): string {
-	return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>${title}</title>
-<link rel="icon" href="${icon}">
-<style>${style}${look}</style>
-</head>
-<body>
-<header class="top"><div class="nav"><a class="brand" href="/"><img src="${icon}" alt="">Marbles</a>${nav}</div></header>
-${main}
-<footer><div class="wrap acct note"><a href="/">Marbles</a> · <a href="/guide">Getting started</a> · <a href="/privacy">Privacy policy</a></div></footer>
-</body>
-</html>`;
-}
-
-const guideLink = `<nav class="scroll"><a href="/guide">Getting started</a></nav>`;
-
 function signInView(clientId: string, email: string, error: string): string {
 	let focus = ["autofocus", ""];
 	if (email) {
@@ -307,12 +312,12 @@ function signInView(clientId: string, email: string, error: string): string {
 	return shell(
 		"Sign in to your Marbles account",
 		guideLink,
-		`<main class="band" id="signin"><div class="wrap acct">
+		`<main class="band" id="signin"><div class="wrap narrow">
 <h1>Your account</h1>
 <p class="lede">Sign in to see your access and the PCs signed in to Marbles, sign one out, and download Marbles again.</p>
 <p class="error" role="alert">${escape(error)}</p>
 ${google(clientId)}
-<form class="signin" method="post" action="/account" data-derive>
+<form class="task" method="post" action="/account" data-derive>
 <input type="hidden" name="key">
 <label class="field">Email<input type="email" id="email" name="email" value="${escape(email)}" autocomplete="username" maxlength="${EMAIL_LIMIT}" required ${focus[0]}></label>
 <label class="field">Password<input type="password" id="password" autocomplete="current-password" required ${focus[1]}></label>
@@ -344,11 +349,11 @@ function signInWithGoogle(response) {
 <script src="https://accounts.google.com/gsi/client" async></script>`;
 }
 
-function accountView(holder: Holder, pcs: Pc[], now: number): string {
+function accountView(holder: Holder, pcs: Pc[], now: number, change: Change): string {
 	return shell(
 		"Your Marbles account",
 		`<form class="out" method="post" action="/account/signout"><button type="submit">Sign out</button></form>`,
-		`<main class="band" id="account"><div class="wrap acct">
+		`<main class="band" id="account"><div class="wrap narrow">
 <h1>Your account</h1>
 <p class="lede">Signed in as ${escape(holder.email)}.</p>
 ${access(holder.access_until, now)}
@@ -357,9 +362,12 @@ ${access(holder.access_until, now)}
 <p class="note">For Windows 11. It installs for you alone, with no admin rights. New to Marbles? <a href="/guide">Getting started</a> walks you through it.</p>
 <h2>Your PCs</h2>
 ${pcList(pcs, now)}
+<h2>Password</h2>
+${passwordRow(holder, change)}
 <h2>Emails</h2>
 ${mailRow(holder.mail_off)}
 </div></main>
+${derive}
 ${swap}`,
 	);
 }
@@ -388,6 +396,47 @@ function pcList(pcs: Pc[], now: number): string {
 ${rows}
 </ul>
 <p class="note">A PC you sign out shows the Sign in to Marbles marble within 6 hours, the next time it checks in. You can sign in on it again any time.</p>`;
+}
+
+function passwordRow(holder: Holder, change: Change): string {
+	const email = escape(holder.email);
+	let open = "";
+	let focus = "";
+	if (change.error) {
+		open = " open";
+		focus = " autofocus";
+	}
+	let what = `<b>Email and password</b><span>How you sign in to Marbles on your PCs and here.</span>`;
+	let label = "Change password";
+	let current = `<label class="field">Current password<input type="password" id="current" autocomplete="current-password" required${focus}></label>`;
+	let named = "New password";
+	let first = "";
+	let forgotten = `<p class="note"><a href="/forgot">Forgot your current password?</a> We email you a link to set a new one.</p>`;
+	if (!holder.has_password) {
+		what = `<b>No password yet</b><span>You sign in with Google. Set one to sign in with your email too.</span>`;
+		label = "Set a password";
+		current = "";
+		named = "Password";
+		first = focus;
+		forgotten = "";
+	}
+	let done = "";
+	if (change.done) {
+		done = `<p class="saved" role="status"><span class="mb done">${checkmark}<b>${change.done}</b></span><span>Other browsers signed in here are signed out. Your PCs stay signed in.</span></p>`;
+	}
+	return `${done}<details class="change" id="password"${open}>
+<summary><span class="what">${what}</span><span class="ghost"><span class="closed">${label}</span><span class="opened">Cancel</span></span></summary>
+<form class="task" method="post" action="/account/password" data-derive data-swap data-email="${email}">
+<input type="hidden" name="old"><input type="hidden" name="key">
+<input type="email" value="${email}" autocomplete="username" hidden readonly>
+<p class="error" role="alert">${escape(change.error)}</p>
+${current}
+<label class="field">${named}<input type="password" id="password" autocomplete="new-password" minlength="8" required aria-describedby="rule"${first}><span class="hint" id="rule">At least 8 characters.</span></label>
+<label class="field">Type it again<input type="password" id="again" autocomplete="new-password" minlength="8" required></label>
+<button type="submit">${label}</button>
+${forgotten}
+</form>
+</details>`;
 }
 
 function mailRow(off: number): string {
@@ -428,11 +477,11 @@ function forgotView(email: string, error: string): string {
 	return shell(
 		"Forgot your Marbles password",
 		guideLink,
-		`<main class="band" id="forgot"><div class="wrap acct">
+		`<main class="band" id="forgot"><div class="wrap narrow">
 <h1>Forgot your password?</h1>
 <p class="lede">Type the email your invite went to, and we email you a link to set a new password.</p>
 <p class="error" role="alert">${escape(error)}</p>
-<form class="signin" method="post" action="/forgot">
+<form class="task" method="post" action="/forgot">
 <label class="field">Email<input type="email" name="email" value="${escape(email)}" autocomplete="username" maxlength="${EMAIL_LIMIT}" required autofocus></label>
 <button type="submit">Email me a link</button>
 </form>
@@ -445,7 +494,7 @@ function sentView(email: string): string {
 	return shell(
 		"Check your email",
 		guideLink,
-		`<main class="band" id="sent"><div class="wrap acct">
+		`<main class="band" id="sent"><div class="wrap narrow">
 <h1>Check your email</h1>
 <p class="lede">If ${escape(email)} is invited to Marbles, a link to set a new password is on its way. It works once, for 7 days.</p>
 <p class="say">Nothing after 10 minutes? Check your spam folder, then <a href="/forgot">try again</a>.</p>

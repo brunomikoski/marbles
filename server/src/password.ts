@@ -144,7 +144,7 @@ async function find(token: string, db: D1Database, now: number): Promise<Setup |
 	return { hash, email: found.email };
 }
 
-async function seal(key: string): Promise<string> {
+export async function seal(key: string): Promise<string> {
 	const salt = encode(crypto.getRandomValues(new Uint8Array(16)));
 	return `${salt}.${await sha256(`${salt}.${key}`)}`;
 }

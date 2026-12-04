@@ -1,4 +1,4 @@
-import { accountPage, day, forgot, forgotPage, setMail, signInToAccount, signInWithGoogle, signOutOfAccount, signOutPc } from "./account";
+import { accountPage, changePassword, day, forgot, forgotPage, setMail, signInToAccount, signInWithGoogle, signOutOfAccount, signOutPc } from "./account";
 import { verify } from "./google";
 import { guide, icon, installScript } from "./guide";
 import { home, join } from "./home";
@@ -75,6 +75,8 @@ export default {
 				return signOutPc(request, env.DB, now);
 			case "POST /account/mail":
 				return setMail(request, env.DB, now);
+			case "POST /account/password":
+				return changePassword(request, env.DB, now);
 			case "GET /forgot":
 				return forgotPage();
 			case "POST /forgot":
