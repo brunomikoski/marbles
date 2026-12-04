@@ -42,7 +42,7 @@ Then pick the kind. A `widget` is always calm, so data that can need the user (a
 
 1. **Pick the id**: `a-z`, `0-9` and `-`, up to 32 characters (`arroba`, `ai-news`). The file `<id>.json` in `%LOCALAPPDATA%\Marbles\data\packages\` is the marble `island/<id>`.
 2. **Get the data once by hand** and show the user the value and its source before you build anything around it. Prefer the most official source. Say so when it is a web page with no API: a page can change and break the refresher.
-3. **Write the body.** The guide's "Body" lists every field. A widget is always calm: up or down shows as ▲ or ▼ in the text, never as a colour. The marble shows its parts with up to 18 characters per text; the rest goes on the card as `tiles` (up to 6 values) or `agenda` (up to 32 lines, each with a time, a name of up to 32 characters and a note).
+3. **Write the body.** The guide's "Body" lists every field. A widget is always calm: up or down shows as ▲ or ▼ in the text, never as a colour. The marble shows its parts with up to 18 characters per text; the rest goes on the card as `tiles` (up to 6 values) or `agenda` (up to 32 lines, each with a time, a name and a note; the card shows a name's first 32 characters).
 
    ```json
    { "kind": "widget", "title": "Coffee price", "summary": "Coffee price from prices.example.com, once a day",

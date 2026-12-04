@@ -1,52 +1,52 @@
 ---
-name: Taskbar Islands (working name)
+name: Marbles
 description: Flat marbles in the taskbar's own colour, in the empty gap of the stock Windows 11 taskbar, that rise into cards when something needs you.
 colors:
   ink: "rgba(255,255,255,0.95)"
   ink-secondary: "rgba(235,235,245,0.74)"
-  ink-tertiary: "rgba(235,235,245,0.34)"
-  fill-quiet: "rgba(255,255,255,0.09)"
+  ink-tertiary: "rgba(235,235,245,0.46)"
+  fill-quiet: "rgba(0,0,0,0.35)"
   fill-raised: "rgba(255,255,255,0.15)"
   ring-track: "rgba(255,255,255,0.20)"
   hairline: "rgba(255,255,255,0.10)"
-  platter: "rgba(0,0,0,0.28)"
-  platter-ghost: "rgba(0,0,0,0.24)"
-  platter-ghost-hover: "rgba(0,0,0,0.34)"
+  platter: "rgba(0,0,0,0.32)"
+  platter-ghost: "rgba(255,255,255,0.10)"
+  platter-ghost-hover: "rgba(255,255,255,0.17)"
   marble: "#323232"
   marble-light: "#FAFAFA"
   tint-wait: "#FFD45C"
   tint-done: "#30D158"
-  tint-block: "#C8202A"
-  ink-on-light: "rgba(0,0,0,0.86)"
-  ink-on-light-secondary: "rgba(0,0,0,0.74)"
+  tint-block: "#D12A36"
+  ink-on-light: "rgba(15,20,28,0.92)"
+  ink-on-light-secondary: "rgba(15,20,28,0.62)"
   ink-on-red-secondary: "rgba(255,255,255,0.88)"
-  waiting-amber: "#FF9F0A"
+  waiting-amber: "#FFD45C"
   limit-red: "#FF6961"
-  finished-green: "#32D74B"
+  finished-green: "#30D158"
   finished-green-tint: "rgba(50,215,75,0.16)"
   claude-terracotta: "#D97757"
   solid-white: "#FFFFFF"
   solid-white-hover: "#E6E6EB"
-  on-solid: "#000000"
+  on-solid: "rgba(24,16,4,0.92)"
 typography:
   strip:
     fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 400
-    lineHeight: "16px"
+    lineHeight: "20px"
     fontFeature: "tnum"
   strip-value:
     fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 600
-    lineHeight: "16px"
+    lineHeight: "20px"
     fontFeature: "tnum"
   headline:
     fontFamily: "Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
     fontSize: "22px"
     fontWeight: 600
-    lineHeight: "28px"
-    letterSpacing: "-0.01em"
+    lineHeight: "30px"
+    letterSpacing: "0em"
     fontFeature: "tnum"
   title-large:
     fontFamily: "Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
@@ -54,8 +54,8 @@ typography:
     fontWeight: 600
     lineHeight: "22px"
   title:
-    fontFamily: "Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
-    fontSize: "14px"
+    fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "13px"
     fontWeight: 600
     lineHeight: "20px"
   label:
@@ -65,22 +65,22 @@ typography:
     lineHeight: "16px"
     fontFeature: "tnum"
   mono:
-    fontFamily: "Cascadia Mono, Cascadia Code, Consolas, monospace"
+    fontFamily: "Cascadia Mono"
     fontSize: "12.5px"
     fontWeight: 400
     lineHeight: "18px"
 rounded:
-  track: "3px"
-  command: "9px"
+  track: "2.5px"
+  command: "10px"
   chip: "12px"
   button: "15px"
   stem: "16px"
-  head: "24px"
+  head: "22px"
 spacing:
   inline-tight: "7px"
   row: "8px"
-  island-gap: "10px"
-  section: "12px"
+  island-gap: "12px"
+  section: "8px"
   stem-pad: "14px"
   card-pad-y: "16px"
   card-pad-x: "18px"
@@ -100,14 +100,14 @@ components:
   chip-waiting:
     backgroundColor: "{colors.platter}"
     textColor: "{colors.waiting-amber}"
-    typography: "{typography.label}"
+    typography: "{typography.strip-value}"
     rounded: "{rounded.chip}"
     padding: "4px 10px"
     height: "24px"
   chip-neutral:
     backgroundColor: "{colors.platter}"
     textColor: "{colors.ink}"
-    typography: "{typography.label}"
+    typography: "{typography.strip-value}"
     rounded: "{rounded.chip}"
     padding: "4px 10px"
     height: "24px"
@@ -148,171 +148,131 @@ components:
     height: "5px"
 ---
 
-# Design System: Taskbar Islands (working name)
+# Design System: Marbles
 
-Recorded from the shipped motion mock `mock/index.html` (2026-12-01, Liquid Glass and state glass revision). On 2026-12-03 the native build left Liquid Glass for the flat marbles of the homepage's taskbar example (`.mb` in `server/src/guide.ts`); Elevation & Depth describes them, and the mock still shows the older glass. What the native Windows build can and cannot reproduce, and which parts of the mock are stage only, is in `DESIGN-BRIEF.md` under "What the native app can build". All sizes are logical px at 100% scale; multiply by the monitor's DPI scale in the native build. Springs are given as (response s, damping ratio), the SwiftUI convention: stiffness k = (2π / response)², damping c = 4π · damping / response, unit mass. The mock integrates them at 240 Hz substeps; the native build should do the same or use the closed-form solution.
+Recorded from the native build in `spike/src`. The code is the source of truth; the constants named here say where each value lives. On 2026-12-03 the look moved from Liquid Glass to the flat marbles of the homepage's taskbar example (`.mb` in `server/src/guide.ts`). The motion mock `mock/index.html` still draws the old glass and is history. All sizes are logical px at 100% scale; the build multiplies them by the monitor's DPI scale. Springs are given as (response s, damping ratio): stiffness k = (2π / response)², damping c = 4π · damping / response, unit mass, stepped at 240 Hz (`Spring` in `morph.rs`).
 
-**Tempo.** Every spring response and every scheduled delay in this document is the authored value. The build multiplies all of them by one constant, TEMPO = 0.72, so a 0.36 s response plays as 0.26 s and a 230 ms delay fires at 166 ms. CSS durations are written at their final, already-fast values and are not scaled. Change TEMPO to retune the whole system at once.
+**Tempo.** Spring responses and the cues scheduled in `morph.rs` are authored values. The build multiplies them by one constant, `TEMPO` = 0.72 (`morph.rs`, `glass.rs`), so a 0.36 s response plays as 0.26 s and a 230 ms cue fires at 166 ms. Timers in `main.rs` and key-frame fades are wall clock and are not scaled.
 
 ## Overview
 
 **Creative North Star: "The Island in the Gap"**
 
-Islands are flat marbles sitting in the empty space of the stock Windows 11 taskbar, right-aligned before the tray. They are glanced at, not operated: each one shows a single line of state in a 32 px capsule. When something needs the user, the island's head rises out of the capsule as one continuous shape (a signed-distance smooth union), opens into a card, and sinks back into the capsule when answered or when its time is up. Nothing around the islands is restyled: the taskbar, its icons, the tray and the desktop stay exactly as Windows draws them.
+Islands are flat marbles in the empty stretches of the stock Windows 11 taskbar. They are glanced at, not operated: each one shows a single line of state in a 32 px capsule. When something needs the user, the island's head rises out of the capsule as one continuous shape (a signed-distance smooth union), opens into a card, and sinks back into the capsule when answered or when its time is up. Nothing around the islands is restyled: the taskbar, its icons, the tray and the desktop stay exactly as Windows draws them.
 
 At rest a marble is one solid colour taken from the taskbar, the way Windows picks its own accent shades: a step lighter than a plain dark bar, a deeper shade of an accent-coloured bar, a step whiter than a light bar. It stands apart from the bar without looking pasted on, and holds 7:1 for its text. A faint sheen at its top and a 1 px light line along its top edge give it the homepage's flat, lit-from-above look.
 
-When the Claude island has something to say, its glass takes a state colour instead: light yellow while Claude waits on you, green for 8 seconds when a session finishes, red while Claude is blocked by the usage limit. The colour fills the capsule solid, climbs the neck and fades into the bottom edge of a risen card; the card itself stays the marble's colour.
+When an island needs the user, its marble takes a state colour instead: yellow while it waits on you, green for 8 s when a task finishes, red while work is blocked. The colour fills the capsule and fades out at the taskbar's top edge; under a risen card a soft glow of it rises around the neck. The card itself stays the marble's colour.
 
-The world is quiet by default. Text at two strengths on the marble (white on dark marbles, near-black on light ones), Segoe UI Variable with tabular figures, and colour only when it carries state. Every change of size or position is a spring; every content swap is a blur-and-fade crossfade. Motion explains state changes and never decorates a resting state: an idle island does not move.
+The world is quiet by default. Text at two strengths on the marble (white on dark marbles, near-black on light ones), Segoe UI Variable with tabular figures, and colour only when it carries state. Every change of size or position is a spring; every content swap is a fade. Motion explains state changes and never decorates a resting state: an idle island does not move.
 
-The stage seen in the captures (the beach wallpaper, the blue taskbar fill `#1F528C`, the `mock/assets/taskbar.png` screenshot of the founder's taskbar, the tray clock imitation, the "Sample data" tag and the mock control panel) is the founder's personal desktop used to judge the islands at 1:1. None of it is product art or a shippable asset.
+The stage in the mock's captures (the beach wallpaper, the blue taskbar fill `#1F528C`, the `mock/assets/taskbar.png` screenshot of the founder's taskbar, the tray clock imitation and the mock control panel) is the founder's own desktop, used to judge the islands at 1:1. None of it is product art or a shippable asset.
 
 **Key Characteristics:**
 - Flat marbles: one solid colour derived from the taskbar's, a faint top sheen and a 1 px top light line. The risen card is the same colour, slightly translucent.
-- State colour: a marble turns solid yellow (waiting), green (finished, 8 s) or red (blocked); its taskbar colour otherwise.
-- One shape per island: capsule, neck and head are a single smooth-union field, rendered in one shader pass.
-- Colour carries state only; everything else is white at 95% / 74% / 34%.
-- Springs for every size change, blur-and-fade for every content swap, all on one tempo.
-- The only action from the taskbar is answering a Claude permission prompt.
+- State colour: a marble turns solid yellow (Attention), green (Success, 8 s) or red (Alert); its taskbar colour otherwise.
+- One shape per island: capsule, neck and head are one smooth-union field, traced into one path.
+- Colour carries state only; everything else is ink at 95%, 74% or 46%.
+- Springs for every size change, fades for every content swap, all on one tempo.
 
 ## Colors
 
-A world of flat marbles in the taskbar's own colour, with four state colours, each with exactly one meaning. The resting marble has no fixed colour; see Elevation & Depth.
+Flat marbles in the taskbar's own colour, with four state colours, each with one meaning. The resting marble has no fixed colour; see Elevation & Depth. On a light taskbar every card fill has a light twin drawn in a navy tint instead of white (`Palette::new` in `card.rs`).
 
-### State glass (the island surface itself)
-- **Waiting Glass** (tint-wait, light yellow): Claude is waiting on you (a permission prompt or an idle prompt). Held until answered. Ink turns dark: `ink-on-light` and `ink-on-light-secondary`; the Claude mark and the pulsing dot are drawn in dark ink too.
-- **Finished Glass** (tint-done, green): a session just finished. Held for 8000 ms from the moment the "done" view first shows, then the glass fades to neutral while the "done" text and green check stay until the user has seen them on the open card. Dark ink while green.
-- **Blocked Glass** (tint-block, deep red): Claude cannot continue because the 5-hour limit is reached. Held until the limit resets. White ink, secondary at `ink-on-red-secondary`; the ring is drawn full in white.
-- **Neutral glass:** everything else, including the usage warning at 80% or more (shown by the red ring only).
-- Solid fill in the capsule, like the homepage's marbles. The colour climbs the neck and fades 18 px into the risen card's bottom edge, within about 50 px of the neck; the card body stays neutral. Colour changes spring (0.4 s, 1.0), and the ink crossfades in 300 ms.
-- Priority when several apply: waiting, then blocked, then finished, then neutral.
-- The Day island never tints. An upcoming meeting stays neutral (The Neutral Meeting Rule).
+### State glass (the marble itself)
+- **Waiting** (tint-wait, yellow): `Tone::Attention`. The user must act before work goes on: a permission, a question, a meeting about to start. Held until answered. The ink turns a warm near-black (`DARK`, `DARK2` in `island.rs`), and so do the glyph and the beacon dot.
+- **Finished** (tint-done, green): `Tone::Success`. A task finished. Held 8 s (`LIT` in `integrations/agent.rs`), then neutral with the result still shown. Deep green ink (`FOREST`, `FOREST2`).
+- **Blocked** (tint-block, red): `Tone::Alert`. Work cannot go on (the usage limit, a failed build). Held until it clears. White ink, secondary at `ink-on-red-secondary`.
+- **Neutral:** everything else, including usage at 80% or more (shown by the red ring only).
+- The colour fills the capsule solid and fades out across the bar's top edge, from 7.5 px inside the bar to 4 px above it (`TINT_FULL`, `TINT_TOP` in `morph.rs`); the card body stays neutral. Under a risen card a radial glow of the colour, at most 22% strong (`GLOW_PEAK`, 70% of that on light bars), reaches 96 px either side of the neck and 46 px up. Colour changes spring (0.4 s, 1.0).
+- Priority when several apply: Attention, then Alert, then Success, then neutral.
 
 ### Secondary (state colours, one meaning each)
-- **Waiting Amber** (waiting-amber): Claude is waiting on you. On neutral glass: the "Waiting m:ss" chip in the permission card (amber text on a dark platter). The strip itself shows waiting through Waiting Glass. Nothing else may be amber or yellow.
-- **Limit Red** (limit-red): usage at 80% or more. The ring stroke and 5-hour track fill switch from white to red at the 80% threshold (colour transition 300 ms). The lighter `#FF6961` replaces the system red so the ring holds 3:1 on glass. At 100% the island moves to Blocked Glass.
-- **Finished Green** (finished-green): a finished Claude session, or an allowed permission. The drawn check in the strip's "done" view, the session-list dot, and the result pill's check on `finished-green-tint`.
-- **Claude Terracotta** (claude-terracotta): the Claude mark only (a three-stroke asterisk, stroke 2.3 px, round caps, 16 px).
+- **Waiting Amber** (waiting-amber, the same colour as tint-wait; `LIGHT_AMBER` `#9A5B00` on light cards): the "Waiting m:ss" chip on the platter, and the breathing dot of a waiting row or tile.
+- **Limit Red** (limit-red): usage at 80% or more (`USAGE_WARN`, `METER_WARN`): the ring stroke and a meter's fill switch from white to red. Also the dot of a blocked row.
+- **Finished Green** (finished-green): a finished task or an answer that went ahead: the dot of a finished row, the drawn check, and the result's check on `finished-green-tint`.
+- **Tile tint:** a tile with a state dot sits on its state colour at 14% with a 28% edge (`TILE_TINT`, `TILE_TINT_EDGE`).
+- **Claude Terracotta** (claude-terracotta): the Claude mark only (three strokes, 2.3 px, round caps, 16 px).
 
 ### Neutral
 - **Ink** (ink): primary text and values.
-- **Secondary Ink** (ink-secondary): labels such as city names, "5h", relative times, muted card text. Raised from 64% to 74% for glass.
-- **Tertiary Ink** (ink-tertiary): idle session dot.
-- **Quiet Fill** (fill-quiet): the command block background.
-- **Raised Fill** (fill-raised): usage track, strip separators (1 x 14 px), the denied cross's circle. Raised fill is three quarters of the ring track, so on state glass a separator takes the state's ring track at that same 75%.
+- **Secondary Ink** (ink-secondary): labels, relative times, muted card text.
+- **Tertiary Ink** (ink-tertiary): quiet text such as a row's source, "Nothing running", a prompt's hint and a pager arrow with nowhere to go. The idle row dot is white at 34% (`GREY` in `card.rs`).
+- **Quiet Fill** (fill-quiet): the command block, with a 1 px edge of 9% white.
+- **Raised Fill** (fill-raised): meter track, marble dividers (1 x 14 px), the denied cross's disc. Raised fill is three quarters of the ring track, so on a state colour a divider takes that state's ring track at the same 75% (`DIVIDER_WEIGHT`).
 - **Ring Track** (ring-track): the unfilled arc of the usage ring.
-- **Hairline** (hairline): the 1 px rule between card sections and the ghost button's inset ring.
-- **Platter** (platter): a 28% black pad under chips, so their text sits on a known dark ground whatever the glass shows.
-- **Ghost Platter** (platter-ghost, hover platter-ghost-hover): the Deny button.
-- **Solid White** (solid-white, hover solid-white-hover): the one solid button, with `on-solid` black text.
-- **Marble** (marble, marble-light): the marble's resting colour on a plain dark taskbar and on a light one. Any other taskbar colour gives its own (see Elevation & Depth). The component tokens above use the dark one.
+- **Hairline** (hairline): the 1 px rule between card sections, the ghost button's edge and menu separators.
+- **Platter** (platter): the dark pad under chips, so their text sits on a known ground.
+- **Ghost** (platter-ghost, hover platter-ghost-hover): secondary buttons.
+- **Solid White** (solid-white, hover solid-white-hover): the primary button, with `on-solid` dark ink. On light cards it is `#111827` (hover `#222C3E`) with white ink.
+- **Well:** tiles and album art sit on 5% white with an 8% edge (`well`, `well_edge` in `card.rs`).
+- **Light Ink** (ink-on-light, ink-on-light-secondary): text on light marbles and light cards (`LIGHT_INK`, `LIGHT_INK2`).
+- **Marble** (marble, marble-light): the marble's colour on a plain dark taskbar and on a light one. Any other taskbar colour gives its own (see Elevation & Depth). The component tokens above use the dark one.
 
 ### Named Rules
-**The State Glass Rule.** Only the Claude island's capsule changes colour, only for the three states above, and the colour always means the same thing as the matching state colour. Ink follows the surface: dark ink on yellow and green glass, white ink on red and neutral glass. On tinted glass the Claude mark is drawn in the ink colour, not terracotta.
+**The State Glass Rule.** A marble leaves its taskbar colour only for the three tones, yellow for Attention, green for Success and red for Alert, and each colour means the same thing on every island. Ink follows the surface: dark on yellow, green and light marbles, white on red and dark marbles. On a state colour the glyph is drawn in the ink, not in its own accent.
 
-**The One Meaning Rule.** Amber and yellow mean "Claude is waiting on you", red means "usage at 80% or more, or blocked by the limit", green means "the work goes ahead" (a session finished, or a permission was allowed), terracotta means "this is Claude". A denied permission is neutral: a white cross on a translucent white tint. Text selection is a 28% white tint, never terracotta. A colour never appears for any other reason.
+**The One Meaning Rule.** Yellow means "you must act before work goes on", red means "a limit at 80% or more, or work blocked", green means "a task finished or an answer went ahead", terracotta means "this is Claude". A denied answer is neutral: a white cross on a translucent white disc. Apart from an island's own glyph in its accent colour on a resting marble, a colour never appears for any other reason.
 
-**The Neutral Meeting Rule.** An upcoming meeting is not an alert colour. Within 5 minutes the strip's "13m" label and the agenda row switch from secondary ink to full ink at weight 600; the meeting card's time chip is the neutral chip. Never amber.
+**The Neutral Meeting Rule.** A meeting is never red, and stays neutral until 5 minutes before it starts (`HOT` in `integrations/calendar.rs`). Then it turns yellow with the beacon and its time in full ink at 600, because the user must act: join or dismiss.
 
-**The Platter Rule.** Coloured text and secondary controls inside a card never sit on bare glass. They get a dark platter (28% or 24% black), because the glass over a bright desktop is at its lightest and a colour that passes on the bar can fail there.
+**The Platter Rule.** Coloured text inside a card never sits on the bare card. It gets the dark platter, because the card is slightly see-through and a colour that passes on the marble can fail over a bright desktop.
 
 ## Typography
 
-**Display Font:** Segoe UI Variable Display (with Segoe UI, system-ui)
-**Body Font:** Segoe UI Variable Text (with Segoe UI, system-ui)
-**Label/Mono Font:** Cascadia Mono (with Cascadia Code, Consolas), for commands only
+**Display Font:** Segoe UI Variable Display
+**Body Font:** Segoe UI Variable Text
+**Mono Font:** Cascadia Mono, for commands only
 
-**Character:** The Windows system face, so the islands read as part of the OS rather than a skin over it. Tabular figures everywhere, so times and percentages never shift width as digits change.
+Faces and sizes live in `Painter::new` (`draw.rs`). **Character:** the Windows system face, so the islands read as part of the OS rather than a skin over it. Tabular figures everywhere, so times and percentages never shift width as digits change.
 
 ### Hierarchy
-- **Headline** (600, 22 px / 28 px, -0.01em): world-clock times in the day card.
-- **Title Large** (600, 16 px / 22 px): the result pill's "Allowed" / "Denied".
-- **Title** (600, 14 px / 20 px): card titles (project name, meeting name, "Claude Code").
-- **Strip** (400 labels, 600 values, 13 px / 16 px): everything in the compact island. Labels in secondary ink, values in ink at 600.
-- **Label** (400, 12 px / 16 px): muted card text, chips (chip text at 600), list metadata.
-- **Mono** (400, 12.5 px / 18 px): the command Claude wants to run.
+- **Headline** (600, 22 px, Display): tile values such as world-clock times, on a 30 px line (`TILE_BIG`).
+- **Title Large** (600, 16 px, Display): the result's "Allowed" or "Denied".
+- **Title** (600, 13 px): card titles and row names.
+- **Strip** (400 labels, 600 values, 13 px): everything on the marble. Labels in secondary ink, values in ink at 600. Strip, titles and card rows share one 20 px line (`LINE`).
+- **Chip** (600, 13 px): chip text.
+- **Label** (400, 12 px): muted card text, tile labels and notes on 16 px lines (`TILE_SMALL`), list metadata.
+- **Mono** (400, 12.5 px): the command a prompt asks to run.
+
+A changed number counts to its new value over 700 ms (`COUNT` in `tally.rs`), on the marble and in an open card's tiles and meters, and a meter's bar grows alongside. Changed words crossfade. A marble nobody can see jumps straight to the new value.
 
 ### Named Rules
 **The Weight Is the Emphasis Rule.** Hierarchy in the strip comes from weight (400 vs 600) and ink strength (74% vs 95%), never from size or colour. Colour is reserved for state.
 
-**The Rolling Digit Rule.** Changing digits roll: the old glyph slides up 105% and the new one slides in from below, each with a 2 px blur, transform 380 ms on the spring curve, opacity and blur 220 ms ease-out. Only the digits that changed move.
-
 ## Layout
 
-The islands live in the right gap of the 48 px taskbar, right-aligned before the tray, ordered Day then Claude with a 10 px gap between them. Each capsule is 32 px tall, vertically centred in the bar (8 px above and below), with 14 px horizontal padding and 7 px between inline items. Capsule width is always fitted to its content and springs to a new width when the content changes (0.46 s, 0.78).
+Islands sit in the free stretches of the taskbar, 12 px apart (`SPACE` in `morph.rs`). Each capsule is 32 px tall, or the bar's thickness less 8 px when that is smaller (`capsule` in `main.rs`), centred in the bar, with 14 px side padding at that height and 7 px between inline items (`GAP` in `draw.rs`). Capsule width always fits its content and springs to a new width (0.46 s, 0.78).
 
-Risen heads sit with their bottom edge 4 px above the taskbar's top edge. A head is horizontally centred on its capsule, then clamped to stay at least 12 px from the screen's right edge. Card interiors use 16 px vertical and 18 px horizontal padding, 8 px row gaps and 12 px between sections.
+A risen head sits with its bottom edge 3 px above the taskbar's top edge (`RISE_GAP`). It centres on its capsule, then stays at least 12 px from the screen's edges (`LANE_MARGIN` in `stage.rs`).
 
-Card sizes in the build: permission 376 x 156, Claude detail 356 x 196, day detail 380 x 190, meeting 300 x 84, result pill 64 tall with width = text block + 88 (30 px glyph, 14 px gap, 22 px padding each side).
+Cards (`card.rs`): a list card pads 14 px at the sides (`PAD`) under a 42 px header (`HEAD`), leaves 8 px either side of each section's hairline (`SECTION_GAP`) and 8 px at the foot (`FOOT`). Prompt and notice cards pad 18 px at the sides and 16 px at top and bottom (`QUESTION_PAD`). Widths fit the content, with floors of 280 px for a list (`MIN_WIDTH`), 360 with a prompt row (`ASK_WIDTH`), 376 for a prompt (`QUESTION_WIDTH`), 300 for a notice, 320 for the player and 360 for notes and compose. The result pill is 64 px tall and as wide as its text block + 88 (30 px glyph, 14 px gap, 22 px padding each side).
 
 ## Elevation & Depth
 
-The native build draws one flat material for marbles, cards, menus and the settings sheet (Native recipe). The mock still draws the older Liquid Glass, kept below for reference: it samples the wallpaper (mapped as CSS `cover`) above the bar and the taskbar capture inside it.
+The native build draws one flat material for marbles, cards, menus and the settings sheet with Windows.UI.Composition (`Material` and `Shell` in `morph.rs`), matching the homepage's taskbar example (`.mb` in `server/src/guide.ts`):
 
-### Mock material recipe (Liquid Glass, no longer built; per pixel inside the shape, depth = distance in from the edge)
-"Desk" values apply above the taskbar and "bar" values inside it; they blend over the first 8 px below the bar top.
-
-1. **Frost:** the backdrop blurred 8 px on the desk and 12 px on the bar (mip level, then five taps: the centre at weight 2/6 and four diagonal taps at ± half the blur radius).
-2. **Lens:** within 9 px of the edge, the sample point moves along the surface normal by 14 · (1 − depth / 9)² px, so the backdrop bends at the rim. Red samples at 1.12 x that offset and blue at 0.88 x, a faint chromatic fringe.
-3. **Saturation:** x 1.1 on the desk, x 1.35 on the bar.
-4. **Luminance ceiling:** the pixel is darkened (never brightened) below a ceiling of 0.065 linear luminance on the desk and 0.05 on the bar, rising in the 9 px rim band to 0.14 (desk) and 0.075 (bar) so the lens stays visible without becoming an outline. On the desk the ceiling is compressed for darker backdrop pixels (x 0.55 at black, x 1 from luminance 0.45 up), so the backdrop's light and dark structure survives under the frost. The bar is uniform and is not compressed.
-5. **Inner shading:** bottom-facing rim darker by up to 22%, top-facing rim lighter by 0.08.
-6. **State tint:** mix toward the state colour (Colors, State glass) at 0.88 x the tint weight, reduced by up to 30% in the rim band so the lens still shows through.
-7. **Specular rim:** a band about 1.4 px (+ half a device pixel) wide at the edge, strength 0.18 + 0.7 · key light from the top left (direction −0.45, −1) + 0.3 · back light from the opposite side, added at 0.6.
-
-### Shadow
-The shape's field offset 6 px down, alpha exp(−distance / 10 px), at 0.24 over the desktop and 0.08 over the taskbar, blended from 7 px above the bar top to 1 px below it.
-
-### Fallback
-Without WebGL2 the islands are DOM boxes in rgba(16, 22, 34, 0.62) with `backdrop-filter: blur(14px) saturate(1.4)` and a 1 px inset top highlight at 22% white. No lens, no fillet.
-
-### Native recipe (flat marbles, since 2026-12-03)
-The Windows build draws the marbles with Windows.UI.Composition (`spike/src/morph.rs`), matching the homepage's taskbar example (`.mb` in `server/src/guide.ts`):
-
-1. **Taskbar colour:** the dock reads the colour Windows paints the taskbar: light grey in light mode, `#202020` in dark mode, and shade 5 of the accent palette when "Show accent colour on Start and taskbar" is on. It follows a theme change at once (WM_SETTINGCHANGE), with no polling.
-2. **Marble colour** (`spike/src/shade.rs`), in OKLCH: a light bar (lightness over 0.6) gives a marble 0.04 lighter, at most 0.985; a near-black bar (under 0.3) gives one 0.075 lighter; any other bar gives one 0.13 deeper. The hue is kept and the chroma kept at 90%, reduced until the colour fits sRGB. Plain dark gives `#323232`, light gives `#FAFAFA`, a `#003E92` accent gives `#012051`.
-3. **Fill:** the marble is opaque. The risen card is the same colour at 86% (219/255) on dark bars and 91% (232/255) on light ones, over Windows' blurred host backdrop. The fill turns opaque over the last 6 px above the bar, so card, neck and marble read as one piece.
-4. **Sheen:** a vertical gradient of white at 13% (50% on light marbles) from the top of the marble, fading out at 60% of its height, like the homepage's `::before`. Cards, menus and the sheet get no sheen.
+1. **Taskbar colour** (`taskbar.rs`): the colour Windows paints the taskbar: `#EEEEEE` in light mode, `#202020` in dark mode, and shade 5 of the accent palette when "Show accent colour on Start and taskbar" is on. The dock follows a theme change at once (WM_SETTINGCHANGE), with no polling.
+2. **Marble colour** (`shade.rs`), in OKLCH: a light bar (lightness over 0.6) gives a marble 0.04 lighter, at most 0.985; a near-black bar (under 0.3) gives one 0.075 lighter; any other bar gives one 0.13 deeper. The hue is kept and the chroma kept at 90%, reduced until the colour fits sRGB. Plain dark gives `#323232`, light gives `#FAFAFA`, a `#003E92` accent gives `#012051`.
+3. **Fill:** the marble is opaque. The risen card is the same colour at 86% (`CARD_ALPHA`) on dark bars and 91% (`LIGHT_CARD_ALPHA`) on light ones, over Windows' blurred host backdrop. The fill turns opaque over the last 14 px above the bar (`CARD_SEAM`), so card, neck and marble read as one piece.
+4. **Sheen:** a vertical gradient of white at 13% (50% on light marbles) from the top of the marble, gone at 60% of its height (`SHEEN`), like the homepage's `::before`. Under a risen card the sheen opens around the neck (`SHEEN_CUTOUT`). Cards, menus and the sheet get no sheen.
 5. **Rim:** a 1 px crescent of white at 20% (90% on light marbles) along top-facing edges, the shape minus itself moved down 1 px, plus a 1 px ring at 5% white (7% black on light marbles) around the whole shape.
-6. **State colour:** solid `#FFD45C` (waiting), `#30D158` (finished) or deep red (blocked) in the capsule, fading into the card's bottom edge.
-7. **Shadow:** only above the bar: 6 px down, 12 px soft, at 0.30 (0.16 on light bars). The taskbar itself gets none.
+6. **State colour:** see Colors, State glass.
+7. **Shadow:** only above the bar: 6 px down, 12 px soft, at 0.30 (0.16 on light bars), cut off 3 px above the bar top (`SHADOW_*`). The taskbar itself gets none.
+8. **Hover:** a 68 px pool of white at 12% (black at 5% on light marbles) follows the pointer, fading in over 120 ms and out over 160 ms (`HOVER_RADIUS`).
 
 Contrast (WCAG, tested in `shade.rs`): white text holds 7:1 or more on every dark and accent marble, and near-black holds 7:1 or more on the light marble. Every marble stands apart from its bar by at least 1.08:1. A white glyph on a light marble or card is drawn in the dark ink instead. Idle cost is unchanged: nothing redraws while the marble rests.
-
-### Measured contrast (mock Liquid Glass)
-Neutral glass: the worst case is a backdrop brighter than the ceiling, so the glass sits exactly at it. Computed at the ceilings (WCAG ratio):
-
-| Text or mark | Desk card, bare glass (0.065) | Desk card, platter | Bar capsule, bare glass (0.05) |
-|---|---|---|---|
-| Ink 95% | 8.4 | 11.4 | 9.7 |
-| Secondary ink 74% | 5.1 | 6.6 | 5.7 |
-| Waiting amber | 4.4 | 6.1 | not used |
-| Limit red (ring, track: graphics) | 3.2 | 4.4 | 3.7 |
-| Finished green (check: graphic) | 4.8 | 6.5 | 5.5 |
-
-State glass at strength 0.88, worst of glass underneath at black or at the bar ceiling:
-
-| Surface | Primary ink | Secondary ink |
-|---|---|---|
-| Waiting (yellow), dark ink | 9.4 | 7.0 |
-| Finished (green), dark ink | 7.0 | 5.6 |
-| Blocked (red), white ink | 5.8 | 5.2 |
-
-Amber text only appears on a platter, and no red text is drawn on neutral glass, so every text placement is at 4.4:1 or more. Red and green on bare glass are graphics, which need 3:1.
 
 ### Named Rules
 **The Taskbar Colour Rule.** A marble's colour is derived from the taskbar's, never picked by hand, so it belongs on every bar: dark, light or any accent. Never change the derivation without rerunning the contrast tests in `spike/src/shade.rs`.
 
-**The Soft Bar Shadow Rule.** The shadow is 0.24 on the desktop and at most 0.08 on the taskbar, so the bar beneath reads as Windows draws it.
-
-**The Untouched Taskbar Rule.** The stock Windows taskbar, its icons, tray and clock are never restyled, recoloured or covered. Islands sit in its empty space.
+**The Untouched Taskbar Rule.** The stock Windows taskbar, its icons, tray and clock are never restyled, recoloured, covered or shadowed. Islands sit in its empty space.
 
 ## Shapes
 
-Everything is a rounded rectangle in one signed-distance field. The capsule is a full pill (radius 16 px on a 32 px height). The head is a rounded rectangle with radius 24 px (or half its height, whichever is smaller). The neck is up to 46 px wide (never wider than head width - 8 or capsule width - 30), radius up to 8 px, overlapping both ends by 4 px.
+Everything is a rounded rectangle in one signed-distance field (`morph.rs`), traced to one path. The capsule is a full pill. The head is a rounded rectangle with a 22 px radius (`HEAD_R`), or half its height or width when that is smaller. The neck is up to 18 px wide (`NECK`), never wider than the head width - 8 or the larger of the capsule width - 32 and 30% of it, with a radius up to 8 px, overlapping both ends by 4 px.
 
-Shapes of the same island are joined by a polynomial smooth minimum with k = 16 px, which produces the fillet where the neck meets capsule and head, so the join reads as one piece. Shapes of different islands are joined by a hard minimum, so neighbouring islands never melt together. The head also clips its content to its current animated size with the same 24 px radius.
+Shapes of one island are joined by a polynomial smooth minimum with k = 13 px (`K`), and the neck with k = 18 px (`NECK_BLEND`), which makes the fillet where the neck meets capsule and head, so the join reads as one piece. Shapes of different islands are joined by a hard minimum, so neighbours never melt together, except while one merges into another. The card's corners match the head's 22 px (`RADIUS` in `card.rs`).
 
 **The One Shape Rule.** Capsule, neck and head are one continuous shape. A card never appears as a separate window detached from its island.
 
@@ -320,115 +280,105 @@ Shapes of the same island are joined by a polynomial smooth minimum with k = 16 
 
 ### Island (compact capsule)
 - **Shape:** full pill, 32 px tall, width fitted to content.
-- **Content:** one view at a time. Views swap by blur-and-fade: outgoing fades and blurs to 5 px in 100 ms and scales to 0.9 over 150 ms (ease-out); incoming fades and unblurs in 220 ms on `cubic-bezier(.16,1,.3,1)` and scales up over 380 ms on the spring curve `cubic-bezier(.3,1.32,.4,1)`, both after a 60 ms delay.
-- **Day views:** London time | SF time | calendar glyph, next event name, minutes to it.
-- **Claude views:** idle (mark, "5h", percent, ring; neutral glass, ring red at 80% or more), waiting (dark mark, "Needs you", pulsing dark dot; Waiting Glass), done (drawn check, project, "done in 4m 12s"; Finished Glass for 8 s, then neutral glass with a green check), blocked (full white ring, "Limit reached", reset time; Blocked Glass).
-- **Focus:** 2 px white outline, 3 px offset. Enter or Space acts as a click.
+- **Content:** one view at a time, built from the island's parts (`GUIDELINES.md`). A new view replaces the old: the old fades and blurs to 5 px over 180 ms after 60 ms; the new fades in and unblurs over 220 ms on the ease (0.16, 1, 0.3, 1) (`Motion` in `glass.rs`). When the tone or the number of parts changes, the old also shrinks to 0.9 in 150 ms and the new pops from 0.9 on a (0.38, 0.62) spring. A value change in the same tone counts instead (see Typography).
 
 ### Head card
-- **Corner Style:** 24 px.
-- **Background:** the marble's colour, slightly translucent, per Elevation & Depth (Native recipe).
-- **Internal Padding:** 16 px / 18 px.
-- **Kinds:** permission (alert, holds an action), meeting (alert, information only), Claude detail and day detail (hover detail).
+- **Corner Style:** 22 px.
+- **Background:** the marble's colour, slightly translucent, per Elevation & Depth.
+- **Padding:** per Layout.
+- **Kinds:** a list (header and sections), a prompt (a question with buttons and the waiting chip), a notice (a heads-up with a neutral chip) and the result pill.
 - **Header:** glyph and title on the left, one quiet text on the right ("2 sessions"), then the gear in the top right corner when the island has settings.
-- **Body:** sections stacked under the header, 8 px apart, each split from the next by a hairline. Rows first, tiles next, meters at the foot. See Card sections.
+- **Body:** sections stacked under the header in the order the integration gives, each split from the next by a hairline. See Card sections.
 - **Decision queue:** with several prompts waiting, only the first opens its prompt and buttons, with "1 of 3" in 12 px secondary ink at the right of its row. The others stay plain rows with the amber dot. After an answer the card springs to the next prompt's size in place; it does not sink and rise again.
 
 ### Card sections
-- **Tiles:** up to three per line, splitting the card width with 4 px between them and 8 px inner padding. Each tile is a 12 px label in secondary ink, a value in Segoe UI Variable Display 22 px at 600 on a 30 px line, and a 12 px note in secondary ink (offset, day change). Tabular figures, so a ticking clock never shifts. No platter: tiles sit straight on the card glass, and a tile with an action gets the row's hover pad.
-- **Meters:** one 26 px line per limit: 12 px label in secondary ink, a 5 px track in raised fill (fully rounded) at least 96 px long, the value in 13 px at 600, then the note in 12 px secondary ink ("resets 14:15"). The fill is white below 80% and limit red at 80% or more, like the usage ring. 10 px between the parts.
+- **Tiles:** up to three per line, splitting the card width less 6 px insets, with 6 px between them (`TILE_GAP`) and 9 px inner padding (`TILE_PAD`), on a well with a 12 px radius (`TILE_RADIUS`). Each tile is a 12 px label in secondary ink, a value in Display 22 px at 600 on a 30 px line, and a 12 px note in secondary ink (offset, day change). Tabular figures, so a ticking clock never shifts.
+- **Meters:** one 26 px line per limit: 12 px label in secondary ink, a 5 px track in raised fill (fully rounded) at least 96 px long, the value in 13 px at 600, then the note in 12 px secondary ink ("resets 14:15"). The fill is 92% white below 80% and limit red at 80% or more, like the usage ring. 10 px between the parts.
 - **Player:** 320 px wide at least. A 64 px art square with a 10 px radius at the left, 14 px before the title (13 px at 600) and the artist (13 px, secondary ink), centred on the art. 16 px below, a 4 px progress track across the card, its fill clipped from the right and run on by the compositor in a straight line while playing; the time played and the length sit under it in 12 px secondary ink. Then a row of round buttons 24 px apart: 38 px ghost discs for back and forward (17 px glyphs), a 48 px solid white disc for play or pause (21 px glyph in dark ink). A control the source lacks is drawn at 32% opacity. At the foot a 32 px row: a 16 px speaker in secondary ink with a 28 px hover pad, the 4 px volume track, a 12 px white knob with a hairline edge, and the level in 12 px secondary ink. Muted dims the fill and knob to 32% and reads "Muted".
 - **Hairline:** a 1 px rule in hairline between two sections.
-- **Merged card:** one header naming every member ("World clock · Markets"), then each member's sections in member order, rows capped at three per member.
+- **Merged card:** one header naming every member ("World clock · Markets"), then each member's sections in member order, rows capped at three per member (`ROWS_EACH` in `group.rs`).
 
 ### Gear and the settings panel
 - **Gear:** a 16 px outline gear (body ring 4.6, hub 1.9, eight teeth, 1.4 px stroke, round caps) in secondary ink, centred in a 28 px square at the header's right end. Hover fades in a 28 px disc of 10% white behind it in 120 ms, the same pad as a menu row.
 - **Panel:** the right-click menu's panel recipe, anchored at the gear on the card's top edge instead of the pointer, so it rises from the gear and stays clear of the card. Submenus, keys, refusals and the close are the menu's. The card stays risen under it and does not start its close timer while the panel is open; when the panel closes, the card's normal linger starts again.
 
 ### Right-click menu
-- **Holds:** what belongs to the dock: "Settings" (opens the gear panel), Merge with, Split apart, Show, Pause alerts, Open log, Quit. An island's own settings live behind its gear.
+- **Holds:** what belongs to the dock (`menu.rs`): Settings (the island's gear panel, when it has one), Marbles Settings, Merge with, Split apart, Reset position, Show, Pause alerts, How Marbles works, Open log, Send feedback, Sign out, Quit. An island's own settings live behind its gear.
 - **Panels:** the marble material without the sheen, per Elevation & Depth, one panel per menu level: 16 px corner radius, 6 px padding, at least 180 px wide.
 - **Rows:** 32 px tall, 13 px text in ink, a 16 px slot for the check mark, labels clipped at 40 characters. A row with a submenu ends in a chevron in secondary ink. Separators are 9 px tall with a 10% white hairline inset 12 px.
 - **Hover:** a 10% white pad with a 10 px radius fades in under the pointer in 120 ms, glides from row to row (0.32, 0.86) and fades out in 140 ms. Hovering a row with a submenu opens it after 220 ms.
 - **Placement:** the menu opens from the pointer, to its right and above it, kept 4 px clear of the taskbar and the screen edges; near the right edge it opens to the left. A submenu sits 10 px beside its row, on the side its parent opened to, flips when the screen ends, and is pulled up when it is too tall.
 - **Rise:** each panel grows from a 28 x 20 droplet at the pointer or its row, width (0.5, 0.76) and height (0.52, 0.78); 60 ms later its content fades in (0.3, 1) with scale 0.94 to 1 and blur 7 px to 0. Panels join with the same smooth union as island and card, so a submenu buds out of its parent's edge and pinches off as it grows.
 - **Close:** content fades out (0.15, 1); 60 ms later the panel shrinks to nothing (0.34, 0.92).
-- **Refusal:** a refused pick keeps the menu open and shows the reason in a 248 px glass note beside the item, 14 px / 11 px padding.
+- **Refusal:** a refused pick keeps the menu open and shows the reason in a 248 px note beside the item, 14 px / 11 px padding.
 - **Keys:** Up and Down move and wrap, skipping separators; Home and End jump; Right or Enter opens a submenu; Enter or Space picks; Left or Esc goes back a level, and Esc on the top level closes. A click off the menu or switching to another window closes it.
 
-### Buttons (permission card only)
-- **Shape:** 30 px tall pill (15 px radius), 15 px horizontal padding, 13 px at 600.
-- **Solid:** white, black text; hover `solid-white-hover`. Used for "Allow once".
-- **Ghost:** ghost platter with a 1 px inset hairline, ink text; hover `platter-ghost-hover`. Used for "Deny" and, when Claude offers a rule, "Always allow".
-- **Order:** right-aligned, the solid button at the right end: Deny, Always allow, Allow once. A question's options follow the same rule, its first option solid at the right.
-- **Press:** scale to 0.93 in 80 ms, release on the spring curve over 240 ms. The action fires 110 ms after the press starts. Native: the button presses in on mouse down and the answer goes on mouse up.
+### Buttons
+- **Shape:** 30 px tall pill (15 px radius), 15 px side padding, 13 px at 600, 8 px apart (`BUTTON_*` in `card.rs`).
+- **Solid:** the first option: white with dark ink; hover `solid-white-hover`.
+- **Ghost:** every other option: ghost fill with a hairline edge, ink text; hover `platter-ghost-hover`.
+- **Order:** right-aligned, the solid button at the right end and the rest to its left, wrapping to a new line when they do not fit. A permission reads Deny, Always allow, Allow once.
+- **Press:** the button scales to 0.93 in 80 ms on mouse down and springs back (0.34, 0.6); the answer goes on mouse up.
 
 ### Chips
-- **Waiting:** amber text on the platter, 24 px tall, 12 px radius, 12 px at 600, live elapsed time.
-- **Neutral:** ink on the platter. Used for the meeting countdown.
+- **Waiting:** amber text on the platter, 24 px tall, 12 px radius, 10 px side padding, 13 px at 600, the elapsed time ticking each second.
+- **Neutral:** ink on the platter. Used for a notice ("in 2 min").
 
-### Usage ring and track
-- **Ring:** 16 px, radius 6.8 in an 18 viewbox, stroke 2.4 px with round cap, starting at 12 o'clock. Track in ring-track, value in white below 80% and red at 80% or more (300 ms colour change). Value changes spring (0.9 s, 0.9).
-- **Track:** 5 px tall, 3 px radius, raised fill, same white / red fill rule.
+### Usage ring
+- **Ring:** 16 px, radius 6.8, stroke 2.4 px with round caps (`draw.rs`). Track in ring-track; on a resting marble the value is ink below 80% and limit red at 80% or more. A value change counts over 700 ms with the numbers.
 
 ### Result pill (signature)
-On answer, the permission card's content fades out (150 ms, blur 6 px, scale 0.97 on a 340 ms spring) while a compact result fades in over it (340 ms spring transform): a 30 px glyph in a tinted circle, "Allowed" or "Denied" at Title Large, one muted line below. The check draws in 260 ms after a 160 ms delay. At the same moment the head springs to 64 px tall and fits its width to the text (0.42 s, 0.8), and the strip changes to its resting view. The pill sinks after 1500 ms authored (1080 ms at tempo).
+On an answer the card's content fades out (0.12, 1). 110 ms later (`SWAP_MS`, wall clock) the result takes its place: a 30 px glyph on a 28 px tinted disc, "Allowed" or "Denied" at Title Large, one muted line below. The head springs to 64 px tall and fits its width to the text (0.5, 0.76 / 0.5, 0.78) while the content fades in (0.3, 1). The check draws in two strokes, 90 ms from 160 ms and 170 ms from 250 ms (`DRAW_MS`). The pill sinks after 1500 ms (`RESULT_MS`, wall clock).
 
 ### The rise (signature motion)
-- **Rise from rest:** stem swells 4 px; head bottom springs from 10 px below bar centre to 4 px above the bar top (0.36, 0.8) starting from a 28 x 20 droplet; at 70 ms width (0.52, 0.74) and height (0.54, 0.76) spring to card size; at 230 ms content fades in (0.32, 1) with scale 0.94 to 1 and blur 7 px to 0.
-- **Swap while risen:** content fades out (0.12, 1); at 110 ms the card swaps and springs to its new size (0.5, 0.76 / 0.5, 0.78); 140 ms later content fades in (0.3, 1).
+- **Rise from rest:** stem swells 4 px; head bottom springs from 10 px below bar centre to 3 px above the bar top (0.36, 0.8) starting from a 28 x 20 droplet; at 70 ms width (0.52, 0.74) and height (0.54, 0.76) spring to card size; at 230 ms content fades in (0.32, 1) with scale 0.94 to 1 and blur 7 px to 0.
+- **Resize while risen:** width (0.5, 0.76) and height (0.5, 0.78) spring to the new size in place; the content fades in (0.3, 1).
 - **Sink:** content fades out (0.15, 1); at 70 ms width and height spring back to 28 x 20 (0.4, 0.88); at 200 ms the head drops into the stem (0.32, 0.92); at 380 ms the stem bounces 3 px.
 - **Stem swell:** the stem grows by the swell amount x 1.5 on each side horizontally and x 0.75 on each side vertically, springing out (0.16, 0.8) and, 110 ms later, back with an underdamped return (0.5, 0.42) so it overshoots slightly and catches.
-- **Pop:** a marble let go off the taskbar swells to 1.32 x in 0.12 s (ease out), dips to 1.12 at 0.22 s, swells again to 1.22 at 0.3 s, then snaps to nothing by 0.46 s with a slight back-ease. Its text is gone in the first 0.1 s and its corners round from 0.08 to 0.26 s, so it shrinks as a ball. At 0.42 s eight 4.5 px dots fly out from 6 px to 36 px from its centre and shrink away over 0.32 s. Wall-clock values, not scaled by TEMPO.
-- **Hand over:** when the pointer moves to another island while a card is open, the open card leaves fast: content fades out (0.1, 1) while width and height spring to the 28 x 20 droplet and the head drops into its stem, all critically damped (0.18, 1.0). 170 ms later, wall clock, the new island's card does a full rise from rest out of the new island. If the pointer has already left the new island by then, nothing rises. The card never slides sideways between islands.
+- **Pop:** a marble let go off the taskbar swells to 1.32 x in 0.12 s (ease out), dips to 1.12 at 0.22 s, swells again to 1.22 at 0.3 s, then snaps to nothing by 0.46 s with a slight back-ease. Its text is gone in the first 0.1 s and its corners round from 0.08 to 0.26 s, so it shrinks as a ball. At 0.42 s eight 4.5 px dots fly out from 6 px to 36 px from its centre and shrink away over 0.32 s (`POP`, `BURST_*`). Wall-clock values, not scaled by TEMPO.
+- **Hand over:** when the pointer moves to another island while a card is open, the open card leaves fast: content fades out (0.1, 1) while width and height spring to the 28 x 20 droplet and the head drops into its stem, all critically damped (0.18, 1.0). 170 ms later (`HANDOFF_MS`, wall clock) the new island's card does a full rise from rest. If the pointer has already left the new island by then, nothing rises. The card never slides sideways between islands.
 
-All values above are authored; the build plays them at TEMPO 0.72.
+Spring responses and cue delays above are authored; the build plays them at TEMPO 0.72.
 
 ### Alert and hover behaviour
-- **Alert hold:** permission and meeting cards fold back into the strip after 7000 ms with no hover over the island or focus inside the card. Leaving restarts the 7000 ms hold.
-- **Pending permission:** while a permission is unanswered the strip keeps "Needs you". Hovering (after the delay) or clicking the strip re-raises the permission card.
-- **Amber pulse:** the dot pulses 4 times, 1.5 s each (opacity 1 to 0.4, scale 1 to 0.72, ease-in-out), on each rise and each fold, then holds solid.
-- **Finished:** "done" stays in the strip until the user has seen it: when a card that showed the done row closes, the strip goes back to its resting view. Its green glass lasts 8000 ms from when the view first shows, so a finish that lands while a permission is pending still gets its full glow after the answer.
-- **Blocked:** holds until the 5-hour window resets, then the strip returns to its resting view. The mock compresses this to 6000 ms, after which usage drops to 4% to stand in for the reset.
-- **Strip priority:** waiting, then blocked, then done, then idle.
-- **Quiet mode:** in Windows Do Not Disturb, Focus, presentation mode or quiet hours, alert cards do not rise by themselves and the dot does not pulse. The state glass still changes colour, and hover or click still opens detail.
+- **Auto-rise:** an island that turns Attention, or posts a notice, rises its card by itself outside quiet. A card with a prompt or a notice holds 7 s (`HOLD_MS`), any other 6 s (`LINGER_MS`), and longer while the pointer is on it, text is being typed, or its menu or settings panel is open. Leaving closes it 400 ms later (`CLOSE_MS`).
+- **Pending prompt:** while a prompt is unanswered the marble stays yellow and keeps "needs you". A prompt card that sinks unanswered pulses the island again; hovering or clicking brings the card back.
+- **Beacon pulse:** the dot pulses 4 times, 1.5 s each (opacity 1 to 0.4, scale 1 to 0.72), when its view appears and when its card folds, then holds solid (`pulse` in `island.rs`).
+- **Finished:** green for 8 s from the finish, then neutral with the result still shown until the user has seen it on an open card.
+- **Blocked:** holds until the block clears, then the marble returns to its resting view.
+- **Strip priority:** Attention, then Alert, then Success, then an activity in progress, then calm.
+- **Quiet mode:** in Windows Do Not Disturb, Focus, presentation mode, quiet hours, a fullscreen game, or with "Pause alerts" on, cards do not rise by themselves and the dot does not pulse (`quiet.rs`). The state colour still changes, and hover or click still opens the card.
 - **Fullscreen:** islands hide while a fullscreen app or game runs.
-- **Hover detail:** opens after 300 ms of hover; the wait restarts while the pointer moves faster than 6 px per event. Leaving the island and card closes a detail card after 260 ms. Click toggles. Escape folds every risen card.
-- **One head at a time:** opening a head sinks any other island's head, with the hand over. A hover detail never displaces a risen alert on another island.
-- **Auto-rise:** an island that turns Attention rises its card by itself, outside quiet: it holds 12 s when the card carries a prompt and 6 s otherwise, and a prompt the source is holding keeps it risen until answered.
+- **Hover detail:** opens after 300 ms with the pointer still (`OPEN_MS`); every move restarts the wait. Leaving the island and card closes it after 400 ms (`CLOSE_MS`). A click opens what the marble shows, or toggles the card when it shows no item.
+- **One head at a time:** opening a head sinks any other island's head, with the hand over.
 
-The alert hold, pulse, hover, finished glow and blocked times are wall-clock values and are not scaled by TEMPO.
-
-### Reduced motion
-Springs become critically damped and fast (0.16 s, 1.0, then x TEMPO), scheduled delays drop to 0, the stem swell is skipped, CSS crossfades take 10 ms, digits change in place, and the amber dot is solid with no pulse.
+The hold, linger, pulse, hover and finished times are wall-clock values and are not scaled by TEMPO.
 
 ## Do's and Don'ts
 
 ### Do:
 - **Do** draw every marble flat in its taskbar-derived colour, with the top sheen, the 1 px top light line and the shadow above the bar only.
-- **Do** switch the ink with the surface: dark on yellow and green glass, white on red and neutral glass.
-- **Do** put coloured text and secondary controls inside cards on a dark platter (The Platter Rule).
-- **Do** use a spring for every change of size or position, with the response / damping pairs recorded above, scaled by the one TEMPO constant.
-- **Do** swap content with blur and fade; never cut or slide text without blur.
+- **Do** switch the ink with the surface: dark on yellow, green and light marbles, white on red and dark marbles.
+- **Do** put coloured text inside cards on the dark platter (The Platter Rule).
+- **Do** use a spring for every change of size or position, with the response / damping pairs in `morph.rs`, scaled by the one TEMPO constant.
+- **Do** swap content with a fade, blurred on the marble and on the card's rise; never cut from one text to another.
 - **Do** fit the capsule width to its content and spring it when the content changes.
 - **Do** use tabular figures for every time, countdown and percentage.
-- **Do** fold alerts back into the strip after 7000 ms without hover or focus, and keep the pending state readable in the strip.
+- **Do** fold an auto-risen card after its hold without hover, and keep the pending state readable on the marble.
 
 ### Don't:
 - **Don't** use amber, red, green or terracotta for anything except their one meaning (The One Meaning Rule).
-- **Don't** colour an upcoming meeting; use full ink at weight 600.
-- **Don't** put actions anywhere except the Claude permission card; the meeting card shows information only.
+- **Don't** colour a meeting more than 5 minutes before it starts (The Neutral Meeting Rule).
+- **Don't** put a button on a marble; a click opens its card or what it shows, and actions live in the card and the right-click menu.
 - **Don't** pick a marble colour by hand; it comes from the taskbar's colour (The Taskbar Colour Rule). Only the three state colours replace it.
-- **Don't** restyle, recolour or cover the stock Windows taskbar, or shadow it above 0.08.
-- **Don't** let two islands melt together; smooth union stays within one island.
+- **Don't** restyle, recolour or cover the stock Windows taskbar, or cast a shadow on it.
+- **Don't** let two islands melt together except while one merges into the other; smooth union stays within one island.
 - **Don't** animate an idle island.
 - **Don't** ship the wallpaper, the taskbar screenshot, the blue bar fill, the tray clock imitation or the mock panel; they are the founder's personal stage.
 
 ## Open Questions
 
-- **Product name.** Unresolved; "Taskbar Islands" is the mock's working title.
-- **Narrow gaps.** How islands share or fold when apps fill the taskbar is not designed.
-- **Mock and native differ.** The mock still draws Liquid Glass; the native build draws flat marbles since 2026-12-03. The glass's two native tiers (host backdrop, and a desktop capture with the mock's lens, removed on 2026-12-02 for cost) are described in `DESIGN-BRIEF.md`.
-- **Taskbar forms.** Left and right bars get a 32 px circle with the icon only; what it shows per state is not designed. Cards that open downward from a top bar or sideways from a side bar are not designed.
+- **The mock.** `mock/index.html` still draws Liquid Glass. Whether to bring it up to the flat marbles or retire it is not decided.
+- **Reduced motion.** The native build does not follow Windows' animation setting yet. The mock's plan: springs critically damped and fast (0.16 s, 1.0), no scheduled delays, no stem swell, no pulse, numbers change in place.
 - **Several Claude sessions.** The card queues several waiting prompts (see Head card, Decision queue). The strip still shows one state with a "+1" count; whether it should show how many are waiting is not designed.
 - **Performance.** Target: memory under 20 MB, near-zero idle CPU. The spike measured 0 idle CPU and 9.3 MB private memory (35 MB working set, mostly shared system DLLs) with one island and no cards.

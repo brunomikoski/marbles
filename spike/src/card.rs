@@ -2608,6 +2608,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_guide_states_where_the_card_clips() {
+        let guide = include_str!("../../GUIDELINES.md");
+        let clips = format!(
+            "{} characters on the island, {NAME_LIMIT} for a card row's name or an agenda line's name, {TILE_TEXT_LIMIT} for an agenda line's note and for each line of a tile, {ACTIVITY_LIMIT} for a row's second line or a heads-up's line",
+            crate::status::TEXT_LIMIT
+        );
+        assert!(guide.contains(&clips), "GUIDELINES.md no longer says \"{clips}\": make the guide match the code");
+        let rows = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight"][ROWS];
+        assert!(guide.contains(&format!("Shows {rows} agenda lines")), "GUIDELINES.md gives another number of agenda lines than {ROWS}");
+    }
+
+    fn tokens(doc: &str) -> String {
+        doc.replace("\r\n", "\n").split("---").nth(1).unwrap().to_string()
+    }
+
+    fn token(group: &str, name: &str) -> String {
+        let front = tokens(include_str!("../../DESIGN.md"));
+        let block = front.split(&format!("\n{group}:\n")).nth(1).unwrap_or_else(|| panic!("DESIGN.md has no {group}"));
+        let line = block
+            .lines()
+            .take_while(|line| line.starts_with(' '))
+            .map(str::trim)
+            .find(|line| line.starts_with(&format!("{name}:")))
+            .unwrap_or_else(|| panic!("DESIGN.md has no {group}.{name}"));
+        line.split('"').nth(1).unwrap().to_string()
+    }
+
+    fn hex(color: Rgba) -> String {
+        let byte = |channel: f32| (channel * 255.0).round() as u8;
+        format!("#{:02X}{:02X}{:02X}", byte(color.0), byte(color.1), byte(color.2))
+    }
+
+    #[test]
+    fn the_design_doc_names_the_colours_and_radii_the_card_draws() {
+        for (name, color) in
+            [("tint-wait", AMBER), ("waiting-amber", AMBER), ("tint-done", GREEN), ("finished-green", GREEN), ("limit-red", LIMIT_RED)]
+        {
+            assert_eq!(token("colors", name), hex(color), "DESIGN.md colors.{name} differs from the code");
+        }
+        assert_eq!(token("rounded", "head"), format!("{RADIUS}px"), "DESIGN.md rounded.head differs from the card's RADIUS");
+        assert_eq!(token("rounded", "command"), format!("{CODE_RADIUS}px"), "DESIGN.md rounded.command differs from CODE_RADIUS");
+        assert_eq!(
+            tokens(include_str!("../../.impeccable/design-full.md")),
+            tokens(include_str!("../../DESIGN.md")),
+            "the tokens in .impeccable/design-full.md differ from DESIGN.md's"
+        );
+    }
+
+    #[test]
     fn times_read_as_minutes_and_hours() {
         assert_eq!(elapsed(Duration::from_secs(7)), "0:07");
         assert_eq!(elapsed(Duration::from_secs(222)), "3:42");

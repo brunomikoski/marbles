@@ -1954,6 +1954,79 @@ mod tests {
     }
 
     #[test]
+    fn the_skill_examples_pass_the_rules() {
+        let skill = include_str!("../../../skills/marbles/SKILL.md");
+        let blocks: Vec<&str> = skill.split("```json").skip(1).filter_map(|block| block.split("```").next()).collect();
+        assert!(!blocks.is_empty());
+        for block in blocks {
+            let value: Value = serde_json::from_str(block).unwrap();
+            if let Err(error) = read("example", &value) {
+                panic!("{error}\n{block}");
+            }
+        }
+    }
+
+    fn says(guide: &str, phrase: &str) {
+        assert!(guide.contains(phrase), "GUIDELINES.md no longer says \"{phrase}\": make the guide match the code");
+    }
+
+    #[test]
+    fn the_guide_states_the_limits_the_dock_enforces() {
+        let guide = include_str!("../../../GUIDELINES.md");
+        let words = ["no", "one", "two", "three", "four", "five", "six"];
+        says(guide, &format!("At most {} parts", words[PART_LIMIT]));
+        says(guide, &format!("at most {} dividers", words[MAX_SEGMENTS - 1]));
+        says(
+            guide,
+            &format!("At most {ITEM_LIMIT} items, {AGENDA_LIMIT} agenda lines and {TILE_LIMIT} tiles per island, and {ISLAND_LIMIT} pushed islands"),
+        );
+        says(guide, &format!("Keys and choice values are at most {KEY_LIMIT} characters"));
+        says(guide, &format!("a tile's label, value and note are at most {DESC_LIMIT} characters"));
+        says(guide, &format!("At most {FIELD_LIMIT} settings fields"));
+        says(guide, &format!("a label of up to {LABEL_LIMIT} characters"));
+        says(guide, &format!("A pick has 1 to {CHOICE_LIMIT} choices"));
+        says(guide, &format!("at most {},{:03} characters", crate::icon::PATH_LIMIT / 1000, crate::icon::PATH_LIMIT % 1000));
+        says(
+            guide,
+            &format!("`when` and a notice's `chip` are at most {TEXT_LIMIT} characters; names, notes and the notice's `text` at most {DESC_LIMIT}"),
+        );
+        says(guide, &format!("minutes from {LEAST_MINUTES} to {MOST_MINUTES}"));
+        says(guide, &format!("Up to {APP_LIMIT} characters of letters"));
+        says(guide, &format!("Holds `success` for {} s", LIT.as_secs()));
+        says(guide, &format!("leaves when it is opened or after {} minutes", KEEP.as_secs() / 60));
+        says(guide, &format!("holds a heads-up for {} s", crate::HOLD_MS / 1000));
+        let turns: Vec<&str> = guide.split("crossfade every ").skip(1).collect();
+        assert!(!turns.is_empty());
+        for turn in turns {
+            assert!(turn.starts_with(&format!("{} s", crate::ROTATE_MS / 1000)), "GUIDELINES.md gives another rotation time: {turn:.40}");
+        }
+    }
+
+    #[test]
+    fn the_guide_body_table_lists_every_island_field() {
+        let guide = include_str!("../../../GUIDELINES.md").replace("\r\n", "\n");
+        let names = |section: &str| -> Vec<String> {
+            let table = guide.split(section).nth(1).unwrap().split("\n\n").find(|block| block.starts_with("| Field")).unwrap();
+            table
+                .lines()
+                .filter_map(|row| row.strip_prefix("| `"))
+                .flat_map(|row| row.split(" |").next().unwrap_or("").split('`').step_by(2).map(str::to_string).collect::<Vec<_>>())
+                .filter(|name| !name.is_empty() && !name.starts_with(','))
+                .collect()
+        };
+        let mut body = names("### Body");
+        body.sort();
+        let mut fields = ISLAND_FIELDS.map(str::to_string).to_vec();
+        fields.sort();
+        assert_eq!(body, fields);
+        for name in names("### Settings for your island") {
+            let known =
+                TOGGLE_FIELDS.contains(&name.as_str()) || PICK_FIELDS.contains(&name.as_str()) || LINK_FIELDS.contains(&name.as_str());
+            assert!(known, "GUIDELINES.md documents a settings field the dock refuses: {name}");
+        }
+    }
+
+    #[test]
     fn merge_waits_out_the_rest_of_a_second() {
         let start = Instant::now();
         let mut merge = Merge::default();

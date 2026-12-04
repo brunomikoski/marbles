@@ -519,6 +519,18 @@ impl App {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_guide_states_the_refresher_limits() {
+        let guide = include_str!("../../GUIDELINES.md");
+        for phrase in [
+            format!("a whole number from {LEAST_MINUTES} to {MOST_MINUTES}"),
+            format!("held to {}% of the processor", CPU_CAP / 100),
+            format!("A run longer than {} minutes is stopped", LIMIT.as_secs() / 60),
+        ] {
+            assert!(guide.contains(&phrase), "GUIDELINES.md no longer says \"{phrase}\": make the guide match the code");
+        }
+    }
+
     const ID: &str = "island/visitors";
     const SCRIPT: &str = "C:/packages/visitors.ps1";
 

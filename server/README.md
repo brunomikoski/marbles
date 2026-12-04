@@ -1,6 +1,6 @@
 # Marbles API
 
-The Cloudflare Worker behind the homepage, sign-in, crash reports and feedback. It checks a Google ID token or an email and password, looks the email up in the invite list, checks its access has not ended, and signs the dock's 24-hour pass. The plan is in `DISTRIBUTION.md`, "Private beta".
+The Cloudflare Worker behind the homepage, sign-in, crash reports and feedback. It checks a Google ID token or an email and password, looks the email up in the invite list, checks its access has not ended, and signs the dock's 24-hour pass. The decisions behind it are in `DISTRIBUTION.md`.
 
 ## Invite people
 
@@ -98,11 +98,7 @@ Change password, in the Password row, takes the current password and the new one
 
 Every page the Worker serves except the homepage and the guide uses one layout, `shell` in `src/pages.ts`, with the guide's colours: the sign-in pages, set-password, the stop-email pages, the showcase door and the privacy policy.
 
-Google sign-in on the website uses its own OAuth client, of type Web application, so a token made for the app never opens the site. The button shows once its ID is in `GOOGLE_WEB_CLIENT_ID`; until then the page offers email only. One-time setup, about 10 minutes:
-
-1. In Google Cloud, project `marbles-app-516520`: APIs & Services, Credentials, Create credentials, OAuth client ID, Web application. Under Authorized JavaScript origins add `https://marbles.bar`, plus `http://localhost` and `http://localhost:8787` to try it with `npm run dev`. It needs no redirect URI.
-2. Paste the client ID into `GOOGLE_WEB_CLIENT_ID` in `wrangler.jsonc`.
-3. From `server/`: `npx wrangler d1 migrations apply marbles --remote`, then `npx wrangler deploy`.
+Google sign-in on the website uses its own OAuth client, of type Web application, in Google Cloud project `marbles-app-516520`, so a token made for the app never opens the site. Its ID is `GOOGLE_WEB_CLIENT_ID` in `wrangler.jsonc`; without it the page offers email only. To try it with `npm run dev`, the client needs `http://localhost` and `http://localhost:8787` among its Authorized JavaScript origins.
 
 ## Routes
 
@@ -141,7 +137,7 @@ Every refusal is `{"error": "<code>", "message": "<words to show the user>"}`.
 
 Passwords never reach the server. The page runs PBKDF2-SHA256 over the password, 600,000 rounds salted with `marbles:<email>`, and sends that key; the server keeps a salted SHA-256 of the key (`invites.password`). The stretching runs in the browser because the Workers Free plan allows 10 ms of CPU a request, and 100,000 rounds alone take 15 ms on a fast PC. Ten wrong passwords in a row, on either sign-in page, lock that email for 15 minutes. A wrong password, an email with no password yet and an email that is not invited all get the same answer.
 
-The pass is a JWT signed with Ed25519 (`alg: EdDSA`): `sub` is the email, `dev` the device id, `exp` 24 hours after `iat`. The dock checks it with the key in `pass-public-key.txt`. Device tokens are stored only as SHA-256 hashes.
+The pass is a JWT signed with Ed25519 (`alg: EdDSA`): `sub` is the email, `dev` the device id, `exp` 24 hours after `iat`. Its public key is `pass-public-key.txt`; the dock does not check the signature yet, only `expires_at`. Device tokens are stored only as SHA-256 hashes.
 
 ## First deploy
 

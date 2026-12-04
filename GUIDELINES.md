@@ -156,7 +156,7 @@ A price going up is not green and a price going down is not red. Market moves, K
 
 - Every change of size or position is a spring. Every content swap is a crossfade.
 - A new tone or a new presentation adds a small scale pop on the incoming content. A value change in the same tone (62% to 63%) only crossfades.
-- An idle island never moves. The Main island's rotation is a crossfade every 8 s, paused while the pointer is over it.
+- An idle island never moves. The Main island's rotation is a crossfade every 5 s, paused while the pointer is over it.
 - The Beacon pulses four times, then rests at full strength.
 
 ## Quiet
@@ -403,7 +403,7 @@ The dock refuses a post that breaks one of these and says which:
 3. Tones by kind: a widget is always calm; an activity is calm, success or alert; an own island may use all four. A beacon only with attention. A tile's `tone` is `calm`, `attention` or `alert`, and only an own island's tiles may be anything but calm.
 4. A widget shows its value in `parts` and has no `items`; put more on its card with `tiles` or `agenda`. An activity sends `parts` or `items`, not both.
 5. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both. Agenda lines, tiles and the notice take `open` only.
-6. Unknown fields are refused, so a typo shows up at once. At most 32 items, 32 agenda lines and 6 tiles per island, and 16 pushed islands. Tile keys are unique; a tile's label, value and note are at most 120 characters.
+6. Unknown fields are refused, so a typo shows up at once. At most 32 items, 32 agenda lines and 6 tiles per island, and 16 pushed islands. Keys and choice values are at most 64 characters of letters, digits, `-`, `_` and `.`. Tile keys are unique; a tile's label, value and note are at most 120 characters.
 7. At most 8 settings fields, each a `toggle`, `pick`, `link` or `links` with a unique key and a label of up to 40 characters. A pick has 1 to 40 choices with unique values. A `default` must be a value the field accepts.
 8. An `icon` is SVG path text of at most 8,192 characters that starts with `M` and uses only the path commands `M L H V C S Q T A Z`. `["glyph", "icon"]` needs the island to have an `icon`.
 9. A heads-up is calm: `notice` is one object and takes no `tone`, so it never tints or pulses. Agenda keys are unique; `when` and a notice's `chip` are at most 18 characters; names, notes and the notice's `text` at most 120.
