@@ -118,7 +118,7 @@ impl Spring {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     pub cx: f32,
     pub cy: f32,
@@ -984,8 +984,31 @@ fn field(shapes: &[Shape], x: f32, y: f32) -> f32 {
 
 // Marching squares over the same smooth-union field the mock's shader draws, so the outline
 // keeps the mock's blob-like rise; returns closed loops in physical pixels.
-pub fn trace(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
-    clusters(shapes).iter().flat_map(|cluster| outline(cluster, scale)).collect()
+#[derive(Default)]
+pub struct Tracer {
+    scale: f32,
+    traced: Vec<(Vec<Shape>, Vec<Vec<Vector2>>)>,
+}
+
+impl Tracer {
+    pub fn trace(&mut self, shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
+        if scale != self.scale {
+            self.traced.clear();
+            self.scale = scale;
+        }
+        let traced: Vec<(Vec<Shape>, Vec<Vec<Vector2>>)> = clusters(shapes)
+            .into_iter()
+            .map(|cluster| {
+                let loops = match self.traced.iter().find(|(known, _)| *known == cluster) {
+                    Some((_, loops)) => loops.clone(),
+                    None => outline(&cluster, scale),
+                };
+                (cluster, loops)
+            })
+            .collect();
+        self.traced = traced;
+        self.traced.iter().flat_map(|(_, loops)| loops.iter().cloned()).collect()
+    }
 }
 
 fn touching(a: &Shape, b: &Shape) -> bool {
@@ -1285,6 +1308,7 @@ pub struct Shell {
     sheen: CompositionLinearGradientBrush,
     wash: ContainerVisual,
     washes: RefCell<Vec<Wash>>,
+    tracer: RefCell<Tracer>,
     motion: Motion,
     comp: Compositor,
     factory: ID2D1Factory,
@@ -1385,6 +1409,7 @@ impl Shell {
             sheen,
             wash,
             washes,
+            tracer: RefCell::new(Tracer::default()),
             motion,
             comp,
             factory,
@@ -1411,8 +1436,8 @@ impl Shell {
     }
 
     pub fn paint(&self, shapes: &[Shape], bar: f32, sheen: Option<(f32, f32)>, tints: &[Tinted], frame: Frame, scale: f32) -> Result<()> {
-        let loops: Vec<Vec<Vector2>> =
-            trace(shapes, scale).into_iter().map(|points| points.into_iter().map(|p| frame.point(p)).collect()).collect();
+        let traced = self.tracer.borrow_mut().trace(shapes, scale);
+        let loops: Vec<Vec<Vector2>> = traced.into_iter().map(|points| points.into_iter().map(|p| frame.point(p)).collect()).collect();
         let Some(first) = loops.first().and_then(|points| points.first()) else {
             return self.root.SetIsVisible(false);
         };
@@ -1520,6 +1545,10 @@ fn hover_center(point: Vector2, low: Vector2) -> Vector2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn trace(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
+        Tracer::default().trace(shapes, scale)
+    }
 
     const STEP: f32 = 1.0 / 120.0;
     const CARD: Vector2 = Vector2 { X: 376.0, Y: 156.0 };
@@ -2001,6 +2030,16 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].len(), 2);
         assert_eq!(trace(&[a, b, near], 1.25).len(), 3);
+    }
+
+    #[test]
+    fn a_tracer_keeps_still_islands_and_traces_the_same_outline_as_a_fresh_one() {
+        let still = Shape { cx: 60.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 0 };
+        let mut tracer = Tracer::default();
+        for (cx, hw, scale) in [(800.0, 60.0, 1.25), (802.5, 64.0, 1.25), (802.5, 64.0, 1.25), (802.5, 64.0, 1.5), (140.0, 64.0, 1.5)] {
+            let moving = Shape { cx, cy: 40.0, hw, hh: 16.0, r: 16.0, group: 1 };
+            assert_eq!(tracer.trace(&[still, moving], scale), trace(&[still, moving], scale), "at {cx} {hw} {scale}");
+        }
     }
 
     #[test]
