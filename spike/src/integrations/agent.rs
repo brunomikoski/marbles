@@ -25,6 +25,7 @@ pub(crate) const LIT: Duration = Duration::from_secs(8);
 pub(crate) const KEPT: Duration = Duration::from_secs(30 * 60);
 const MINUTE: u64 = 60;
 const LIVENESS: Duration = Duration::from_secs(30);
+const SNAPSHOT_FRESH: u64 = 20 * 60;
 const LIMIT_KEY: &str = "limit";
 const ASK_LIMIT: usize = 160;
 const COMMAND_LIMIT: usize = 80;
@@ -560,6 +561,8 @@ pub struct Agents<T: Tool> {
     pub sessions: BTreeMap<String, Session<T>>,
     pub windows: Vec<Window>,
     limits_at: String,
+    snapshot: Option<u64>,
+    heard: u64,
     pub limited: bool,
     idle_limits: bool,
     show_step: bool,
@@ -574,6 +577,8 @@ impl<T: Tool> Default for Agents<T> {
             sessions: BTreeMap::new(),
             windows: Vec::new(),
             limits_at: String::new(),
+            snapshot: None,
+            heard: 0,
             limited: false,
             idle_limits: true,
             show_step: T::SHOW_STEP,
@@ -591,6 +596,10 @@ impl<T: Tool> Agents<T> {
 
     pub fn limits(&mut self, windows: impl IntoIterator<Item = Window>) {
         for window in windows {
+            if self.snapshot.take().is_some() {
+                self.windows.clear();
+            }
+            self.heard = clock::epoch();
             self.windows.retain(|w| w.minutes != window.minutes);
             self.windows.push(window);
         }
@@ -608,6 +617,30 @@ impl<T: Tool> Agents<T> {
         self.limits(windows);
     }
 
+    pub fn snapshot(&mut self, taken: u64, mut windows: Vec<Window>) {
+        if windows.is_empty() {
+            return;
+        }
+        if taken <= self.heard {
+            return;
+        }
+        windows.sort_by_key(|w| w.minutes);
+        self.windows = windows;
+        self.heard = taken;
+        self.snapshot = Some(taken);
+    }
+
+    fn stale(&self, epoch: u64) -> bool {
+        self.snapshot.is_some_and(|taken| epoch >= taken + SNAPSHOT_FRESH)
+    }
+
+    fn note(&self, window: &Window) -> String {
+        match self.snapshot {
+            Some(taken) => format!("as of {}", clock::local_time(taken)),
+            None => format!("resets {}", clock::local_time(window.resets)),
+        }
+    }
+
     pub fn window(&self, minutes: u64) -> Option<Window> {
         self.windows.iter().copied().find(|w| w.minutes == minutes)
     }
@@ -621,7 +654,7 @@ impl<T: Tool> Agents<T> {
         let now = clock::epoch();
         let full = self.windows.iter().filter(|w| w.used >= 100.0 && w.resets > now).map(|w| w.resets).max();
         if full.is_some() {
-            return Some(full);
+            return Some(full.filter(|_| self.snapshot.is_none()));
         }
         if !self.limited {
             return None;
@@ -630,7 +663,7 @@ impl<T: Tool> Agents<T> {
         if resets.is_some_and(|at| at <= now) {
             return None;
         }
-        Some(resets)
+        Some(resets.filter(|_| self.snapshot.is_none()))
     }
 
     fn prune(&mut self, now: Instant) {
@@ -771,13 +804,17 @@ impl<T: Tool> Integration for Agents<T> {
             return Status::new(Tone::Calm, vec![logo::<T>()]);
         }
         let epoch = clock::epoch();
-        match self.windows.first().filter(|w| w.live(epoch)) {
-            Some(w) => Status::new(
-                Tone::Calm,
-                vec![logo::<T>(), Part::Detail(w.short()), Part::Title(format!("{:.0}%", w.used)), Part::Usage(w.used / 100.0)],
-            ),
-            None => Status::new(Tone::Calm, vec![logo::<T>()]),
+        let Some(w) = self.live_windows().next() else {
+            return Status::new(Tone::Calm, vec![logo::<T>()]);
+        };
+        let status = Status::new(
+            Tone::Calm,
+            vec![logo::<T>(), Part::Detail(w.short()), Part::Title(format!("{:.0}%", w.used)), Part::Usage(w.used / 100.0)],
+        );
+        if self.stale(epoch) {
+            return status.aged();
         }
+        status
     }
 
     fn header(&self, now: Instant) -> Vec<Part> {
@@ -795,12 +832,7 @@ impl<T: Tool> Integration for Agents<T> {
         let mut sections = vec![Section::Rows(rows)];
         let meters: Vec<Meter> = self
             .live_windows()
-            .map(|w| Meter {
-                label: w.label(),
-                used: w.used / 100.0,
-                value: format!("{:.0}%", w.used),
-                note: format!("resets {}", clock::local_time(w.resets)),
-            })
+            .map(|w| Meter { label: w.label(), used: w.used / 100.0, value: format!("{:.0}%", w.used), note: self.note(&w) })
             .collect();
         if !meters.is_empty() {
             sections.push(Section::Meters(meters));
@@ -910,7 +942,8 @@ impl<T: Tool> Integration for Agents<T> {
         }
         let epoch = clock::epoch();
         let resets = self.live_windows().map(|w| Duration::from_secs(w.resets - epoch + 1));
-        waits.into_iter().chain(resets).min()
+        let aging = self.snapshot.map(|taken| taken + SNAPSHOT_FRESH).filter(|at| *at > epoch).map(|at| Duration::from_secs(at - epoch));
+        waits.into_iter().chain(resets).chain(aging).min()
     }
 
     fn save(&self, now: Instant) -> Value {
@@ -918,7 +951,7 @@ impl<T: Tool> Integration for Agents<T> {
         let stamp = |at: Instant| epoch.saturating_sub(now.saturating_duration_since(at).as_secs());
         let sessions: Map<String, Value> = self.sessions.iter().map(|(id, s)| (id.clone(), s.save(&stamp))).collect();
         let windows: Vec<Value> = self.live_windows().map(|w| w.save()).collect();
-        json!({ "sessions": sessions, "windows": windows, "limits_at": self.limits_at })
+        json!({ "sessions": sessions, "windows": windows, "limits_at": self.limits_at, "snapshot": self.snapshot, "heard": self.heard })
     }
 
     fn restore(&mut self, state: &Value, now: Instant) {
@@ -928,6 +961,8 @@ impl<T: Tool> Integration for Agents<T> {
         self.windows = windows.filter_map(|w| Window::read(w["minutes"].as_u64()?, w)).filter(|w| w.live(epoch)).collect();
         self.windows.sort_by_key(|w| w.minutes);
         self.limits_at = text(state, "limits_at").to_string();
+        self.snapshot = state["snapshot"].as_u64();
+        self.heard = state["heard"].as_u64().unwrap_or(0);
         for (id, saved) in state["sessions"].as_object().into_iter().flatten() {
             let session = Session::<T>::restore(saved, &back);
             if T::NEEDS_PID && session.pid == 0 && !session.ran() {
@@ -1245,6 +1280,14 @@ mod tests {
         assert!(offer(&agents, now).is_none());
         assert_eq!(agents.idle(now).summary(), "Calm []", "the marble goes back to its logo");
         assert_eq!(agents.answer(CONNECT, 0, now), (Action::None, None), "a connected tool is not set up again");
+    }
+
+    #[test]
+    fn a_resting_marble_falls_back_to_the_weekly_window_once_the_five_hour_one_has_reset() {
+        let mut agents = Agents::<DummyTool>::default();
+        let now = clock::epoch();
+        agents.limits([Window { minutes: 300, used: 19.0, resets: now - 1 }, Window { minutes: 10080, used: 36.0, resets: now + 3600 }]);
+        assert_eq!(agents.idle(Instant::now()).summary(), "Calm [7d \u{b7} 36%]");
     }
 
     #[test]

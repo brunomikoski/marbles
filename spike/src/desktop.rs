@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use windows::core::{Result, HSTRING};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME,
     FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -13,6 +14,7 @@ use crate::inbox::Post;
 
 const FOLDER: [&str; 2] = ["Claude", "claude-code-sessions"];
 const PREFIX: &str = "local_";
+const USAGE: &str = "plan-usage-history.json";
 const BUFFER: usize = 64 << 10;
 const TRIES: usize = 4;
 const RETRY: Duration = Duration::from_millis(60);
@@ -21,18 +23,63 @@ pub fn watch(post: Post) {
     let Some(appdata) = std::env::var_os("APPDATA") else {
         return;
     };
-    let root = FOLDER.iter().fold(PathBuf::from(appdata), |path, part| path.join(part));
+    let claude = PathBuf::from(appdata).join(FOLDER[0]);
+    let root = claude.join(FOLDER[1]);
+    let usage_post = post.clone();
     std::thread::spawn(move || {
         if let Err(e) = run(&root, &post) {
             note!("claude desktop answers off: {e:?}");
         }
     });
+    std::thread::spawn(move || {
+        if let Err(e) = usage(&claude, &usage_post) {
+            note!("claude desktop usage off: {e:?}");
+        }
+    });
+}
+
+fn open(folder: &Path) -> Result<HANDLE> {
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    let name = HSTRING::from(folder.as_os_str());
+    unsafe { CreateFileW(&name, FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) }
+}
+
+fn usage(folder: &Path, post: &Post) -> Result<()> {
+    let dir = open(folder)?;
+    note!("claude desktop usage: watching {}", folder.display());
+    let file = folder.join(USAGE);
+    let mut sent = String::new();
+    send_usage(&file, post, &mut sent);
+    let mut buffer = vec![0u32; BUFFER / 4];
+    let changes = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME;
+    loop {
+        let mut bytes = 0;
+        unsafe { ReadDirectoryChangesW(dir, buffer.as_mut_ptr().cast(), BUFFER as u32, false, changes, Some(&mut bytes), None, None)? };
+        if !names(&buffer, bytes as usize).iter().any(|name| name == USAGE) {
+            continue;
+        }
+        send_usage(&file, post, &mut sent);
+    }
+}
+
+fn send_usage(file: &Path, post: &Post, sent: &mut String) {
+    let Some(sample) = read(file).as_ref().and_then(latest) else {
+        return;
+    };
+    let text = sample.to_string();
+    if *sent == text {
+        return;
+    }
+    sent.clone_from(&text);
+    post.send("claude", "usage", text.into_bytes());
+}
+
+fn latest(history: &Value) -> Option<Value> {
+    history["samples"].as_array()?.iter().max_by_key(|sample| sample["t"].as_u64().unwrap_or(0)).cloned()
 }
 
 fn run(root: &Path, post: &Post) -> Result<()> {
-    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-    let folder = HSTRING::from(root.as_os_str());
-    let dir = unsafe { CreateFileW(&folder, FILE_LIST_DIRECTORY.0, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None)? };
+    let dir = open(root)?;
     note!("claude desktop answers: watching {}", root.display());
     let mut sent: HashMap<PathBuf, String> = HashMap::new();
     let mut routines: HashSet<PathBuf> = HashSet::new();
@@ -135,6 +182,14 @@ mod tests {
             "lastAssistantUuid": last,
             "answerBox": { "afterUuid": "m1", "recap": "Done.", "ask": "Commit it?", "actions": [{ "action": "commit" }, { "label": "Not yet" }] },
         })
+    }
+
+    #[test]
+    fn the_newest_usage_sample_is_sent() {
+        let history =
+            json!({ "version": 2, "samples": [{ "t": 3, "u": { "fh": 9 } }, { "t": 5, "u": { "fh": 19 } }, { "t": 4, "u": { "fh": 1 } }] });
+        assert_eq!(latest(&history).map(|sample| sample["u"]["fh"].clone()), Some(json!(19)));
+        assert!(latest(&json!({ "version": 2 })).is_none());
     }
 
     #[test]

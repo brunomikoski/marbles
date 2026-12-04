@@ -149,6 +149,7 @@ impl Tool for Hooks {
             "ask" => ask(claude, input, &meta, reply),
             "box" => boxed(claude, input),
             "routine" => scheduled(claude, input),
+            "usage" => desktop_usage(claude, input),
             _ => {}
         }
     }
@@ -396,6 +397,21 @@ fn boxed(claude: &mut Claude, answer: &Value) {
     }
     wrap(session, answer);
     note!("claude box {} waiting={} choices={}", short(id), session.question.is_some(), session.choices.len());
+}
+
+fn desktop_usage(claude: &mut Claude, sample: &Value) {
+    let Some(taken) = sample["t"].as_u64().map(|ms| ms / 1000) else {
+        return;
+    };
+    let read = |minutes: u64, key: &str| {
+        let used = sample["u"][key].as_f64().filter(|used| used.is_finite())?;
+        // Desktop saves no reset time: a window read at `taken` has reset by `taken + minutes` at the latest.
+        Some(Window { minutes, used: used.clamp(0.0, 100.0) as f32, resets: taken + minutes * 60 })
+    };
+    let windows: Vec<Window> =
+        [(FIVE_HOURS, "fh"), (SEVEN_DAYS, "sd")].into_iter().filter_map(|(minutes, key)| read(minutes, key)).collect();
+    note!("claude desktop usage from {}: {} windows", clock::local_time(taken), windows.len());
+    claude.snapshot(taken, windows);
 }
 
 fn status_line(claude: &mut Claude, input: &Value, meta: &Meta) -> String {
@@ -1212,5 +1228,49 @@ mod tests {
         assert!(!claude.idle(Instant::now()).parts.iter().any(|p| matches!(p, Part::Usage(_))));
         let back = restarted(&claude);
         assert!(!back.windows.is_empty(), "unexpired rate limits survive restart");
+    }
+
+    fn sample(taken: u64, five: f64, week: f64) -> Value {
+        json!({ "t": taken * 1000, "org": "o1", "u": { "fh": five, "sd": week } })
+    }
+
+    fn notes(claude: &Claude) -> Vec<String> {
+        let meters = claude.sections(Instant::now()).into_iter().find_map(|section| match section {
+            Section::Meters(meters) => Some(meters),
+            _ => None,
+        });
+        meters.into_iter().flatten().map(|meter| meter.note).collect()
+    }
+
+    #[test]
+    fn desktop_usage_shows_when_idle_as_of_its_reading_and_dims_once_old() {
+        let now = clock::epoch();
+        let mut claude = Claude::default();
+        send(&mut claude, "usage", sample(now, 19.0, 36.0));
+        let idle = claude.idle(Instant::now());
+        assert_eq!(idle.summary(), "Calm [5h \u{b7} 19%]");
+        assert!(notes(&claude).iter().all(|note| note.starts_with("as of ")), "{:?}", notes(&claude));
+        let mut old = Claude::default();
+        send(&mut old, "usage", sample(now - 30 * 60, 19.0, 36.0));
+        assert!(old.idle(Instant::now()).is_old(0), "a reading 30 minutes old dims");
+        let back = restarted(&old);
+        assert!(back.idle(Instant::now()).is_old(0), "it is still a Desktop reading after a restart");
+    }
+
+    #[test]
+    fn the_newest_reading_wins_between_the_status_line_and_desktop() {
+        let now = clock::epoch();
+        let mut claude = Claude::default();
+        let body = json!({ "session_id": "s1",
+            "rate_limits": { "five_hour": { "used_percentage": 62.0, "resets_at": 4102444800u64 } } });
+        let _ = send(&mut claude, &format!("status?{DESKTOP}"), body.clone()).recv().unwrap();
+        send(&mut claude, "usage", sample(now - 60, 19.0, 36.0));
+        assert_eq!(claude.window(FIVE_HOURS).map(|w| w.used), Some(62.0), "an older Desktop reading waits");
+        send(&mut claude, "usage", sample(now + 60, 21.0, 36.0));
+        assert_eq!(claude.window(FIVE_HOURS).map(|w| w.used), Some(21.0));
+        let _ = send(&mut claude, &format!("status?{DESKTOP}"), body).recv().unwrap();
+        assert_eq!(claude.window(FIVE_HOURS).map(|w| w.used), Some(62.0));
+        assert!(claude.window(SEVEN_DAYS).is_none(), "the status line replaces the whole Desktop reading");
+        assert!(notes(&claude).iter().all(|note| note.starts_with("resets ")), "{:?}", notes(&claude));
     }
 }

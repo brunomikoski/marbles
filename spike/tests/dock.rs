@@ -569,6 +569,26 @@ fn the_claude_card_keeps_usage_under_the_sessions() {
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn claude_desktop_s_saved_usage_shows_on_the_resting_claude_marble() {
+    let dock = Dock::start();
+    let folder = app_data().join("Claude");
+    let taken = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let history = json!({ "version": 2, "samples": [{ "t": taken, "org": "o1", "u": { "fh": 19, "sd": 36 } }] });
+    let writing = folder.join("plan-usage-history.json.tmp");
+    std::fs::write(&writing, history.to_string()).unwrap();
+    std::fs::rename(&writing, folder.join("plan-usage-history.json")).unwrap();
+    let state = dock.wait_for("Desktop's usage on the Claude marble", |s| island(s, "claude")["status"]["texts"] == json!(["5h", "19%"]));
+    assert_eq!(island(&state, "claude")["status"]["old"], false, "{state}");
+    let opened: Value = serde_json::from_str(&dock.run(&["card", "open", "claude"]).out).unwrap();
+    let meters = opened["sections"].as_array().into_iter().flatten().find_map(|section| section["meters"].as_array().cloned());
+    let notes: Vec<String> = meters.into_iter().flatten().filter_map(|meter| meter["note"].as_str().map(str::to_string)).collect();
+    assert_eq!(notes.len(), 2, "{opened}");
+    assert!(notes.iter().all(|note| note.starts_with("as of ")), "{notes:?}");
+    let _ = std::fs::remove_file(folder.join("plan-usage-history.json"));
+}
+
 fn labels(state: &Value, at: usize) -> Vec<String> {
     let tiles = state["sections"][at]["tiles"].as_array().cloned().unwrap_or_default();
     tiles.iter().filter_map(|tile| tile["label"].as_str()).map(str::to_string).collect()
