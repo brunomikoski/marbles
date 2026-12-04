@@ -1,6 +1,6 @@
 # Marbles API
 
-The Cloudflare Worker behind the homepage, sign-in, crash reports and feedback. It checks a Google ID token or an email and password, looks the email up in the invite list, and signs the dock's 24-hour pass. The plan is in `DISTRIBUTION.md`, "Private beta".
+The Cloudflare Worker behind the homepage, sign-in, crash reports and feedback. It checks a Google ID token or an email and password, looks the email up in the invite list, checks its access has not ended, and signs the dock's 24-hour pass. The plan is in `DISTRIBUTION.md`, "Private beta".
 
 ## Invite people
 
@@ -8,9 +8,15 @@ From `server/`:
 
 ```powershell
 ./invite.ps1 name@gmail.com
+./invite.ps1 name@gmail.com -Days 365
+./invite.ps1 name@gmail.com -Lifetime
 ./invite.ps1 name@gmail.com -Remove
 ./invite.ps1 -List
 ```
+
+A new invite is for life, like every beta tester's. `-Days 365` gives a year from today instead, and `-Lifetime` takes an end date away. Inviting again without either keeps the access the email had, so a fresh password link never changes it. The script prints the access it set, and `-List` shows each email's: `for life`, or the day it ends.
+
+When access ends, sign-in and the 6-hourly renewal answer 401 `access_ended`, with the day it ended. The dock signs out within 6 hours and shows that sentence; once the email has more time, the person signs in again.
 
 Inviting prints a link that sets a password for email sign-in. It works once, for 7 days; send it with the installer. Someone who signs in with Google can ignore it. It also prints the getting-started page, `/guide`, to send along. For a forgotten password or a lapsed link, run the same invite again: it prints a fresh link and keeps everything else.
 
@@ -56,12 +62,12 @@ To take the marbles away, delete `beta-signups.json` and `crash-reports.json` fr
 
 | Route | Send | Answer |
 |---|---|---|
-| `POST /v1/session` | `{"id_token": "<Google ID token>", "device": "<PC name>"}`, or `{"code": "<sign-in code>", "verifier": "<PKCE verifier>", "device": "<PC name>"}` | 200 `{email, device_token, pass, expires_at}`; 403 `not_invited`; 401 `bad_token` or `bad_code`; 400 `bad_request` |
+| `POST /v1/session` | `{"id_token": "<Google ID token>", "device": "<PC name>"}`, or `{"code": "<sign-in code>", "verifier": "<PKCE verifier>", "device": "<PC name>"}` | 200 `{email, device_token, pass, expires_at}`; 403 `not_invited`; 401 `bad_token`, `bad_code` or `access_ended`; 400 `bad_request` |
 | `GET /signin` | Query `redirect` (`http://127.0.0.1:<port>` only), `challenge` (PKCE S256), `state` | The email and password form |
 | `POST /signin` | Form fields `email`, `key`, and the three above | 303 to `<redirect>/?code=…&state=…`, the code good once for 5 minutes; else the form again with the reason |
 | `GET /password/<token>` | | The set-password form, from the invite link |
 | `POST /password/<token>` | Form field `key` | "Your password is set"; 404 once used or 7 days old |
-| `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` |
+| `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` or `access_ended` |
 | `DELETE /v1/session` | `Authorization: Bearer <device_token>` | 204 |
 | `POST /v1/report` | `Authorization: Bearer <device_token>`, `{"kind": "crash" or "feedback", version, message, log, dump, setup}` (dump is the minidump in base64url, setup a JSON object; feedback needs a message) | 201 `{id}`; 401 `removed`; 400 `bad_request` or `empty`; 413 `too_large` |
 | `GET /` | | The homepage, with the invite form |

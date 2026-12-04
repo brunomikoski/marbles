@@ -6,6 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- An invite can last for a set time, a year for example, or for life, as every beta tester's does. When a time-limited invite runs out, Marbles signs out within 6 hours and says on which day the access ended and how to get more time, and signing in again says the same.
 - Game mode. While a game or any other app is fullscreen on any screen, or the PC is locked, Marbles rests: it stops every fetch, refresh script, update check and rotation, and asks Windows to run it in efficiency mode at low priority with its memory first to go. When you leave the game or unlock, it catches up once and carries on. `marbles-cli state` says `"resting": "fullscreen"` or `"locked"`.
 - Marbles can keep your own marbles up to date, with no Windows scheduled task. A package names its script, `"refresh": { "script": "visitors.ps1", "every": 60 }`, and its gear gets "Keep up to date", "Check every" and "Check now". Nothing runs until you turn it on, and only that exact script. It runs only while Marbles runs, the marble is on your taskbar and nothing is fullscreen; one at a time, with no window, at low priority and with at most 10% of the processor, stopped after 2 minutes. A run missed while you played or the PC slept happens once afterwards. A failed run says why on the marble's card and waits longer before the next try. The beta sign-up and crash report marbles now work this way.
 

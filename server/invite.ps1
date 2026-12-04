@@ -1,6 +1,8 @@
 param(
     [Parameter(Position = 0)]
     [string]$Email,
+    [int]$Days,
+    [switch]$Lifetime,
     [switch]$Remove,
     [switch]$List,
     [switch]$Waitlist,
@@ -20,9 +22,10 @@ if ($Local) {
     $api = 'http://127.0.0.1:8787'
 }
 $link = $null
+$json = $false
 
 if ($List) {
-    $sql = 'select invites.email, count(devices.id) as devices, max(devices.seen_at) as last_seen from invites left join devices on devices.email = invites.email group by invites.email order by invites.email;'
+    $sql = "select invites.email, case when invites.access_until is null then 'for life' else date(invites.access_until, 'unixepoch') end as access, count(devices.id) as devices, max(devices.seen_at) as last_seen from invites left join devices on devices.email = invites.email group by invites.email order by invites.email;"
 } elseif ($Waitlist) {
     $sql = "select waitlist.email, datetime(waitlist.added_at, 'unixepoch') as asked_at, invites.email is not null as invited from waitlist left join invites on invites.email = waitlist.email order by waitlist.added_at;"
 } else {
@@ -38,15 +41,34 @@ if ($List) {
         $token = ConvertTo-Base64Url $bytes
         $hash = ConvertTo-Base64Url ([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($token)))
         $expires = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 7 * 24 * 3600
-        $sql = "insert or ignore into invites (email) values ('$address'); delete from codes where expires_at < unixepoch(); insert into codes (hash, kind, email, expires_at) values ('$hash', 'setup', '$address', $expires);"
+        $access = ''
+        if ($PSBoundParameters.ContainsKey('Days')) {
+            if ($Days -lt 1) {
+                throw 'Give -Days a number of days, 1 or more, for example: -Days 365'
+            }
+            if ($Lifetime) {
+                throw 'Give -Days or -Lifetime, not both.'
+            }
+            $access = "update invites set access_until = unixepoch() + $($Days * 86400) where email = '$address';"
+        }
+        if ($Lifetime) {
+            $access = "update invites set access_until = null where email = '$address';"
+        }
+        $sql = "insert or ignore into invites (email) values ('$address'); $access delete from codes where expires_at < unixepoch(); insert into codes (hash, kind, email, expires_at) values ('$hash', 'setup', '$address', $expires); select case when access_until is null then 'for life' else 'until ' || date(access_until, 'unixepoch') end as access from invites where email = '$address';"
         $link = "$api/password/$token"
+        $json = $true
     }
 }
 
 Push-Location $PSScriptRoot
 try {
-    npx wrangler d1 execute marbles $target --command $sql
+    if ($json) {
+        $out = npx wrangler d1 execute marbles $target --json --command $sql
+    } else {
+        npx wrangler d1 execute marbles $target --command $sql
+    }
     if ($LASTEXITCODE -ne 0) {
+        $out
         throw "wrangler failed with exit code $LASTEXITCODE"
     }
 } finally {
@@ -54,8 +76,11 @@ try {
 }
 
 if ($link) {
+    $granted = (($out -join "`n") | ConvertFrom-Json)[-1].results[0].access
     Write-Host ''
-    Write-Host "Invited $address. Send them this link to set a password for email sign-in. It works once, for 7 days:"
+    Write-Host "Invited $address, with access $granted."
+    Write-Host ''
+    Write-Host "Send them this link to set a password for email sign-in. It works once, for 7 days:"
     Write-Host $link
     Write-Host ''
     Write-Host 'And the getting-started page, which walks through install, sign-in and asking Claude for a marble:'

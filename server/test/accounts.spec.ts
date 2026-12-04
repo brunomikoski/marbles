@@ -49,8 +49,8 @@ async function idToken(overrides: Record<string, unknown> = {}, key: CryptoKey =
 	return `${signed}.${encode(new Uint8Array(signature))}`;
 }
 
-async function invite(email: string): Promise<void> {
-	await env.DB.prepare("insert into invites (email) values (?)").bind(email).run();
+async function invite(email: string, until: number | null = null): Promise<void> {
+	await env.DB.prepare("insert into invites (email, access_until) values (?, ?)").bind(email, until).run();
 }
 
 function call(method: string, path: string, init: { body?: unknown; token?: string } = {}): Promise<Response> {
@@ -114,6 +114,23 @@ describe("sign in", () => {
 		expect(devices?.n).toBe(0);
 	});
 
+	it("lets in an invite whose access runs to a later date", async () => {
+		await invite("friend@gmail.com", now() + HOUR);
+		expect((await signIn(await idToken())).status).toBe(200);
+	});
+
+	it("refuses an invite whose access has ended, saying when", async () => {
+		const ended = now() - HOUR;
+		await invite("friend@gmail.com", ended);
+		const response = await signIn(await idToken());
+		expect(response.status).toBe(401);
+		const body = await response.json<{ error: string; message: string }>();
+		expect(body.error).toBe("access_ended");
+		expect(body.message).toContain(String(new Date(ended * 1000).getUTCFullYear()));
+		const devices = await env.DB.prepare("select count(*) as n from devices").first<{ n: number }>();
+		expect(devices?.n).toBe(0);
+	});
+
 	it.each([
 		["another app's client ID", { aud: "someone-else.apps.googleusercontent.com" }],
 		["an expired token", { exp: now() - HOUR, iat: now() - 2 * HOUR }],
@@ -160,6 +177,14 @@ describe("pass", () => {
 		const response = await call("POST", "/v1/pass", { token });
 		expect(response.status).toBe(401);
 		expect((await response.json<{ error: string }>()).error).toBe("removed");
+	});
+
+	it("signs the device out once its access ends", async () => {
+		const token = await signedIn();
+		await env.DB.prepare("update invites set access_until = ? where email = ?").bind(now() - 1, "friend@gmail.com").run();
+		const response = await call("POST", "/v1/pass", { token });
+		expect(response.status).toBe(401);
+		expect((await response.json<{ error: string }>()).error).toBe("access_ended");
 	});
 
 	it("forgets the device on sign out", async () => {

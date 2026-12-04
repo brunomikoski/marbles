@@ -180,6 +180,12 @@ Sign-in is required, and the dock checks in with the server regularly.
 
 Pieces the backend will need: sign-in, entitlement signing, the device list, profile sync, a webhook from the payment provider, and the cloud bridge (`CLOUD.md`). A merchant of record (Paddle, Lemon Squeezy, Polar and similar) collects VAT and sales tax in every country; compare them before building payments.
 
+### Access: for life, for a time, or paid (built 2026-12-03)
+
+Every kind of access is one date on the invite, `access_until`. None means for life: every beta tester, and anyone given it with `invite.ps1 -Lifetime`. A date means it ends then: `invite.ps1 -Days 365` gives a year. Sign-in and the 6-hourly renewal check it and answer `access_ended` with the day, so access stops within 6 hours of its end and the dock says why.
+
+A subscription is the same date, moved by the payment provider. Its webhook sets `access_until` to the end of the paid period plus a few days' grace for a late renewal, adds the email when it is new, cuts it to now on a refund, and never touches a for-life invite. There is no second table to keep in step. Left for payments: pick the merchant of record, then its webhook route with the signature check, the checkout link on the homepage, and an `access_ended` sentence that points at it.
+
 ## Private beta: sign-in, invites and Google Calendar
 
 Proposed 2026-12-02; Cloudflare decided the same day, and the Worker in `server/` is live at `https://marbles.bar` (and at `https://marbles-api.badawe.workers.dev`, for builds from before the domain) and accepts the Marbles desktop Google client. The founder sends the installer to a few named people. They sign in with Google, see their own Google calendars on the taskbar, and get every new version with no clicks. Nobody else can use the app. This is the first part of "Accounts": sign-in, the 24-hour pass and its renewal. The device limit, payments and profile sync come later.
@@ -228,7 +234,7 @@ dock ──4. every 5 min: calendar list and events, Google token ──▶ Goog
 
 Founder admin, from the repo:
 
-- Give access: `./server/invite.ps1 name@gmail.com`. It wraps `wrangler d1 execute`. The same insert also works from the D1 console in the Cloudflare dashboard.
+- Give access: `./server/invite.ps1 name@gmail.com`, for life. Add `-Days 365` for a year. It wraps `wrangler d1 execute`. The same insert also works from the D1 console in the Cloudflare dashboard.
 - See who asked for an invite on the homepage: `./server/invite.ps1 -Waitlist`.
 - Take access away: `./server/invite.ps1 -Remove name@gmail.com`. It deletes the invite, its password and that email's devices; the dock signs out at its next check, within 6 hours.
 - A forgotten password: run `./server/invite.ps1 name@gmail.com` again and send the new link. Before the public launch, the server sends that link by email itself; that needs the domain and an email sender.

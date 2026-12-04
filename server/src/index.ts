@@ -16,6 +16,10 @@ export interface Env {
 	SHOWCASE_PASSWORD?: string;
 }
 
+interface Access {
+	access_until: number | null;
+}
+
 const NAME_LIMIT = 64;
 const PASSWORD = /^\/password\/([A-Za-z0-9_-]{43})$/;
 
@@ -88,9 +92,13 @@ async function signInWithCode(body: Record<string, unknown>, code: string, env: 
 }
 
 async function admit(email: string, device: unknown, env: Env, now: number): Promise<Response> {
-	const invited = await env.DB.prepare("select email from invites where email = ?").bind(email).first();
-	if (!invited) {
+	const invite = await env.DB.prepare("select access_until from invites where email = ?").bind(email).first<Access>();
+	if (!invite) {
 		return reply(403, "not_invited", `Marbles is invite-only for now. ${email} isn't on the list yet.`, { email });
+	}
+	const ended = lapsed(invite.access_until, now, email);
+	if (ended) {
+		return ended;
 	}
 	const id = crypto.randomUUID();
 	const token = encode(crypto.getRandomValues(new Uint8Array(32)));
@@ -110,6 +118,10 @@ async function renew(request: Request, env: Env, now: number): Promise<Response>
 	if (!device) {
 		return removed();
 	}
+	const ended = lapsed(device.access_until, now, device.email);
+	if (ended) {
+		return ended;
+	}
 	await env.DB.prepare("update devices set seen_at = ? where id = ?").bind(now, device.id).run();
 	const pass = await issue(device.email, device.id, env.PASS_KEY, now);
 	return Response.json({ email: device.email, pass: pass.token, expires_at: pass.expires });
@@ -123,16 +135,27 @@ async function report(request: Request, env: Env, now: number): Promise<Response
 	return file(await read(request), device, env.DB, now);
 }
 
-async function signedIn(request: Request, env: Env): Promise<Device | null> {
+async function signedIn(request: Request, env: Env): Promise<(Device & Access) | null> {
 	const token = bearer(request);
 	if (!token) {
 		return null;
 	}
 	return env.DB.prepare(
-		"select devices.id as id, devices.email as email from devices join invites on invites.email = devices.email where devices.token_hash = ?",
+		"select devices.id as id, devices.email as email, invites.access_until as access_until from devices join invites on invites.email = devices.email where devices.token_hash = ?",
 	)
 		.bind(await sha256(token))
-		.first<Device>();
+		.first<Device & Access>();
+}
+
+function lapsed(until: number | null, now: number, email: string): Response | null {
+	if (until === null) {
+		return null;
+	}
+	if (until > now) {
+		return null;
+	}
+	const day = new Date(until * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+	return reply(401, "access_ended", `Your Marbles access ended on ${day}. Reply to your invite to get more time.`, { email });
 }
 
 async function signOut(request: Request, env: Env): Promise<Response> {
