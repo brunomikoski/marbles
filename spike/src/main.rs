@@ -1203,7 +1203,7 @@ impl App {
             ABN_FULLSCREENAPP => {
                 let front = front_image().unwrap_or_default();
                 note!("fullscreen app on {}: {on} ({front})", self.rails[rail].bar.id);
-                if capture_overlay(&front) {
+                if overlay_rising(on, &front) {
                     return Ok(());
                 }
                 self.rails[rail].fullscreen = on;
@@ -1441,6 +1441,13 @@ fn front_image() -> Option<String> {
 
 fn capture_overlay(image: &str) -> bool {
     CAPTURE_OVERLAYS.contains(&image)
+}
+
+fn overlay_rising(on: bool, front: &str) -> bool {
+    if !on {
+        return false;
+    }
+    capture_overlay(front)
 }
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
@@ -2156,6 +2163,13 @@ mod tests {
         assert!(!capture_overlay("vlc.exe"));
         assert!(!capture_overlay("dota2.exe"));
         assert!(!capture_overlay(""));
+    }
+
+    #[test]
+    fn a_screen_leaving_fullscreen_is_heard_while_a_screenshot_overlay_is_in_front() {
+        assert!(overlay_rising(true, "snippingtool.exe"));
+        assert!(!overlay_rising(false, "snippingtool.exe"), "the dock stayed hidden after the app left fullscreen");
+        assert!(!overlay_rising(true, "dota2.exe"));
     }
 
     #[test]

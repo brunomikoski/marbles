@@ -13,6 +13,8 @@ const WHEEL_STEP: f32 = 0.02;
 const LINGER: Duration = Duration::from_secs(30);
 const NOTHING: &str = "Nothing playing";
 const HINT: &str = "Play music or a video in any app";
+const BLIND: &str = "Can't see what's playing";
+const BLIND_HINT: &str = "Restart Windows to fix it";
 const CALL: &str = "On a call";
 const MIC_ON: &str = "Your microphone is on";
 const APPS: [(&str, &str); 25] = [
@@ -71,11 +73,12 @@ pub struct Media {
     muted: bool,
     call: Option<String>,
     meeting: Option<String>,
+    blind: bool,
 }
 
 impl Media {
     pub fn new(remote: Option<Remote>) -> Self {
-        Self { remote, now: None, art: None, volume: None, muted: false, call: None, meeting: None }
+        Self { remote, now: None, art: None, volume: None, muted: false, call: None, meeting: None, blind: false }
     }
 
     fn send(&self, order: Order) {
@@ -88,6 +91,7 @@ impl Media {
         self.volume = body["volume"].as_f64().map(|level| level.clamp(0.0, 1.0) as f32);
         self.muted = body["muted"].as_bool().unwrap_or(false);
         self.call = body["call"].as_str().filter(|call| !call.trim().is_empty()).map(app_name);
+        self.blind = body["blind"].as_bool().unwrap_or(false);
         let app = text(body, "app");
         if app.is_empty() {
             self.now = None;
@@ -258,10 +262,14 @@ impl Integration for Media {
     }
 
     fn sections(&self, _: Instant) -> Vec<Section> {
+        let (title, artist) = match self.blind {
+            true => (BLIND, BLIND_HINT),
+            false => (NOTHING, HINT),
+        };
         let mut player = Player {
             owner: String::new(),
-            title: NOTHING.into(),
-            artist: HINT.into(),
+            title: title.into(),
+            artist: artist.into(),
             art: None,
             playing: false,
             back: false,
@@ -397,6 +405,20 @@ mod tests {
         assert_eq!(player.title, NOTHING);
         assert!(!player.toggle && !player.back && !player.forward);
         assert_eq!(player.volume, Some(0.3));
+    }
+
+    #[test]
+    fn when_windows_stops_sharing_what_plays_the_card_says_so_and_keeps_the_volume() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        post(&mut media, "now", json!({ "volume": 0.3, "muted": false, "blind": true }), at);
+        assert_eq!(media.idle(at).parts, [Part::Glyph(Glyph::Music, INK)]);
+        let card = player(&media, at);
+        assert_eq!((card.title.as_str(), card.artist.as_str()), (BLIND, BLIND_HINT));
+        assert!(!card.toggle && !card.back && !card.forward);
+        assert_eq!(card.volume, Some(0.3));
+        post(&mut media, "now", song(), at);
+        assert_eq!(player(&media, at).title, "Teardrop", "the song shows once Windows answers again");
     }
 
     #[test]

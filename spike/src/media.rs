@@ -20,6 +20,7 @@ use windows::Win32::Media::Audio::{
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows_future::{AsyncOperationCompletedHandler, AsyncStatus, IAsyncOperation};
 
 use crate::inbox::Post;
 use crate::process;
@@ -29,6 +30,7 @@ const DRIFT_MS: i64 = 1500;
 const ART_LIMIT: u64 = 4 << 20;
 const TICKS_PER_MS: i64 = 10_000;
 const UNIX_TO_1601_MS: i64 = 11_644_473_600_000;
+const RETRY: Duration = Duration::from_secs(30);
 
 pub enum Order {
     Toggle,
@@ -245,7 +247,8 @@ impl IAudioSessionEvents_Impl for Capture_Impl {
 }
 
 struct Watcher {
-    manager: Manager,
+    manager: Option<Manager>,
+    asking: Option<IAsyncOperation<Manager>>,
     sender: Sender<Note>,
     devices: Option<Endpoints>,
     watched: Vec<Watched>,
@@ -262,21 +265,11 @@ type Mark = (bool, Option<Instant>, bool);
 
 fn run(listener: Listener, post: &Post) -> Result<()> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
-    let manager = Manager::RequestAsync()?.get()?;
     let sender = listener.sender.clone();
-    let wake = sender.clone();
-    manager.SessionsChanged(&TypedEventHandler::new(move |_, _| {
-        let _ = wake.send(Note::Sessions);
-        Ok(())
-    }))?;
-    let wake = sender.clone();
-    manager.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-        let _ = wake.send(Note::Sessions);
-        Ok(())
-    }))?;
     let devices = Endpoints::open(&sender);
     let mut watcher = Watcher {
-        manager,
+        manager: None,
+        asking: None,
         sender,
         devices,
         watched: Vec::new(),
@@ -302,7 +295,7 @@ fn run(listener: Listener, post: &Post) -> Result<()> {
         }
         watcher.publish(post, track);
         (sessions, device, track, mics) = (false, false, false, false);
-        let Ok(first) = listener.receiver.recv() else {
+        let Some(first) = watcher.wait(&listener.receiver) else {
             return Ok(());
         };
         let mut next = Some(first);
@@ -334,7 +327,13 @@ impl Watcher {
             let _ = old.session.RemovePlaybackInfoChanged(old.tokens[1]);
             let _ = old.session.RemoveTimelinePropertiesChanged(old.tokens[2]);
         }
-        let Ok(sessions) = self.manager.GetSessions() else {
+        if self.manager.is_none() {
+            self.manager = self.connect();
+        }
+        let Some(manager) = &self.manager else {
+            return;
+        };
+        let Ok(sessions) = manager.GetSessions() else {
             return;
         };
         for session in sessions {
@@ -342,6 +341,42 @@ impl Watcher {
                 Ok(tokens) => self.watched.push(Watched { session, tokens }),
                 Err(e) => note!("media session not followed: {e:?}"),
             }
+        }
+    }
+
+    // Windows' Now Playing Session Manager service can hang for days. A request abandoned on a timeout keeps one of
+    // our threads blocked inside it, so there is only ever one request, and its answer wakes the watcher.
+    fn connect(&mut self) -> Option<Manager> {
+        let Some(asking) = self.asking.take() else {
+            self.asking = ask(&self.sender);
+            return None;
+        };
+        if asking.Status().is_ok_and(|status| status == AsyncStatus::Started) {
+            self.asking = Some(asking);
+            return None;
+        }
+        let manager = match asking.GetResults() {
+            Ok(manager) => manager,
+            Err(e) => {
+                note!("Windows' media sessions refused: {e:?}");
+                return None;
+            }
+        };
+        note!("Windows' media sessions answered");
+        if let Err(e) = follow(&manager, &self.sender) {
+            note!("media session changes not followed: {e:?}");
+        }
+        Some(manager)
+    }
+
+    fn wait(&self, receiver: &Receiver<Note>) -> Option<Note> {
+        if self.manager.is_some() || self.asking.is_some() {
+            return receiver.recv().ok();
+        }
+        match receiver.recv_timeout(RETRY) {
+            Ok(note) => Some(note),
+            Err(RecvTimeoutError::Timeout) => Some(Note::Sessions),
+            Err(RecvTimeoutError::Disconnected) => None,
         }
     }
 
@@ -399,7 +434,7 @@ impl Watcher {
     }
 
     fn pick(&self) -> Option<Session> {
-        let current = self.manager.GetCurrentSession().ok();
+        let current = self.manager.as_ref().and_then(|manager| manager.GetCurrentSession().ok());
         if current.as_ref().is_some_and(playing) {
             return current;
         }
@@ -421,6 +456,9 @@ impl Watcher {
         let mut now = read(self.shown.as_ref(), self.sound.as_ref());
         if let Some(call) = self.mics.as_ref().and_then(Mics::caller) {
             now["call"] = json!(call);
+        }
+        if self.manager.is_none() {
+            now["blind"] = json!(true);
         }
         let moved = self.posted.as_ref().is_none_or(|before| song(before) != song(&now));
         if track || moved {
@@ -456,6 +494,41 @@ impl Watcher {
             note!("media order failed: {e:?}");
         }
     }
+}
+
+fn ask(sender: &Sender<Note>) -> Option<IAsyncOperation<Manager>> {
+    note!("asking Windows for its media sessions");
+    let asking = match Manager::RequestAsync() {
+        Ok(asking) => asking,
+        Err(e) => {
+            note!("Windows' media sessions refused: {e:?}");
+            return None;
+        }
+    };
+    let wake = sender.clone();
+    let answered = asking.SetCompleted(&AsyncOperationCompletedHandler::new(move |_, _| {
+        let _ = wake.send(Note::Sessions);
+        Ok(())
+    }));
+    if let Err(e) = answered {
+        note!("Windows' media sessions refused: {e:?}");
+        return None;
+    }
+    Some(asking)
+}
+
+fn follow(manager: &Manager, sender: &Sender<Note>) -> Result<()> {
+    let wake = sender.clone();
+    manager.SessionsChanged(&TypedEventHandler::new(move |_, _| {
+        let _ = wake.send(Note::Sessions);
+        Ok(())
+    }))?;
+    let wake = sender.clone();
+    manager.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+        let _ = wake.send(Note::Sessions);
+        Ok(())
+    }))?;
+    Ok(())
 }
 
 fn listen(session: &Session, sender: &Sender<Note>) -> Result<[i64; 3]> {
@@ -645,6 +718,45 @@ mod tests {
         drop(endpoints);
         let again = unsafe { enumerator.UnregisterEndpointNotificationCallback(&client) };
         assert!(again.is_err(), "dropping the listener unregisters it");
+    }
+
+    fn watcher(asking: IAsyncOperation<Manager>) -> Watcher {
+        let (sender, _) = mpsc::channel();
+        Watcher {
+            manager: None,
+            asking: Some(asking),
+            sender,
+            devices: None,
+            watched: Vec::new(),
+            shown: None,
+            sound: None,
+            posted: None,
+            art: None,
+            sounding: HashSet::new(),
+            stopped: HashMap::new(),
+            mics: None,
+        }
+    }
+
+    #[test]
+    fn a_request_windows_has_not_answered_is_never_sent_twice() {
+        let (release, hold) = mpsc::channel::<()>();
+        let pending = IAsyncOperation::<Manager>::spawn(move || {
+            let _ = hold.recv();
+            Err(windows::Win32::Foundation::E_FAIL.into())
+        });
+        let mut watcher = watcher(pending.clone());
+        assert!(watcher.connect().is_none());
+        assert!(watcher.connect().is_none());
+        assert_eq!(watcher.asking.as_ref(), Some(&pending), "each abandoned request keeps a thread blocked in Windows");
+        drop(release);
+    }
+
+    #[test]
+    fn a_refused_request_is_let_go() {
+        let mut watcher = watcher(IAsyncOperation::ready(Err(windows::Win32::Foundation::E_FAIL.into())));
+        assert!(watcher.connect().is_none());
+        assert!(watcher.asking.is_none());
     }
 
     #[test]

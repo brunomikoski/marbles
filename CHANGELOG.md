@@ -106,6 +106,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Now playing no longer goes blank when Windows' media service gets stuck. That service can hang for days, and Marbles waited on it forever: the marble showed nothing while a video played, and the card lost its volume slider. Now the volume slider and calls work either way, the card says "Can't see what's playing" and "Restart Windows to fix it" while Windows doesn't answer, and what's playing comes back by itself once it does.
+- Marbles no longer stays hidden after a fullscreen window closes while the Snipping Tool is in front. That screen used to count as fullscreen until Marbles restarted.
 - Your marbles no longer vanish for a few seconds after you pick something in the right-click menu. It happened when the taskbar had focus before you right-clicked, as it does right after you pull a marble off the dock: closing the menu gave focus back to the taskbar, which rose over your marbles. Now they come back on top at once.
 - Starting Marbles while it already runs no longer starts a second copy that can't sign in or show anything. The running Marbles opens its card instead, so clicking Marbles in the Start menu again always shows where it is.
 - Starting Marbles while it already runs no longer starts a second copy that can't sign in or show anything. The running Marbles opens its card instead, so clicking Marbles in the Start menu again always shows where it is.

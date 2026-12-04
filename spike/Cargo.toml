@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 windows-core = "0.61"
 windows-collections = "0.2"
+windows-future = "0.2"
 windows-numerics = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }
 velopack = "=1.2.161"
