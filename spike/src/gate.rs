@@ -1,9 +1,11 @@
-use windows::Win32::Foundation::{CloseHandle, LPARAM, WPARAM};
-use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{CloseHandle, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::System::Threading::{CreateMutexW, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetTimer, WM_CLOSE};
 
 use crate::account;
 use crate::clock::epoch;
+use crate::inbox;
 use crate::integrations::signin::SignIn;
 use crate::quiet::Quiet;
 use crate::App;
@@ -14,6 +16,7 @@ pub const WELCOME_TIMER: usize = 34;
 pub const WELCOME_MS: u32 = 1000;
 const FADE_MS: u32 = 700;
 const PARENT_WAIT_MS: u32 = 8000;
+const DOCK_WAIT_MS: u32 = 10000;
 const AFTER: &str = "after";
 const SAID: &str = "said";
 
@@ -32,6 +35,27 @@ pub fn wait_for_parent() {
         WaitForSingleObject(parent, PARENT_WAIT_MS);
         let _ = CloseHandle(parent);
     }
+}
+
+pub fn first_dock() -> bool {
+    let name = HSTRING::from(format!(r"Local\Marbles.{}", inbox::port()));
+    // The handle is never closed: Windows frees the mutex when this process exits, which lets the next Marbles start.
+    let Ok(mutex) = (unsafe { CreateMutexW(None, false, &name) }) else {
+        return true;
+    };
+    let wait = match relaunched() {
+        true => DOCK_WAIT_MS,
+        false => 0,
+    };
+    let held = unsafe { WaitForSingleObject(mutex, wait) };
+    if held == WAIT_ABANDONED {
+        return true;
+    }
+    held == WAIT_OBJECT_0
+}
+
+pub fn show_running_dock() {
+    let _ = crate::fetch::call("POST", &format!("http://127.0.0.1:{}/dock/hello", inbox::port()), &[], b"");
 }
 
 pub fn relaunched() -> bool {

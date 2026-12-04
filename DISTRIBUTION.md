@@ -257,7 +257,7 @@ Founder admin, from the repo:
 - Give access: `./server/invite.ps1 name@gmail.com`, for life. Add `-Days 365` for a year. It wraps `wrangler d1 execute`. The same insert also works from the D1 console in the Cloudflare dashboard.
 - See who asked for an invite on the homepage: `./server/invite.ps1 -Waitlist`.
 - Take access away: `./server/invite.ps1 -Remove name@gmail.com`. It deletes the invite, its password and that email's devices; the dock signs out at its next check, within 6 hours.
-- A forgotten password: run `./server/invite.ps1 name@gmail.com` again and send the new link. Before the public launch, the server sends that link by email itself; that needs the domain and an email sender.
+- A forgotten password: run `./server/invite.ps1 name@gmail.com` again and send the new link. Before the public launch, the server sends that link by email itself. The email sender exists since 2026-12-03 ("Release emails"); a "Forgot password?" link that uses it is not built.
 
 Google's rules that shape this, checked 2026-12-02:
 
@@ -274,7 +274,7 @@ In the dock: `fetch.rs` only sends GET with no headers today. Google needs a POS
 
 Decided 2026-12-03: no first-run wizard. Its questions already had good answers (the calendars ticked in Google show first, the install turns on Start with Windows, Settings lists every marble), so first run is a few moments on the taskbar instead. Built the same day (`gate.rs`, `catalog::starter`, `integrations/welcome.rs`).
 
-1. **Install.** `Marbles-win-Setup.exe`, as in "Updates", or the install line on the getting-started page, which also runs `marbles-cli setup` for Claude Code. Until the exe is signed, Windows shows "Windows protected your PC"; the invite message tells testers to click More info, then Run anyway.
+1. **Install.** `Marbles-win-Setup.exe` from the Download Marbles button on the getting-started page (`/download`), as in "Updates", or the install line on the same page, which also runs `marbles-cli setup` for Claude Code. Until the exe is signed, Windows shows "Windows protected your PC"; the invite message tells testers to click More info, then Run anyway.
 2. **Sign in.** The dock shows one marble, "Sign in to Marbles". On a PC that has never signed in, its card rises by itself a second after the start, unless Do Not Disturb, Focus or a pause is on, and sinks after 6 seconds if nobody touches it. After a sign-out it waits for a hover.
 3. **Starter marbles.** Signing in restarts the dock, and the first signed-in start adds the starter set, which grows in from nothing: the AI tools found on the PC (Claude Code, Codex, Antigravity), Calendar (meetings with Google, "Connect calendar" with email), Now playing (only its icon while nothing plays), Feedback (for the beta) and Make it yours. World clock and Markets stay off: they need a choice first, and Make it yours is where the user's AI asks for it.
 4. **Make it yours.** Its card holds "Copy a prompt · for your AI", naming the AI tools on this PC, and "More ideas · in the guide". The prompt tells the agent where `marbles-cli` is and to read `marbles-cli guide` first, then to ask what the user checks often and build only what they pick, so it also works in Codex and Antigravity, which have no Marbles skill. The marble leaves 30 seconds after its card was last seen, like What's new.
@@ -289,6 +289,19 @@ Not built: the starter marbles grow in together, not one after another.
 - Eye candy: the sign-in card rises out of its marble like every other card, and the starter set grows in from nothing after the sign-in restart.
 - Expandable: no change once signed in. Signed out, the inbox is closed, so hooks and scripts reach nothing until sign-in. Make it yours sends the user straight to their own AI.
 - Blazing fast: one small HTTPS call every 6 hours for the pass. Google calendar calls replace the iCal fetch on the same timer, with smaller bodies. No server sits between the dock and the calendar. First run adds one timer that fires once.
+
+### Release emails and the download link
+
+Built 2026-12-03; how to run them is in `server/README.md`, "Release emails".
+
+- **Sender:** Cloudflare Email Service, a `send_email` binding on the same Worker, from `hello@marbles.bar`, so email stays in the one Cloudflare account. Mail to anyone but a verified address needs Workers Paid ($5 a month, 3,000 emails included).
+- **When:** the tagged release is the event. The Release workflow posts the version's changelog section to the Worker after publishing, so there is no timer polling GitHub.
+- **Who:** invited people who never signed in (after 3 days) and people whose Marbles has not checked in for 14 days. At most one email in 30 days, three in a row while away, one per version, none after a stop link or once access ended. People using Marbles get no email: What's new already shows on their taskbar.
+- **Download:** the email's button and the guide's open `/download`, a redirect to the latest installer, with no sign-in. The installer is not the secret, the account is ("Security"), and every extra step before the download loses exactly the people these emails are for. Our own address means one change if the installer moves off GitHub. The PowerShell line stays on the guide for Claude Code users, since it also runs `marbles-cli setup`.
+
+Not built: an account page on marbles.bar (web sign-in with email or Google, "Forgot password?" by email, access and PCs, the download). It needs a Web OAuth client in Google Cloud next to the Desktop one.
+
+Pillar check: UX first, the email shows the exact marble the reader will see and one button; nobody using Marbles is emailed. Eye candy, the email has the website's dark desk and glass marble, checked in a browser at 680 and 360 px wide. Expandable, no change. Blazing fast, nothing new in the dock; the Worker sends only on a release.
 
 ## Order of work
 

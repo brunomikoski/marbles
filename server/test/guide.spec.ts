@@ -19,6 +19,12 @@ describe("getting started", () => {
 		}
 	});
 
+	it("puts the download first, on our own address", async () => {
+		const page = await (await get("/guide")).text();
+		expect(page).toContain('<a class="get" href="/download">Download Marbles</a>');
+		expect(page.indexOf('href="/download"')).toBeLessThan(page.indexOf("install.ps1"));
+	});
+
 	it("installs with one line from the address it was opened at", async () => {
 		const page = await (await get("/guide")).text();
 		expect(page).toContain(`<pre>irm ${ORIGIN}/install.ps1 | iex</pre>`);

@@ -25,15 +25,21 @@ A widget system that lives in the empty space of the Windows 11 taskbar. Users a
 
 Headline: "Everything that needs you, in the taskbar. Nothing that doesn't."
 
-With several agents and tasks running at once, it is hard to know what needs you and when. Marbles shows it in the taskbar without pulling you out of your work, so async work never sits waiting on you unseen. Selling points, in this order (set 2026-12-03):
+The problem, in three facts. The Windows 11 taskbar is mostly empty glass: on the founder's 4K screen about 1,200 and 980 logical pixels sit unused either side of the app icons. Windows notifications get missed: a toast slides away after a few seconds into the Notification Center, and in Do Not Disturb it never pops up at all. And with several agents and tasks running at once, it is hard to know what needs you and when. Marbles puts the empty space to work: what needs you stays in the taskbar until you deal with it, without pulling you out of your work, so async work never sits waiting on you unseen. Selling points, in this order (set 2026-12-03):
 
-1. **Know what needs you, without leaving what you're doing.** The agent waiting on you shows in the taskbar. Nothing takes focus, and the dock goes quiet in Do Not Disturb, presentation mode and full-screen apps. Works with Claude Code, Codex and Antigravity.
+1. **Know what needs you, without leaving what you're doing.** The agent waiting on you shows in the taskbar and, unlike a toast, stays until you answer it. Nothing takes focus, and the dock goes quiet in Do Not Disturb, presentation mode and full-screen apps. Works with Claude Code, Codex and Antigravity.
 2. **Shaped by your own agent.** Ask your AI client for what you want ("show my shop's sales today") and it builds the marble through `GUIDELINES.md` and `marbles-cli`. No store full of widgets that do not fit your workflow.
 3. **Your tools, your subscriptions, your machine.** Not an AI app: no API key, no extra plan, no tokens spent to watch. It shows the tools you already pay for, and your prompts, code and agents' replies never leave your PC.
-4. **Light enough to forget.** Native Rust, no browser engine. Nobody closes it to play a game or render a video. Keep the spike's figures (7.5 to 8.6 MB, under 0.001% idle CPU) off public copy until the full app is measured.
+4. **Light enough to forget.** Native Rust, no browser engine. Nobody closes it to play a game or render a video. The full app measured 23.6 MB private working set on the founder's PC on 2026-12-03, over the 20 MB target. WidBar, the only rival measured by outsiders, read about 200 MB ([JustGeek](https://www.justgeek.fr/widbar-widgets-barre-des-taches-windows-11-156153/)) and 290 MB ([Techno360](https://techno360.in/widbar-taskbar-widgets-windows-11/)), so "about a tenth of the memory" holds against WidBar alone, on different PCs; re-measure on a clean install before printing a number. Pulsar is native Rust too and claims about 20 MB, so never claim to be the lightest.
 5. **The last 20%.** The answer to "Why pay when I could build it?", in the FAQ, not a headline. Anyone can get most of this from an agent; the rest is keeping up with tools that change every week (parity tests against all three agents), motion that feels right, and a UX that needs no manual. Built by a game developer with 30+ shipped titles. Never call the alternative "AI slop": the buyer builds with AI every day.
 
-Against the free widget bars (WidBar, Taskbar Widgets, Pulsar, QiDock, lumabar, Panels), which look like stock Fluent, gamer neon or Task Manager graphs, the wins are point 1 and the motion: the design-first bar that moves well.
+The widget bars, checked 2026-12-03: [WidBar](https://github.com/andelby/widbar), [Taskbar Widgets](https://github.com/pfcdev/TaskbarWidgets), [Pulsar](https://github.com/oMaN-Rod/Pulsar), [QiDock](https://github.com/qidock/qidock), [lumabar](https://lumabar.xyz), [Panels](https://www.lucinite.com).
+
+- Only WidBar, Taskbar Widgets and Pulsar sit in the taskbar. QiDock, lumabar and Panels replace or hide it; Marbles keeps yours.
+- Not all free: lumabar costs $5.99 once, and Panels sells a Pro tier.
+- Most lead with everyday widgets (weather, music, calendar, clocks, stocks). Only Pulsar is all PC stats, and Taskbar Widgets mostly. Never say the rivals are "for programmers" or "heavy" as a group.
+- AI is already on their shelves: lumabar and QiDock show AI usage limits, and Taskbar Widgets has a Codex Status widget. The difference has to be point 1 across every agent: which one is waiting on you, answered from the card, not only how much usage is left.
+- They look like stock Fluent, gamer neon or Task Manager graphs. The wins are point 1 and the motion: the design-first bar that moves well.
 
 Never write "nothing leaves your machine". What does leave it:
 
