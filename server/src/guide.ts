@@ -140,7 +140,8 @@ ${desk}
 <li>Your first marbles grow in: the AI tools found on your PC, your calendar, what's playing, Feedback and <b>Make it yours</b>. Add World clock and Markets from the right-click menu, Show.</li>
 </ol>
 <h3>Use Claude Code?</h3>
-<p class="say">Install with this line in PowerShell instead: press the Windows key, type PowerShell, press Enter and paste it. It downloads and installs Marbles too, then connects Claude Code to it and teaches Claude how to build marbles, after saving a backup of Claude's settings. It's safe to run again, so installed Marbles already? Run it to connect Claude Code.</p>
+<p class="say">Once Marbles runs, the Claude marble on your taskbar says <b>Connect</b>. Hover it and pick <b>Connect Claude Code</b>: Marbles saves a backup of Claude's settings, then connects Claude Code and teaches Claude how to build marbles. Your sessions show on the marble from then on.</p>
+<p class="say">Rather use PowerShell? This line installs Marbles and connects Claude Code in one go: press the Windows key, type PowerShell, press Enter and paste it. It's safe to run again.</p>
 ${command(line)}
 <p class="say">Or paste this into Claude Code, or the Code tab of the Claude Desktop app:</p>
 ${command(prompt)}
@@ -183,7 +184,7 @@ ${command(prompt)}
 <p class="say" style="margin-top:18px">Not sure what to ask for? Paste this and your AI suggests marbles for your day. The Make it yours marble copies the same kind of sentence.</p>
 ${command(suggest)}
 <p class="say" style="margin-top:18px">Your AI first checks whether a marble you already have can do it. It asks you before it sets up anything that runs on a schedule, and <b>Keep up to date</b> under the marble's gear turns that on or off. A marble your AI refreshes itself uses a little of your AI plan each time it runs.</p>
-<p class="note">Claude Code learns about Marbles from the install line; installed Claude Code after Marbles? Paste the install line again. Codex and Antigravity learn from the sentence above, so start with it.</p>
+<p class="note">Claude Code learns about Marbles when you connect it from the Claude marble. Codex and Antigravity learn from the sentence above, so start with it.</p>
 </div></section>
 
 <section class="band alt" id="help"><div class="wrap">
@@ -194,7 +195,7 @@ ${command(suggest)}
 <li><b>"isn't on the list yet" when you sign in.</b> That email wasn't invited. Pick Switch account and use the email your invite went to.</li>
 <li><b>Forgot your password.</b> Pick Forgot your password on the sign-in page, or open <a href="/forgot">marbles.bar/forgot</a>, and we email you a link to set a new one.</li>
 <li><b>An old PC still signed in.</b> <a href="/account">Your account</a> lists every PC signed in to Marbles, with when each was last seen. Pick Sign out this PC.</li>
-<li><b>The Claude marble stays empty while Claude Code works.</b> Paste the install line again: it connects Claude Code.</li>
+<li><b>The Claude marble stays empty while Claude Code works.</b> Hover it and pick <b>Connect Claude Code</b>. No button? Claude Code came after Marbles started: right-click a marble, pick Quit, and open Marbles again from the Start menu.</li>
 <li><b>Anything else.</b> Click the speech bubble on your taskbar, or right-click a marble and pick Send feedback, and tell us what happened. It sends your setup and Marbles' log with it, unless you untick the log, and never your calendar.</li>
 </ul>
 </div></section>

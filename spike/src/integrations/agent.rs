@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -32,6 +33,7 @@ const MARKUP: [char; 5] = ['*', '_', '>', '#', '-'];
 pub(crate) const WAITING: &str = "waiting for you";
 const COPY_HINT: &str = "Copies your answer and opens the session to paste it.";
 const PASTE_HINT: &str = "Opens the session and sends your answer.";
+pub(crate) const CONNECT: &str = "connect";
 
 pub trait Data: Default {
     fn save(&self) -> Value {
@@ -72,6 +74,21 @@ pub trait Tool: Sized {
     fn turned(_: &str, _: u64) -> bool {
         false
     }
+
+    fn hooked(_: &Path, _: u16) -> Option<bool> {
+        None
+    }
+
+    fn hook(_: &Path, _: u16) -> Result<String, String> {
+        Err(format!("Marbles can't connect {} by itself yet.", Self::TITLE))
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+enum Link {
+    Heard,
+    Missing,
+    Failed(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -547,6 +564,8 @@ pub struct Agents<T: Tool> {
     idle_limits: bool,
     show_step: bool,
     routines: Option<Duration>,
+    reach: Option<(PathBuf, u16)>,
+    link: Link,
 }
 
 impl<T: Tool> Default for Agents<T> {
@@ -559,6 +578,8 @@ impl<T: Tool> Default for Agents<T> {
             idle_limits: true,
             show_step: T::SHOW_STEP,
             routines: ROUTINE_STAY,
+            reach: None,
+            link: Link::Heard,
         }
     }
 }
@@ -623,6 +644,66 @@ impl<T: Tool> Agents<T> {
         }
         session.status(now, self.routines, self.show_step)
     }
+
+    pub fn reach(&mut self, dir: PathBuf, port: u16) {
+        self.reach = Some((dir, port));
+        self.recheck();
+    }
+
+    fn recheck(&mut self) {
+        let Some((dir, port)) = &self.reach else {
+            return;
+        };
+        if T::hooked(dir, *port) != Some(false) {
+            self.link = Link::Heard;
+            return;
+        }
+        if self.link == Link::Heard {
+            self.link = Link::Missing;
+        }
+    }
+
+    fn offer(&self) -> Option<Item> {
+        let (title, text, button) = match &self.link {
+            Link::Heard => return None,
+            Link::Missing => (
+                "Not connected yet".to_string(),
+                format!("To show your {} sessions here, Marbles adds a few lines to its settings. It backs them up first.", T::TITLE),
+                format!("Connect {}", T::TITLE),
+            ),
+            Link::Failed(why) => ("Couldn't connect".to_string(), why.clone(), "Try again".to_string()),
+        };
+        Some(Item {
+            key: CONNECT.into(),
+            status: Status::new(Tone::Calm, vec![logo::<T>(), Part::Title(title)]),
+            busy: false,
+            source: "",
+            name: String::new(),
+            activity: None,
+            ask: Some(Ask { text, code: None, options: vec![button], held: false, hint: None }),
+        })
+    }
+
+    fn connect(&mut self) -> (Action, Option<Outcome>) {
+        if self.link == Link::Heard {
+            return (Action::None, None);
+        }
+        let Some((dir, port)) = self.reach.clone() else {
+            return (Action::None, None);
+        };
+        match T::hook(&dir, port) {
+            Ok(note) => {
+                note!("{} connected from its card", T::ID);
+                self.link = Link::Heard;
+                (Action::None, Some(Outcome::new(true, &format!("{} connected", T::TITLE), &note)))
+            }
+            Err(why) => {
+                note!("{} could not connect: {why}", T::ID);
+                self.link = Link::Failed(why);
+                (Action::None, None)
+            }
+        }
+    }
 }
 
 impl<T: Tool> Integration for Agents<T> {
@@ -683,6 +764,9 @@ impl<T: Tool> Integration for Agents<T> {
     }
 
     fn idle(&self, _: Instant) -> Status {
+        if self.link != Link::Heard {
+            return Status::new(Tone::Calm, vec![logo::<T>(), Part::Title("Connect".into())]);
+        }
         if !self.idle_limits {
             return Status::new(Tone::Calm, vec![logo::<T>()]);
         }
@@ -706,7 +790,9 @@ impl<T: Tool> Integration for Agents<T> {
     }
 
     fn sections(&self, now: Instant) -> Vec<Section> {
-        let mut sections = vec![Section::Rows(self.items(now))];
+        let mut rows = self.items(now);
+        rows.extend(self.offer());
+        let mut sections = vec![Section::Rows(rows)];
         let meters: Vec<Meter> = self
             .live_windows()
             .map(|w| Meter {
@@ -736,6 +822,10 @@ impl<T: Tool> Integration for Agents<T> {
     }
 
     fn seen(&mut self, key: &str, _: Instant) {
+        if key == CONNECT {
+            self.recheck();
+            return;
+        }
         let Some(session) = self.sessions.get_mut(key) else {
             return;
         };
@@ -746,6 +836,12 @@ impl<T: Tool> Integration for Agents<T> {
     }
 
     fn answer(&mut self, key: &str, index: usize, _: Instant) -> (Action, Option<Outcome>) {
+        if key == CONNECT {
+            return match index {
+                0 => self.connect(),
+                _ => (Action::None, None),
+            };
+        }
         let Some(session) = self.sessions.get_mut(key) else {
             return (Action::None, None);
         };
@@ -999,6 +1095,31 @@ mod tests {
         fn open(_: &str, _: &Session<Self>) -> Action {
             Action::Focus(1)
         }
+
+        fn hooked(dir: &Path, _: u16) -> Option<bool> {
+            Some(dir.join("hooked").exists())
+        }
+
+        fn hook(dir: &Path, _: u16) -> Result<String, String> {
+            if dir.join("broken").exists() {
+                return Err("Its settings are broken, so nothing changed.".into());
+            }
+            std::fs::write(dir.join("hooked"), "").map_err(|error| error.to_string())?;
+            Ok("New sessions show here".into())
+        }
+    }
+
+    fn offer(agents: &Agents<DummyTool>, now: Instant) -> Option<Item> {
+        let Some(Section::Rows(rows)) = agents.sections(now).into_iter().next() else {
+            return None;
+        };
+        rows.into_iter().find(|item| item.key == CONNECT)
+    }
+
+    fn reached(dir: &Path) -> Agents<DummyTool> {
+        let mut agents = Agents::<DummyTool>::default();
+        agents.reach(dir.to_path_buf(), 47821);
+        agents
     }
 
     fn send(agents: &mut Agents<DummyTool>, route: &str, body: Value, now: Instant) {
@@ -1087,6 +1208,61 @@ mod tests {
         restored.set("idle_limits", &json!(false)).unwrap();
         assert!(!restored.idle(now).parts.iter().any(|p| matches!(p, Part::Usage(_))));
         assert!(restored.set("bogus", &json!(true)).is_err());
+    }
+
+    #[test]
+    fn a_tool_without_its_hooks_offers_to_connect_and_connects_only_from_the_button() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let now = Instant::now();
+        assert!(offer(&Agents::<DummyTool>::default(), now).is_none(), "a dock that can't reach the tool offers nothing");
+        let mut agents = reached(temp.path());
+        let ask = offer(&agents, now).and_then(|item| item.ask).expect("the card offers to connect");
+        assert_eq!(ask.options, ["Connect Dummy"]);
+        assert!(ask.text.contains("backs them up first"), "{}", ask.text);
+        assert!(!ask.held, "a calm offer never raises the card by itself");
+        assert_eq!(agents.idle(now).summary(), "Calm [Connect]");
+        assert_eq!(agents.open(CONNECT, now), Action::None);
+        assert_eq!(agents.answer(CONNECT, 1, now), (Action::None, None));
+        assert!(!temp.path().join("hooked").exists(), "only the Connect button connects");
+        let (_, outcome) = agents.answer(CONNECT, 0, now);
+        assert_eq!(outcome, Some(Outcome::new(true, "Dummy connected", "New sessions show here")));
+        assert!(temp.path().join("hooked").exists());
+        assert!(offer(&agents, now).is_none());
+        assert_eq!(agents.idle(now).summary(), "Calm []", "the marble goes back to its logo");
+        assert_eq!(agents.answer(CONNECT, 0, now), (Action::None, None), "a connected tool is not set up again");
+    }
+
+    #[test]
+    fn a_failed_connect_says_why_and_offers_to_try_again_until_it_works() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let now = Instant::now();
+        std::fs::write(temp.path().join("broken"), "").unwrap();
+        let mut agents = reached(temp.path());
+        assert_eq!(agents.answer(CONNECT, 0, now), (Action::None, None), "the card stays on the reason");
+        let failed = offer(&agents, now).expect("the offer stays");
+        assert_eq!(details(&failed), ["Couldn't connect"]);
+        let ask = failed.ask.unwrap();
+        assert_eq!(ask.text, "Its settings are broken, so nothing changed.");
+        assert_eq!(ask.options, ["Try again"]);
+        agents.seen(CONNECT, now);
+        assert_eq!(details(&offer(&agents, now).unwrap()), ["Couldn't connect"], "the reason stays while it's still missing");
+        std::fs::write(temp.path().join("hooked"), "").unwrap();
+        agents.seen(CONNECT, now);
+        assert!(offer(&agents, now).is_none(), "connected some other way, the offer leaves once the card closes");
+    }
+
+    #[test]
+    fn the_offer_comes_after_the_sessions() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let now = Instant::now();
+        let mut agents = reached(temp.path());
+        send(&mut agents, "begin", json!({ "id": "s1", "cwd": "D:\\work\\my-app" }), now);
+        let Some(Section::Rows(rows)) = agents.sections(now).into_iter().next() else {
+            panic!("the card has rows");
+        };
+        let keys: Vec<&str> = rows.iter().map(|item| item.key.as_str()).collect();
+        assert_eq!(keys, ["s1", CONNECT]);
+        assert_eq!(agents.items(now).len(), 1, "the marble shows sessions, never the offer");
     }
 
     #[test]

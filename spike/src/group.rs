@@ -179,6 +179,7 @@ pub fn question(sections: &[Section], alert: bool) -> Option<(&Item, &Ask, usize
             _ => None,
         })
         .flatten()
+        .filter(|item| item.status.tone == Tone::Attention)
         .filter_map(|item| item.ask.as_ref().filter(|ask| alert || ask.held).map(|ask| (item, ask)))
         .collect();
     let &(item, ask) = asks.first()?;
@@ -649,6 +650,15 @@ mod tests {
         assert_eq!((item.key.as_str(), of), ("permission", 1));
         let closing = vec![Section::Rows(vec![asking("closing", false)])];
         assert!(question(&closing, false).is_none(), "an old closing question leaves the session list on hover");
+    }
+
+    #[test]
+    fn a_calm_offer_stays_a_row_even_when_the_card_is_called() {
+        let mut offer = asking("connect", false);
+        offer.status.tone = crate::status::Tone::Calm;
+        let rows = vec![Section::Rows(vec![offer])];
+        assert!(question(&rows, true).is_none());
+        assert!(question(&rows, false).is_none());
     }
 
     #[test]

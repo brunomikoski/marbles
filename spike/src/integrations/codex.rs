@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
@@ -45,6 +46,10 @@ impl Tool for Rollouts {
             return Action::Open(format!("codex://threads/{key}"));
         }
         process::window_pid(APP).map(Action::Focus).unwrap_or(Action::None)
+    }
+
+    fn hooked(_: &Path, _: u16) -> Option<bool> {
+        Some(true)
     }
 }
 

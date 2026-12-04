@@ -41,6 +41,7 @@ mod refresh;
 mod rest;
 mod secure;
 mod settings;
+mod setup;
 mod shade;
 mod sheet;
 mod spot;
@@ -1293,6 +1294,14 @@ fn perform(hwnd: HWND, action: &Action) {
     }
 }
 
+fn claude_folder() -> Option<PathBuf> {
+    if std::env::var("SMART_DOCK_PORT").is_err() {
+        return setup::folder();
+    }
+    // A test dock never offers to write hooks for its throwaway port into the real Claude settings.
+    std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)
+}
+
 fn capsule(bar: &Taskbar, rect: &RECT) -> f32 {
     let full = (32.0 * bar.scale).round();
     let room = bar.thickness(rect) as f32 - (8.0 * bar.scale).round();
@@ -1844,8 +1853,12 @@ fn run() -> Result<()> {
         false => {
             let calendar = signed.as_ref().map(|account| account.calendar);
             let (remote, listener) = media::channel();
+            let mut claude = Claude::default();
+            if let Some(dir) = claude_folder() {
+                claude.reach(dir, inbox::port());
+            }
             let mut sources: Vec<Box<dyn Integration>> = vec![
-                Box::new(Claude::default()),
+                Box::new(claude),
                 Box::new(Antigravity::default()),
                 Box::new(Codex::default()),
                 Box::new(Clocks::new()),

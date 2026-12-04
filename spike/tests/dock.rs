@@ -117,26 +117,30 @@ fn account_file() -> std::path::PathBuf {
 
 impl Dock {
     fn start() -> Self {
-        Self::launch(true, None, false, None)
+        Self::launch(true, None, false, None, None)
     }
 
     fn again() -> Self {
-        Self::launch(false, None, false, None)
+        Self::launch(false, None, false, None, None)
     }
 
     fn updated(from: &str) -> Self {
-        Self::launch(true, Some(from), false, None)
+        Self::launch(true, Some(from), false, None, None)
     }
 
     fn signed_out() -> Self {
-        Self::launch(true, None, true, None)
+        Self::launch(true, None, true, None, None)
     }
 
     fn laid_out(dock: Value) -> Self {
-        Self::launch(true, None, false, Some(&json!({ "dock": dock })))
+        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None)
     }
 
-    fn launch(clean: bool, from: Option<&str>, gate: bool, settings: Option<&Value>) -> Self {
+    fn with_claude(dock: Value, claude: &std::path::Path) -> Self {
+        Self::launch(true, None, false, Some(&json!({ "dock": dock })), Some(claude))
+    }
+
+    fn launch(clean: bool, from: Option<&str>, gate: bool, settings: Option<&Value>, claude: Option<&std::path::Path>) -> Self {
         let turn = ONE_DOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if clean {
             let _ = std::fs::remove_file(settings_file());
@@ -155,6 +159,9 @@ impl Dock {
         if gate {
             let _ = std::fs::remove_file(account_file());
             command.env("SMART_DOCK_GATE", "1");
+        }
+        if let Some(claude) = claude {
+            command.env("CLAUDE_CONFIG_DIR", claude);
         }
         let island = command.spawn().expect("start the island");
         let dock = Dock { island, _turn: turn };
@@ -760,6 +767,53 @@ fn entry(menu: &Value, id: &str) -> Option<Value> {
         }
     }
     None
+}
+
+fn claude_folder() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.claude"))
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_claude_card_connects_claude_code_in_one_click_after_a_backup() {
+    let folder = claude_folder();
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("settings.json"), "{ \"model\": \"opus\" }").unwrap();
+    let dock = Dock::with_claude(json!({ "lanes": [["claude"]] }), &folder);
+    dock.wait_for("the Claude marble asking to connect", |s| texts_of(s, "claude") == ["Connect"]);
+    let open: Value = serde_json::from_str(&dock.run(&["card", "open", "claude"]).out).unwrap();
+    assert_eq!(open["sections"][0]["rows"], json!(["claude|connect"]), "{open}");
+    let offer = &open["items"][0];
+    assert_eq!(offer["ask"]["options"], json!(["Connect Claude Code"]), "{open}");
+    assert!(offer["ask"]["text"].as_str().unwrap_or_default().contains("backs them up first"), "{open}");
+    assert!(!folder.join("skills").exists(), "nothing changes before the click");
+    let before = std::env::temp_dir().join(format!("smart-dock-e2e-offer-{}.png", std::process::id()));
+    let offered = dock.run(&["shot", &before.to_string_lossy(), "3", "250"]);
+    assert_eq!(offered.code, 0, "{}", offered.err);
+    let frames = std::env::temp_dir().join(format!("smart-dock-e2e-connect-{}.png", std::process::id()));
+    let pressed: Value = serde_json::from_str(&dock.run(&["press", "claude|connect", "0"]).out).unwrap();
+    assert_eq!(pressed["card"]["result"], "Claude Code connected", "{pressed}");
+    assert_eq!(pressed["card"]["open"], true);
+    let connected = dock.run(&["shot", &frames.to_string_lossy(), "6", "100"]);
+    assert_eq!(connected.code, 0, "{}", connected.err);
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(saved["model"], "opus");
+    let stop = saved["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap_or_default();
+    assert!(stop.contains(&format!("127.0.0.1:{PORT}/claude/event?")), "{saved}");
+    assert_eq!(std::fs::read_to_string(folder.join("settings.json.bak-smartdock1")).unwrap(), "{ \"model\": \"opus\" }");
+    assert!(folder.join("skills").join("marbles").join("SKILL.md").exists());
+    let state = dock.within("the card to close on its own", Duration::from_secs(5), |s| s["card"]["open"] == false);
+    assert!(texts_of(&state, "claude").is_empty(), "the marble is back to its logo: {state}");
+    let reopened: Value = serde_json::from_str(&dock.run(&["card", "open", "claude"]).out).unwrap();
+    assert_eq!(reopened["sections"][0]["rows"], json!([]), "{reopened}");
+    drop(dock);
+    let _ = std::fs::remove_dir_all(&folder);
+    for line in offered.out.lines().chain(connected.out.lines()) {
+        if let Some((file, _)) = line.rsplit_once(' ') {
+            let _ = std::fs::remove_file(file);
+        }
+    }
 }
 
 fn island(state: &Value, id: &str) -> Value {

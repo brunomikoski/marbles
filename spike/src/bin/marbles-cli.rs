@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 #[path = "../setup.rs"]
 mod setup;
 
@@ -173,8 +174,8 @@ fn port() -> u16 {
 }
 
 fn setup() -> Result<String, String> {
-    let home = std::env::var_os("USERPROFILE").ok_or("USERPROFILE is not set, so there is no home folder to set up")?;
-    Ok(setup::claude(std::path::Path::new(&home), port()).join("\n"))
+    let dir = setup::folder().ok_or("USERPROFILE is not set, so there is no home folder to set up")?;
+    Ok(setup::claude(&dir, port()).lines().join("\n"))
 }
 
 fn post(path: &str, body: &[u8]) -> Result<String, String> {

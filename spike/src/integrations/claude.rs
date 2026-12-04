@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
@@ -10,6 +11,7 @@ use crate::draw::Rgba;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::integrations::agent::{folder, running, short, text, Agents, Choice, Data, Mark, Prompt, Session, Step, Tool, Window, ROUTINE};
+use crate::setup::{self, Saved, Setup};
 use crate::status::{Action, Outcome};
 
 static LOGO: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(include_str!("../../assets/icons/claude.path"), Rule::NonZero));
@@ -173,6 +175,23 @@ impl Tool for Hooks {
 
     fn turned(transcript: &str, seen: u64) -> bool {
         turned(transcript, seen)
+    }
+
+    fn hooked(dir: &Path, port: u16) -> Option<bool> {
+        Some(!setup::missing(dir, port))
+    }
+
+    fn hook(dir: &Path, port: u16) -> Result<String, String> {
+        let ran = setup::claude(dir, port);
+        note!("claude setup from the card: {}", ran.lines().join(" "));
+        let Setup::Ran { hooks, .. } = ran else {
+            return Err(ran.lines().join(" "));
+        };
+        match hooks? {
+            (Saved::Backed(backup), _) => Ok(format!("Backup saved as {backup}")),
+            (Saved::Fresh, _) => Ok("Your sessions show here from now on".into()),
+            (Saved::Already, _) => Ok("It was already connected".into()),
+        }
     }
 }
 

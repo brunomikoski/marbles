@@ -4,13 +4,14 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use crate::inbox;
-use crate::integrations::agent::{Agents, Tool, WAITING};
+use crate::integrations::agent::{Agents, Tool, CONNECT, WAITING};
 use crate::integrations::{antigravity, claude, codex};
 use crate::status::{Action, Integration, Item, Part, Section, Tone};
 
 const QUESTION: &str = "Ship tonight?";
 const TITLE: &str = "Tower balance pass";
 const RESETS: u64 = 4102444800;
+const PORT: u16 = 47821;
 
 enum Move {
     Begin,
@@ -62,6 +63,14 @@ impl<S: Script> Run<S> {
 
     fn shown(&self) -> Item {
         self.item().unwrap_or_else(|| panic!("{}: the session shows", S::T::TITLE))
+    }
+
+    fn offer(&self) -> Option<Item> {
+        let rows = self.island.sections(self.now).into_iter().find_map(|section| match section {
+            Section::Rows(items) => Some(items),
+            _ => None,
+        });
+        rows.into_iter().flatten().find(|item| item.key == CONNECT)
     }
 
     fn restarted(&self) -> Agents<S::T> {
@@ -234,8 +243,27 @@ fn a_click_opens_the_session<S: Script>() -> Option<()> {
     Some(())
 }
 
+fn connects_without_powershell<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    let dir = run.temp.path().join("config");
+    std::fs::create_dir_all(&dir).ok()?;
+    if S::T::hooked(&dir, PORT)? {
+        return Some(());
+    }
+    run.island.reach(dir.clone(), PORT);
+    let offer = run.offer().unwrap_or_else(|| panic!("{}: the card offers to connect", S::T::TITLE));
+    let ask = offer.ask.unwrap_or_else(|| panic!("{}: the offer has a button", S::T::TITLE));
+    assert_eq!(ask.options, [format!("Connect {}", S::T::TITLE)], "{}", S::T::TITLE);
+    assert!(ask.text.contains("backs them up first"), "{}: {}", S::T::TITLE, ask.text);
+    let (_, outcome) = run.island.answer(CONNECT, 0, run.now);
+    assert!(outcome.is_some_and(|outcome| outcome.good), "{}: the card shows it connected", S::T::TITLE);
+    assert_eq!(S::T::hooked(&dir, PORT), Some(true), "{}", S::T::TITLE);
+    assert!(run.offer().is_none(), "{}: the offer leaves once connected", S::T::TITLE);
+    Some(())
+}
+
 fn gaps<S: Script>() -> Vec<&'static str> {
-    let scenarios: [(&str, Scenario); 15] = [
+    let scenarios: [(&str, Scenario); 16] = [
         ("works then finishes", works_then_finishes::<S>),
         ("shows the running command", shows_the_running_command::<S>),
         ("follows the plan", follows_the_plan::<S>),
@@ -251,6 +279,7 @@ fn gaps<S: Script>() -> Vec<&'static str> {
         ("usage shows as meters", usage_shows_as_meters::<S>),
         ("a full window says the limit is reached", a_full_window_says_the_limit_is_reached::<S>),
         ("a click opens the session", a_click_opens_the_session::<S>),
+        ("connects without PowerShell", connects_without_powershell::<S>),
     ];
     scenarios.into_iter().filter(|(_, scenario)| scenario().is_none()).map(|(name, _)| name).collect()
 }
@@ -417,7 +446,12 @@ fn claude_code_is_the_reference() {
 fn antigravity_matches_claude_code_but_for_its_gaps() {
     assert_eq!(
         gaps::<AntigravityScript>(),
-        ["a question is answered from the island", "a permission is answered from the island", "a closing question waits for you"]
+        [
+            "a question is answered from the island",
+            "a permission is answered from the island",
+            "a closing question waits for you",
+            "connects without PowerShell"
+        ]
     );
 }
 
