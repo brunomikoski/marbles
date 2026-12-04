@@ -25,9 +25,9 @@ A widget system that lives in the empty space of the Windows 11 taskbar. Users a
 
 Headline: "Everything that needs you, in the taskbar. Nothing that doesn't."
 
-With several agents and tasks running at once, it is hard to know what needs you and when. Marbles shows it in the taskbar without pulling you out of your work, so async work never sits waiting on you unseen. Selling points, in this order (set 2026-12-03):
+The problem, in three facts. The Windows 11 taskbar is mostly empty glass: on the founder's 4K screen about 1,200 and 980 logical pixels sit unused either side of the app icons. Windows notifications get missed: a toast slides away after a few seconds into the Notification Center, and in Do Not Disturb it never pops up at all. And with several agents and tasks running at once, it is hard to know what needs you and when. Marbles puts the empty space to work: what needs you stays in the taskbar until you deal with it, without pulling you out of your work, so async work never sits waiting on you unseen. Selling points, in this order (set 2026-12-03):
 
-1. **Know what needs you, without leaving what you're doing.** The agent waiting on you shows in the taskbar. Nothing takes focus, and the dock goes quiet in Do Not Disturb, presentation mode and full-screen apps. Works with Claude Code, Codex and Antigravity.
+1. **Know what needs you, without leaving what you're doing.** The agent waiting on you shows in the taskbar and, unlike a toast, stays until you answer it. Nothing takes focus, and the dock goes quiet in Do Not Disturb, presentation mode and full-screen apps. Works with Claude Code, Codex and Antigravity.
 2. **Shaped by your own agent.** Ask your AI client for what you want ("show my shop's sales today") and it builds the marble through `GUIDELINES.md` and `marbles-cli`. No store full of widgets that do not fit your workflow.
 3. **Your tools, your subscriptions, your machine.** Not an AI app: no API key, no extra plan, no tokens spent to watch. It shows the tools you already pay for, and your prompts, code and agents' replies never leave your PC.
 4. **Light enough to forget.** Native Rust, no browser engine. Nobody closes it to play a game or render a video. Keep the spike's figures (7.5 to 8.6 MB, under 0.001% idle CPU) off public copy until the full app is measured.
