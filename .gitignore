@@ -9,6 +9,7 @@ mock/assets/taskbar.png
 .gemini/
 .claude/settings.local.json
 .impeccable/hook.cache.json
+.wrangler/
 
 # Sandbox test output
 spike/sandbox/out/
