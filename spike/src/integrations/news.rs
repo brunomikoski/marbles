@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::draw::Rgba;
 use crate::inbox::Reply;
-use crate::status::{Action, Glyph, Integration, Item, Note, Part, Section, Status, Tone, LINGER};
+use crate::status::{self, Action, Glyph, Integration, Item, Note, Part, Section, Status, Tone, LINGER};
 use crate::update;
 
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
@@ -87,10 +87,11 @@ impl Integration for News {
     }
 
     fn idle(&self, _: Instant) -> Status {
-        Status::new(
-            Tone::Calm,
-            vec![Part::Glyph(Glyph::Check, GREEN), Part::Title(format!("Updated to {}", self.version)), Part::Detail("What's new".into())],
-        )
+        let mut title = format!("Updated to {}", self.version);
+        if title.chars().count() > status::TEXT_LIMIT {
+            title = "Updated".into();
+        }
+        Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Check, GREEN), Part::Title(title), Part::Detail("What's new".into())])
     }
 
     fn header(&self, _: Instant) -> Vec<Part> {
@@ -148,6 +149,14 @@ mod tests {
         let news = News::new("0.2.0", LOG);
         let status = news.idle(Instant::now()).conform();
         assert_eq!(status.summary(), "Calm [Updated to 0.2.0 \u{b7} What's new]");
+    }
+
+    #[test]
+    fn a_version_too_long_for_the_marble_stays_whole_on_the_card() {
+        let news = News::new("0.1.0-dev.12", LOG);
+        let status = news.idle(Instant::now()).conform();
+        assert_eq!(status.summary(), "Calm [Updated \u{b7} What's new]");
+        assert_eq!(news.header(Instant::now()), [Part::Detail("0.1.0-dev.12".into())]);
     }
 
     #[test]

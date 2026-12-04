@@ -150,8 +150,12 @@ impl Dock {
         if let Some(from) = from {
             std::fs::write(version_file(), from).expect("write the last version that ran");
         }
-        if let Some(settings) = settings {
-            std::fs::write(settings_file(), settings.to_string()).expect("write the saved settings");
+        if !gate && (clean || settings.is_some()) {
+            let mut saved = settings.cloned().unwrap_or_else(|| json!({}));
+            if saved["dock"]["offered"].is_null() {
+                saved["dock"]["offered"] = json!(["feedback"]);
+            }
+            std::fs::write(settings_file(), saved.to_string()).expect("write the saved settings");
         }
         std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
         let mut command = Command::new(env!("CARGO_BIN_EXE_Marbles"));
@@ -248,7 +252,11 @@ fn update_from_the_build_folder_says_not_installed() {
 fn an_update_shows_what_s_new_once() {
     let dock = Dock::updated("0.0.1");
     let state = dock.wait_for("the What's new marble", |s| shown(s, "news"));
-    assert_eq!(texts_of(&state, "news"), [format!("Updated to {}", env!("CARGO_PKG_VERSION")), "What's new".into()]);
+    let mut title = format!("Updated to {}", env!("CARGO_PKG_VERSION"));
+    if title.chars().count() > 18 {
+        title = "Updated".into();
+    }
+    assert_eq!(texts_of(&state, "news"), [title, "What's new".into()]);
     let open: Value = serde_json::from_str(&dock.run(&["card", "open", "news"]).out).unwrap();
     assert_eq!(open["source"], "news");
     assert!(open["sections"][0]["notes"].as_array().is_some_and(|notes| !notes.is_empty()), "{open}");
@@ -1818,7 +1826,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
         "antigravity/event",
         json!({
             "conversationId": "agy-parent-1",
-            "title": "Antigravity Subagents",
+            "title": "Subagent run",
             "workspacePaths": ["d:\\Projects\\Personal\\Smart Dock"],
             "transcriptPath": parent_transcript.to_string_lossy(),
             "hookEventName": "PreInvocation"
@@ -1852,7 +1860,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
 
     let state = dock.state();
     assert_eq!(state["items"].as_array().map(Vec::len), Some(1), "subagent folds into parent: {state}");
-    assert_eq!(state["items"][0]["name"], "Antigravity Subagents");
+    assert_eq!(state["items"][0]["name"], "Subagent run");
     assert_eq!(state["items"][0]["activity"], "Card Researcher \u{b7} Reading card.rs");
 
     dock.send(
@@ -1891,7 +1899,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
         }),
     );
     let state = dock.wait_for("closing question to turn amber", |s| s["items"][0]["status"]["tone"] == "Attention");
-    assert_eq!(state["items"][0]["status"]["texts"], json!(["Antigravity Subagents", "waiting for you"]));
+    assert_eq!(state["items"][0]["status"]["texts"], json!(["Subagent run", "waiting for you"]));
     assert_eq!(state["items"][0]["ask"]["text"], "Ship this fix?");
 }
 
@@ -2513,6 +2521,24 @@ fn the_menu_offers_the_getting_started_page() {
     let dock = Dock::start();
     let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
     assert_eq!(entry(&menu, "guide").unwrap()["label"], "How Marbles works");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_develop_build_puts_the_feedback_marble_on_the_dock_once() {
+    let dock = Dock::laid_out(json!({ "lanes": [["clocks"]], "auto_detect": false, "offered": [] }));
+    if !env!("CARGO_PKG_VERSION").contains("-dev") {
+        let state = dock.wait_for("the clocks", |s| shown(s, "clocks"));
+        assert!(!shown(&state, "feedback"), "a stable build leaves Feedback off the dock: {state}");
+        return;
+    }
+    dock.wait_for("the feedback marble a develop build offers", |s| shown(s, "feedback"));
+    dock.run(&["pick", "show:feedback"]);
+    dock.wait_for("the feedback marble hidden", |s| !shown(s, "feedback"));
+    drop(dock);
+    let again = Dock::again();
+    let state = again.wait_for("the clocks", |s| shown(s, "clocks"));
+    assert!(!shown(&state, "feedback"), "hidden once, it stays hidden: {state}");
 }
 
 #[test]
