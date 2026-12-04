@@ -89,17 +89,34 @@ fn nightly(version: &str) -> bool {
 }
 
 pub fn newer(now: &str, before: &str) -> bool {
-    let Some(now) = triple(now) else {
+    let Some(now) = version(now) else {
         return false;
     };
-    let Some(before) = triple(before) else {
+    let Some(before) = version(before) else {
         return false;
     };
     now > before
 }
 
-fn triple(version: &str) -> Option<(u64, u64, u64)> {
-    let core = version.trim().split(['-', '+']).next()?;
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Version<'a> {
+    core: (u64, u64, u64),
+    release: bool,
+    pre: Vec<Identifier<'a>>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Identifier<'a> {
+    Number(u64),
+    Text(&'a str),
+}
+
+fn version(text: &str) -> Option<Version<'_>> {
+    let text = text.trim().split('+').next()?;
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (text, None),
+    };
     let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
     let major = parts.next()??;
     let minor = parts.next()??;
@@ -107,7 +124,25 @@ fn triple(version: &str) -> Option<(u64, u64, u64)> {
     if parts.next().is_some() {
         return None;
     }
-    Some((major, minor, patch))
+    let core = (major, minor, patch);
+    let Some(pre) = pre else {
+        return Some(Version { core, release: true, pre: Vec::new() });
+    };
+    let pre = pre.split('.').map(identifier).collect::<Option<Vec<Identifier>>>()?;
+    Some(Version { core, release: false, pre })
+}
+
+fn identifier(text: &str) -> Option<Identifier<'_>> {
+    if text.is_empty() {
+        return None;
+    }
+    if !text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+        return None;
+    }
+    if text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return text.parse().ok().map(Identifier::Number);
+    }
+    Some(Identifier::Text(text))
 }
 
 pub fn notes(changelog: &str, version: &str) -> Vec<Note> {
@@ -480,5 +515,85 @@ mod tests {
         assert!(!newer("0.1.1", "garbage"));
         assert!(!newer("0.1.1", "0.1"));
         assert!(newer("0.1.1", "0.1.0\r\n"));
+    }
+
+    #[test]
+    fn the_next_develop_build_counts_as_an_update() {
+        assert!(newer("0.1.0-dev.2", "0.1.0-dev.1"));
+        assert!(!newer("0.1.0-dev.1", "0.1.0-dev.2"));
+        assert!(newer("0.1.0-dev.10", "0.1.0-dev.9"));
+        assert!(!newer("0.1.0-dev.9", "0.1.0-dev.10"));
+        assert!(!newer("0.1.0-dev.2", "0.1.0-dev.2"));
+    }
+
+    #[test]
+    fn a_release_outranks_its_own_develop_builds() {
+        assert!(newer("0.1.0", "0.1.0-dev.2"));
+        assert!(!newer("0.1.0-dev.2", "0.1.0"));
+        assert!(newer("0.1.1-dev.1", "0.1.0"));
+        assert!(!newer("0.1.0", "0.1.1-dev.1"));
+    }
+
+    #[test]
+    fn prerelease_identifiers_follow_semver_precedence() {
+        let chain =
+            ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"];
+        for pair in chain.windows(2) {
+            assert!(newer(pair[1], pair[0]), "{} after {}", pair[1], pair[0]);
+            assert!(!newer(pair[0], pair[1]), "{} before {}", pair[0], pair[1]);
+        }
+    }
+
+    #[test]
+    fn build_metadata_does_not_count() {
+        assert!(!newer("0.1.0+b2", "0.1.0+b1"));
+        assert!(!newer("0.1.0-dev.1+b2", "0.1.0-dev.1+b1"));
+        assert!(newer("0.1.0-dev.2+b1", "0.1.0-dev.1+b2"));
+    }
+
+    #[test]
+    fn garbage_is_never_newer() {
+        assert!(!newer("garbage", "0.1.0"));
+        assert!(!newer("0.1.0-dev.2", "0.1.0-"));
+        assert!(!newer("0.1.0-dev.2", "0.1.0-dev..1"));
+        assert!(!newer("0.1.0-dev.2", "0.1.0-dev.1!"));
+        assert!(!newer("0.1.0-dev!.2", "0.1.0-dev.1"));
+        assert!(!newer("0.1.0-dev.99999999999999999999", "0.1.0-dev.1"));
+    }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn text() -> impl Strategy<Value = String> {
+            let identifier = prop_oneof![Just("dev"), Just("rc"), Just("alpha"), Just("a-b"), Just("0"), Just("1"), Just("2"), Just("10")];
+            let made = (0u64..3, 0u64..3, 0u64..3, prop::collection::vec(identifier, 0..=3), prop::option::of(Just("+b1"))).prop_map(
+                |(major, minor, patch, pre, build)| {
+                    let mut text = format!("{major}.{minor}.{patch}");
+                    if !pre.is_empty() {
+                        text.push('-');
+                        text.push_str(&pre.join("."));
+                    }
+                    if let Some(build) = build {
+                        text.push_str(build);
+                    }
+                    text
+                },
+            );
+            prop_oneof![made, "[0-9a-z.+-]{0,12}"]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(256))]
+
+            #[test]
+            fn newer_is_a_strict_order(a in text(), b in text(), c in text()) {
+                prop_assert!(!newer(&a, &a));
+                prop_assert!(!(newer(&a, &b) && newer(&b, &a)));
+                if newer(&a, &b) && newer(&b, &c) {
+                    prop_assert!(newer(&a, &c));
+                }
+            }
+        }
     }
 }
