@@ -13,6 +13,11 @@
 			"type": "Text",
 			"globs": ["**/*.ps1"],
 			"fallthrough": true
+		},
+		{
+			"type": "Data",
+			"globs": ["**/*.png"],
+			"fallthrough": true
 		}
 	],
 	"d1_databases": [

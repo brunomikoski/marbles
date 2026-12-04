@@ -1,6 +1,7 @@
 import { accountPage, changePassword, day, forgot, forgotPage, setMail, signInToAccount, signInWithGoogle, signOutOfAccount, signOutPc } from "./account";
 import { verify } from "./google";
 import { guide, icon, installScript } from "./guide";
+import og from "../../showcase/og.png";
 import { home, join } from "./home";
 import { encode, sha256 } from "./jwt";
 import { privacy } from "./pages";
@@ -93,6 +94,8 @@ export default {
 				return Response.redirect(SETUP_URL, 302);
 			case "GET /mark.png":
 				return new Response(MARK, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
+			case "GET /og.png":
+				return new Response(og, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
 			case "GET /showcase":
 				return Response.redirect(`${url.origin}/`, 301);
 			default:

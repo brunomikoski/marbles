@@ -52,7 +52,7 @@ To take the marbles away, delete `beta-signups.json` and `crash-reports.json` fr
 
 ## Homepage
 
-`/` serves `showcase/index.html` from the repo root. `src/home.ts` swaps its invite block (`<div class="join" id="join">`) for the live form, or for "You're on the list" after a sign-up, so keep that block in the page. The old `/showcase` address redirects to `/`. The page ships with the Worker, so edit it and run `npx wrangler deploy`.
+`/` serves `showcase/index.html` from the repo root. `src/home.ts` swaps its invite block (`<div class="join" id="join">`) for the live form, or for "You're on the list" after a sign-up, so keep that block in the page. The old `/showcase` address redirects to `/`. `/og.png` serves `showcase/og.png`, the 1200×630 picture that shared links show: a shot of the hero while Claude asks for permission, so retake it when the hero changes. The page ships with the Worker, so edit it and run `npx wrangler deploy`.
 
 ## Getting-started page
 

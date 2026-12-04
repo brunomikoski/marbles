@@ -41,6 +41,18 @@ describe("home page", () => {
 		expect(page).toContain('id="s-hero"');
 	});
 
+	it("gives shared links a 1200 by 630 preview image", async () => {
+		const page = await (await worker.fetch(new Request(`${ORIGIN}/`), env)).text();
+		expect(page).toContain('<meta property="og:image" content="https://marbles.bar/og.png">');
+		expect(page).toContain('<meta name="twitter:card" content="summary_large_image">');
+		const image = await worker.fetch(new Request(`${ORIGIN}/og.png`), env);
+		expect(image.status).toBe(200);
+		expect(image.headers.get("content-type")).toBe("image/png");
+		const bytes = new DataView(await image.arrayBuffer());
+		expect(bytes.getUint32(0)).toBe(0x89504e47);
+		expect([bytes.getUint32(16), bytes.getUint32(20)]).toEqual([1200, 630]);
+	});
+
 	it("lets invited people sign in to their account", async () => {
 		const page = await (await worker.fetch(new Request(`${ORIGIN}/`), env)).text();
 		expect(page).toContain('<a href="/account">Sign in</a>');
