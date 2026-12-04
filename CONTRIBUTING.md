@@ -14,7 +14,7 @@ Until the first release, all work commits straight to `main`. After it, `main` h
 
 ## Pull requests
 
-- CI (`.github/workflows/ci.yml`) must pass. Run `cargo fmt` in `spike/` before you commit.
+- CI (`.github/workflows/ci.yml` and `server.yml`) must pass. Run `cargo fmt` in `spike/` before you commit.
 - Say what changed and how you checked it, with a `marbles-cli shot` for anything visible.
 - Say which pillar (`PRODUCT.md`) the change serves and what it costs the others: new polling, new memory, a new call per minute.
 - Add a line to `CHANGELOG.md` under Unreleased when a user would notice.

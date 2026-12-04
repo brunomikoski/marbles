@@ -3,8 +3,40 @@ name: CI
 on:
   push:
     branches: [main, develop]
+    paths-ignore:
+      - 'server/**'
+      - 'showcase/**'
+      - 'mock/**'
+      - 'design-concepts/**'
+      - '.github/workflows/server.yml'
+      - '.github/workflows/release.yml'
+      - '.github/scripts/**'
+      - 'spike/NOTES.md'
+      - 'CLAUDE.md'
+      - 'CONTRIBUTING.md'
+      - 'DISTRIBUTION.md'
+      - 'MISTAKES.md'
+      - 'PRODUCT.md'
   pull_request:
     branches: [main, develop]
+    paths-ignore:
+      - 'server/**'
+      - 'showcase/**'
+      - 'mock/**'
+      - 'design-concepts/**'
+      - '.github/workflows/server.yml'
+      - '.github/workflows/release.yml'
+      - '.github/scripts/**'
+      - 'spike/NOTES.md'
+      - 'CLAUDE.md'
+      - 'CONTRIBUTING.md'
+      - 'DISTRIBUTION.md'
+      - 'MISTAKES.md'
+      - 'PRODUCT.md'
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -15,23 +47,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spike
       - run: cargo fmt --check
-      - run: cargo build --release --locked
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
-
-  server:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: server
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: server/package-lock.json
-      - run: npm ci
-      - run: npm run check
-      - run: npm test
