@@ -81,7 +81,7 @@ The first sends nothing: it lists who is due an email and saves both emails to `
 
 ### Invite everyone to a version
 
-`-Invite` sends the invite email instead, by hand only: to every tester whose access runs and who hasn't stopped the emails, whatever the rules above say. Each gets their own set-password link, the install steps, a step that asks for feedback through the Feedback marble or a reply, and the version's six biggest changes. A develop build (`X.Y.Z-dev.N`) is called a develop alpha in the subject, title and first lines. It counts like a release email, so nobody gets it twice for one version, nor the automatic one within 30 days.
+`-Invite` sends the invite email instead, by hand only: to every tester whose access runs and who hasn't stopped the emails, whatever the rules above say. Each gets their own set-password link, the install steps, a step that asks for feedback through the Feedback marble or a reply, and the six biggest changes of every version so far, newest first. A develop build (`X.Y.Z-dev.N`) is called a develop alpha in the subject, title and first lines. It counts like a release email, so nobody gets it twice for one version, nor the automatic one within 30 days.
 
 ```powershell
 ./mail.ps1 0.1.0-dev.1 -Invite

@@ -301,6 +301,17 @@ describe("announcing a release", () => {
 		expect(again.sent).toHaveLength(0);
 	});
 
+	it("shows an invited tester the biggest changes of every version so far, newest first", async () => {
+		await env.DB.prepare("insert into releases (version, notes, published_at) values ('0.4.0-dev.1', '- Older change.', ?)").bind(now() - DAY).run();
+		await invite("new@gmail.com", now() - 10 * DAY, null);
+		const { sent } = mailer();
+		await announce({ version: "0.4.0-dev.2", notes: "- Newest change.", kind: "invite" });
+		const text = sent[0].text;
+		expect(text).toContain("Newest change.");
+		expect(text).toContain("Older change.");
+		expect(text.indexOf("Newest change.")).toBeLessThan(text.indexOf("Older change."));
+	});
+
 	it("leaves an invited tester out of the next release email for a month", async () => {
 		await invite("new@gmail.com", now() - 10 * DAY, null);
 		mailer();

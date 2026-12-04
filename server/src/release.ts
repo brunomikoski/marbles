@@ -146,14 +146,16 @@ async function audience(run: Run): Promise<[Person, Kind][]> {
 async function preview(run: Run): Promise<Response> {
 	const picked = await audience(run);
 	let kinds: Kind[] = ["new", "back"];
+	let releases: Release[] = [run.history[0]];
 	if (run.invite) {
 		kinds = ["invite"];
+		releases = run.history;
 	}
 	const previews = kinds.map((kind) => ({
 		kind,
 		...compose({
 			kind,
-			releases: [run.history[0]],
+			releases,
 			password: `${run.origin}/password/preview`,
 			stop: `${run.origin}/mail/off/preview`,
 			origin: run.origin,
@@ -198,7 +200,10 @@ async function deliver(person: Person, kind: Kind, run: Run): Promise<string | n
 }
 
 function since(person: Person, kind: Kind, history: Stored[]): Release[] {
-	if (kind !== "back") {
+	if (kind === "invite") {
+		return history;
+	}
+	if (kind === "new") {
 		return [history[0]];
 	}
 	const seen = person.seen_at ?? 0;
