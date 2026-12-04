@@ -87,7 +87,7 @@ First dry run, 2026-12-02: `release/0.1.1`, 11 minutes on `windows-latest`. The 
 | Check | Result |
 |---|---|
 | Install | Setup finishes in about 1 s. `current\` holds `island-spike.exe` (2.35 MB) and `dock.exe` (2.59 MB), beside the `Marbles.exe` stub (467 KB) and `Update.exe` (5.2 MB). |
-| First start | A normal install runs the install hook (122 ms), then starts the dock. `--silent` installs without starting it. The first update check ran 0.66 s after the start. On a clean PC with no Claude, Codex or other known app, the dock shows nothing: the first-run card (order of work, step 9) has to fill that. |
+| First start | A normal install runs the install hook (122 ms), then starts the dock. `--silent` installs without starting it. The first update check ran 0.66 s after the start. On a clean PC with no Claude, Codex or other known app, the dock showed nothing. Since 2026-12-03 the starter marbles fill it after sign-in (see "Install and first run"). |
 | Start with Windows | The install hook wrote the `Run` entry for the stub, and Settings > General shows the toggle on. |
 | `marbles-cli update` | "up to date: 0.1.1" in under a second, because the releases repo has no release yet. |
 | What's new | With `data\island-spike.version` set to 0.0.1, the marble showed "Updated to 0.1.1 · What's new", its card listed the changelog, and the marble left when the card closed. |
@@ -272,23 +272,23 @@ In the dock: `fetch.rs` only sends GET with no headers today. Google needs a POS
 
 ### Install and first run
 
-1. **Install.** `Marbles-win-Setup.exe`, as in "Updates". Until the exe is signed, Windows shows "Windows protected your PC"; the invite message tells testers to click More info, then Run anyway.
-2. **First run.** One card rises from the first marble and walks through:
-   1. Sign in with Google.
-   2. Pick calendars: the Google calendar list, the main one ticked.
-   3. Pick marbles: the catalog, with what first-run auto-setup already detects turned on (`catalog::auto_setup`).
-   4. Start Marbles with Windows: on by default.
-   5. Make room: shown only when the free stretch is short, a button that opens Settings > Personalization > Taskbar. The dock never edits taskbar settings itself.
-3. **Claude Code hooks** are offered as a step only when Claude Code is installed, with the `settings.json` backup rule.
+Decided 2026-12-03: no first-run wizard. Its questions already had good answers (the calendars ticked in Google show first, the install turns on Start with Windows, Settings lists every marble), so first run is a few moments on the taskbar instead. Built the same day (`gate.rs`, `catalog::starter`, `integrations/welcome.rs`).
 
-Every step can be skipped, and "Set up Marbles" in the tray menu opens the card again.
+1. **Install.** `Marbles-win-Setup.exe`, as in "Updates", or the install line on the getting-started page, which also runs `marbles-cli setup` for Claude Code. Until the exe is signed, Windows shows "Windows protected your PC"; the invite message tells testers to click More info, then Run anyway.
+2. **Sign in.** The dock shows one marble, "Sign in to Marbles". On a PC that has never signed in, its card rises by itself a second after the start, unless Do Not Disturb, Focus or a pause is on, and sinks after 6 seconds if nobody touches it. After a sign-out it waits for a hover.
+3. **Starter marbles.** Signing in restarts the dock, and the first signed-in start adds the starter set, which grows in from nothing: the AI tools found on the PC (Claude Code, Codex, Antigravity), Calendar (meetings with Google, "Connect calendar" with email), Now playing (only its icon while nothing plays), Feedback (for the beta) and Make it yours. World clock and Markets stay off: they need a choice first, and Make it yours is where the user's AI asks for it.
+4. **Make it yours.** Its card holds "Copy a prompt · for your AI", naming the AI tools on this PC, and "More ideas · in the guide". The prompt tells the agent where `marbles-cli` is and to read `marbles-cli guide` first, then to ask what the user checks often and build only what they pick, so it also works in Codex and Antigravity, which have no Marbles skill. The marble leaves 30 seconds after its card was last seen, like What's new.
+
+A short free stretch is left to the getting-started page ("The marbles turned into small circles"). The dock never edits taskbar settings.
+
+Not built: the starter marbles grow in together, not one after another.
 
 ### Pillar check
 
-- UX first: one "Sign in with Google", one consent screen, and the calendars are there. An uninvited person gets a plain sentence, not an error code.
-- Eye candy: the sign-in marble and the first-run card are new pieces to design; the card rises out of the marble like every other card.
-- Expandable: no change once signed in. Signed out, the inbox is closed, so hooks and scripts reach nothing until sign-in.
-- Blazing fast: one small HTTPS call every 6 hours for the pass. Google calendar calls replace the iCal fetch on the same timer, with smaller bodies. No server sits between the dock and the calendar.
+- UX first: one "Sign in with Google", one consent screen, and the calendars are there. An uninvited person gets a plain sentence, not an error code. The first useful marbles show with nothing to read or pick.
+- Eye candy: the sign-in card rises out of its marble like every other card, and the starter set grows in from nothing after the sign-in restart.
+- Expandable: no change once signed in. Signed out, the inbox is closed, so hooks and scripts reach nothing until sign-in. Make it yours sends the user straight to their own AI.
+- Blazing fast: one small HTTPS call every 6 hours for the pass. Google calendar calls replace the iCal fetch on the same timer, with smaller bodies. No server sits between the dock and the calendar. First run adds one timer that fires once.
 
 ## Order of work
 
@@ -300,7 +300,7 @@ Every step can be skipped, and "Set up Marbles" in the tray menu opens the card 
 6. Worker, D1 tables and `invite.ps1` in `server/`. Done and deployed 2026-12-02 at `https://marbles-api.badawe.workers.dev`, with tests, the Google client ID set, `/` and `/privacy` pages.
 7. Sign-in in the dock: browser sign-in, POST and headers in `fetch.rs`, DPAPI storage, the 6-hour pass, the gate, Sign out in the right-click menu. Built 2026-12-02 (`account.rs`, `gate.rs`, `secure.rs`, `integrations/signin.rs`), with unit tests and a signed-out end-to-end test. A test dock (`SMART_DOCK_PORT`) skips the gate unless `SMART_DOCK_GATE` is set; the gate is a door, not a lock, and the server-backed features are what a copied build cannot use. Left: the founder's first real sign-in, and the `GOOGLE_DESKTOP_CLIENT_SECRET` repository secret before the first tagged release (the release workflow stops without it).
 8. Google as a Calendar source, with calendar picking. Built 2026-12-02: the calendar list every 30 minutes, events every 5, the calendars ticked in Google Calendar shown first, a "Google calendars" picker under the gear, duplicates with an iCal link merged, and "Connect calendar" when the calendar boxes were left unticked. Left: checking it against the founder's real calendars.
-9. First-run card. 1 to 2 days.
+9. First run: the sign-in card rising by itself, the starter marbles and Make it yours, in place of the first-run card. Done 2026-12-03; details under "Install and first run".
 10. First beta release: tag it and send the installer. About 1 hour.
 11. Channels, after the first beta release: the `develop` branch and the `marbles-develop` repo, the nightly workflow, the weekly stable check and the Updates setting. About 1 day.
 12. Before the public launch: code signing (about 2 hours once a certificate is bought), the website with the privacy policy, Google verification (weeks on Google's side), payments and the device limit.

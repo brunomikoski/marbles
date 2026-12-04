@@ -99,6 +99,12 @@ pub fn detect_with(
     found
 }
 
+pub const STARTER: [&str; 4] = ["calendar", "media", "feedback", "welcome"];
+
+pub fn starter(detected: &[String]) -> Vec<String> {
+    detected.iter().cloned().chain(STARTER.map(str::to_string)).collect()
+}
+
 pub fn auto_setup(detected: &[String], lanes: &mut Vec<Vec<String>>) -> Vec<String> {
     let mut added = Vec::new();
     for id in detected {

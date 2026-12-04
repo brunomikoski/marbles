@@ -274,6 +274,35 @@ fn a_signed_out_dock_shows_only_the_sign_in_marble() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_dock_never_signed_in_raises_its_sign_in_card_by_itself() {
+    let dock = Dock::signed_out();
+    let state = dock.wait_for("the sign-in marble", |s| shown(s, "account"));
+    if state["quiet"] == true || state["paused"] == true {
+        assert_eq!(state["card"]["open"], false, "nothing rises by itself in Do Not Disturb: {state}");
+        return;
+    }
+    let state = dock.wait_for("the sign-in card", |s| s["card"]["open"] == true);
+    assert_eq!(state["source"], "account");
+    assert_eq!(state["card"]["notice"], Value::Null, "the card shows the ways to sign in, not a heads-up: {state}");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_make_it_yours_marble_offers_a_prompt_for_the_user_s_own_ai() {
+    let dock = Dock::laid_out(json!({ "lanes": [["welcome"]] }));
+    let state = dock.wait_for("the Make it yours marble", |s| shown(s, "welcome"));
+    assert_eq!(texts_of(&state, "welcome"), ["Make it yours"]);
+    let open: Value = serde_json::from_str(&dock.run(&["card", "open", "welcome"]).out).unwrap();
+    assert_eq!(open["source"], "welcome");
+    assert_eq!(open["sections"][0]["rows"], json!(["welcome|copy", "welcome|guide"]), "{open}");
+    assert_eq!(open["items"][0]["status"]["texts"], json!(["Copy a prompt", "for your AI"]), "{open}");
+    assert_eq!(open["items"][1]["status"]["texts"], json!(["More ideas", "in the guide"]), "{open}");
+    dock.run(&["card", "close"]);
+    assert!(shown(&dock.state(), "welcome"), "seen, it stays a while in case the user looks again");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_session_row_shows_its_name_and_activity() {
     let dock = Dock::start();
     let transcript = std::env::temp_dir().join(format!("smart-dock-e2e-{}.jsonl", std::process::id()));

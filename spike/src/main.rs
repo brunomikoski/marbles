@@ -113,6 +113,7 @@ use integrations::news::News;
 use integrations::report::Report;
 use integrations::signin::SignIn;
 use integrations::sim::Sim;
+use integrations::welcome::Welcome;
 use menu::Answer;
 use popup::{Key, Popup};
 use presence::{Presence, PRESENCE_MSG};
@@ -1172,6 +1173,7 @@ impl App {
             update::FADE_TIMER => self.relaunch(),
             gate::PASS_TIMER => self.renew_pass(),
             gate::RESTART_TIMER => self.relaunch_self(),
+            gate::WELCOME_TIMER => self.welcome(),
             _ => Ok(()),
         }
     }
@@ -1833,7 +1835,7 @@ fn run() -> Result<()> {
     let saved = settings::load();
     let mut offered = group::offered(&saved);
     let offering = offered.len();
-    let (sources, packages, updated, mut plan) = match gated {
+    let (mut sources, packages, updated, mut plan) = match gated {
         true => {
             note!("signed out: only the sign-in marble runs");
             let signin: Box<dyn Integration> = Box::new(SignIn::new(post.clone(), gate::said(), signed.is_some()));
@@ -1938,10 +1940,18 @@ fn run() -> Result<()> {
     let detected = catalog::detect_installed(|exe| presence.running(exe));
     let first_run = saved[settings::DOCK]["lanes"].is_null() && saved[settings::DOCK]["groups"].is_null();
     if !gated && auto_detect && first_run && std::env::var("SMART_DOCK_PORT").is_err() {
-        let added = catalog::auto_setup(&detected, &mut plan);
+        let added = catalog::auto_setup(&catalog::starter(&detected), &mut plan);
         if !added.is_empty() {
             note!("first-run auto-setup enabled: {added:?}");
         }
+    }
+    if !gated && group::of(&plan, Welcome::ID).is_some() {
+        let cli = std::env::current_exe().ok().map(|exe| exe.with_file_name("marbles-cli.exe"));
+        let cli = cli.map(|path| path.display().to_string()).unwrap_or_else(|| "marbles-cli".into());
+        sources.push(Box::new(Welcome::new(&detected, &cli)));
+    }
+    if gated && signed.is_none() && gate::said().is_none() {
+        unsafe { SetTimer(Some(hwnd), gate::WELCOME_TIMER, gate::WELCOME_MS, None) };
     }
     let spots = spot::load(&saved);
 

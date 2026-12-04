@@ -4,10 +4,14 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetTimer, WM_CLOSE};
 
 use crate::account;
 use crate::clock::epoch;
+use crate::integrations::signin::SignIn;
+use crate::quiet::Quiet;
 use crate::App;
 
 pub const PASS_TIMER: usize = 30;
 pub const RESTART_TIMER: usize = 31;
+pub const WELCOME_TIMER: usize = 34;
+pub const WELCOME_MS: u32 = 1000;
 const FADE_MS: u32 = 700;
 const PARENT_WAIT_MS: u32 = 8000;
 const AFTER: &str = "after";
@@ -64,6 +68,21 @@ impl App {
         let every = account::RENEW_EVERY.as_millis() as u32;
         unsafe { SetTimer(Some(self.hwnd), PASS_TIMER, every, None) };
         Ok(())
+    }
+
+    pub(crate) fn welcome(&mut self) -> windows::core::Result<()> {
+        self.stop(WELCOME_TIMER);
+        if self.paused {
+            return Ok(());
+        }
+        if Quiet::read().quiet() {
+            return Ok(());
+        }
+        let Some(lane) = self.lane_of(SignIn::ID) else {
+            return Ok(());
+        };
+        note!("never signed in: the sign-in card rises by itself");
+        self.summon(lane)
     }
 
     pub(crate) fn connect_google(&mut self) {

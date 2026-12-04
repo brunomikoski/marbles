@@ -187,6 +187,7 @@ impl App {
             "source": focus.map(|lane| lane.key()),
             "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
             "paused": self.paused,
+            "quiet": crate::quiet::Quiet::read().quiet(),
             "resting": self.rest.map(crate::rest::Rest::word),
             "refresh": self.refreshers.describe(Instant::now()),
             "bars": self.bars(),
