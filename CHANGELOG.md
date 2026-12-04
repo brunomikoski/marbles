@@ -82,6 +82,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- A card now rises out of its marble as one liquid shape: the join flares smoothly into the card and into the marble, and a small round marble stretches up into its card like a drop instead of hanging from a thin stalk. A marble that needs you lets its colour climb the join and fade softly into the bottom of its card, instead of stopping in a hard line under it.
 - Marbles uses less memory: it now gives back what a card used once the card closes. With five marbles, Task Manager shows about 11 MB after you've opened every card, down from about 15 MB.
 - The sign-in page Marbles opens, the set-password page from your invite, the expired-link page, the stop-emails pages, the showcase door and the privacy policy now have the website's dark look. After you set a password, the page says where to use it: in Marbles, or on your account page. An expired or used password link offers Email me a new link.
 - The getting-started page matches this version: the sign-in card that rises by itself, your first marbles and Make it yours, the Feedback marble, calls on Now playing, and Marbles resting while you play. Its "Ask your AI" part, where Make it yours' "More ideas" leads, now works in Codex and Antigravity as well as Claude Code. The showcase adds pulling a marble off the taskbar and Now playing during a call.

@@ -228,7 +228,7 @@
       },
       {
         "name": "state-tint",
-        "value": "mix toward the state colour at 0.88 * weight * (1 - 0.3*rim); weight 1 in the capsule, climbing the neck and fading 18px into the card's bottom edge within ~50px of the neck",
+        "value": "mix toward the state colour at 0.88 * weight * (1 - 0.3*rim); weight 1 in the capsule, climbing the neck as a soft glow that fades about 26px into the card's bottom edge within ~40px of the neck, never as a hard line",
         "purpose": "Waiting / finished / blocked glass on the Claude island only."
       },
       {

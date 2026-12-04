@@ -23,7 +23,7 @@ use crate::draw::{self, Painter, Rgba};
 use crate::fetch;
 use crate::glass::{argb, Blur, Motion, BLUR_AMOUNT};
 use crate::island::{draw_glyph, glyph_ink, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2};
-use crate::morph::{Frame, Shape, Shell, Spring, TEMPO};
+use crate::morph::{Frame, Shape, Shell, Spring, K, TEMPO};
 use crate::settings::{Choice, Field, Kind};
 use crate::status::Glyph;
 use crate::taskbar::{Edge, Theme};
@@ -788,7 +788,7 @@ impl SettingsSheet {
         let rh = self.rect.h.max(1.0);
         let left = self.anchor.X + (self.rect.x - self.anchor.X) * w / rw;
         let top = self.anchor.Y + (self.rect.y - self.anchor.Y) * h / rh;
-        Shape { cx: left + w / 2.0, cy: top + h / 2.0, hw: w / 2.0, hh: h / 2.0, r: RADIUS.min(w / 2.0).min(h / 2.0), group: 0 }
+        Shape { cx: left + w / 2.0, cy: top + h / 2.0, hw: w / 2.0, hh: h / 2.0, r: RADIUS.min(w / 2.0).min(h / 2.0), group: 0, k: K }
     }
 
     fn draw(&self) -> Result<()> {

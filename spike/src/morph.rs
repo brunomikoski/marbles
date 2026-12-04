@@ -24,12 +24,13 @@ use crate::taskbar::{Edge, Theme};
 
 pub const TEMPO: f32 = 0.72;
 const HEAD_R: f32 = 22.0;
-const K: f32 = 13.0;
+pub const K: f32 = 13.0;
 const SEED_W: f32 = 28.0;
 const SEED_H: f32 = 20.0;
 const RISE_GAP: f32 = 3.0;
 const SINK_DEPTH: f32 = 10.0;
 const NECK: f32 = 38.0;
+const NECK_BLEND: f32 = 28.0;
 pub const SPACE: f32 = 12.0;
 const LIFT: f32 = 2.0;
 const PULL: f32 = 2.5;
@@ -49,7 +50,13 @@ const BURST_REACH: f32 = 30.0;
 const BURST_DOT: f32 = 4.5;
 const POP_END: f32 = BURST_AT + BURST_TIME;
 
-pub type Tinted = (f32, f32, (Rgba, f32));
+pub type Tinted = (f32, f32, (Rgba, f32), Option<f32>);
+const TINT_EDGE: f32 = 2.0;
+const TINT_FULL: f32 = 8.0;
+const TINT_RAMP: [(f32, f32); 5] = [(0.0, 0.0), (0.25, 0.16), (0.5, 0.5), (0.75, 0.84), (1.0, 1.0)];
+const GLOW_REACH: f32 = 44.0;
+const GLOW_RISE: f32 = 34.0;
+const GLOW: [(f32, f32); 7] = [(0.0, 1.0), (0.2, 0.9), (0.4, 0.68), (0.6, 0.4), (0.8, 0.15), (0.92, 0.04), (1.0, 0.0)];
 const CLEAR: Rgba = Rgba(0.0, 0.0, 0.0, 0.0);
 const SHEEN: f32 = 0.6;
 const SHEEN_LEAD: f32 = 0.2;
@@ -126,6 +133,7 @@ pub struct Shape {
     pub hh: f32,
     pub r: f32,
     pub group: u32,
+    pub k: f32,
 }
 
 pub struct Head {
@@ -304,7 +312,7 @@ fn burst(out: &mut Vec<Shape>, cx: f32, cy: f32, t: f32, at: usize) {
     for i in 0..BURST {
         let angle = (i as f32 + 0.5) / BURST as f32 * TAU;
         let group = u32::MAX - 1 - (at * BURST + i) as u32;
-        out.push(Shape { cx: cx + reach * angle.cos(), cy: cy + reach * angle.sin(), hw: r, hh: r, r, group });
+        out.push(Shape { cx: cx + reach * angle.cos(), cy: cy + reach * angle.sin(), hw: r, hh: r, r, group, k: K });
     }
 }
 
@@ -601,7 +609,7 @@ impl Morph {
         self.head.x.to(to, 0.36, 0.82);
     }
 
-    pub fn tints(&self) -> Vec<(f32, f32, (Rgba, f32))> {
+    pub fn tints(&self) -> Vec<Tinted> {
         self.layout(false)
             .into_iter()
             .zip(&self.segments)
@@ -609,7 +617,8 @@ impl Morph {
             .map(|((cx, width), segment)| {
                 let (ink, amount) = segment.tint.tinted();
                 let on = (1.0 - segment.hang.x / self.float_height()).clamp(0.0, 1.0) * segment.ink();
-                (cx, width / 2.0, (ink, amount * on))
+                let neck = (self.head.on && segment.key == self.focus).then(|| self.neck(cx, width).0);
+                (cx, width / 2.0, (ink, amount * on), neck)
             })
             .collect()
     }
@@ -870,7 +879,7 @@ impl Morph {
             let long = (width / 2.0 + swell * 1.5) * size;
             let hw = long + (half - long) * segment.round();
             let cy = self.bar_mid - self.height(segment);
-            out.push(Shape { cx, cy, hw, hh: half, r: half, group });
+            out.push(Shape { cx, cy, hw, hh: half, r: half, group, k: K });
             if let Some(pop) = &segment.pop {
                 burst(&mut out, cx, cy, pop.t, at);
             }
@@ -885,20 +894,25 @@ impl Morph {
         let centre = self.head_centre();
         let r = HEAD_R.min(hh / 2.0).min(hw / 2.0);
         let head_group = focus.map_or(u32::MAX, |f| f.3);
-        out.push(Shape { cx: centre.X, cy: centre.Y, hw: hw / 2.0, hh: hh / 2.0, r, group: head_group });
+        out.push(Shape { cx: centre.X, cy: centre.Y, hw: hw / 2.0, hh: hh / 2.0, r, group: head_group, k: K });
         let Some((cx, width, half, group)) = focus else {
             return out;
         };
         let top = self.bar_mid - half;
         let gap = top - self.head.b.x;
-        let room = (width - 30.0).max(width / 2.0);
-        let nw = NECK.min(hw - 8.0).min(room);
-        let slack = ((width - nw) / 2.0).max(0.0);
-        let nx = self.head.x.x.clamp(cx - slack, cx + slack);
+        let (nx, nw) = self.neck(cx, width);
         if gap > 1.0 && nw > 4.0 {
-            out.push(Shape { cx: nx, cy: (top + self.head.b.x) / 2.0, hw: nw / 2.0, hh: gap / 2.0 + 4.0, r: (nw / 2.0).min(8.0), group });
+            let cy = (top + self.head.b.x) / 2.0;
+            out.push(Shape { cx: nx, cy, hw: nw / 2.0, hh: gap / 2.0 + 4.0, r: (nw / 2.0).min(8.0), group, k: NECK_BLEND });
         }
         out
+    }
+
+    fn neck(&self, cx: f32, width: f32) -> (f32, f32) {
+        let room = (width - 30.0).max(width * 0.75);
+        let nw = NECK.min(self.head.w.x - 8.0).min(room);
+        let slack = ((width - nw) / 2.0).max(0.0);
+        (self.head.x.x.clamp(cx - slack, cx + slack), nw)
     }
 
     fn later(&mut self, ms: f32, cue: Cue) {
@@ -974,7 +988,7 @@ fn field(shapes: &[Shape], x: f32, y: f32) -> f32 {
         let mut d = rbox(x, y, shape);
         for other in &shapes[i + 1..] {
             if other.group == shape.group {
-                d = smin(d, rbox(x, y, other), K);
+                d = smin(d, rbox(x, y, other), shape.k.max(other.k));
             }
         }
         best = best.min(d);
@@ -1318,17 +1332,29 @@ struct Wash {
     tint: SpriteVisual,
     brush: CompositionLinearGradientBrush,
     stops: Vec<(CompositionColorGradientStop, f32)>,
+    glow: SpriteVisual,
+    glow_brush: CompositionRadialGradientBrush,
+    glow_stops: Vec<(CompositionColorGradientStop, f32)>,
 }
 
 impl Wash {
     fn new(comp: &Compositor, wash: &ContainerVisual) -> Result<Self> {
         let clear = argb(0, 0, 0, 0);
-        let brush = linear(comp, &[(0.0, clear), (1.0, clear)])?;
+        let brush = linear(comp, &TINT_RAMP.map(|(offset, _)| (offset, clear)))?;
         let tint = comp.CreateSpriteVisual()?;
         tint.SetBrush(&brush)?;
         wash.Children()?.InsertAtTop(&tint)?;
-        let stops = gradient_stops(&brush.cast()?)?.into_iter().zip([0.0, 1.0]).collect();
-        Ok(Self { tint, brush, stops })
+        let stops = gradient_stops(&brush.cast()?)?.into_iter().zip(TINT_RAMP.map(|(_, weight)| weight)).collect();
+        let glow_brush = comp.CreateRadialGradientBrush()?;
+        glow_brush.SetMappingMode(CompositionMappingMode::Absolute)?;
+        for (offset, _) in GLOW {
+            glow_brush.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(offset, clear)?)?;
+        }
+        let glow = comp.CreateSpriteVisual()?;
+        glow.SetBrush(&glow_brush)?;
+        wash.Children()?.InsertAtTop(&glow)?;
+        let glow_stops = gradient_stops(&glow_brush.cast()?)?.into_iter().zip(GLOW.map(|(_, weight)| weight)).collect();
+        Ok(Self { tint, brush, stops, glow, glow_brush, glow_stops })
     }
 }
 
@@ -1494,12 +1520,14 @@ impl Shell {
             washes.push(Wash::new(&self.comp, &self.wash)?);
         }
         for (at, wash) in washes.iter().enumerate() {
-            let Some(&(tx, half, (ink, amount))) = tints.get(at) else {
+            let Some(&(tx, half, (ink, amount), neck)) = tints.get(at) else {
                 wash.tint.SetIsVisible(false)?;
+                wash.glow.SetIsVisible(false)?;
                 continue;
             };
             if amount <= 0.0 {
                 wash.tint.SetIsVisible(false)?;
+                wash.glow.SetIsVisible(false)?;
                 continue;
             }
             let reach = half + K / 2.0;
@@ -1510,8 +1538,25 @@ impl Shell {
             wash.tint.SetIsVisible(true)?;
             wash.tint.SetOffset(Vector3::new(corner.X, corner.Y, 0.0))?;
             wash.tint.SetSize(extent)?;
-            aim(&wash.brush, from(corner, tx, bar - 4.0), from(corner, tx, bar + 6.0))?;
+            aim(&wash.brush, from(corner, tx, bar + TINT_EDGE), from(corner, tx, bar + TINT_FULL))?;
             for (stop, weight) in &wash.stops {
+                stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount * weight)))?;
+            }
+            let Some(nx) = neck else {
+                wash.glow.SetIsVisible(false)?;
+                continue;
+            };
+            let centre = window(nx, bar + TINT_EDGE);
+            let rim = window(nx + GLOW_REACH, bar + TINT_EDGE + GLOW_RISE);
+            let radius = Vector2::new((rim.X - centre.X).abs(), (rim.Y - centre.Y).abs());
+            let corner = Vector2::new((centre.X - radius.X).floor(), (centre.Y - radius.Y).floor());
+            let extent = Vector2::new((centre.X + radius.X).ceil() - corner.X, (centre.Y + radius.Y).ceil() - corner.Y);
+            wash.glow.SetIsVisible(true)?;
+            wash.glow.SetOffset(Vector3::new(corner.X, corner.Y, 0.0))?;
+            wash.glow.SetSize(extent)?;
+            wash.glow_brush.SetEllipseCenter(Vector2::new(centre.X - corner.X, centre.Y - corner.Y))?;
+            wash.glow_brush.SetEllipseRadius(radius)?;
+            for (stop, weight) in &wash.glow_stops {
                 stop.SetColor(color(Rgba(ink.0, ink.1, ink.2, amount * weight)))?;
             }
         }
@@ -2023,9 +2068,9 @@ mod tests {
 
     #[test]
     fn islands_far_apart_are_traced_one_by_one() {
-        let a = Shape { cx: 60.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 0 };
-        let b = Shape { cx: 3000.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 1 };
-        let near = Shape { cx: 172.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 2 };
+        let a = Shape { cx: 60.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 0, k: K };
+        let b = Shape { cx: 3000.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 1, k: K };
+        let near = Shape { cx: 172.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 2, k: K };
         let found = clusters(&[a, b, near]);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].len(), 2);
@@ -2034,17 +2079,17 @@ mod tests {
 
     #[test]
     fn a_tracer_keeps_still_islands_and_traces_the_same_outline_as_a_fresh_one() {
-        let still = Shape { cx: 60.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 0 };
+        let still = Shape { cx: 60.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 0, k: K };
         let mut tracer = Tracer::default();
         for (cx, hw, scale) in [(800.0, 60.0, 1.25), (802.5, 64.0, 1.25), (802.5, 64.0, 1.25), (802.5, 64.0, 1.5), (140.0, 64.0, 1.5)] {
-            let moving = Shape { cx, cy: 40.0, hw, hh: 16.0, r: 16.0, group: 1 };
+            let moving = Shape { cx, cy: 40.0, hw, hh: 16.0, r: 16.0, group: 1, k: K };
             assert_eq!(tracer.trace(&[still, moving], scale), trace(&[still, moving], scale), "at {cx} {hw} {scale}");
         }
     }
 
     #[test]
     fn the_outline_follows_the_capsule_edge() {
-        let capsule = Shape { cx: 100.0, cy: 40.0, hw: 60.0, hh: 16.0, r: 16.0, group: 0 };
+        let capsule = Shape { cx: 100.0, cy: 40.0, hw: 60.0, hh: 16.0, r: 16.0, group: 0, k: K };
         let scale = 1.25;
         let loops = trace(&[capsule], scale);
         assert_eq!(loops.len(), 1);
@@ -2056,12 +2101,27 @@ mod tests {
 
     #[test]
     fn neighbouring_islands_do_not_pull_each_other_in_the_field() {
-        let a = Shape { cx: 60.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 0 };
-        let b = Shape { cx: 172.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 1 };
+        let a = Shape { cx: 60.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 0, k: K };
+        let b = Shape { cx: 172.0, cy: 40.0, hw: 50.0, hh: 16.0, r: 16.0, group: 1, k: K };
         let mid_x = 116.0;
         let d = field(&[a, b], mid_x, 40.0);
         assert!((d - 6.0).abs() < 1e-4, "expected exact midpoint distance 6.0, got {d}");
         assert_eq!(trace(&[a, b], 1.25).len(), 2);
+    }
+
+    #[test]
+    fn only_the_island_whose_card_is_open_lets_its_tint_climb_the_neck() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 108.0, 120.0), ("b", 260.0, 80.0)]));
+        settle(&mut morph);
+        assert!(morph.tints().iter().all(|tint| tint.3.is_none()), "no card, no climb");
+        morph.focus("a");
+        morph.rise(CARD);
+        settle(&mut morph);
+        let neck = morph.shapes().iter().find(|shape| shape.k == NECK_BLEND).map(|shape| shape.cx);
+        assert!(neck.is_some(), "the open card grows a neck");
+        let climbs: Vec<Option<f32>> = morph.tints().iter().map(|tint| tint.3).collect();
+        assert_eq!(climbs, vec![neck, None]);
     }
 
     #[test]
