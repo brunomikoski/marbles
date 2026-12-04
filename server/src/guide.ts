@@ -41,6 +41,10 @@ h2{margin:0 0 16px;font:700 clamp(28px,3.4vw,40px)/1.08 var(--disp);letter-spaci
 .cmd pre{margin:0;padding:14px 100px 14px 16px;font:14px/1.6 var(--mono);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .cmd button{position:absolute;top:9px;right:9px;font:600 13px var(--ui);color:#0b111d;background:var(--acc);border:0;border-radius:980px;padding:6px 15px;cursor:pointer}
 .cmd button:hover{background:#c4e4ff}
+.get{display:inline-flex;align-items:center;height:48px;margin:20px 0 6px;padding:0 24px;border-radius:24px;background:var(--acc);color:#0b111d;font:600 16px var(--ui);text-decoration:none;transition:background .2s,transform .2s}
+.get:hover{background:#c4e4ff}
+.get:active{transform:scale(.97)}
+h3{margin:30px 0 8px;font:700 20px/1.2 var(--disp);color:var(--ink)}
 details{margin-top:18px;color:var(--ink2)}
 summary{cursor:pointer;color:var(--ink);font-weight:600}
 details ol{margin:12px 0 0;padding-left:1.3rem}
@@ -129,20 +133,16 @@ ${desk}
 <section class="band alt" id="install"><div class="wrap">
 <h2>Install</h2>
 <p class="say">You need Windows 11, the email your invite went to, and some free room on the taskbar beside your app icons. Marbles never covers them.</p>
+<a class="get" href="/download">Download Marbles</a>
 <ol class="steps">
-<li>Open <b>PowerShell</b>: press the Windows key, type PowerShell and press Enter.</li>
-<li>Paste this line and press Enter.${command(line)}It downloads the latest Marbles and installs it. If Claude Code is on your PC, it also connects it to Marbles and teaches Claude how to build marbles, after saving a backup of Claude's settings.</li>
+<li>Run <b>Marbles-win-Setup.exe</b>. If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>. Marbles isn't signed with a certificate yet during the beta.</li>
 <li>Click the <b>Sign in to Marbles</b> marble on your taskbar and pick Google or email. With Google, allow calendar access to see your meetings.</li>
 </ol>
-<p class="say">Rather ask Claude? Paste this into Claude Code, or the Code tab of the Claude Desktop app:</p>
+<h3>Use Claude Code?</h3>
+<p class="say">Install with this line in PowerShell instead: press the Windows key, type PowerShell, press Enter and paste it. It downloads and installs Marbles too, then connects Claude Code to it and teaches Claude how to build marbles, after saving a backup of Claude's settings. It's safe to run again, so installed Marbles already? Run it to connect Claude Code.</p>
+${command(line)}
+<p class="say">Or paste this into Claude Code, or the Code tab of the Claude Desktop app:</p>
 ${command(prompt)}
-<details><summary>Install by hand instead</summary>
-<ol>
-<li>Run <b>Marbles-win-Setup.exe</b> from your invite.</li>
-<li>If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>. Marbles isn't signed with a certificate yet during the beta.</li>
-<li>To connect Claude Code later, paste the line above into PowerShell. It's safe to run again.</li>
-</ol>
-</details>
 <p class="note">Marbles starts with Windows from then on and updates itself in the background. To stop it starting with Windows, open Marbles Settings, General.</p>
 </div></section>
 

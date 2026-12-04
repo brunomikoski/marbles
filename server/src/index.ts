@@ -1,10 +1,11 @@
 import { verify } from "./google";
-import { guide, installScript } from "./guide";
+import { guide, icon, installScript } from "./guide";
 import { home, join } from "./home";
 import { encode, sha256 } from "./jwt";
 import { privacy } from "./pages";
 import { issue } from "./pass";
 import { passwordPage, redeem, setPassword, signInPage, signInWithPassword } from "./password";
+import { announce, OFF, SETUP_URL, stop, stopPage } from "./release";
 import { Device, file } from "./reports";
 import { html, reply } from "./respond";
 import { enterShowcase, showcase } from "./showcase";
@@ -14,6 +15,8 @@ export interface Env {
 	GOOGLE_CLIENT_IDS: string;
 	PASS_KEY: string;
 	SHOWCASE_PASSWORD?: string;
+	EMAIL: SendEmail;
+	RELEASE_KEY?: string;
 }
 
 interface Access {
@@ -22,6 +25,7 @@ interface Access {
 
 const NAME_LIMIT = 64;
 const PASSWORD = /^\/password\/([A-Za-z0-9_-]{43})$/;
+const MARK = Uint8Array.from(atob(icon.slice(icon.indexOf(",") + 1)), (char) => char.charCodeAt(0));
 
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
@@ -35,6 +39,13 @@ export default {
 		if (password && request.method === "POST") {
 			return setPassword(password[1], request, env.DB, now);
 		}
+		const off = OFF.exec(path);
+		if (off && request.method === "GET") {
+			return stopPage(off[1], env.DB);
+		}
+		if (off && request.method === "POST") {
+			return stop(off[1], env.DB);
+		}
 		switch (`${request.method} ${path}`) {
 			case "POST /v1/session":
 				return signIn(request, env, now);
@@ -44,6 +55,8 @@ export default {
 				return signOut(request, env);
 			case "POST /v1/report":
 				return report(request, env, now);
+			case "POST /v1/release":
+				return release(request, env, now, url.origin);
 			case "GET /signin":
 				return signInPage(url);
 			case "POST /signin":
@@ -58,6 +71,10 @@ export default {
 				return html(guide(url.origin));
 			case "GET /install.ps1":
 				return installScript(url.origin);
+			case "GET /download":
+				return Response.redirect(SETUP_URL, 302);
+			case "GET /mark.png":
+				return new Response(MARK, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
 			case "GET /showcase":
 				return showcase(request, env.SHOWCASE_PASSWORD ?? "");
 			case "POST /showcase":
@@ -106,9 +123,17 @@ async function admit(email: string, device: unknown, env: Env, now: number): Pro
 	if (typeof device === "string") {
 		name = device.slice(0, NAME_LIMIT);
 	}
-	await env.DB.prepare("insert into devices (id, email, token_hash, name, created_at, seen_at) values (?, ?, ?, ?, ?, ?)")
-		.bind(id, email, await sha256(token), name, now, now)
-		.run();
+	await env.DB.batch([
+		env.DB.prepare("insert into devices (id, email, token_hash, name, created_at, seen_at) values (?, ?, ?, ?, ?, ?)").bind(
+			id,
+			email,
+			await sha256(token),
+			name,
+			now,
+			now,
+		),
+		env.DB.prepare("update invites set seen_at = ? where email = ?").bind(now, email),
+	]);
 	const pass = await issue(email, id, env.PASS_KEY, now);
 	return Response.json({ email, device_token: token, pass: pass.token, expires_at: pass.expires });
 }
@@ -122,7 +147,10 @@ async function renew(request: Request, env: Env, now: number): Promise<Response>
 	if (ended) {
 		return ended;
 	}
-	await env.DB.prepare("update devices set seen_at = ? where id = ?").bind(now, device.id).run();
+	await env.DB.batch([
+		env.DB.prepare("update devices set seen_at = ? where id = ?").bind(now, device.id),
+		env.DB.prepare("update invites set seen_at = ? where email = ?").bind(now, device.email),
+	]);
 	const pass = await issue(device.email, device.id, env.PASS_KEY, now);
 	return Response.json({ email: device.email, pass: pass.token, expires_at: pass.expires });
 }
@@ -133,6 +161,25 @@ async function report(request: Request, env: Env, now: number): Promise<Response
 		return removed();
 	}
 	return file(await read(request), device, env.DB, now);
+}
+
+async function release(request: Request, env: Env, now: number, origin: string): Promise<Response> {
+	if (!(await releaseKey(request, env))) {
+		return reply(401, "bad_key", "Send the release key as a bearer token.");
+	}
+	return announce(await read(request), env.DB, env.EMAIL, now, origin);
+}
+
+async function releaseKey(request: Request, env: Env): Promise<boolean> {
+	const key = env.RELEASE_KEY ?? "";
+	if (!key) {
+		return false;
+	}
+	const token = bearer(request);
+	if (!token) {
+		return false;
+	}
+	return (await sha256(token)) === (await sha256(key));
 }
 
 async function signedIn(request: Request, env: Env): Promise<(Device & Access) | null> {

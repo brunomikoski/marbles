@@ -77,7 +77,7 @@ function shell(join: string): string {
 ${join}
 ${desk}
 </div></section>
-<footer><div class="wrap note"><a href="/guide">Getting started</a> · <a href="/privacy">Privacy policy</a></div></footer>
+<footer><div class="wrap note"><a href="/guide">Getting started</a> · <a href="/download">Download</a> · <a href="/privacy">Privacy policy</a></div></footer>
 ${send}
 </body>
 </html>`;

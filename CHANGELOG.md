@@ -6,6 +6,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- Marbles writes to testers who need a nudge when a new version comes out. Invited but never signed in: the steps to install and sign in, with a fresh link to set a password. Marbles hasn't run for two weeks: it updates itself the moment it starts. Both emails have the website's look, the marble you'll see on your taskbar, a Download Marbles button and the version's biggest changes. At most one a month, none after three without coming back, and a link in each stops them for good. Anyone using Marbles gets no email: their taskbar already shows What's new.
+- marbles.bar/download downloads the latest Marbles, and the getting-started page now starts with a Download Marbles button, no PowerShell needed. The PowerShell line stays for Claude Code users, since it also connects Claude.
 - First start, without a setup wizard. On a PC that has never signed in, the "Sign in to Marbles" card rises by itself a second after Marbles starts (not in Do Not Disturb or Focus). After you sign in, your first marbles grow in: the AI tools found on your PC, your calendar, what's playing, Feedback and "Make it yours". Make it yours copies a prompt for Claude Code, Codex or Antigravity: your AI asks what you check every day and builds only the marbles you pick. It leaves once you've looked at it. `marbles-cli state` now says `"quiet": true` while Do Not Disturb, Focus or presentation mode is on.
 - An invite can last for a set time, a year for example, or for life, as every beta tester's does. When a time-limited invite runs out, Marbles signs out within 6 hours and says on which day the access ended and how to get more time, and signing in again says the same.
 - Game mode. While a game or any other app is fullscreen on any screen, or the PC is locked, Marbles rests: it stops every fetch, refresh script, update check and rotation, and asks Windows to run it in efficiency mode at low priority with its memory first to go. When you leave the game or unlock, it catches up once and carries on. `marbles-cli state` says `"resting": "fullscreen"` or `"locked"`.
@@ -94,6 +96,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Starting Marbles while it already runs no longer starts a second copy that can't sign in or show anything. The running Marbles opens its card instead, so clicking Marbles in the Start menu again always shows where it is.
 - Right-clicking a marble you just pointed at no longer opens its card behind the menu. Pressing the right button cancels the card that was about to rise, and no card rises while the menu or settings are open.
 - `marbles-cli shot` now saves what the screen shows, so the AI that builds your marble sees its motion too: a blinking caret, a sweeping bar, a glow. Before, it showed the card as it was when the card was last drawn. `marbles-cli shot <file.png> <frames> <ms>` takes several pictures, ms apart, to check an animation.
 - A taskbar with no marbles on it now shows the first one you add. Before, when Marbles started with nothing to show (say, your only marble belongs to an app that is closed), a marble picked under Show never appeared.

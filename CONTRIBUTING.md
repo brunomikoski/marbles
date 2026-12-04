@@ -48,15 +48,16 @@ Develop builds need no steps: a workflow builds `develop` every night it changed
 
 1. Branch `release/X.Y.Z` from `develop`.
 2. Set `version` in `spike/Cargo.toml` to `X.Y.Z`.
-3. In `CHANGELOG.md`, move Unreleased under `## [X.Y.Z] - YYYY-MM-DD`.
-4. On a Windows desktop, run `cargo test --release -- --include-ignored`. Every test must pass.
-5. Push the branch. The Release workflow checks the version and the changelog, builds, tests and packs the installer without publishing it. Download `Marbles-X.Y.Z` from the run and install it in Windows Sandbox.
-6. Walk the manual checks in `spike/NOTES.md` ("Still to test") that touch this release, and attach `marbles-cli shot` captures to the pull request.
-7. Merge into `main`, tag `vX.Y.Z` and push the tag. The Release workflow publishes to [brunomikoski/marbles-releases](https://github.com/brunomikoski/marbles-releases). Merge `main` back into `develop`.
+3. In `CHANGELOG.md`, move Unreleased under `## [X.Y.Z] - YYYY-MM-DD`, with the changes people will care about most first: release emails show the first six.
+4. Read the section against the getting-started page (`server/src/guide.ts`) and the showcase (`showcase/index.html`), and fix what no longer matches the app. Preview the release emails with `./server/mail.ps1 X.Y.Z` and open the two files it saves.
+5. On a Windows desktop, run `cargo test --release -- --include-ignored`. Every test must pass.
+6. Push the branch. The Release workflow checks the version and the changelog, builds, tests and packs the installer without publishing it. Download `Marbles-X.Y.Z` from the run and install it in Windows Sandbox.
+7. Walk the manual checks in `spike/NOTES.md` ("Still to test") that touch this release, and attach `marbles-cli shot` captures to the pull request.
+8. Deploy the Worker (`npx wrangler deploy` from `server/`), so the guide and showcase are current when the emails go out. Merge into `main`, tag `vX.Y.Z` and push the tag. The Release workflow publishes to [brunomikoski/marbles-releases](https://github.com/brunomikoski/marbles-releases), then emails the testers who need a nudge. Merge `main` back into `develop`.
 
 A hotfix takes the same steps from `hotfix/X.Y.Z`, branched from `main`, and merges into `develop` after the tag.
 
-The workflows need one repository secret, `RELEASES_TOKEN`: a fine-grained personal access token with access to `brunomikoski/marbles-releases` only (plus `brunomikoski/marbles-develop` once the Develop channel exists) and Contents set to "Read and write". Set it with `gh secret set RELEASES_TOKEN --repo brunomikoski/taslkbar-island`. Details: `DISTRIBUTION.md`, "Releases".
+The workflows need one repository secret, `RELEASES_TOKEN`: a fine-grained personal access token with access to `brunomikoski/marbles-releases` only (plus `brunomikoski/marbles-develop` once the Develop channel exists) and Contents set to "Read and write". Set it with `gh secret set RELEASES_TOKEN --repo brunomikoski/taslkbar-island`. Details: `DISTRIBUTION.md`, "Releases". The release emails need a second, `RELEASE_KEY`, which the Worker holds too; without it the workflow skips them. Setup: `server/README.md`, "Release emails".
 
 ## Versions
 

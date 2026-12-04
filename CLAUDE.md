@@ -14,7 +14,7 @@ Run these from `spike/`.
 - Full check before a release, on a Windows desktop: `cargo test --release -- --include-ignored`. It starts its own test docks on the first free port from 47831 to 47850, so the real dock and another session's test run can keep running. It also runs the real Claude Code CLI (one Haiku turn, with the hooks from `~/.claude/settings.json` moved to the test port) and the Codex app's own CLI (one `codex exec` turn), so both must be installed and signed in; each check spends one short turn of that tool's usage and leaves its session in a `marbles-claude-check` or `marbles-codex-check` folder.
 - Drive a running dock: `./target/release/marbles-cli.exe help`. Commands: `state`, `send`, `card open|close`, `press`, `move`, `pointer`, `shot`, `quit`.
 
-The sign-in server (Cloudflare Worker) is in `server/`. From there: `npm test`, `npm run check`, and `./invite.ps1 name@gmail.com` to invite someone. Deploy steps are in `server/README.md`.
+The sign-in server (Cloudflare Worker) is in `server/`. From there: `npm test`, `npm run check`, `./invite.ps1 name@gmail.com` to invite someone, and `./mail.ps1 X.Y.Z` to preview a version's release emails. Deploy steps are in `server/README.md`.
 
 ## Pillars
 
@@ -48,6 +48,7 @@ Say in the pull request which pillar the change serves and what it costs the oth
 - Claude Code is the reference AI island. Claude Code, Codex and Antigravity share one core, `spike/src/integrations/agent.rs`: build an AI-island feature there, and keep each tool's file to turning its own events into the core's. `spike/src/integrations/parity.rs` runs the same scenarios against all three and lists each tool's gaps. A new feature adds its scenario there; a tool whose events cannot feed it adds the gap, named in the pull request and the commit.
 - Follow the rules under `## Testing` for unit and property tests. New visible behaviour gets an end-to-end test in `spike/tests/dock.rs`, or at least a `marbles-cli shot` you have looked at.
 - A visual change is not done until you have seen it. If you could not look, say "not seen".
+- Keep the getting-started page (`server/src/guide.ts`) and the showcase (`showcase/index.html`) true to the app. A change that alters how Marbles is installed, signed in to or used updates the guide in the same commit; a feature worth showing friends gets its place in the showcase. Both go live with `npx wrangler deploy` from `server/`, and the release checklist in `CONTRIBUTING.md` checks them again.
 - A task is not done until it is pushed. When you finish, commit your own files and push, without asking. Until the first release, that is straight to `main`.
 
 ## Gotchas

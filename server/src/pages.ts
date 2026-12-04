@@ -1,4 +1,4 @@
-const CONTACT = "badawe@gmail.com";
+export const CONTACT = "badawe@gmail.com";
 export const PASSWORD_ROUNDS = 600_000;
 export const PASSWORD_SALT = "marbles:";
 
@@ -138,6 +138,29 @@ export const brokenSignIn = page(
 <p>Go back to Marbles and pick Sign in with email again.</p>`,
 );
 
+export function mailOff(email: string): string {
+	return page(
+		"Stop Marbles emails",
+		`<h1>Stop these emails?</h1>
+<p class="muted">Marbles writes to ${escape(email)} when a new version is out and you haven't used Marbles in a while, at most once a month.</p>
+<form method="post">
+<button type="submit">Stop emails</button>
+</form>`,
+	);
+}
+
+export const mailStopped = page(
+	"Emails stopped",
+	`<h1>Done</h1>
+<p>Marbles won't email you about new versions again. Your invite and your marbles stay as they are. You can close this tab.</p>`,
+);
+
+export const mailLinkBroken = page(
+	"Link not found",
+	`<h1>This link doesn't work</h1>
+<p>It may have been cut short. Open it again from the email.</p>`,
+);
+
 export function showcaseGate(error: string): string {
 	return page(
 		"Marbles showcase",
@@ -180,6 +203,9 @@ export const privacy = page(
 </ul>
 <p>Marbles' use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
 
+<h2>Emails from Marbles</h2>
+<p>Our server notes when Marbles on any of your PCs last checked in. When a new version comes out and you haven't signed in yet, or Marbles hasn't run for two weeks, we email you what's new: at most once a month, and never again after three emails while you haven't used Marbles. Each email has a link that stops them for good. The emails are sent through Cloudflare.</p>
+
 <h2>Crash reports and feedback</h2>
 <p>If Marbles closes unexpectedly, it asks whether to send a report the next time it starts. The Feedback marble sends what you type in it when you pick Send. Only then, our server keeps:</p>
 <ul>
@@ -192,7 +218,7 @@ export const privacy = page(
 <p>Marbles leaves your calendar out of its log, so a report never carries calendar data. Reports are read only to fix and improve Marbles, and deleted after 90 days.</p>
 
 <h2>Who else sees your data</h2>
-<p>Only the services that run Marbles: Cloudflare, which hosts the server, and Google, if you sign in with Google or connect your Google Calendar.</p>
+<p>Only the services that run Marbles: Cloudflare, which hosts the server and sends our emails, and Google, if you sign in with Google or connect your Google Calendar.</p>
 
 <h2>Removing your data</h2>
 <p>Signing out in Marbles deletes that PC's record. To delete everything, email <a href="mailto:${CONTACT}">${CONTACT}</a>: your place on the invite list, your invite, your password, every PC record and every report are deleted within 7 days. You can also remove Marbles' access to your Google account at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>

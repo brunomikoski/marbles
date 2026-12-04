@@ -1,0 +1,281 @@
+import { escape } from "./pages";
+
+export const RELEASES = "https://github.com/brunomikoski/marbles-releases/releases";
+export const SHOWN = 6;
+const HEADLINE_LIMIT = 160;
+const TERSE = 24;
+
+export type Kind = "new" | "back";
+
+export interface Release {
+	version: string;
+	notes: string;
+}
+
+export interface Letter {
+	kind: Kind;
+	releases: Release[];
+	password: string;
+	stop: string;
+	origin: string;
+}
+
+export interface Mail {
+	subject: string;
+	html: string;
+	text: string;
+}
+
+const UI = "'Segoe UI Variable Text','Segoe UI',Inter,-apple-system,Roboto,Helvetica,Arial,sans-serif";
+const DISPLAY = "'Segoe UI Variable Display','Segoe UI',Inter,-apple-system,Roboto,Helvetica,Arial,sans-serif";
+const MONO = "'Cascadia Mono',Consolas,Menlo,monospace";
+const BG = "#070b14";
+const INK = "#f3f5fa";
+const INK2 = "#a9afba";
+const INK3 = "#8a8f99";
+const RULE = "#20232c";
+const ACC = "#9fd4ff";
+const GLASS = "#1b2231";
+const DONE = "#30D158";
+
+export function headlines(notes: string): string[] {
+	return notes
+		.split("\n")
+		.filter((line) => line.startsWith("- "))
+		.map((line) => headline(line.slice(2).trim()))
+		.filter((line) => line.length > 0);
+}
+
+function headline(item: string): string {
+	let sentence = first(item);
+	if (sentence.length < TERSE) {
+		sentence = `${sentence} ${first(item.slice(sentence.length).trim())}`.trim();
+	}
+	if (sentence.length <= HEADLINE_LIMIT) {
+		return sentence;
+	}
+	const cut = sentence.slice(0, HEADLINE_LIMIT - 1);
+	return `${cut.slice(0, cut.lastIndexOf(" "))}…`;
+}
+
+function first(text: string): string {
+	return (/^(.+?[.!?])(?=\s)/.exec(text)?.[1] ?? text).replace(/:$/, ".");
+}
+
+function inline(md: string): string {
+	return escape(md)
+		.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+		.replace(/\*\*([^*]+)\*\*/g, "$1")
+		.replace(/`([^`]+)`/g, `<span style="font-family:${MONO};font-size:14px;color:${INK};">$1</span>`);
+}
+
+function plain(md: string): string {
+	return md
+		.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+		.replace(/\*\*([^*]+)\*\*/g, "$1")
+		.replace(/`([^`]+)`/g, "$1");
+}
+
+interface News {
+	title: string;
+	lines: string[];
+	total: number;
+	link: string;
+}
+
+function news(releases: Release[]): News {
+	const all = releases.flatMap((release) => headlines(release.notes));
+	let title = `What's new in ${releases[0].version}`;
+	let link = `${RELEASES}/tag/v${releases[0].version}`;
+	if (releases.length > 1) {
+		title = "What's new since you last used Marbles";
+		link = RELEASES;
+	}
+	return { title, lines: all.slice(0, SHOWN), total: all.length, link };
+}
+
+interface Words {
+	subject: string;
+	lede: string;
+	why: string;
+	marble: string;
+}
+
+function words(letter: Letter): Words {
+	const version = letter.releases[0].version;
+	if (letter.kind === "new") {
+		return {
+			subject: `Marbles ${version} is out, and your spot is waiting`,
+			lede: "Your invite to the Marbles beta is still open. Installing takes about two minutes, and you'll see the marble below on your taskbar.",
+			why: "You get this because you're invited to the Marbles beta and haven't signed in yet.",
+			marble: `<b style="font-weight:600;">Sign in to Marbles</b>`,
+		};
+	}
+	return {
+		subject: `What's new in Marbles ${version}`,
+		lede: `Marbles hasn't run on your PC for a while. It updates itself when it starts: open it from the Start menu and ${version} arrives on its own. Removed it? Download it again.`,
+		why: "You get this because you're invited to the Marbles beta and Marbles hasn't run on your PC lately.",
+		marble: `<span style="color:${DONE};font-weight:700;">&#10003;</span>&nbsp;&nbsp;<b style="font-weight:600;">Updated to ${escape(version)}</b>&nbsp;&nbsp;<span style="color:#bcc0c8;">What's new</span>`,
+	};
+}
+
+interface Step {
+	lead: string;
+	rest: string;
+	text: string;
+}
+
+function steps(letter: Letter): Step[] {
+	if (letter.kind === "back") {
+		return [];
+	}
+	let password = "";
+	let passwordText = "";
+	if (letter.password) {
+		password = ` No password yet? <a href="${letter.password}" style="color:${ACC};">Set one</a>. The link works once, for 7 days.`;
+		passwordText = ` No password yet? Set one, once, within 7 days: ${letter.password}`;
+	}
+	const guide = `${letter.origin}/guide`;
+	return [
+		{
+			lead: "Run the download",
+			rest: `, Marbles-win-Setup.exe. If Windows says "Windows protected your PC", click More info, then Run anyway: Marbles isn't signed with a certificate yet during the beta.`,
+			text: `Run the download, Marbles-win-Setup.exe. If Windows says "Windows protected your PC", click More info, then Run anyway.`,
+		},
+		{
+			lead: "Click Sign in to Marbles",
+			rest: ` on your taskbar and pick Google or email.${password}`,
+			text: `Click Sign in to Marbles on your taskbar and pick Google or email.${passwordText}`,
+		},
+		{
+			lead: "Hover a marble",
+			rest: ` to see more, and drag it to move it. <a href="${guide}" style="color:${ACC};">Getting started</a> shows the rest.`,
+			text: `Hover a marble to see more, and drag it to move it. Getting started shows the rest: ${guide}`,
+		},
+	];
+}
+
+export function compose(letter: Letter): Mail {
+	const said = words(letter);
+	const told = news(letter.releases);
+	const listed = steps(letter);
+	const version = letter.releases[0].version;
+	const download = `${letter.origin}/download`;
+	const title = `Marbles ${version} is out`;
+	return {
+		subject: said.subject,
+		html: page(said, told, listed, letter, title, download),
+		text: text(said, told, listed, letter, title, download),
+	};
+}
+
+function page(said: Words, told: News, listed: Step[], letter: Letter, title: string, download: string): string {
+	const preheader = plain(told.lines[0] ?? said.lede);
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="supported-color-schemes" content="dark">
+<title>${escape(said.subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:${BG};">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escape(preheader)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${BG}" style="background-color:${BG};background-image:linear-gradient(${BG},${BG});">
+<tr><td align="center" style="padding:32px 16px 40px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font-family:${UI};color:${INK};">
+<tr><td style="padding:0 0 28px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td style="padding:0 10px 0 0;vertical-align:middle;"><img src="${letter.origin}/mark.png" width="24" height="24" alt="" style="display:block;border:0;"></td>
+<td style="vertical-align:middle;font:700 18px/24px ${DISPLAY};color:${INK};">Marbles</td>
+</tr></table></td></tr>
+<tr><td style="padding:0 0 14px;font:700 36px/1.05 ${DISPLAY};letter-spacing:-0.02em;color:${INK};">${escape(title)}</td></tr>
+<tr><td style="padding:0 0 24px;font:17px/1.55 ${UI};color:${INK2};">${escape(said.lede)}</td></tr>
+<tr><td style="padding:0 0 28px;">${desk(said.marble)}</td></tr>
+<tr><td style="padding:0 0 ${gap(listed)};">${button(download)}</td></tr>
+${stepRows(listed)}
+${newsRows(told)}
+<tr><td style="padding:28px 0 0;border-top:1px solid ${RULE};font:13px/1.6 ${UI};color:${INK3};">${escape(said.why)} We write at most once a month, only when there's a new version. <a href="${letter.stop}" style="color:${INK3};">Stop these emails</a>. Questions? Reply to this email.</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>`;
+}
+
+function gap(listed: Step[]): string {
+	if (listed.length === 0) {
+		return "36px";
+	}
+	return "28px";
+}
+
+function desk(marble: string): string {
+	const app = (colour: string) =>
+		`<td width="22" height="22" bgcolor="${colour}" style="width:22px;height:22px;border-radius:6px;background-color:${colour};font-size:0;line-height:0;">&nbsp;</td><td width="12" style="width:12px;font-size:0;">&nbsp;</td>`;
+	return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#16283e" style="border-radius:14px;background-color:#16283e;background-image:radial-gradient(120% 120% at 18% 0%,#33557a 0,#16283e 42%,#0d1626 78%);">
+<tr><td height="96" style="height:96px;font-size:0;line-height:0;">&nbsp;</td></tr>
+<tr><td bgcolor="#202022" style="background-color:#202022;border-top:1px solid #34373d;border-radius:0 0 14px 14px;padding:8px 8px 8px 14px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td style="width:102px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>${app("#444446")}${app("#3b82c4")}${app("#d4a541")}</tr></table></td>
+<td align="right"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${GLASS}" style="background-color:${GLASS};background-image:linear-gradient(rgba(255,255,255,0.13),rgba(255,255,255,0) 60%);border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.2);padding:8px 14px;font:13px/16px ${UI};color:${INK};white-space:nowrap;">${marble}</td></tr></table></td>
+</tr></table>
+</td></tr>
+</table>`;
+}
+
+function button(href: string): string {
+	return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${ACC}" style="border-radius:24px;background-color:${ACC};"><a href="${href}" style="display:inline-block;padding:14px 28px;font:600 16px/20px ${UI};color:#0b111d;text-decoration:none;border-radius:24px;">Download Marbles</a></td></tr></table>
+<p style="margin:10px 0 0;font:13px/1.5 ${UI};color:${INK3};">For Windows 11. It installs for you alone, with no admin rights.</p>`;
+}
+
+function stepRows(listed: Step[]): string {
+	if (listed.length === 0) {
+		return "";
+	}
+	const rows = listed
+		.map(
+			(step, index) =>
+				`<tr><td width="30" valign="top" style="width:30px;padding:0 0 18px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="30" height="30" align="center" bgcolor="${GLASS}" style="width:30px;height:30px;border-radius:15px;background-color:${GLASS};box-shadow:inset 0 1px 0 rgba(255,255,255,0.2);font:600 14px/30px ${DISPLAY};color:${INK};">${index + 1}</td></tr></table></td><td valign="top" style="padding:4px 0 18px 16px;font:16px/1.55 ${UI};color:${INK2};"><b style="font-weight:600;color:${INK};">${step.lead}</b>${step.rest}</td></tr>`,
+		)
+		.join("\n");
+	return `<tr><td style="padding:0 0 18px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+${rows}
+</table></td></tr>`;
+}
+
+function newsRows(told: News): string {
+	if (told.lines.length === 0) {
+		return "";
+	}
+	const rows = told.lines
+		.map((line) => `<tr><td style="padding:12px 0;border-top:1px solid ${RULE};font:15px/1.5 ${UI};color:${INK2};">${inline(line)}</td></tr>`)
+		.join("\n");
+	let more = "";
+	if (told.total > told.lines.length) {
+		more = `<tr><td style="padding:12px 0 0;border-top:1px solid ${RULE};font:15px/1.5 ${UI};"><a href="${told.link}" style="color:${ACC};">See all ${told.total} changes</a></td></tr>`;
+	}
+	return `<tr><td style="padding:0 0 36px;">
+<p style="margin:0 0 12px;font:700 22px/1.15 ${DISPLAY};letter-spacing:-0.01em;color:${INK};">${escape(told.title)}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+${rows}
+${more}
+</table>
+</td></tr>`;
+}
+
+function text(said: Words, told: News, listed: Step[], letter: Letter, title: string, download: string): string {
+	const parts = [title, said.lede, `Download Marbles: ${download}`];
+	if (listed.length > 0) {
+		parts.push(listed.map((step, index) => `${index + 1}. ${step.text}`).join("\n"));
+	}
+	if (told.lines.length > 0) {
+		let list = `${told.title}\n${told.lines.map((line) => `- ${plain(line)}`).join("\n")}`;
+		if (told.total > told.lines.length) {
+			list += `\nSee all ${told.total} changes: ${told.link}`;
+		}
+		parts.push(list);
+	}
+	parts.push(`--\n${said.why} We write at most once a month, only when there's a new version.\nStop these emails: ${letter.stop}\nQuestions? Reply to this email.`);
+	return `${parts.join("\n\n")}\n`;
+}

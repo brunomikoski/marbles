@@ -18,7 +18,7 @@ A new invite is for life, like every beta tester's. `-Days 365` gives a year fro
 
 When access ends, sign-in and the 6-hourly renewal answer 401 `access_ended`, with the day it ended. The dock signs out within 6 hours and shows that sentence; once the email has more time, the person signs in again.
 
-Inviting prints a link that sets a password for email sign-in. It works once, for 7 days; send it with the installer. Someone who signs in with Google can ignore it. It also prints the getting-started page, `/guide`, to send along. For a forgotten password or a lapsed link, run the same invite again: it prints a fresh link and keeps everything else.
+Inviting prints a link that sets a password for email sign-in. It works once, for 7 days; send it with the getting-started page, whose Download Marbles button gets the installer. Someone who signs in with Google can ignore it. It also prints the getting-started page, `/guide`, to send along. For a forgotten password or a lapsed link, run the same invite again: it prints a fresh link and keeps everything else.
 
 Removing an invite also forgets that email's PCs; each one signs out at its next check, within 6 hours. Add `-Local` to work on the local test database.
 
@@ -56,7 +56,35 @@ To take the marbles away, delete `beta-signups.json` and `crash-reports.json` fr
 
 ## Getting-started page
 
-`/guide` walks a tester through install, sign-in, using marbles and asking Claude for a new marble. Its install line, `irm <origin>/install.ps1 | iex`, runs `src/install.ps1` (the `.ps1` rule in `wrangler.jsonc` bundles it as text): it downloads `Marbles-win-Setup.exe` from the latest release in `brunomikoski/marbles-releases`, runs it, then runs `marbles-cli setup`, which connects Claude Code and installs the Marbles skill that ships inside the app. Keep the script plain ASCII, since Windows PowerShell 5.1 misreads anything else; a test checks it. The page and the script ship with the Worker, so a change to either needs `npx wrangler deploy`. In Marbles, "How Marbles works" in the right-click menu opens the page.
+`/guide` walks a tester through install, sign-in, using marbles and asking Claude for a new marble. Install starts with a Download Marbles button, which opens `/download`: a redirect to `Marbles-win-Setup.exe` in the latest release, so emails and pages keep one address if the installer ever moves. No sign-in is needed to download, because the app asks for it before it does anything. For Claude Code users the page also gives an install line, `irm <origin>/install.ps1 | iex`, runs `src/install.ps1` (the `.ps1` rule in `wrangler.jsonc` bundles it as text): it downloads `Marbles-win-Setup.exe` from the latest release in `brunomikoski/marbles-releases`, runs it, then runs `marbles-cli setup`, which connects Claude Code and installs the Marbles skill that ships inside the app. Keep the script plain ASCII, since Windows PowerShell 5.1 misreads anything else; a test checks it. The page and the script ship with the Worker, so a change to either needs `npx wrangler deploy`. In Marbles, "How Marbles works" in the right-click menu opens the page.
+
+## Release emails
+
+When a version is tagged, the Release workflow sends its changelog section to `POST /v1/release`, and the Worker emails the testers who need a nudge, from `hello@marbles.bar` through Cloudflare Email Service, with replies going to the founder:
+
+- **Never signed in**, invited 3 days ago or more: how to install and sign in, a fresh set-password link when they have no password yet, and what's new.
+- **Away**, no PC of theirs has checked in for 14 days: Marbles updates itself when it starts, and what's new since it last ran.
+
+Everyone else is left alone: a Marbles that runs already shows "What's new" on the taskbar. Nobody gets two emails in 30 days, more than three in a row while away, or the same version twice, and an invite whose access has ended gets none. "Using Marbles" is `invites.seen_at`, which sign-in and the 6-hourly pass renewal set.
+
+Each email has the look of the website: a taskbar with the marble they will see ("Sign in to Marbles", or "Updated to X.Y.Z · What's new"), a Download Marbles button to `/download`, and the first six changes of the version, so put the biggest first in `CHANGELOG.md`; the rest are one link away on the releases page. Each also has a stop link, and the one-click stop header mail apps show as Unsubscribe; once stopped, that address gets no more release emails.
+
+From `server/`:
+
+```powershell
+./mail.ps1 0.2.0
+./mail.ps1 0.2.0 -To you@gmail.com
+./mail.ps1 0.2.0 -Send
+```
+
+The first sends nothing: it lists who is due an email and saves both emails to `reports/mail-new.html` and `reports/mail-back.html` to open in a browser. Before the version has its changelog section it uses Unreleased. The second sends one real email to an invited address, without counting it. The third sends what the workflow sends, for when it could not. Add `-Local` for `npm run dev`, with `RELEASE_KEY` in `.dev.vars`.
+
+One-time setup, about 15 minutes:
+
+1. In the Cloudflare dashboard, Compute, Email Service, Email Sending, Onboard Domain, and pick `marbles.bar`. It adds the DNS records.
+2. Make the release key and put it in three places, from `server/`: `$key = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`, then `Add-Content ../.env.local "RELEASE_KEY=$key"`, `$key | npx wrangler secret put RELEASE_KEY` and `gh secret set RELEASE_KEY --repo brunomikoski/taslkbar-island --body $key`.
+3. `npx wrangler d1 migrations apply marbles --remote`, then `npx wrangler deploy`.
+4. Emailing anyone but your own verified addresses needs Workers Paid: $5 a month, with 3,000 emails included and $0.35 per 1,000 after. Until then `-To` works for an address verified in Email Routing, and the workflow's sends fail with `E_RECIPIENT_PLAN_RESTRICTED` and are tried again at the next release. Without the `RELEASE_KEY` secret, the workflow skips the step.
 
 ## Routes
 
@@ -74,6 +102,11 @@ To take the marbles away, delete `beta-signups.json` and `crash-reports.json` fr
 | `POST /` | Form field `email` | The "You're on the list" page; 400 with the form and the reason |
 | `GET /guide` | | The getting-started page |
 | `GET /install.ps1` | | The install script, as `text/plain` |
+| `GET /download` | | 302 to `Marbles-win-Setup.exe` in the latest release |
+| `GET /mark.png` | | The Marbles mark, for emails |
+| `POST /v1/release` | `Authorization: Bearer <release key>`, `{"version": "X.Y.Z", "notes": "<the version's changelog section>"}`; add `"dry": true` to only preview, or `"to": "<invited email>"` to send one test | 200 `{version, sent, failed}`, or with `dry` `{version, audience, previews}`; 401 `bad_key`; 400 `bad_request`; 404 `not_invited` for `to` |
+| `GET /mail/off/<token>` | | "Stop these emails?" with a button |
+| `POST /mail/off/<token>` | Anything; a mail app's one-click stop sends `List-Unsubscribe=One-Click` | "Done"; 404 for a link that matches no one |
 | `GET /showcase` | | The password form, or the showcase once the cookie is set |
 | `POST /showcase` | Form field `password` | 303 to `/showcase` with a 30-day cookie; else the form again, 401 |
 
