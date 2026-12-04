@@ -388,7 +388,7 @@ impl App {
         toggle(&mut plan, id);
         self.pinned.retain(|pin| pin != id || of(&plan, id).is_some());
         if plan.is_empty() {
-            return Ok(Err("Keep one island on the dock: show another one first.".into()));
+            return Ok(Err("Show another marble first: one has to stay on the taskbar".into()));
         }
         note!("show {id}: {}", of(&plan, id).is_some());
         self.arrange(plan)?;

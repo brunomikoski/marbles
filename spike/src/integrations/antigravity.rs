@@ -939,10 +939,10 @@ fn current(tool: &str, args: &Value) -> Option<String> {
         "search_marketplace" => Some("Searching marketplace".to_string()),
         "swarm" => match (field("action").as_str(), field("name")) {
             ("add", name) if !name.is_empty() => Some(format!("Agent: {name}")),
-            _ => Some("Coordinating swarm".to_string()),
+            _ => Some("Coordinating agents".to_string()),
         },
-        "exit_plan_mode" => Some("Starting execution".to_string()),
-        "schedule" => Some("Scheduling task".to_string()),
+        "exit_plan_mode" => Some("Starting on the plan".to_string()),
+        "schedule" => Some("Scheduling a task".to_string()),
         _ => None,
     }
 }

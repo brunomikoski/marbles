@@ -495,7 +495,7 @@ fn decision(prompt: &Prompt, response: &Response) -> Value {
     let decision = match response {
         Response::Allow => json!({ "behavior": "allow" }),
         Response::Always => json!({ "behavior": "allow", "updatedPermissions": prompt.extra }),
-        Response::Deny => json!({ "behavior": "deny", "message": "Denied from the Smart Dock island." }),
+        Response::Deny => json!({ "behavior": "deny", "message": "Denied from Marbles on the taskbar." }),
         Response::Pick(label) => {
             let mut answers = Map::new();
             let asked = question(&prompt.input)["question"].as_str().unwrap_or("").to_string();

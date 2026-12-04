@@ -1342,10 +1342,8 @@ impl SettingsSheet {
         let label = self.painter.line(&[draw::Item::Text { text: field.label.clone(), bold: true, color: self.palette.ink }], line_h)?;
         self.put(body, &label, PAD, y)?;
         let badge_text = match selected.len() {
-            0 => "None active".to_string(),
-            1 => "1 active".to_string(),
-            2 => "2 active".to_string(),
-            n => format!("{n} active \u{b7} rotates"),
+            0 => "None picked".to_string(),
+            n => format!("{n} picked"),
         };
         let badge = self.painter.line(&[draw::Item::Small(badge_text, self.palette.ink2)], line_h)?;
         self.put(body, &badge, width - PAD - badge.width / s, y)?;
@@ -1394,7 +1392,7 @@ impl SettingsSheet {
             let box_rect = Rect { x: PAD, y, w: inner_w, h: SEARCH_H };
             self.plate(body, box_rect, 10.0, self.palette.well, Some(self.palette.well_edge))?;
             let (prompt, ink) = if self.search.is_empty() {
-                (format!("Type to filter {}…", field.label.to_lowercase()), self.palette.ink3)
+                (format!("Search {}", field.label.to_lowercase()), self.palette.ink3)
             } else {
                 (format!("{}|", self.search), self.palette.ink)
             };
@@ -1571,11 +1569,11 @@ impl SettingsSheet {
         let mut y = 12.0;
 
         let summary_text = match data.detected_count {
-            0 => "Scan this PC to auto-setup known apps".to_string(),
-            1 => "1 known app detected on this PC".to_string(),
-            n => format!("{n} known apps detected on this PC"),
+            0 => "Add marbles for apps on this PC".to_string(),
+            1 => "Found 1 app Marbles works with".to_string(),
+            n => format!("Found {n} apps Marbles works with"),
         };
-        let scan_label = self.painter.line(&[draw::Item::SmallBold("Detect apps".into(), self.palette.solid_ink)], line_h)?;
+        let scan_label = self.painter.line(&[draw::Item::SmallBold("Find apps".into(), self.palette.solid_ink)], line_h)?;
         let scan_w = (scan_label.width / s + 20.0).ceil();
         let bar = Rect { x: PAD, y, w: inner_w, h: 38.0 };
         self.plate(body, bar, 12.0, self.palette.well, Some(self.palette.well_edge))?;
@@ -1600,11 +1598,11 @@ impl SettingsSheet {
         let inner_w = width - PAD * 2.0;
         let mut y = 12.0;
 
-        let categories = ["", "AI & Agents", "Productivity", "Finance", "Custom & Packages", "Developer"];
+        let categories = ["", "AI agents", "Productivity", "Finance", "Yours", "Developer"];
         let mut gx = PAD;
         let mut gy = y;
         for category in categories {
-            let label = if category.is_empty() { "All" } else { short_category(category) };
+            let label = if category.is_empty() { "All" } else { category };
             let active = self.browse_category == category;
             let ink = if active { self.palette.solid_ink } else { self.palette.ink2 };
             let text = self.painter.line(&[draw::Item::SmallBold(label.into(), ink)], line_h)?;
@@ -1642,7 +1640,7 @@ impl SettingsSheet {
         y += 10.0;
         let pkg_note = self.painter.note(
             &format!(
-                "Add custom marbles without rebuilding: drop JSON packages in {} or push via `marbles-cli send island/<id>`.",
+                "Ask your AI for any marble you want. It saves packages in {} or sends them with marbles-cli.",
                 clip(&data.packages_dir, 36)
             ),
             self.palette.ink2,
@@ -1740,7 +1738,7 @@ impl SettingsSheet {
         y = self.draw_toggle_row(
             body,
             "Pause alerts",
-            "Keep islands calm: no auto-rising cards or pulsing dots",
+            "Cards stop rising on their own and dots stop pulsing",
             data.paused,
             HitKind::Pick("pause".into()),
             (y, width),
@@ -1750,8 +1748,8 @@ impl SettingsSheet {
         y += 8.0;
         y = self.draw_toggle_row(
             body,
-            "Auto-detect apps on startup",
-            "Find known tools installed on this PC and set up their marbles",
+            "Look for apps at startup",
+            "Adds a marble for each app Marbles works with",
             data.auto_detect,
             HitKind::ToggleAutoDetect,
             (y, width),
@@ -1881,13 +1879,6 @@ fn short_group(group: &str) -> &str {
     }
 }
 
-fn short_category(category: &str) -> &str {
-    match category {
-        "Custom & Packages" => "Packages",
-        other => other,
-    }
-}
-
 fn place_sheet(point: Vector2, size: Vector2, room: Vector2) -> (Rect, Vector2) {
     let x = (point.X - size.X / 2.0).clamp(MARGIN, (room.X - size.X - MARGIN).max(MARGIN));
     let above = point.Y - size.Y - 8.0;
@@ -1920,7 +1911,7 @@ mod tests {
             id: "claude".into(),
             title: "Claude Code".into(),
             summary: String::new(),
-            category: "AI & Agents".into(),
+            category: "AI agents".into(),
             origin: Origin::Verified,
             detected: false,
             running: false,

@@ -8,6 +8,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 - Now playing can put back, play or pause and next on the marble itself, for Spotify, TIDAL, a browser tab or any app that plays. Turn on "Buttons on the marble" under the Now playing gear. A button the app doesn't offer stays dimmed, and after a pause the buttons stay so you can resume from the taskbar. A click elsewhere on the marble still opens the player.
 
+### Changed
+
+- Plainer words in settings and menus. "Keep on the dock when closed" is now "Keep when the app closes" and "Keep on the dock between updates" is "Keep between updates". The world clock and Markets say "Show all in turn" instead of "Alternate on bubble", Browse has "AI agents" and "Yours" tabs, and finding apps reports "Added 2 marbles" instead of "Added 2 detected app(s) to your dock". The old Smart Dock name is gone from the last places it showed.
+
 ### Fixed
 
 - A develop build now shows What's new after it updates to the next develop build, such as 0.1.0-dev.1 to 0.1.0-dev.2. Before, two develop builds of the same version counted as equal, so the marble never appeared.

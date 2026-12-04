@@ -42,7 +42,7 @@ One per taskbar. It holds widgets: values that are always true and need no actio
 Every card has a small gear at its top right corner. A click opens the island's unified **Settings Popup** in Liquid Glass over the card; the card stays open under it. Changes apply live while the popup stays open, so the user can flip toggles, search and add several cities or coins, or switch between members of a merged island without reopening it. The popup is built by the dock from what the integration declares, so every built-in and custom island's settings look and feel the same:
 
 1. The island's own fields (switches, segmented controls, searchable multi-select pickers with removable pills and group tabs, link paste/status), then its own commands. A merged island shows a segmented member switcher in the header.
-2. "Keep on the dock when closed", for an island that belongs to an app (see "Islands follow their app"), or "Keep on the dock between updates", for an island with `show_for`.
+2. "Keep when the app closes", for an island that belongs to an app (see "Islands follow their app"), or "Keep between updates", for an island with `show_for`.
 3. An "All settings" pill in the header to jump straight to **Marbles Settings** (`Integrations`, `Browse`, `General`), where users turn integrations on or off, scan the PC to auto-setup detected apps, manage `packages/*.json` manifests, and configure app-wide preferences.
 
 The gear shows only when the island has something to set. Left-clicking the tray icon opens Marbles Settings directly. The right-click menu keeps quick dock actions:

@@ -1004,7 +1004,7 @@ fn islands_sit_side_by_side_merge_with_a_divider_and_split_apart() {
     dock.wait_for("Claude alone", |s| s["lanes"] == json!([["claude"]]));
     let refused = dock.run(&["pick", "show:claude"]);
     assert_eq!(refused.code, 1);
-    assert!(refused.err.contains("Keep one island"), "{}", refused.err);
+    assert!(refused.err.contains("one has to stay"), "{}", refused.err);
 }
 
 #[test]
@@ -1661,7 +1661,7 @@ fn a_package_with_show_for_leaves_when_its_time_is_up_and_comes_back_on_its_next
 
     assert_eq!(dock.run(&["pick", "pin:island/visitors"]).code, 0);
     thread::sleep(Duration::from_secs(8));
-    assert!(!island(&dock.state(), "island/visitors").is_null(), "\"Keep on the dock between updates\" holds it");
+    assert!(!island(&dock.state(), "island/visitors").is_null(), "\"Keep between updates\" holds it");
     assert_eq!(dock.run(&["pick", "pin:island/visitors"]).code, 0);
     dock.wait_for("unkept, it rests again", |s| island(s, "island/visitors").is_null());
     std::fs::remove_file(&file).unwrap();

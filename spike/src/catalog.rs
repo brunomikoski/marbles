@@ -41,12 +41,12 @@ pub struct CatalogEntry {
 
 pub fn category_of(id: &str) -> &'static str {
     match id {
-        "claude" | "antigravity" | "codex" => "AI & Agents",
+        "claude" | "antigravity" | "codex" => "AI agents",
         "clocks" | "calendar" => "Productivity",
         "markets" => "Finance",
         "media" => "Media",
         "demo" | "sim" => "Developer",
-        _ if id.starts_with("island/") => "Custom & Packages",
+        _ if id.starts_with("island/") => "Yours",
         _ => "Other",
     }
 }

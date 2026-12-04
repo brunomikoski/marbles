@@ -157,7 +157,7 @@ impl Integration for Clocks {
     }
 
     fn summary(&self) -> &str {
-        "Timezones and clocks around the world"
+        "The time in the cities you pick"
     }
 
     fn receive(&mut self, _: &str, _: &[u8], reply: Reply, _: Instant) {
@@ -251,9 +251,9 @@ impl Integration for Clocks {
     fn fields(&self) -> Vec<Field> {
         vec![
             Field::new("cities", "Cities", Kind::Pick { choices: choices(), many: true })
-                .with_description("Pick timezones to track; more than two alternate on the bubble"),
+                .with_description("The marble shows two at a time"),
             Field::new("hour24", "24-hour clock", Kind::Toggle),
-            Field::new("rotate", "Alternate on bubble", Kind::Toggle).with_description("Cycle through every picked city two at a time"),
+            Field::new("rotate", "Show all in turn", Kind::Toggle).with_description("With more than two, cycle through every city"),
         ]
     }
 

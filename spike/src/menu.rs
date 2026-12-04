@@ -46,10 +46,10 @@ impl Entry {
 
 pub fn keep(source: &dyn Integration) -> Option<(&'static str, &'static str)> {
     if !source.apps().is_empty() {
-        return Some(("Keep on the dock when closed", "Pin this marble even when its app is not running"));
+        return Some(("Keep when the app closes", "Stays on the taskbar while its app is closed"));
     }
     if source.rests() {
-        return Some(("Keep on the dock between updates", "Show this marble all the time, not only after an update"));
+        return Some(("Keep between updates", "Stays on the taskbar all the time, not only after an update"));
     }
     None
 }
@@ -554,12 +554,11 @@ impl App {
             },
             SheetAction::DetectApps => {
                 let (detected, added) = self.detect_and_setup()?;
-                let message = if !added.is_empty() {
-                    format!("Added {} detected app(s) to your dock.", added.len())
-                } else if !detected.is_empty() {
-                    format!("All {} detected app(s) are already set up.", detected.len())
-                } else {
-                    "No new supported apps were found on this PC.".to_string()
+                let message = match (added.len(), detected.is_empty()) {
+                    (1, _) => "Added 1 marble".to_string(),
+                    (0, false) => "Every app found already has its marble".to_string(),
+                    (0, true) => "Found no apps Marbles works with".to_string(),
+                    (n, _) => format!("Added {n} marbles"),
                 };
                 self.sync_sheet(Some(message))
             }
@@ -579,9 +578,9 @@ impl App {
             SheetAction::ReloadPackages => {
                 let count = self.reload_packages()?;
                 let message = match count {
-                    0 => "No packages found in packages/.".to_string(),
-                    1 => "Loaded 1 package from packages/.".to_string(),
-                    n => format!("Loaded {n} packages from packages/."),
+                    0 => "Found no packages in the folder".to_string(),
+                    1 => "Loaded 1 package".to_string(),
+                    n => format!("Loaded {n} packages"),
                 };
                 self.sync_sheet(Some(message))
             }
@@ -877,9 +876,9 @@ mod tests {
         };
         assert_eq!(keep(&Clocks::new()), None, "a marble that is always there has nothing to keep");
         assert_eq!(pushed("plain", json!({})), None);
-        assert_eq!(pushed("visitors", json!({ "show_for": 10 })), Some("Keep on the dock between updates"));
+        assert_eq!(pushed("visitors", json!({ "show_for": 10 })), Some("Keep between updates"));
         let row = json!([{ "key": "ana", "name": "ana@example.com", "parts": [["glyph", "star"], ["title", "ana"]] }]);
-        assert_eq!(pushed("signups", json!({ "show_for": "seen", "items": row })), Some("Keep on the dock between updates"));
-        assert_eq!(pushed("render", json!({ "app": "blender.exe" })), Some("Keep on the dock when closed"));
+        assert_eq!(pushed("signups", json!({ "show_for": "seen", "items": row })), Some("Keep between updates"));
+        assert_eq!(pushed("render", json!({ "app": "blender.exe" })), Some("Keep when the app closes"));
     }
 }

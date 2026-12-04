@@ -191,7 +191,7 @@ fn trusted(host: Option<&str>, origin: Option<&str>, port: u16) -> bool {
 }
 
 fn refuse(stream: &mut TcpStream) -> std::io::Result<()> {
-    let text = "Smart Dock takes requests from programs on this PC, not from web pages.";
+    let text = "Marbles takes requests from programs on this PC, not from web pages.";
     let head = format!(
         "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         text.len()

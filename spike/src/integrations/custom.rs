@@ -1550,7 +1550,7 @@ mod tests {
     fn a_marble_shown_until_seen_rests_once_its_card_has_shown_it_and_each_write_shows_it_again() {
         let now = Instant::now();
         let mut island = island(signups(), now);
-        assert!(island.rests(), "it offers \"Keep on the dock between updates\"");
+        assert!(island.rests(), "it offers \"Keep between updates\"");
         assert!(!island.away(now + Duration::from_secs(7 * 24 * 60 * 60)), "unseen, it stays however long it takes");
         assert_eq!(island.wake(now), None, "nothing to wake for: the user ends it");
         assert_eq!(island.save(now), Value::Null, "nothing to remember before it is seen");

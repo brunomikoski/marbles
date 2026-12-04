@@ -252,7 +252,7 @@ impl Integration for Markets {
     }
 
     fn summary(&self) -> &str {
-        "Live crypto prices and currency rates"
+        "Crypto prices and exchange rates"
     }
 
     fn receive(&mut self, _: &str, _: &[u8], reply: Reply, _: Instant) {
@@ -338,9 +338,9 @@ impl Integration for Markets {
         let money = MONEY.iter().map(|(value, label)| Choice::new(value, label, "")).collect();
         vec![
             Field::new("watch", "Coins & currencies", Kind::Pick { choices: choices(), many: true })
-                .with_description("Add assets to watch; more than two alternate on the bubble"),
+                .with_description("The marble shows two at a time"),
             Field::new("money", "Show crypto in", Kind::Pick { choices: money, many: false }),
-            Field::new("rotate", "Alternate on bubble", Kind::Toggle).with_description("Cycle through every watched asset two at a time"),
+            Field::new("rotate", "Show all in turn", Kind::Toggle).with_description("With more than two, cycle through all of them"),
         ]
     }
 

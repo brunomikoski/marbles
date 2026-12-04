@@ -182,7 +182,7 @@ fn post(path: &str, body: &[u8]) -> Result<String, String> {
     let port = port();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut stream =
-        TcpStream::connect_timeout(&address, CONNECT).map_err(|_| format!("Smart Dock is not running (nothing on 127.0.0.1:{port})"))?;
+        TcpStream::connect_timeout(&address, CONNECT).map_err(|_| format!("Marbles is not running (nothing on 127.0.0.1:{port})"))?;
     stream.set_read_timeout(Some(HOLD)).map_err(|e| e.to_string())?;
     let path = path.trim_start_matches('/');
     let head = format!("POST /{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());

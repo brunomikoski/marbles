@@ -25,7 +25,7 @@ impl Tool for Rollouts {
     type Data = ();
     const ID: &'static str = "codex";
     const TITLE: &'static str = "Codex";
-    const SUMMARY: &'static str = "Local Codex chat activity";
+    const SUMMARY: &'static str = "Codex chats running on this PC";
     const APPS: &'static [&'static str] = &[APP];
     const SOURCES: &'static [&'static str] = &[DESKTOP, CLI];
     const INK: Rgba = COLOR;
