@@ -17,6 +17,15 @@
         ],
         "createdAt": "2026-12-03T11:34:04.881Z",
         "reason": "Claude: the radial gradients draw the sun in the sample video frame and the sample wallpaper, not a decorative glow"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "showcase/index.html"
+        ],
+        "createdAt": "2026-12-04T20:10:41.183Z",
+        "reason": "Claude triage: .faq is a divider list with top and bottom hairlines only, no side border or fill; each summary already has 20px above and below the rule"
       }
     ]
   }
