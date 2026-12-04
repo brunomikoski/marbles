@@ -2,6 +2,11 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## An Antigravity hook approved every tool call
+
+The hand-written Antigravity hooks on the founder's PC (`~/.gemini/config/hooks.json`, named `smart-dock`) answered every `PreToolUse` with `{"decision":"allow"}` so Antigravity would let the tool run. In Antigravity that answer approves the call outright, so from 2026-12-02 every Antigravity tool call on that PC skipped the user's own permission rules. The obvious fix, `{}`, is worse: a real `agy -p` turn showed an empty answer denies the tool.
+**Rule:** a hook that only listens never changes what the tool does. Before installing hooks into another tool, run one real turn with only the new hook (a workspace `.agents/hooks.json` in a scratch folder, the global file set aside and put back byte for byte) and check a tool still runs under the user's own permission rules. Antigravity's listening `PreToolUse` answers `{"decision":"ask"}`; `setup.rs` tests that no hook of ours answers `allow`.
+
 ## A second Marbles ran beside the first and could never sign in
 
 On the first install in Windows Sandbox, two copies of the dock ran at once. The second could not bind the inbox port, logged `inbox off` and drew its own sign-in marble on top of the first; its "Sign in with email" failed with "Marbles is already running" and turned yellow, so sign-in looked broken. Which start came second is not known; nothing stopped any of them, and the Start menu shortcut, the Run entry and the installer's own launch each start a full dock.

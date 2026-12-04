@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
@@ -9,6 +9,7 @@ use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::integrations::agent::{folder, running, short, text, Agents, Data, Mark, Prompt, Session, Step, Tool, Window};
 use crate::process;
+use crate::setup::{self, Saved};
 use crate::status::Action;
 
 static LOGO: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(include_str!("../../assets/icons/antigravity.path"), Rule::NonZero));
@@ -102,6 +103,18 @@ impl Tool for Hooks {
             return Action::Select(pid, session.title.clone());
         }
         Action::Focus(pid)
+    }
+
+    fn hooked(dir: &Path, port: u16) -> Option<bool> {
+        Some(!setup::antigravity_missing(dir, port))
+    }
+
+    fn hook(dir: &Path, port: u16) -> Result<String, String> {
+        match setup::antigravity(dir, port)? {
+            Saved::Backed(backup) => Ok(format!("Backup saved as {backup}")),
+            Saved::Fresh => Ok("New conversations show here".into()),
+            Saved::Already => Ok("It was already connected".into()),
+        }
     }
 }
 

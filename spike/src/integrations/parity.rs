@@ -446,12 +446,7 @@ fn claude_code_is_the_reference() {
 fn antigravity_matches_claude_code_but_for_its_gaps() {
     assert_eq!(
         gaps::<AntigravityScript>(),
-        [
-            "a question is answered from the island",
-            "a permission is answered from the island",
-            "a closing question waits for you",
-            "connects without PowerShell"
-        ]
+        ["a question is answered from the island", "a permission is answered from the island", "a closing question waits for you"]
     );
 }
 

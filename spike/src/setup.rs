@@ -18,6 +18,8 @@ const EVENTS: [&str; 10] = [
 const QUERY: &str =
     "entry=$CLAUDE_CODE_ENTRYPOINT&host=$CLAUDE_CODE_HOST_SESSION_ID&attended=$CLAUDE_CODE_SESSION_ATTENDED&pid=$CLAUDE_PID";
 const ABSENT: &str = "Claude Code isn't on this PC yet. Install it, then run this setup again.";
+const ANTIGRAVITY: &str = "marbles";
+const ANTIGRAVITY_EVENTS: [&str; 6] = ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "PostInvocation", "Stop"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StatusLine {
@@ -64,13 +66,88 @@ pub fn missing(dir: &Path, port: u16) -> bool {
     if !dir.is_dir() {
         return false;
     }
-    let Ok(text) = std::fs::read_to_string(dir.join("settings.json")) else {
+    unhooked(&dir.join("settings.json"), |settings| hooked(settings, port))
+}
+
+pub fn antigravity_folder() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".gemini").join("config"))
+}
+
+pub fn antigravity(dir: &Path, port: u16) -> Result<Saved, String> {
+    let (saved, _) = rewrite(dir, "hooks.json", "Antigravity", "Antigravity", |hooks| antigravity_connect(hooks, port))?;
+    Ok(saved)
+}
+
+pub fn antigravity_missing(dir: &Path, port: u16) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    unhooked(&dir.join("hooks.json"), |hooks| antigravity_hooked(hooks, port))
+}
+
+fn unhooked(file: &Path, hooked: impl Fn(&Value) -> bool) -> bool {
+    let Ok(text) = std::fs::read_to_string(file) else {
         return true;
     };
     match serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
-        Ok(settings) => !hooked(&settings, port),
+        Ok(settings) => !hooked(&settings),
         Err(_) => true,
     }
+}
+
+fn antigravity_hooked(hooks: &Value, port: u16) -> bool {
+    let ours = &hooks[ANTIGRAVITY];
+    if ours["enabled"] == false {
+        return false;
+    }
+    ANTIGRAVITY_EVENTS.iter().all(|event| {
+        let command = antigravity_command(event, port);
+        commands_of(&ours[*event]).any(|said| said == command)
+    })
+}
+
+fn antigravity_connect(hooks: &mut Value, port: u16) -> Option<()> {
+    let inbox = format!("127.0.0.1:{port}/antigravity/");
+    let named = hooks.as_object_mut()?;
+    named.retain(|_, spec| !only_ours(spec, &inbox));
+    named.insert(ANTIGRAVITY.into(), antigravity_spec(port));
+    Some(())
+}
+
+fn only_ours(spec: &Value, inbox: &str) -> bool {
+    let said: Vec<&str> = spec.as_object().into_iter().flat_map(|events| events.values()).flat_map(commands_of).collect();
+    if said.is_empty() {
+        return false;
+    }
+    said.iter().all(|command| command.contains(inbox))
+}
+
+fn commands_of(handlers: &Value) -> impl Iterator<Item = &str> {
+    let handlers = handlers.as_array().into_iter().flatten();
+    let hooks = handlers.flat_map(|handler| handler["hooks"].as_array().map_or(std::slice::from_ref(handler), Vec::as_slice));
+    hooks.filter_map(|hook| hook["command"].as_str())
+}
+
+fn antigravity_spec(port: u16) -> Value {
+    let mut spec = serde_json::Map::new();
+    for event in ANTIGRAVITY_EVENTS {
+        let hook = json!({ "type": "command", "command": antigravity_command(event, port), "timeout": 5 });
+        let handlers = match event {
+            "PreToolUse" | "PostToolUse" => json!([{ "matcher": "*", "hooks": [hook] }]),
+            _ => json!([hook]),
+        };
+        spec.insert(event.into(), handlers);
+    }
+    Value::Object(spec)
+}
+
+fn antigravity_command(event: &str, port: u16) -> String {
+    // Antigravity denies a tool when this answer is empty and approves it unasked on "allow"; "ask" keeps its own permission rules.
+    let answer = match event {
+        "PreToolUse" => r#"{"decision":"ask"}"#,
+        _ => "{}",
+    };
+    format!("curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:{port}/antigravity/event\" >NUL 2>NUL & echo {answer}")
 }
 
 pub fn hooked(settings: &Value, port: u16) -> bool {
@@ -122,34 +199,42 @@ fn said(hooks: &Result<(Saved, StatusLine), String>) -> String {
 }
 
 fn hook(dir: &Path, port: u16) -> Result<(Saved, StatusLine), String> {
-    let file = dir.join("settings.json");
+    rewrite(dir, "settings.json", "Claude Code", "Claude", |settings| connect(settings, port))
+}
+
+fn rewrite<T>(
+    dir: &Path,
+    name: &str,
+    tool: &str,
+    marble: &str,
+    change: impl FnOnce(&mut Value) -> Option<T>,
+) -> Result<(Saved, T), String> {
+    let file = dir.join(name);
     let text = std::fs::read_to_string(&file).ok();
     let mut value: Value = match text.as_deref().map(|text| serde_json::from_str(text.trim_start_matches('\u{feff}'))) {
         None => json!({}),
         Some(Ok(value)) => value,
         Some(Err(_)) => {
-            return Err("Claude Code's settings.json couldn't be read, so it is left as it was and the Claude marble stays empty.".into())
+            return Err(format!("{tool}'s {name} couldn't be read, so it is left as it was and the {marble} marble stays empty."))
         }
     };
     let original = value.clone();
-    let Some(status) = connect(&mut value, port) else {
-        return Err(
-            "Claude Code's settings.json has an unexpected shape, so it is left as it was and the Claude marble stays empty.".into()
-        );
+    let Some(changed) = change(&mut value) else {
+        return Err(format!("{tool}'s {name} has an unexpected shape, so it is left as it was and the {marble} marble stays empty."));
     };
-    let unsaved = |error: std::io::Error| format!("Claude Code's settings couldn't be saved to {}: {error}", file.display());
+    let unsaved = |error: std::io::Error| format!("{tool}'s settings couldn't be saved to {}: {error}", file.display());
     let Some(before) = text else {
         save(&file, &value).map_err(unsaved)?;
-        return Ok((Saved::Fresh, status));
+        return Ok((Saved::Fresh, changed));
     };
     if original == value {
-        return Ok((Saved::Already, status));
+        return Ok((Saved::Already, changed));
     }
-    let Some(backup) = (1..1000).map(|n| format!("settings.json.bak-smartdock{n}")).find(|name| !file.with_file_name(name).exists()) else {
-        return Err("No free name was found for a backup of Claude Code's settings.json, so it is left as it was.".into());
+    let Some(backup) = (1..1000).map(|n| format!("{name}.bak-smartdock{n}")).find(|backup| !file.with_file_name(backup).exists()) else {
+        return Err(format!("No free name was found for a backup of {tool}'s {name}, so it is left as it was."));
     };
     std::fs::write(file.with_file_name(&backup), &before).and_then(|_| save(&file, &value)).map_err(unsaved)?;
-    Ok((Saved::Backed(backup), status))
+    Ok((Saved::Backed(backup), changed))
 }
 
 fn save(file: &Path, value: &Value) -> std::io::Result<()> {
@@ -370,5 +455,109 @@ mod tests {
         assert!(why.contains("left as it was"), "{why}");
         assert_eq!(std::fs::read_to_string(dir.join("settings.json")).unwrap(), "{ not json");
         assert!(!dir.join("settings.json.bak-smartdock1").exists());
+    }
+
+    const AGY_EVENT: &str =
+        "curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:47821/antigravity/event\" >NUL 2>NUL & echo {}";
+    const AGY_PRE: &str = "curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:47821/antigravity/event\" >NUL 2>NUL & echo {\"decision\":\"ask\"}";
+    const AGY_ALLOW: &str = "curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:47821/antigravity/event\" >NUL 2>NUL & echo {\"decision\":\"allow\"}";
+
+    fn antigravity_commands(hooks: &Value, name: &str, event: &str) -> Vec<String> {
+        commands_of(&hooks[name][event]).map(str::to_string).collect()
+    }
+
+    #[test]
+    fn a_fresh_antigravity_gets_every_event_under_one_name_and_never_decides_a_tool_for_the_user() {
+        let mut hooks = json!({});
+        assert_eq!(antigravity_connect(&mut hooks, PORT), Some(()));
+        assert_eq!(hooks.as_object().unwrap().keys().collect::<Vec<_>>(), [ANTIGRAVITY]);
+        for event in ANTIGRAVITY_EVENTS {
+            let expected = match event {
+                "PreToolUse" => AGY_PRE,
+                _ => AGY_EVENT,
+            };
+            assert_eq!(antigravity_commands(&hooks, ANTIGRAVITY, event), [expected], "{event}");
+        }
+        assert_eq!(hooks[ANTIGRAVITY]["PreToolUse"][0]["matcher"], "*");
+        assert_eq!(hooks[ANTIGRAVITY]["PostToolUse"][0]["matcher"], "*");
+        assert!(hooks[ANTIGRAVITY]["Stop"][0]["matcher"].is_null(), "lifecycle events take handlers directly");
+        assert!(antigravity_hooked(&hooks, PORT));
+    }
+
+    #[test]
+    fn connecting_antigravity_twice_changes_nothing() {
+        let mut once = json!({ "lint-checker": { "PostToolUse": [{ "matcher": "run_command", "hooks": [{ "command": "./lint.sh" }] }] } });
+        antigravity_connect(&mut once, PORT);
+        let mut twice = once.clone();
+        antigravity_connect(&mut twice, PORT);
+        assert_eq!(once, twice);
+    }
+
+    #[test]
+    fn other_antigravity_hooks_stay_and_an_old_one_of_ours_that_approved_every_tool_goes() {
+        let mut hooks = json!({
+            "smart-dock": {
+                "Stop": [{ "type": "command", "command": AGY_EVENT, "timeout": 5 }],
+                "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": AGY_ALLOW, "timeout": 5 }] }]
+            },
+            "lint-checker": { "PostToolUse": [{ "matcher": "run_command", "hooks": [{ "command": "./lint.sh" }] }] },
+            "test-dock": { "Stop": [{ "command": "curl.exe --data-binary @- http://127.0.0.1:47831/antigravity/event & echo {}" }] },
+            "mixed": { "Stop": [{ "command": AGY_EVENT }, { "command": "notify.cmd" }] }
+        });
+        antigravity_connect(&mut hooks, PORT);
+        assert!(hooks.get("smart-dock").is_none(), "an old hook of ours is taken out");
+        assert_eq!(antigravity_commands(&hooks, "lint-checker", "PostToolUse"), ["./lint.sh"]);
+        assert_eq!(hooks["test-dock"]["Stop"].as_array().map(Vec::len), Some(1), "another dock's port is not ours");
+        assert_eq!(antigravity_commands(&hooks, "mixed", "Stop"), [AGY_EVENT, "notify.cmd"], "a hook of the user's own is never cut");
+        let every: Vec<&str> =
+            hooks.as_object().unwrap().values().flat_map(|spec| spec.as_object().unwrap().values()).flat_map(commands_of).collect();
+        assert!(!every.contains(&AGY_ALLOW), "no hook of ours approves a tool for the user");
+    }
+
+    #[test]
+    fn antigravity_counts_as_connected_only_with_every_event_of_ours_turned_on() {
+        let old = json!({ "smart-dock": { "Stop": [{ "command": AGY_EVENT }], "PreToolUse": [{ "matcher": "*", "hooks": [{ "command": AGY_ALLOW }] }] } });
+        assert!(!antigravity_hooked(&old, PORT), "the hand-written hooks that approved every tool count as missing");
+        for hooks in [json!(null), json!([]), json!({}), json!({ "marbles": [] })] {
+            assert!(!antigravity_hooked(&hooks, PORT), "{hooks}");
+        }
+        let mut hooks = json!({});
+        antigravity_connect(&mut hooks, PORT);
+        assert!(!antigravity_hooked(&hooks, 47831), "hooks for another dock's port don't count");
+        let mut off = hooks.clone();
+        off[ANTIGRAVITY]["enabled"] = json!(false);
+        assert!(!antigravity_hooked(&off, PORT), "a hook turned off in Antigravity hears nothing");
+        let mut without_stop = hooks.clone();
+        without_stop[ANTIGRAVITY].as_object_mut().unwrap().remove("Stop");
+        assert!(!antigravity_hooked(&without_stop, PORT));
+        antigravity_connect(&mut off, PORT);
+        assert!(antigravity_hooked(&off, PORT), "connecting turns it back on");
+    }
+
+    #[test]
+    fn antigravity_setup_backs_up_once_and_leaves_a_file_it_cannot_read_as_it_was() {
+        let temp = home();
+        let dir = temp.path().join(".gemini").join("config");
+        assert!(!antigravity_missing(&dir, PORT), "no Antigravity, nothing to connect");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(antigravity_missing(&dir, PORT), "Antigravity with no hooks yet");
+        let mine = "\u{feff}{ \"lint-checker\": { \"Stop\": [{ \"command\": \"./lint.sh\" }] } }";
+        std::fs::write(dir.join("hooks.json"), mine).unwrap();
+        assert_eq!(antigravity(&dir, PORT), Ok(Saved::Backed("hooks.json.bak-smartdock1".into())));
+        assert_eq!(std::fs::read_to_string(dir.join("hooks.json.bak-smartdock1")).unwrap(), mine);
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("hooks.json")).unwrap()).unwrap();
+        assert_eq!(antigravity_commands(&saved, "lint-checker", "Stop"), ["./lint.sh"]);
+        assert!(!antigravity_missing(&dir, PORT));
+        assert_eq!(antigravity(&dir, PORT), Ok(Saved::Already));
+        assert!(!dir.join("hooks.json.bak-smartdock2").exists());
+        std::fs::remove_file(dir.join("hooks.json")).unwrap();
+        assert_eq!(antigravity(&dir, PORT), Ok(Saved::Fresh));
+        for broken in ["{ not json", "[]"] {
+            std::fs::write(dir.join("hooks.json"), broken).unwrap();
+            let why = antigravity(&dir, PORT).unwrap_err();
+            assert!(why.contains("left as it was"), "{why}");
+            assert_eq!(std::fs::read_to_string(dir.join("hooks.json")).unwrap(), broken);
+            assert!(!dir.join("hooks.json.bak-smartdock2").exists());
+        }
     }
 }

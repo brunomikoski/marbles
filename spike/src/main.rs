@@ -1302,6 +1302,14 @@ fn claude_folder() -> Option<PathBuf> {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)
 }
 
+fn antigravity_folder() -> Option<PathBuf> {
+    // A test dock never offers to write hooks for its throwaway port into the real Antigravity settings.
+    if std::env::var("SMART_DOCK_PORT").is_ok() {
+        return None;
+    }
+    setup::antigravity_folder()
+}
+
 fn capsule(bar: &Taskbar, rect: &RECT) -> f32 {
     let full = (32.0 * bar.scale).round();
     let room = bar.thickness(rect) as f32 - (8.0 * bar.scale).round();
@@ -1857,9 +1865,13 @@ fn run() -> Result<()> {
             if let Some(dir) = claude_folder() {
                 claude.reach(dir, inbox::port());
             }
+            let mut antigravity = Antigravity::default();
+            if let Some(dir) = antigravity_folder() {
+                antigravity.reach(dir, inbox::port());
+            }
             let mut sources: Vec<Box<dyn Integration>> = vec![
                 Box::new(claude),
-                Box::new(Antigravity::default()),
+                Box::new(antigravity),
                 Box::new(Codex::default()),
                 Box::new(Clocks::new()),
                 Box::new(Calendar::new().google(calendar)),
