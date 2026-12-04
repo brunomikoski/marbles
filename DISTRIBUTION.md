@@ -184,15 +184,15 @@ Pieces the backend will need: sign-in, entitlement signing, the device list, pro
 
 Every kind of access is one date on the invite, `access_until`. None means for life: every beta tester, and anyone given it with `invite.ps1 -Lifetime`. A date means it ends then: `invite.ps1 -Days 365` gives a year. Sign-in and the 6-hourly renewal check it and answer `access_ended` with the day, so access stops within 6 hours of its end and the dock says why.
 
-A subscription is the same date, moved by the payment provider. Its webhook sets `access_until` to the end of the paid period plus a few days' grace for a late renewal, adds the email when it is new, cuts it to now on a refund, and never touches a for-life invite. There is no second table to keep in step. Left for payments: confirm the merchant of record below, then its webhook route with the signature check, the checkout link on the homepage, and an `access_ended` sentence that points at it.
+A subscription is the same date, moved by the payment provider. Its webhook sets `access_until` to the end of the paid period plus a few days' grace for a late renewal, adds the email when it is new, cuts it to now on a refund, and never touches a for-life invite. There is no second table to keep in step. Left for payments, parked until the founder picks it up: Stripe's webhook route with the signature check, the checkout link on the homepage, and an `access_ended` sentence that points at it.
 
-### Payments: who sells (proposed 2026-12-03)
+### Payments: who sells (Stripe, decided 2026-12-03, parked)
 
 Marbles sells worldwide, and the founder is tax resident in Portugal and wants the money in a Portuguese or Revolut account. Plain Stripe would make us the seller: we would register for, collect and file VAT and sales tax in every country that taxes digital sales. A merchant of record is the seller instead: it charges the customer, handles that tax, and pays us what is left.
 
 | Option | Fee | Fit |
 |---|---|---|
-| **Stripe Managed Payments** (proposed) | 3.5% on top of Stripe's card fee ([Stripe](https://support.stripe.com/questions/managed-payments-pricing)) | Stripe is the merchant of record and handles indirect tax in more than 80 countries; Portugal (`PT`) is a supported business location, after Stripe's eligibility review ([eligibility](https://docs.stripe.com/payments/managed-payments/eligibility)). Software is an eligible category. Subscriptions work through Stripe Checkout or Payment Links only, which is the flow we want: a link from the homepage, then a webhook. The checkout cannot sit on `marbles.bar`. |
+| **Stripe Managed Payments** (chosen) | 3.5% on top of Stripe's card fee ([Stripe](https://support.stripe.com/questions/managed-payments-pricing)) | Stripe is the merchant of record and handles indirect tax in more than 80 countries; Portugal (`PT`) is a supported business location, after Stripe's eligibility review ([eligibility](https://docs.stripe.com/payments/managed-payments/eligibility)). Software is an eligible category. Subscriptions work through Stripe Checkout or Payment Links only, which is the flow we want: a link from the homepage, then a webhook. The checkout cannot sit on `marbles.bar`. |
 | Paddle | 5% + 50¢, or 10% on a sale under $10 ([Paddle](https://www.paddle.com/pricing), [comparison](https://paddle.com/compare/stripe)) | The established choice for desktop software; tax in 200+ jurisdictions. A EUR payout to a eurozone bank has no Paddle fee ([Paddle](https://www.paddle.com/help/manage/get-paid/is-there-a-fee-taken-for-payouts)). The fallback if Stripe's review says no. |
 | Polar | 4% + 40¢ ([Polar](https://polar.sh/resources/pricing)) | Merchant of record for developers; pays out through Stripe Connect Express, and Portugal is on its payout list ([Polar](https://polar.sh/docs/merchant-of-record/supported-countries)). Younger than Paddle. |
 | Lemon Squeezy | | Out: Stripe is closing it, and it stops taking payments on 31 March 2027 ([report](https://checkoutpage.com/blog/lemon-squeezy-shutting-down), [Lemon Squeezy](https://www.lemonsqueezy.com/blog/2026-update)). |
@@ -319,7 +319,7 @@ Steps 4 and 6 can run side by side. Step 7 needs 5 and 6; steps 8 and 9 need 7. 
 | Online services | One Cloudflare account for the API, database, website, sockets and domain, decided 2026-12-02 because the founder wants a single place (see "Private beta"). |
 | Sign-in methods | Proposed: Google only for the beta. An email code and Microsoft later. |
 | Server language | Proposed: TypeScript on Workers, the best-supported path there. |
-| Payments | Proposed 2026-12-03: Stripe Managed Payments, Stripe as the merchant of record, with Paddle as the fallback (see "Payments: who sells"). |
+| Payments | Stripe, decided 2026-12-03: Managed Payments, Stripe as the merchant of record, with Paddle as the fallback (see "Payments: who sells"). Parked: not built until the founder asks. |
 | Domain | `marbles.bar`, bought 2026-12-03 at Cloudflare Registrar for $50.20 a year. The website and the API share it, with no `api.` name: the app opens pages (sign-in, the guide, feedback) from the same address it calls. A later split is one Cloudflare route. |
 | Release channels | Proposed 2026-12-02: Stable and Develop, starting with the first stable release (see "Channels"). |
 | Develop feed | Proposed: its own public releases repo, `marbles-develop`, because the client reads only the 10 newest releases of a repo. |
