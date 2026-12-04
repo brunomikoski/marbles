@@ -1989,6 +1989,9 @@ fn run() -> Result<()> {
             let (remote, listener) = media::channel();
             let mut claude = Claude::default();
             if let Some(dir) = claude_folder() {
+                if let Some(said) = setup::refresh_skill(&dir, inbox::port()) {
+                    note!("{said}");
+                }
                 claude.reach(dir, inbox::port());
             }
             let mut antigravity = Antigravity::default();

@@ -900,6 +900,32 @@ fn the_claude_card_connects_claude_code_in_one_click_after_a_backup() {
     }
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_connected_claude_code_gets_the_marbles_skill_back_when_the_dock_starts() {
+    let folder = claude_folder();
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let setup = Command::new(env!("CARGO_BIN_EXE_marbles-cli"))
+        .arg("setup")
+        .env("SMART_DOCK_PORT", PORT.as_str())
+        .env("CLAUDE_CONFIG_DIR", &folder)
+        .output()
+        .expect("run marbles-cli setup");
+    assert!(setup.status.success(), "{}", String::from_utf8_lossy(&setup.stderr));
+    let skill = folder.join("skills").join("marbles").join("SKILL.md");
+    std::fs::remove_dir_all(folder.join("skills")).unwrap();
+    let settings = std::fs::read_to_string(folder.join("settings.json")).unwrap();
+    let dock = Dock::with_claude(json!({ "lanes": [["claude"]] }), &folder);
+    assert!(skill.exists(), "the skill is back before the dock answers");
+    assert_eq!(std::fs::read_to_string(folder.join("settings.json")).unwrap(), settings, "settings.json is left alone");
+    assert!(!folder.join("settings.json.bak-smartdock1").exists());
+    let state = dock.state();
+    assert!(texts_of(&state, "claude").is_empty(), "Claude Code stays connected: {state}");
+    drop(dock);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 fn island(state: &Value, id: &str) -> Value {
     let list = state["islands"].as_array().cloned().unwrap_or_default();
     let found = list.into_iter().find(|island| island["ids"].as_array().is_some_and(|ids| ids.contains(&json!(id))));

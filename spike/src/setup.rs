@@ -69,6 +69,16 @@ pub fn missing(dir: &Path, port: u16) -> bool {
     unhooked(&dir.join("settings.json"), |settings| hooked(settings, port))
 }
 
+pub fn refresh_skill(dir: &Path, port: u16) -> Option<String> {
+    if !dir.is_dir() {
+        return None;
+    }
+    if missing(dir, port) {
+        return None;
+    }
+    Some(skill(dir))
+}
+
 pub fn antigravity_folder() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".gemini").join("config"))
 }
@@ -492,6 +502,47 @@ mod tests {
         assert!(missing(&dir, PORT));
         claude(&dir, PORT);
         assert!(!missing(&dir, PORT));
+    }
+
+    #[test]
+    fn a_connected_claude_code_gets_a_missing_or_stale_skill_and_its_settings_stay_as_they_were() {
+        let temp = home();
+        let dir = temp.path().join(".claude");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut settings = json!({ "model": "opus" });
+        connect(&mut settings, PORT);
+        let text = serde_json::to_string(&settings).unwrap();
+        std::fs::write(dir.join("settings.json"), &text).unwrap();
+        let file = dir.join("skills").join("marbles").join("SKILL.md");
+        let installed = refresh_skill(&dir, PORT).unwrap();
+        assert!(installed.starts_with("Marbles skill: installed"), "{installed}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), SKILL);
+        std::fs::write(&file, "an older skill").unwrap();
+        let updated = refresh_skill(&dir, PORT).unwrap();
+        assert!(updated.starts_with("Marbles skill: updated"), "{updated}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), SKILL);
+        let kept = refresh_skill(&dir, PORT).unwrap();
+        assert!(kept.starts_with("Marbles skill: already up to date"), "{kept}");
+        assert_eq!(std::fs::read_to_string(dir.join("settings.json")).unwrap(), text);
+        let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["settings.json", "skills"], "no backup and nothing else is written");
+    }
+
+    #[test]
+    fn the_skill_waits_for_the_connect_click_where_claude_code_is_not_connected() {
+        let temp = home();
+        let dir = temp.path().join(".claude");
+        assert_eq!(refresh_skill(&dir, PORT), None);
+        assert!(!dir.exists(), "no Claude Code, no folder made for it");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), "{ \"model\": \"opus\" }").unwrap();
+        assert_eq!(refresh_skill(&dir, PORT), None);
+        let mut other = json!({});
+        connect(&mut other, 47831);
+        std::fs::write(dir.join("settings.json"), other.to_string()).unwrap();
+        assert_eq!(refresh_skill(&dir, PORT), None, "hooks for another dock's port don't count");
+        assert!(!dir.join("skills").exists());
     }
 
     #[test]
