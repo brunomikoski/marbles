@@ -290,6 +290,7 @@ impl App {
                 });
                 if told {
                     island["status"] = status(lane.island.status());
+                    island["painted"] = status(lane.island.painted());
                 }
                 island
             })

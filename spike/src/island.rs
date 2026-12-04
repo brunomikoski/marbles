@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use windows::core::{h, IInspectable, Interface, Result};
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Composition::{
-    CompositionBatchCompletedEventArgs, CompositionBatchTypes, CompositionEffectBrush, Compositor, ContainerVisual, LayerVisual,
-    ShapeVisual,
+    CompositionBatchCompletedEventArgs, CompositionBatchTypes, CompositionEffectBrush, CompositionSurfaceBrush, Compositor,
+    ContainerVisual, LayerVisual, ShapeVisual, SpriteVisual,
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -16,8 +16,10 @@ use crate::draw::{Item, Painter, Rgba};
 use crate::glass::{argb, ms, Blur, Motion, BLUR_AMOUNT};
 use crate::spot;
 use crate::status::{Glyph, Part, Status, Tone, TEXT_LIMIT};
+use crate::tally::Tally;
 
 const LEAVE_AFTER: Duration = Duration::from_millis(400);
+const COUNT: Duration = Duration::from_millis(700);
 const SWAP_BLUR: f32 = 5.0;
 const BLUR_ROOM: f32 = 10.0;
 const USAGE_WARN: f32 = 0.8;
@@ -42,6 +44,8 @@ pub const LIMIT_RED: Rgba = Rgba(1.0, 0.412, 0.380, 1.0);
 
 struct View {
     holder: LayerVisual,
+    sprite: SpriteVisual,
+    brush: CompositionSurfaceBrush,
     blur: Arc<Mutex<Option<CompositionEffectBrush>>>,
     dot: Option<ShapeVisual>,
     active: Arc<AtomicBool>,
@@ -56,8 +60,10 @@ pub struct Island {
     view: Option<View>,
     leaving: Vec<(LayerVisual, Instant)>,
     status: Status,
-    drawn: Status,
     count: usize,
+    face: Status,
+    painted: Status,
+    tally: Option<(Tally, Instant)>,
     sizes: RefCell<Vec<(Status, Vec<f32>)>>,
     height: f32,
     pad: f32,
@@ -76,6 +82,7 @@ impl Island {
         }
         let content = comp.CreateContainerVisual()?;
         let count = status.parts.len().max(1);
+        let face = visible(&status, count);
         Ok(Self {
             comp: comp.clone(),
             painter,
@@ -84,9 +91,11 @@ impl Island {
             content,
             view: None,
             leaving: Vec::new(),
-            drawn: status.clone(),
             status,
             count,
+            painted: face.clone(),
+            face,
+            tally: None,
             sizes: RefCell::new(Vec::new()),
             height,
             pad,
@@ -103,6 +112,36 @@ impl Island {
 
     pub fn content(&self) -> &ContainerVisual {
         &self.content
+    }
+
+    pub fn painted(&self) -> &Status {
+        &self.painted
+    }
+
+    pub fn counting(&self) -> bool {
+        self.tally.is_some()
+    }
+
+    pub fn tick(&mut self, now: Instant, seen: bool) -> Result<()> {
+        let Some((tally, start)) = &self.tally else {
+            return Ok(());
+        };
+        let mut progress = now.saturating_duration_since(*start).as_secs_f32() / COUNT.as_secs_f32();
+        if !seen {
+            progress = 1.0;
+        }
+        let painted = tally.at(progress);
+        if progress >= 1.0 {
+            self.tally = None;
+        }
+        if painted == self.painted {
+            return Ok(());
+        }
+        self.painted = painted;
+        let Some(view) = &self.view else {
+            return Ok(());
+        };
+        self.paint(view)
     }
 
     fn sizes(&self, status: &Status) -> Result<Vec<f32>> {
@@ -149,13 +188,28 @@ impl Island {
             drawn = status.clipped(TEXT_LIMIT);
         }
         let count = self.fitting(&drawn, length)?;
-        if self.view.is_some() && status == self.status && drawn == self.drawn && count == self.count {
-            return Ok(());
-        }
+        let face = visible(&drawn, count);
         let pop = status.tone != self.status.tone || (count == 1) != (self.count == 1);
         self.status = status;
-        self.drawn = drawn;
         self.count = count;
+        if self.view.is_some() && face == self.face {
+            return Ok(());
+        }
+        self.face = face;
+        if self.view.is_some() && self.face == self.painted {
+            self.tally = None;
+            return Ok(());
+        }
+        let tally = match (&self.view, pop) {
+            (Some(_), false) => Tally::between(&self.painted, &self.face),
+            _ => None,
+        };
+        if let Some(tally) = tally {
+            self.tally = Some((tally, Instant::now()));
+            return Ok(());
+        }
+        self.tally = None;
+        self.painted = self.face.clone();
 
         let new = self.render()?;
         match self.view.take() {
@@ -173,8 +227,8 @@ impl Island {
                     }
                 };
                 let exit = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
-                self.motion.fade(&old.holder.cast()?, 0.0, 100, 0)?;
-                self.motion.glide(&old_blur.cast()?, BLUR_AMOUNT, SWAP_BLUR * self.scale, 100, 0)?;
+                self.motion.fade(&old.holder.cast()?, 0.0, 180, 60)?;
+                self.motion.glide(&old_blur.cast()?, BLUR_AMOUNT, SWAP_BLUR * self.scale, 180, 60)?;
                 if pop {
                     let shrink = self.comp.CreateVector3KeyFrameAnimation()?;
                     shrink.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(0.9, 0.9, 1.0), &self.motion.ease)?;
@@ -194,8 +248,8 @@ impl Island {
                 new.holder.SetEffect(&new_blur)?;
                 *new.blur.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_blur.clone());
                 let enter = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
-                self.motion.fade(&new.holder.cast()?, 1.0, 220, 60)?;
-                self.motion.glide(&new_blur.cast()?, BLUR_AMOUNT, 0.0, 220, 60)?;
+                self.motion.fade(&new.holder.cast()?, 1.0, 220, 0)?;
+                self.motion.glide(&new_blur.cast()?, BLUR_AMOUNT, 0.0, 220, 0)?;
                 if pop {
                     new.holder.SetScale(Vector3::new(0.9, 0.9, 1.0))?;
                     self.motion.spring(&new.holder.cast()?, h!("Scale.X"), 1.0, 0.38, 0.62)?;
@@ -227,24 +281,15 @@ impl Island {
     }
 
     fn render(&self) -> Result<View> {
-        let list = items(&self.drawn, self.count, self.light);
-        let line = self.painter.line(&list, self.line_h)?;
-        let room = (BLUR_ROOM * self.scale).ceil();
-        let size = Vector2::new(line.width + room * 2.0, line.height + room * 2.0);
         let holder = self.comp.CreateLayerVisual()?;
-        holder.SetSize(size)?;
-        holder.SetOffset(holder_offset(size))?;
-        holder.SetCenterPoint(Vector3::new(size.X / 2.0, size.Y / 2.0, 0.0))?;
         let sprite = self.comp.CreateSpriteVisual()?;
-        let brush = self.comp.CreateSurfaceBrushWithSurface(&line.surface)?;
+        let brush = self.comp.CreateSurfaceBrush()?;
         brush.SetSnapToPixels(true)?;
         sprite.SetBrush(&brush)?;
-        sprite.SetSize(Vector2::new(line.width, line.height))?;
-        sprite.SetOffset(Vector3::new(room, room, 0.0))?;
         holder.Children()?.InsertAtTop(&sprite)?;
         let mut dot = None;
-        if list.iter().any(|item| matches!(item, Item::Slot(_))) {
-            let r = (3.5 * self.scale).round();
+        if self.painted.parts.contains(&Part::Beacon) {
+            let r = self.dot_radius();
             let circle = self.comp.CreateEllipseGeometry()?;
             circle.SetCenter(Vector2::new(r, r))?;
             circle.SetRadius(Vector2::new(r, r))?;
@@ -252,14 +297,37 @@ impl Island {
             fill.SetFillBrush(&self.comp.CreateColorBrushWithColor(argb(219, 0, 0, 0))?)?;
             let v = self.comp.CreateShapeVisual()?;
             v.SetSize(Vector2::new(r * 2.0, r * 2.0))?;
-            v.SetOffset(Vector3::new((room + line.slot_x).round(), room + ((line.height - r * 2.0) / 2.0).round(), 0.0))?;
             v.SetCenterPoint(Vector3::new(r, r, 0.0))?;
             v.Shapes()?.Append(&fill)?;
             holder.Children()?.InsertAtTop(&v)?;
             dot = Some(v);
         }
-        self.content.Children()?.InsertAtTop(&holder)?;
-        Ok(View { holder, blur: Arc::new(Mutex::new(None)), dot, active: Arc::new(AtomicBool::new(true)) })
+        let view = View { holder, sprite, brush, blur: Arc::new(Mutex::new(None)), dot, active: Arc::new(AtomicBool::new(true)) };
+        self.paint(&view)?;
+        self.content.Children()?.InsertAtTop(&view.holder)?;
+        Ok(view)
+    }
+
+    fn paint(&self, view: &View) -> Result<()> {
+        let list = items(&self.painted, self.painted.parts.len(), self.light);
+        let line = self.painter.line(&list, self.line_h)?;
+        let room = (BLUR_ROOM * self.scale).ceil();
+        let size = Vector2::new(line.width + room * 2.0, line.height + room * 2.0);
+        view.holder.SetSize(size)?;
+        view.holder.SetOffset(holder_offset(size))?;
+        view.holder.SetCenterPoint(Vector3::new(size.X / 2.0, size.Y / 2.0, 0.0))?;
+        view.brush.SetSurface(&line.surface)?;
+        view.sprite.SetSize(Vector2::new(line.width, line.height))?;
+        view.sprite.SetOffset(Vector3::new(room, room, 0.0))?;
+        let Some(dot) = &view.dot else {
+            return Ok(());
+        };
+        let r = self.dot_radius();
+        dot.SetOffset(Vector3::new((room + line.slot_x).round(), room + ((line.height - r * 2.0) / 2.0).round(), 0.0))
+    }
+
+    fn dot_radius(&self) -> f32 {
+        (3.5 * self.scale).round()
     }
 
     fn sweep(&mut self) -> Result<()> {
@@ -304,6 +372,12 @@ impl Island {
         size.SetIterationCount(4)?;
         dot.StartAnimation(h!("Scale"), &size)
     }
+}
+
+fn visible(status: &Status, count: usize) -> Status {
+    let mut face = status.clone();
+    face.parts.truncate(count);
+    face
 }
 
 fn holder_offset(size: Vector2) -> Vector3 {

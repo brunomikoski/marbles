@@ -42,6 +42,7 @@ A status is one ordered list of at most four parts. A divider splits it into seg
 - At most two text parts per segment (a Title and a Detail, in either order), and one meter per segment.
 - The dock cuts text over the limit with "…". Integrations send the full text.
 - Numbers use tabular figures, so a changing value does not shift the capsule.
+- When only the numbers in a status change, the dock counts each one to its new value in about half a second and the rest of the capsule holds still. Keep a value's shape (the same digits, separators and decimals) from one post to the next and it counts; a number that gains a digit, a time like `9:05` or any changed word crossfades the capsule instead. A meter (Usage or Progress) fills to its new value the same way. Sending the same status again redraws nothing.
 
 ## Several things at once
 

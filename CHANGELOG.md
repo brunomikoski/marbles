@@ -82,6 +82,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- A marble's numbers count to their new value. When a price, a rate or any other number changes, it runs through the values in between and settles on the new one, while the rest of the marble holds still. Changed words still crossfade, now without the moment where the marble looked empty, and an update that changes nothing on screen no longer redraws it.
 - Marbles works less hard while your AI sessions take turns on the Claude marble: it uses less than half the CPU it did, with the same look.
 - A card now rises out of its marble as one liquid shape: the join flares smoothly into the card and into the marble, and a small round marble stretches up into its card like a drop instead of hanging from a thin stalk. A marble that needs you lets its colour climb the join and fade softly into the bottom of its card, instead of stopping in a hard line under it.
 - Marbles uses less memory: it now gives back what a card used once the card closes. With five marbles, Task Manager shows about 11 MB after you've opened every card, down from about 15 MB.

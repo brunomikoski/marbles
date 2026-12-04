@@ -1154,6 +1154,47 @@ fn state_says_which_marbles_went_round_for_lack_of_room() {
     assert!(width <= height, "a round marble is no wider than it is tall: {rect}");
 }
 
+fn painted(state: &Value, id: &str) -> Vec<String> {
+    let list = island(state, id)["painted"]["texts"].as_array().cloned().unwrap_or_default();
+    list.iter().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_changed_number_counts_to_its_new_value_and_changed_words_swap_at_once() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let price = |text: &str| json!({ "kind": "activity", "title": "Boi", "parts": [["glyph", "chart"], ["title", text]] });
+    let run = dock.send("island/boi", price("R$ 3,10"));
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.wait_for("the price marble", |s| painted(s, "island/boi") == ["R$ 3,10"]);
+
+    let run = dock.send("island/boi", price("R$ 9,90"));
+    assert_eq!(run.code, 0, "{}", run.err);
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let shown = painted(&dock.state(), "island/boi");
+        if shown == ["R$ 9,90"] {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the count never landed on R$ 9,90: {seen:?}");
+        seen.extend(shown);
+    }
+    let between: Vec<u32> = seen
+        .iter()
+        .filter(|text| *text != "R$ 3,10")
+        .map(|text| text.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap())
+        .collect();
+    assert!(!between.is_empty(), "the marble showed no value between the two: {seen:?}");
+    assert!(between.iter().all(|value| *value > 310 && *value < 990), "every step lies between the two values: {seen:?}");
+
+    let run = dock.send("island/boi", price("Market closed"));
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the new words", |s| texts_of(s, "island/boi") == ["Market closed"]);
+    assert_eq!(painted(&state, "island/boi"), ["Market closed"], "words do not count: {state}");
+}
+
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_group_keeps_its_order_when_a_marble_s_text_grows() {

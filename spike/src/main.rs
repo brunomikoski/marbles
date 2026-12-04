@@ -47,6 +47,7 @@ mod sheet;
 mod spot;
 mod stage;
 mod status;
+mod tally;
 mod taskbar;
 mod tray;
 mod typing;
@@ -298,6 +299,11 @@ struct App {
 
 impl App {
     fn tick(&mut self) -> Result<()> {
+        let now = Instant::now();
+        for lane in &mut self.lanes {
+            let seen = self.rails.get(lane.rail).is_some_and(|rail| rail.shown);
+            lane.island.tick(now, seen)?;
+        }
         for rail in &mut self.rails {
             rail.stage.tick(&self.card)?;
         }
@@ -1340,7 +1346,14 @@ fn busy() -> bool {
     APP.with(|cell| {
         cell.try_borrow()
             .ok()
-            .and_then(|app| app.as_ref().map(|app| app.rails.iter().any(|rail| rail.stage.busy()) || app.popup.busy() || app.sheet.busy()))
+            .and_then(|app| {
+                app.as_ref().map(|app| {
+                    app.rails.iter().any(|rail| rail.stage.busy())
+                        || app.lanes.iter().any(|lane| lane.island.counting())
+                        || app.popup.busy()
+                        || app.sheet.busy()
+                })
+            })
             .unwrap_or(false)
     })
 }
