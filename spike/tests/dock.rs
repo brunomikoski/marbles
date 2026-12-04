@@ -1677,6 +1677,43 @@ fn a_real_codex_run_goes_from_working_to_done() {
     assert_eq!(row["status"]["tone"], "Success");
 }
 
+const AGY_INBOX: &str = "127.0.0.1:47821/antigravity/";
+
+fn home() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("USERPROFILE").expect("USERPROFILE is set"))
+}
+
+fn installed_antigravity_hook() -> Value {
+    let text = std::fs::read_to_string(home().join(".gemini").join("config").join("hooks.json")).expect("read ~/.gemini/config/hooks.json");
+    let hooks: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).expect("hooks.json is JSON");
+    let ours = hooks["marbles"].to_string();
+    assert!(ours.contains(AGY_INBOX), "~/.gemini/config/hooks.json has no Marbles hook to test: press Connect Antigravity on its card");
+    serde_json::from_str(&ours.replace(AGY_INBOX, &format!("127.0.0.1:{PORT}/antigravity/"))).unwrap()
+}
+
+#[test]
+#[ignore = "runs the real Antigravity CLI on this desktop; run with --include-ignored"]
+fn a_real_antigravity_run_goes_from_working_to_done() {
+    let hook = installed_antigravity_hook();
+    let dock = Dock::start();
+    assert_eq!(dock.run(&["pick", "show:antigravity"]).code, 0);
+    assert_eq!(dock.run(&["pick", "pin:antigravity"]).code, 0);
+    assert_eq!(dock.run(&["card", "open", "antigravity"]).code, 0);
+    assert_eq!(dock.run(&["card", "close"]).code, 0);
+    let check = RealRun::new("antigravity");
+    std::fs::write(check.folder.join("note.txt"), "violet harbor 4127").unwrap();
+    let workspace = check.folder.join(".agents");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("hooks.json"), json!({ "marbles": hook }).to_string()).unwrap();
+    let mut agy = Command::new(home().join(".gemini").join("bin").join("agy.exe"));
+    agy.args(["-p", "Use your file viewing tool to read note.txt, then reply with its contents only.", "--print-timeout", "120s"]);
+    let row = check.run(&dock, agy, "done");
+    assert_eq!(row["source"], "CLI");
+    assert_eq!(row["status"]["tone"], "Success");
+    let said = std::fs::read_to_string(check.folder.join("output.txt")).unwrap();
+    assert!(said.contains("violet harbor 4127"), "the hook's PreToolUse answer kept the file from being read: {said}");
+}
+
 fn numbers(value: &Value) -> Vec<i64> {
     value.as_array().into_iter().flatten().filter_map(Value::as_i64).collect()
 }
