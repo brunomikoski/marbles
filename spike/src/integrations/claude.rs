@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -10,7 +10,9 @@ use crate::clock;
 use crate::draw::Rgba;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
-use crate::integrations::agent::{folder, running, short, text, Agents, Choice, Data, Mark, Prompt, Session, Step, Tool, Window, ROUTINE};
+use crate::integrations::agent::{
+    folder, running, short, text, Agents, Choice, Data, Mark, Prompt, Session, Step, Tool, Window, BACKGROUND, ROUTINE,
+};
 use crate::setup::{self, Saved, Setup};
 use crate::status::{Action, Outcome};
 
@@ -24,6 +26,9 @@ const QUESTION_TOOL: &str = "AskUserQuestion";
 const PLAN_TOOL: &str = "mcp__ccd_turn__update_plan";
 const WRAP_TOOL: &str = "mcp__ccd_turn__wrap_up";
 const TODO_TOOL: &str = "TodoWrite";
+const MONITOR_TOOL: &str = "Monitor";
+const HALT_TOOL: &str = "TaskStop";
+const NOTICE: &str = "<task-notification>";
 const TITLE_MARK: &[u8] = b"\"type\":\"custom-title\"";
 const TITLE_REACH: [u64; 3] = [64 << 10, 1 << 20, 4 << 20];
 const INTERRUPT_MARK: &str = "[Request interrupted by user";
@@ -305,13 +310,16 @@ fn hook(claude: &mut Claude, event: &Value, meta: &Meta, now: Instant) {
     } else if session.title.is_empty() {
         titled(session, &TITLE_REACH[..1]);
     }
-    let joins = name == "UserPromptSubmit" && session.prompted.is_some() && !interrupted(&session.transcript);
+    let joins = name == "UserPromptSubmit" && session.working() && !interrupted(&session.transcript);
     match name {
         "UserPromptSubmit" if joins => session.nudge(),
         "UserPromptSubmit" => session.turn(now),
         "PreToolUse" => {
-            session.busy(now);
-            if let Some(doing) = current(tool, input) {
+            let aside = !agent.is_empty() && session.jobs().any(|job| job == agent);
+            if !aside {
+                session.busy(now);
+            }
+            if let Some(doing) = current(tool, input).filter(|_| !aside) {
                 session.doing = Some(doing);
             }
             if tool == WRAP_TOOL {
@@ -326,6 +334,7 @@ fn hook(claude: &mut Claude, event: &Value, meta: &Meta, now: Instant) {
         }
         "PostToolUse" => {
             follow(session, tool, input);
+            behind(session, tool, input, &event["tool_response"], now);
             session.answered(agent, tool);
         }
         "PostToolUseFailure" => session.answered(agent, tool),
@@ -340,7 +349,10 @@ fn hook(claude: &mut Claude, event: &Value, meta: &Meta, now: Instant) {
                 session.asking.remove(agent);
             }
         }
-        "Stop" => session.finish(now, Some(text(event, "last_assistant_message"))),
+        "Stop" => {
+            land(session);
+            session.finish(now, Some(text(event, "last_assistant_message")));
+        }
         "StopFailure" => session.stop((text(event, "error") != "rate_limit").then_some("failed")),
         _ => {}
     }
@@ -392,7 +404,7 @@ fn boxed(claude: &mut Claude, answer: &Value) {
     let Some(session) = claude.sessions.get_mut(id) else {
         return;
     };
-    if session.prompted.is_some() {
+    if session.working() {
         return;
     }
     wrap(session, answer);
@@ -558,10 +570,49 @@ fn current(tool: &str, input: &Value) -> Option<String> {
         "WebFetch" => format!("Reading {}", field("url")),
         "WebSearch" => format!("Searching the web for {}", field("query")),
         "Agent" | "Task" => format!("Agent: {}", field("description")),
+        MONITOR_TOOL => format!("Watching {}", field("description")),
         "Skill" => format!("Using {}", field("skill")),
         _ => return None,
     };
     Some(doing)
+}
+
+fn behind(session: &mut Session<Hooks>, tool: &str, input: &Value, response: &Value, now: Instant) {
+    if tool == HALT_TOOL {
+        session.landed(text(input, "task_id"));
+        return;
+    }
+    let launched = response["agentId"].as_str().filter(|_| response["status"] == "async_launched");
+    let watched = response["taskId"].as_str().filter(|_| tool == MONITOR_TOOL);
+    let Some(id) = response["backgroundTaskId"].as_str().or(launched).or(watched) else {
+        return;
+    };
+    let limit = response["timeoutMs"].as_u64().filter(|ms| *ms > 0).map_or(BACKGROUND, Duration::from_millis);
+    session.background(id, &current(tool, input).unwrap_or_default(), now, limit);
+}
+
+fn land(session: &mut Session<Hooks>) {
+    if session.jobs().next().is_none() {
+        return;
+    }
+    let Some(bytes) = tail(&session.transcript, |size| Some(size.saturating_sub(TITLE_REACH[2]))) else {
+        return;
+    };
+    for id in ended(&String::from_utf8_lossy(&bytes)) {
+        session.landed(&id);
+    }
+}
+
+fn ended(transcript: &str) -> Vec<String> {
+    let notices = transcript.split(NOTICE).skip(1).filter_map(|notice| notice.split("</task-notification>").next());
+    let done = notices.filter(|notice| between(notice, "<status>", "</status>").is_some_and(|status| status != "running"));
+    done.filter_map(|notice| between(notice, "<task-id>", "</task-id>")).map(str::to_string).collect()
+}
+
+fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let (_, rest) = text.split_once(open)?;
+    let (inside, _) = rest.split_once(close)?;
+    Some(inside)
 }
 
 fn tail(path: &str, from: impl Fn(u64) -> Option<u64>) -> Option<Vec<u8>> {
@@ -1061,6 +1112,77 @@ mod tests {
         assert!(!begins(&row(r#"{"type":"user","isCompactSummary":true,"message":{"content":"a summary"}}"#)));
         assert!(!begins(&row(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}"#)));
         assert!(turned("no such transcript.jsonl", 0), "with nothing to read the count starts over");
+    }
+
+    #[test]
+    fn background_work_keeps_the_session_busy_until_its_notice_lands() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("background.jsonl");
+        std::fs::write(&path, "").unwrap();
+        let live = format!("event?{DESKTOP}{}", std::process::id());
+        let transcript = json!({ "transcript_path": path.to_string_lossy() });
+        let mut claude = Claude::default();
+        send(&mut claude, &live, hook("UserPromptSubmit", transcript));
+        let agent = json!({ "tool_name": "Agent", "tool_input": { "description": "Research rivals", "run_in_background": true },
+            "tool_response": { "isAsync": true, "status": "async_launched", "agentId": "a1" } });
+        send(&mut claude, &live, hook("PostToolUse", agent));
+        let monitor = json!({ "tool_name": MONITOR_TOOL, "tool_input": { "description": "the CI run" },
+            "tool_response": { "taskId": "m1", "timeoutMs": 600000, "persistent": false } });
+        send(&mut claude, &live, hook("PostToolUse", monitor));
+        send(&mut claude, &live, hook("Stop", json!({ "last_assistant_message": "I'll check back when they finish." })));
+        let item = only(&claude);
+        assert!(item.busy, "the marble still works");
+        assert_eq!(texts(&item), ["match-defense", "2 in background"]);
+        assert_eq!(item.activity.as_deref(), Some("Watching the CI run"));
+
+        send(&mut claude, &live, hook("PreToolUse", json!({ "agent_id": "a1", "tool_name": "Read" })));
+        assert_eq!(texts(&only(&claude))[1], "2 in background", "the background agent's own steps don't wake the turn");
+        let later = claude.items(Instant::now() + Duration::from_secs(601)).remove(0);
+        assert_eq!(texts(&later)[1], "in background", "the Monitor stops at its own limit");
+        assert_eq!(texts(&restarted(&claude).items(Instant::now()).remove(0))[1], "2 in background", "and it survives a restart");
+
+        let notice = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>";
+        let row = json!({ "type": "queue-operation", "operation": "enqueue", "content": notice });
+        std::fs::write(&path, format!("{row}\n")).unwrap();
+        send(&mut claude, &live, hook("PreToolUse", json!({ "tool_name": HALT_TOOL, "tool_input": { "task_id": "m1" } })));
+        send(&mut claude, &live, hook("PostToolUse", json!({ "tool_name": HALT_TOOL, "tool_input": { "task_id": "m1" } })));
+        send(&mut claude, &live, hook("Stop", json!({ "last_assistant_message": "Both are done." })));
+        let item = only(&claude);
+        assert!(!item.busy);
+        assert_eq!(item.status.tone, Tone::Success);
+        assert!(texts(&item)[1].starts_with("done in"), "{:?}", texts(&item));
+    }
+
+    #[test]
+    fn a_prompt_typed_while_work_runs_in_background_starts_a_new_turn() {
+        let start = Instant::now();
+        let mut claude = Claude::default();
+        let at = |claude: &mut Claude, seconds: u64, body: Value| {
+            let (reply, _answer) = inbox::reply();
+            claude.receive(&format!("event?{DESKTOP}"), body.to_string().as_bytes(), reply, start + Duration::from_secs(seconds));
+        };
+        at(&mut claude, 0, hook("UserPromptSubmit", json!({})));
+        let build =
+            json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build" }, "tool_response": { "backgroundTaskId": "b1" } });
+        at(&mut claude, 10, hook("PostToolUse", build));
+        at(&mut claude, 20, hook("Stop", json!({})));
+        send(&mut claude, "box", json!({ "session_id": "s1", "ask": "Push it?", "actions": [{ "label": "Push" }] }));
+        assert_eq!(only(&claude).ask.map(|ask| ask.options), Some(vec!["Push".to_string()]), "a resting turn has ended");
+        at(&mut claude, 600, hook("UserPromptSubmit", json!({})));
+        let item = claude.items(start + Duration::from_secs(660)).remove(0);
+        assert_eq!(texts(&item), ["match-defense", "working 1m"]);
+    }
+
+    #[test]
+    fn only_a_notice_with_an_end_status_lands_its_work() {
+        let transcript = [
+            r#"{"type":"queue-operation","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}"#,
+            r#"{"type":"user","message":{"content":"<task-notification>\n<task-id>b2</task-id>\n<status>failed</status>\n</task-notification>"}}"#,
+            r#"{"type":"attachment","content":"<task-notification>\n<task-id>m1</task-id>\n<event>line</event>\n</task-notification>"}"#,
+            r#"{"type":"user","message":{"content":"a <task-notification> arrives when it ends"}}"#,
+            r#"{"type":"queue-operation","content":"<task-notification>\n<task-id>m2</task-id>\n<status>running</status>\n</task-notification>"}"#,
+        ];
+        assert_eq!(ended(&transcript.join("\n")), ["b1", "b2"]);
     }
 
     #[test]

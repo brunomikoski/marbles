@@ -355,6 +355,42 @@ fn a_session_row_shows_its_name_and_activity() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn claude_work_left_running_in_the_background_keeps_the_marble_busy_until_it_ends() {
+    let dock = Dock::start();
+    let transcript = std::env::temp_dir().join(format!("smart-dock-e2e-background-{}.jsonl", std::process::id()));
+    std::fs::write(&transcript, "").unwrap();
+    let path = json!({ "transcript_path": transcript.to_string_lossy() });
+    dock.send(DESKTOP, hook("UserPromptSubmit", path.clone()));
+    let watch = json!({ "tool_name": "Bash", "tool_input": { "command": "gh run watch", "description": "Wait for the release build", "run_in_background": true },
+        "tool_response": { "backgroundTaskId": "b1" } });
+    dock.send(DESKTOP, hook("PostToolUse", watch));
+    dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "I'll be told when the build finishes." })));
+    let state = dock.wait_for("the marble to say work runs in the background", |s| {
+        texts_of(s, "claude").last().is_some_and(|t| t.contains("background"))
+    });
+    assert_eq!(state["items"][0]["busy"], true, "the marble still shows work: {state}");
+    let opened: Value = serde_json::from_str(&dock.run(&["card", "open", "claude"]).out).unwrap();
+    let row = &opened["items"][0];
+    assert_eq!(row["busy"], true, "{opened}");
+    assert_eq!(row["activity"], "Wait for the release build", "the row names the work: {opened}");
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-background-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", &file.to_string_lossy()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    assert_eq!(&std::fs::read(&file).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+    let _ = std::fs::remove_file(&file);
+    dock.run(&["card", "close"]);
+
+    let notice = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>";
+    std::fs::write(&transcript, format!("{}\n", json!({ "type": "queue-operation", "operation": "enqueue", "content": notice }))).unwrap();
+    dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "The build passed." })));
+    let state =
+        dock.wait_for("the marble to settle once the work ends", |s| texts_of(s, "claude").last().is_some_and(|t| t.starts_with("done")));
+    assert_eq!(state["items"][0]["busy"], false, "{state}");
+    let _ = std::fs::remove_file(&transcript);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_desktop_question_is_answered_from_the_cli() {
     let dock = Dock::start();
     let question = hook(

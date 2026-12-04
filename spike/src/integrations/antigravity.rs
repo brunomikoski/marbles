@@ -11,7 +11,7 @@ use crate::clock;
 use crate::draw::Rgba;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
-use crate::integrations::agent::{folder, running, short, text, Agents, Data, Mark, Prompt, Session, Step, Tool, Window};
+use crate::integrations::agent::{folder, running, short, text, Agents, Data, Mark, Prompt, Session, Step, Tool, Window, BACKGROUND};
 use crate::process;
 use crate::setup::{self, Saved};
 use crate::status::Action;
@@ -27,6 +27,7 @@ const HEAD_READ: usize = 8192;
 const TAIL_REACH: [u64; 2] = [64 << 10, 256 << 10];
 const ROLE_QUEUE_LIMIT: usize = 16;
 const ROOT_DEPTH_LIMIT: usize = 8;
+const BACKGROUND_WORK: &str = "background";
 
 pub type Antigravity = Agents<Hooks>;
 
@@ -653,9 +654,7 @@ fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
                 }
             } else {
                 clear_agent_asking(session, "");
-                session.ask_over();
-                session.finished = None;
-                session.failed = None;
+                session.busy(now);
             }
         }
         "PreToolUse" => {
@@ -725,6 +724,7 @@ fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
             let reason = text(event, "terminationReason");
             let has_error = !text(event, "error").trim().is_empty();
             let fully_idle = event["fullyIdle"].as_bool();
+            session.landed(BACKGROUND_WORK);
             if reason == "USER_CANCELED" {
                 session.data.children.clear();
                 session.data.pending_roles.clear();
@@ -749,7 +749,8 @@ fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
                 session.busy(now);
             } else if fully_idle == Some(false) || (fully_idle.is_none() && !session.data.children.is_empty()) {
                 clear_agent_asking(session, "");
-                session.busy(now);
+                session.background(BACKGROUND_WORK, "", now, BACKGROUND);
+                session.rest(now);
                 if session.data.children.is_empty() {
                     session.focus = None;
                     session.data.own_focus = None;

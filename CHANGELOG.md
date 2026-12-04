@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- The Claude marble shows work a session left running in the background after its turn ended: a command started in the background, a background subagent or a Monitor. The marble stays busy and says "in background" (or "2 in background"), and its card row names the work, such as "Wait for the release build". It settles to done once the session hears the work end, and by itself after 30 minutes, or at a Monitor's own time limit, if it never does. Antigravity's background tasks say "in background" the same way and also stop after 30 minutes.
+
 ## [0.1.0-dev.1] - 2026-12-04
 
 ### Added

@@ -4,7 +4,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use crate::inbox;
-use crate::integrations::agent::{Agents, Tool, CONNECT, WAITING};
+use crate::integrations::agent::{Agents, Tool, BACKGROUND, CONNECT, WAITING};
 use crate::integrations::{antigravity, claude, codex};
 use crate::status::{Action, Integration, Item, Part, Section, Tone};
 
@@ -22,6 +22,8 @@ enum Move {
     Hold,
     Permit,
     Finish,
+    Rest,
+    Settle,
     Close,
     Fail,
     Cancel,
@@ -167,6 +169,32 @@ fn a_permission_is_answered_from_the_island<S: Script>() -> Option<()> {
     Some(())
 }
 
+fn background_work_keeps_it_busy_until_it_ends<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Rest)?;
+    let item = run.shown();
+    assert!(item.busy, "{}: the marble keeps working", S::T::TITLE);
+    assert_eq!(item.status.tone, Tone::Calm, "{}", S::T::TITLE);
+    assert!(texts(&item)[1].contains("background"), "{}: {:?}", S::T::TITLE, texts(&item));
+    run.go(Move::Settle)?;
+    let item = run.shown();
+    assert!(!item.busy, "{}", S::T::TITLE);
+    assert_eq!(item.status.tone, Tone::Success, "{}", S::T::TITLE);
+    assert!(texts(&item)[1].starts_with("done"), "{}: {:?}", S::T::TITLE, texts(&item));
+    Some(())
+}
+
+fn background_work_never_heard_from_again_lets_it_rest<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Rest)?;
+    run.now += BACKGROUND;
+    let item = run.item();
+    assert!(item.is_none_or(|item| !item.busy), "{}: no marble keeps spinning on work it never hears end", S::T::TITLE);
+    Some(())
+}
+
 fn a_closing_question_waits_for_you<S: Script>() -> Option<()> {
     let mut run = Run::<S>::new();
     run.go(Move::Begin)?;
@@ -283,8 +311,10 @@ fn connects_without_powershell<S: Script>() -> Option<()> {
 }
 
 fn gaps<S: Script>() -> Vec<&'static str> {
-    let scenarios: [(&str, Scenario); 18] = [
+    let scenarios: [(&str, Scenario); 20] = [
         ("works then finishes", works_then_finishes::<S>),
+        ("background work keeps it busy until it ends", background_work_keeps_it_busy_until_it_ends::<S>),
+        ("background work never heard from again lets it rest", background_work_never_heard_from_again_lets_it_rest::<S>),
         ("shows the running command", shows_the_running_command::<S>),
         ("follows the plan", follows_the_plan::<S>),
         ("a question needs you", a_question_needs_you::<S>),
@@ -359,6 +389,24 @@ impl Script for ClaudeScript {
             Move::Permit => Self::ask(json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build" } })),
             Move::Finish => Self::event("Stop", json!({ "last_assistant_message": "All done." })),
             Move::Close => Self::event("Stop", json!({ "last_assistant_message": "Both fixes work.\n\n**Commit both fixes?**" })),
+            Move::Rest => {
+                let path = dir.join("background.jsonl");
+                std::fs::write(&path, "").ok()?;
+                let transcript = path.to_string_lossy();
+                let tests = json!({ "command": "cargo test", "description": "Run the tests", "run_in_background": true });
+                let mut played = Self::event(
+                    "PostToolUse",
+                    json!({ "transcript_path": transcript, "tool_name": "Bash", "tool_input": tests, "tool_response": { "backgroundTaskId": "b1" } }),
+                );
+                played.extend(Self::event("Stop", json!({ "last_assistant_message": "The tests run in the background." })));
+                played
+            }
+            Move::Settle => {
+                let notice = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>";
+                let row = json!({ "type": "queue-operation", "operation": "enqueue", "content": notice });
+                std::fs::write(dir.join("background.jsonl"), format!("{row}\n")).ok()?;
+                Self::event("Stop", json!({ "last_assistant_message": "All tests pass." }))
+            }
             Move::Fail => Self::event("StopFailure", json!({ "error": "server_error" })),
             Move::Cancel => return None,
             Move::Title => {
@@ -432,6 +480,8 @@ impl Script for AntigravityScript {
             }
             Move::Hold | Move::Permit => return None,
             Move::Finish => Self::event("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })),
+            Move::Rest => Self::event("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "fullyIdle": false })),
+            Move::Settle => Self::event("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "fullyIdle": true })),
             Move::Close => {
                 let path = dir.join("antigravity-close.jsonl");
                 let prompt = json!({ "type": "USER_INPUT", "content": "Fix both." });
@@ -475,7 +525,7 @@ impl Script for CodexScript {
                 let item = json!({ "type": "CommandExecution", "parsed_cmd": [{ "type": "unknown", "cmd": "cargo build" }], "status": "completed" });
                 Self::event("item", json!({ "msg": item }))
             }
-            Move::Plan | Move::Ask | Move::SubAsk | Move::Hold | Move::Permit | Move::Fail => return None,
+            Move::Plan | Move::Ask | Move::SubAsk | Move::Hold | Move::Permit | Move::Fail | Move::Rest | Move::Settle => return None,
             Move::Finish => Self::event("task_complete", json!({ "msg": { "last_agent_message": "All done." } })),
             Move::Close => {
                 Self::event("task_complete", json!({ "msg": { "last_agent_message": "Both fixes work.\n\n**Commit both fixes?**" } }))
@@ -507,6 +557,8 @@ fn codex_matches_claude_code_but_for_its_gaps() {
     assert_eq!(
         gaps::<CodexScript>(),
         [
+            "background work keeps it busy until it ends",
+            "background work never heard from again lets it rest",
             "follows the plan",
             "a question needs you",
             "a subagent's question needs you",

@@ -23,6 +23,7 @@ const ROUTINE_STAY: Option<Duration> = Some(Duration::from_secs(3600));
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
 pub(crate) const LIT: Duration = Duration::from_secs(8);
 pub(crate) const KEPT: Duration = Duration::from_secs(30 * 60);
+pub const BACKGROUND: Duration = Duration::from_secs(30 * 60);
 const MINUTE: u64 = 60;
 const LIVENESS: Duration = Duration::from_secs(30);
 const SNAPSHOT_FRESH: u64 = 20 * 60;
@@ -134,6 +135,32 @@ struct Resume {
     seen: u64,
 }
 
+struct Job {
+    id: String,
+    label: String,
+    since: Instant,
+    limit: Duration,
+}
+
+impl Job {
+    fn live(&self, now: Instant) -> bool {
+        now < self.since + self.limit
+    }
+
+    fn save(&self, stamp: &impl Fn(Instant) -> u64) -> Value {
+        json!({ "id": self.id, "label": self.label, "since": stamp(self.since), "limit": self.limit.as_secs() })
+    }
+
+    fn restore(saved: &Value, back: &impl Fn(&Value) -> Option<Instant>) -> Option<Job> {
+        Some(Job {
+            id: text(saved, "id").to_string(),
+            label: text(saved, "label").to_string(),
+            since: back(&saved["since"])?,
+            limit: Duration::from_secs(saved["limit"].as_u64()?),
+        })
+    }
+}
+
 pub struct Choice {
     pub label: String,
     pub says: String,
@@ -230,6 +257,8 @@ pub struct Session<T: Tool> {
     pub doing: Option<String>,
     pub prompted: Option<Instant>,
     resume: Option<Resume>,
+    jobs: Vec<Job>,
+    rested: bool,
     pub asking: HashSet<String>,
     pub pending: Option<Prompt>,
     pub question: Option<String>,
@@ -252,6 +281,8 @@ impl<T: Tool> Default for Session<T> {
             doing: None,
             prompted: None,
             resume: None,
+            jobs: Vec::new(),
+            rested: false,
             asking: HashSet::new(),
             pending: None,
             question: None,
@@ -334,15 +365,21 @@ impl<T: Tool> Session<T> {
     pub fn nudge(&mut self) {
         self.unasked();
         self.ask_over();
+        self.rested = false;
         self.finished = None;
         self.failed = None;
     }
 
     pub fn busy(&mut self, now: Instant) {
-        if self.prompted.is_some() {
+        if self.working() {
             return;
         }
-        self.prompted = Some(self.carried().unwrap_or(now));
+        let since = match self.prompted {
+            Some(at) => at,
+            None => self.carried().unwrap_or(now),
+        };
+        self.prompted = Some(since);
+        self.rested = false;
         self.finished = None;
         self.failed = None;
         self.ask_over();
@@ -350,13 +387,54 @@ impl<T: Tool> Session<T> {
 
     pub fn finish(&mut self, now: Instant, said: Option<&str>) {
         self.unasked();
-        self.doing = None;
         self.focus = None;
-        let took = self.prompted.take().or_else(|| self.carried()).map(|at| now - at);
-        self.finished = Some(Finished { at: now, took });
         if self.question.is_none() {
             self.question = said.and_then(asked);
         }
+        if self.question.is_none() && self.behind(now).next().is_some() {
+            self.rest(now);
+            return;
+        }
+        self.doing = None;
+        self.rested = false;
+        let took = self.prompted.take().or_else(|| self.carried()).map(|at| now - at);
+        self.finished = Some(Finished { at: now, took });
+    }
+
+    pub fn rest(&mut self, now: Instant) {
+        let since = match self.prompted {
+            Some(at) => at,
+            None => self.carried().unwrap_or(now),
+        };
+        self.prompted = Some(since);
+        self.rested = true;
+        self.doing = None;
+        self.finished = Some(Finished { at: now, took: Some(now - since) });
+    }
+
+    pub fn working(&self) -> bool {
+        self.prompted.is_some() && !self.rested
+    }
+
+    pub fn background(&mut self, id: &str, label: &str, now: Instant, limit: Duration) {
+        self.jobs.retain(|job| job.id != id && job.live(now));
+        self.jobs.push(Job { id: id.to_string(), label: label.to_string(), since: now, limit });
+    }
+
+    pub fn landed(&mut self, id: &str) {
+        self.jobs.retain(|job| job.id != id);
+    }
+
+    pub fn jobs(&self) -> impl Iterator<Item = &str> {
+        self.jobs.iter().map(|job| job.id.as_str())
+    }
+
+    fn behind(&self, now: Instant) -> impl Iterator<Item = &Job> {
+        self.jobs.iter().filter(move |job| job.live(now))
+    }
+
+    fn occupied(&self, now: Instant) -> bool {
+        self.working() || self.behind(now).next().is_some()
     }
 
     pub fn stop(&mut self, failed: Option<&str>) {
@@ -365,6 +443,7 @@ impl<T: Tool> Session<T> {
         self.doing = None;
         self.focus = None;
         self.prompted = None;
+        self.rested = false;
         self.resume = None;
         self.failed = failed.map(str::to_string);
     }
@@ -410,13 +489,19 @@ impl<T: Tool> Session<T> {
         Some((index, self.plan[index].text.as_str()))
     }
 
-    pub fn activity(&self) -> Option<String> {
+    pub fn activity(&self, now: Instant) -> Option<String> {
         if self.ran() && self.prompted.is_none() && self.asking.is_empty() {
             let took = self.finished.and_then(|f| f.took).map(|took| format!("Took {}. ", span(took))).unwrap_or_default();
             return Some(format!("{took}Click to open the run."));
         }
-        if !self.asking.is_empty() || self.prompted.is_none() {
+        if !self.asking.is_empty() {
             return None;
+        }
+        if !self.working() {
+            self.behind(now).next()?;
+            if let Some(job) = self.behind(now).filter(|job| !job.label.is_empty()).last() {
+                return Some(job.label.clone());
+            }
         }
         if let Some((i, step)) = self.active() {
             let label = self.focus.as_deref().unwrap_or(step);
@@ -436,9 +521,9 @@ impl<T: Tool> Session<T> {
         if let Some(reason) = &self.failed {
             return Some(Status::new(Tone::Alert, vec![self.icon(T::INK), title, Part::Detail(reason.clone())]));
         }
-        if let Some(at) = self.prompted {
+        if let Some(at) = self.prompted.filter(|_| self.working()) {
             let step = match show_step {
-                true => self.activity(),
+                true => self.activity(now),
                 false => None,
             };
             let detail = step.unwrap_or_else(|| working(now - at));
@@ -446,6 +531,10 @@ impl<T: Tool> Session<T> {
         }
         if self.question.is_some() {
             return Some(Status::new(Tone::Attention, vec![self.icon(T::INK), title, Part::Detail(WAITING.into()), Part::Beacon]));
+        }
+        let behind = self.behind(now).count();
+        if behind > 0 {
+            return Some(Status::new(Tone::Calm, vec![self.icon(T::INK), title, Part::Detail(in_background(behind))]));
         }
         let finished = self.kept(now, routines)?;
         let tone = if now < finished.at + LIT { Tone::Success } else { Tone::Calm };
@@ -465,7 +554,7 @@ impl<T: Tool> Session<T> {
         if let Some(pending) = self.pending.as_ref().filter(|_| !self.asking.is_empty()) {
             return Some(pending.ask());
         }
-        if self.prompted.is_some() {
+        if self.working() {
             return None;
         }
         let question = self.question.as_deref().filter(|q| !q.is_empty())?;
@@ -482,7 +571,7 @@ impl<T: Tool> Session<T> {
     }
 
     fn reply(&self, key: &str, index: usize) -> Action {
-        if self.prompted.is_some() {
+        if self.working() {
             return Action::None;
         }
         if self.question.is_none() {
@@ -529,6 +618,7 @@ impl<T: Tool> Session<T> {
             "asking": self.asking,
             "waiting": self.question.is_some(),
             "working": working,
+            "behind": self.jobs.iter().map(|job| job.save(stamp)).collect::<Vec<_>>(),
             "finished": finished,
             "failed": self.failed,
             "data": self.data.save(),
@@ -548,6 +638,7 @@ impl<T: Tool> Session<T> {
             plan: plan.map(|s| Step { text: text(s, "content").to_string(), mark: Mark::named(text(s, "status")) }).collect(),
             asking: saved["asking"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
             resume: back(&working["since"]).map(|since| Resume { since, seen: working["seen"].as_u64().unwrap_or(0) }),
+            jobs: saved["behind"].as_array().into_iter().flatten().filter_map(|job| Job::restore(job, back)).collect(),
             question: saved["waiting"].as_bool().unwrap_or(false).then(String::new),
             finished: back(&finished["at"]).map(|at| Finished { at, took: finished["took"].as_u64().map(Duration::from_secs) }),
             failed: saved["failed"].as_str().map(str::to_string),
@@ -786,10 +877,10 @@ impl<T: Tool> Integration for Agents<T> {
             items.push(Item {
                 key: id.clone(),
                 status,
-                busy: session.prompted.is_some(),
+                busy: session.occupied(now),
                 source: session.source,
                 name: session.name(),
-                activity: session.activity(),
+                activity: session.activity(now),
                 ask: session.ask(id),
             });
         }
@@ -925,15 +1016,16 @@ impl<T: Tool> Integration for Agents<T> {
                     waits.extend((f.at + stays).checked_duration_since(now));
                 }
             }
-            if let Some(at) = session.prompted {
-                let stepping = self.show_step && session.activity().is_some();
+            if let Some(at) = session.prompted.filter(|_| session.working()) {
+                let stepping = self.show_step && session.activity(now).is_some();
                 if !stepping {
                     let elapsed = now - at;
                     let next = Duration::from_secs((elapsed.as_secs() / MINUTE + 1) * MINUTE);
                     waits.push(next - elapsed);
                 }
             }
-            let watched = session.prompted.is_some() || !session.asking.is_empty() || session.question.is_some();
+            waits.extend(session.behind(now).map(|job| (job.since + job.limit).saturating_duration_since(now)));
+            let watched = session.occupied(now) || !session.asking.is_empty() || session.question.is_some();
             if watched && session.pid != 0 {
                 waits.push(LIVENESS);
             }
@@ -1066,6 +1158,13 @@ pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 pub fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
+}
+
+fn in_background(count: usize) -> String {
+    match count {
+        1 => "in background".to_string(),
+        n => format!("{n} in background"),
+    }
 }
 
 fn working(elapsed: Duration) -> String {
