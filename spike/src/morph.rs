@@ -3,11 +3,10 @@ use std::f32::consts::{PI, TAU};
 
 use windows::core::{implement, Interface, Ref, Result};
 use windows::Graphics::{IGeometrySource2D, IGeometrySource2D_Impl};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED};
-use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Factory, ID2D1Geometry, D2D1_COMBINE_MODE_EXCLUDE, D2D1_DEFAULT_FLATTENING_TOLERANCE,
-    D2D1_FACTORY_TYPE_MULTI_THREADED,
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FILL_MODE, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING,
 };
+use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Factory, ID2D1Geometry, D2D1_FACTORY_TYPE_MULTI_THREADED};
 use windows::Win32::System::WinRT::Graphics::Direct2D::{IGeometrySource2DInterop, IGeometrySource2DInterop_Impl};
 use windows::UI::Color;
 use windows::UI::Composition::{
@@ -15,7 +14,7 @@ use windows::UI::Composition::{
     CompositionPathGeometry, CompositionRadialGradientBrush, CompositionSpriteShape, Compositor, ContainerVisual, InsetClip, ShapeVisual,
     SpriteVisual,
 };
-use windows_numerics::{Matrix3x2, Vector2, Vector3};
+use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::Rgba;
 use crate::glass::{argb, color, Blur, Motion};
@@ -1015,7 +1014,7 @@ impl Tracer {
             .map(|cluster| {
                 let loops = match self.traced.iter().find(|(known, _)| *known == cluster) {
                     Some((_, loops)) => loops.clone(),
-                    None => outline(&cluster, scale),
+                    None => outline(&cluster, scale).into_iter().map(straighten).collect(),
                 };
                 (cluster, loops)
             })
@@ -1152,11 +1151,48 @@ fn outline(shapes: &[Shape], scale: f32) -> Vec<Vec<Vector2>> {
     loops
 }
 
+const STRAIGHT: f32 = 0.02;
+
+fn straighten(points: Vec<Vector2>) -> Vec<Vector2> {
+    let n = points.len();
+    let mut kept = vec![points[0]];
+    let mut cone: Option<(Vector2, f32, f32)> = None;
+    let mut i = 1;
+    while i <= n {
+        let from = kept[kept.len() - 1];
+        let p = points[i % n];
+        let (dx, dy) = (p.X - from.X, p.Y - from.Y);
+        let reach = (dx * dx + dy * dy).sqrt();
+        if reach < STRAIGHT {
+            i += 1;
+            continue;
+        }
+        let (aim, low, high) = *cone.get_or_insert((Vector2::new(dx / reach, dy / reach), f32::MIN, f32::MAX));
+        let angle = (aim.X * dy - aim.Y * dx).atan2(aim.X * dx + aim.Y * dy);
+        if angle < low || angle > high {
+            kept.push(points[i - 1]);
+            cone = None;
+            continue;
+        }
+        let slack = (STRAIGHT / reach).asin();
+        cone = Some((aim, low.max(angle - slack), high.min(angle + slack)));
+        i += 1;
+    }
+    kept
+}
+
 #[implement(IGeometrySource2D, IGeometrySource2DInterop)]
 struct Outline {
     loops: Vec<Vec<Vector2>>,
-    lip: f32,
+    fill: D2D1_FILL_MODE,
     geometry: ID2D1Geometry,
+}
+
+impl Outline {
+    fn new(factory: &ID2D1Factory, loops: Vec<Vec<Vector2>>, fill: D2D1_FILL_MODE) -> Result<Self> {
+        let geometry = build(factory, &loops, fill)?;
+        Ok(Self { loops, fill, geometry })
+    }
 }
 
 impl IGeometrySource2D_Impl for Outline_Impl {}
@@ -1167,19 +1203,15 @@ impl IGeometrySource2DInterop_Impl for Outline_Impl {
     }
 
     fn TryGetGeometryUsingFactory(&self, factory: Ref<'_, ID2D1Factory>) -> Result<ID2D1Geometry> {
-        let factory = factory.ok()?;
-        let outline = build(factory, &self.loops)?;
-        if self.lip == 0.0 {
-            return Ok(outline);
-        }
-        top_edge(factory, &outline, self.lip)
+        build(factory.ok()?, &self.loops, self.fill)
     }
 }
 
-fn build(factory: &ID2D1Factory, loops: &[Vec<Vector2>]) -> Result<ID2D1Geometry> {
+fn build(factory: &ID2D1Factory, loops: &[Vec<Vector2>], fill: D2D1_FILL_MODE) -> Result<ID2D1Geometry> {
     unsafe {
         let path = factory.CreatePathGeometry()?;
         let sink = path.Open()?;
+        sink.SetFillMode(fill);
         for points in loops {
             sink.BeginFigure(points[0], D2D1_FIGURE_BEGIN_FILLED);
             sink.AddLines(&points[1..]);
@@ -1190,15 +1222,60 @@ fn build(factory: &ID2D1Factory, loops: &[Vec<Vector2>]) -> Result<ID2D1Geometry
     }
 }
 
-fn top_edge(factory: &ID2D1Factory, outline: &ID2D1Geometry, lip: f32) -> Result<ID2D1Geometry> {
-    unsafe {
-        let path = factory.CreatePathGeometry()?;
-        let sink = path.Open()?;
-        let down = Matrix3x2::translation(0.0, lip);
-        outline.CombineWithGeometry(outline, D2D1_COMBINE_MODE_EXCLUDE, Some(&down), D2D1_DEFAULT_FLATTENING_TOLERANCE, &sink)?;
-        sink.Close()?;
-        path.cast()
+// Built from the traced points, because Direct2D's CombineWithGeometry cost 0.7 ms a frame.
+fn top_edge(loops: &[Vec<Vector2>], lip: f32) -> Vec<Vec<Vector2>> {
+    let mut bands = Vec::new();
+    for (at, points) in loops.iter().enumerate() {
+        let depth = loops.iter().enumerate().filter(|&(other, around)| other != at && contains(around, points[0])).count();
+        let mut outward = area(points).signum();
+        if depth % 2 == 1 {
+            outward = -outward;
+        }
+        let n = points.len();
+        let up = |i: usize| (points[(i + 1) % n].X - points[i].X) * outward > 0.0;
+        let Some(start) = (0..n).find(|&i| !up(i)) else {
+            continue;
+        };
+        let mut run: Vec<Vector2> = Vec::new();
+        for step in 1..=n {
+            let i = (start + step) % n;
+            if up(i) {
+                if run.is_empty() {
+                    run.push(points[i]);
+                }
+                run.push(points[(i + 1) % n]);
+                continue;
+            }
+            if !run.is_empty() {
+                bands.push(band(std::mem::take(&mut run), lip));
+            }
+        }
     }
+    bands
+}
+
+fn band(mut run: Vec<Vector2>, lip: f32) -> Vec<Vector2> {
+    if run[0].X > run[run.len() - 1].X {
+        run.reverse();
+    }
+    let below: Vec<Vector2> = run.iter().rev().map(|p| Vector2::new(p.X, p.Y + lip)).collect();
+    run.extend(below);
+    run
+}
+
+fn area(points: &[Vector2]) -> f32 {
+    let o = points[0];
+    points.iter().zip(points.iter().cycle().skip(1)).map(|(a, b)| (a.X - o.X) * (b.Y - o.Y) - (b.X - o.X) * (a.Y - o.Y)).sum()
+}
+
+fn contains(points: &[Vector2], p: Vector2) -> bool {
+    let mut inside = false;
+    for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
+        if (a.Y > p.Y) != (b.Y > p.Y) && p.X < a.X + (p.Y - a.Y) / (b.Y - a.Y) * (b.X - a.X) {
+            inside = !inside;
+        }
+    }
+    inside
 }
 
 struct Shadow {
@@ -1475,11 +1552,9 @@ impl Shell {
         }
         let low = Vector2::new(low.X.floor() - 2.0, low.Y.floor() - 2.0);
         let size = Vector2::new(high.X.ceil() + 2.0 - low.X, high.Y.ceil() + 2.0 - low.Y);
-        let geometry = build(&self.factory, &loops)?;
-        let lip = scale;
-        let rim: IGeometrySource2D = Outline { loops: loops.clone(), lip, geometry: top_edge(&self.factory, &geometry, lip)? }.into();
+        let rim: IGeometrySource2D = Outline::new(&self.factory, top_edge(&loops, scale), D2D1_FILL_MODE_WINDING)?.into();
         self.rim.SetPath(&CompositionPath::Create(&rim)?)?;
-        let source: IGeometrySource2D = Outline { loops, lip: 0.0, geometry }.into();
+        let source: IGeometrySource2D = Outline::new(&self.factory, loops, D2D1_FILL_MODE_ALTERNATE)?.into();
         self.path.SetPath(&CompositionPath::Create(&source)?)?;
         self.origin.set(low);
         for layer in [&self.backdrop, &self.base, &self.glaze, &self.hover] {
@@ -2122,6 +2197,86 @@ mod tests {
         assert!(neck.is_some(), "the open card grows a neck");
         let climbs: Vec<Option<f32>> = morph.tints().iter().map(|tint| tint.3).collect();
         assert_eq!(climbs, vec![neck, None]);
+    }
+
+    fn crossings(points: &[Vector2], x: f32) -> Vec<f32> {
+        points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .filter(|(a, b)| (a.X > x) != (b.X > x))
+            .map(|(a, b)| a.Y + (x - a.X) / (b.X - a.X) * (b.Y - a.Y))
+            .collect()
+    }
+
+    fn assert_glass_minus_itself_moved_down(loops: &[Vec<Vector2>], lip: f32) {
+        let bands = top_edge(loops, lip);
+        let all = || loops.iter().flatten();
+        let (left, right) = (all().map(|p| p.X).fold(f32::MAX, f32::min), all().map(|p| p.X).fold(f32::MIN, f32::max));
+        let (top, bottom) = (all().map(|p| p.Y).fold(f32::MAX, f32::min), all().map(|p| p.Y).fold(f32::MIN, f32::max));
+        let odd = |ys: &[f32], y: f32| ys.iter().filter(|&&c| c < y).count() % 2 == 1;
+        let mut rim = 0;
+        let mut x = left + 0.37;
+        while x < right {
+            let glass: Vec<f32> = loops.iter().flat_map(|points| crossings(points, x)).collect();
+            let edges: Vec<Vec<f32>> = bands.iter().map(|band| crossings(band, x)).collect();
+            let mut y = top + 0.13;
+            while y < bottom {
+                let thin_gap = glass.iter().filter(|&&c| c > y - lip && c < y).count() > 1;
+                let on_edge = glass.iter().any(|&c| (y - c).abs() < 0.01 || (y - lip - c).abs() < 0.01);
+                if odd(&glass, y) && !thin_gap && !on_edge {
+                    let found = edges.iter().any(|ys| odd(ys, y));
+                    assert_eq!(found, !odd(&glass, y - lip), "at {x} {y}");
+                    rim += found as usize;
+                }
+                y += 0.25;
+            }
+            x += 3.1;
+        }
+        assert!(rim > 0, "some glass faces up");
+    }
+
+    #[test]
+    fn the_top_edge_is_the_glass_minus_itself_moved_down_by_the_lip() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 108.0, 120.0), ("b", 260.0, 80.0)]));
+        morph.focus("a");
+        morph.rise(CARD);
+        settle(&mut morph);
+        let traced = trace(&morph.shapes(), 1.5);
+        let reversed: Vec<Vec<Vector2>> = traced.iter().map(|points| points.iter().rev().copied().collect()).collect();
+        let mirrored: Vec<Vec<Vector2>> =
+            traced.iter().map(|points| points.iter().map(|p| Vector2::new(p.X, 600.0 - p.Y)).collect()).collect();
+        let square = |a: f32, b: f32| vec![Vector2::new(a, a), Vector2::new(b, a), Vector2::new(b, b), Vector2::new(a, b)];
+        let holed = vec![square(0.0, 20.0), square(5.0, 15.0)];
+        for loops in [traced, reversed, mirrored, holed] {
+            assert_glass_minus_itself_moved_down(&loops, 1.5);
+        }
+    }
+
+    fn segment_distance(p: Vector2, a: Vector2, b: Vector2) -> f32 {
+        let (dx, dy) = (b.X - a.X, b.Y - a.Y);
+        let t = (((p.X - a.X) * dx + (p.Y - a.Y) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+        ((p.X - a.X - t * dx).powi(2) + (p.Y - a.Y - t * dy).powi(2)).sqrt()
+    }
+
+    #[test]
+    fn straightening_keeps_the_outline_and_drops_the_points_on_straight_runs() {
+        let mut morph = morph();
+        morph.rise(CARD);
+        settle(&mut morph);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let traced = outline(&morph.shapes(), scale);
+            let straight: Vec<Vec<Vector2>> = traced.iter().cloned().map(straighten).collect();
+            let (all, kept) = (traced.iter().map(Vec::len).sum::<usize>(), straight.iter().map(Vec::len).sum::<usize>());
+            assert!(kept * 3 < all, "{kept} of {all} points kept at {scale}");
+            for (points, line) in traced.iter().zip(&straight) {
+                for &p in points {
+                    let off =
+                        line.iter().zip(line.iter().cycle().skip(1)).map(|(&a, &b)| segment_distance(p, a, b)).fold(f32::MAX, f32::min);
+                    assert!(off < 0.05, "{p:?} is {off} px off at {scale}");
+                }
+            }
+        }
     }
 
     #[test]
