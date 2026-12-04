@@ -37,23 +37,23 @@ const look = `
 .what b{color:var(--ink);font-weight:600;overflow-wrap:anywhere}
 .what span{color:var(--ink3);font-size:14px}
 .rows+.note{margin-top:12px}
-.ghost{flex:none;height:36px;padding:0 16px;font:600 14px var(--ui);color:var(--ink);background:var(--glass);border:0;border-radius:18px;box-shadow:inset 0 1px 0 rgba(255,255,255,.14);cursor:pointer;transition:background .2s,transform .2s}
+.ghost{flex:none;height:36px;padding:0 16px;font:600 14px var(--ui);color:var(--ink);background:var(--glass);border:0;border-radius:18px;cursor:pointer;transition:background .2s,transform .2s}
 a.ghost,span.ghost{display:inline-flex;align-items:center;text-decoration:none}
-.ghost:hover{background:#262f42}
+.ghost:hover{background:#3d3d3f}
 .ghost:active{transform:scale(.97)}
 .ghost:disabled{opacity:.6;cursor:default}
-.switch{position:relative;flex:none;width:52px;height:32px;padding:0;border:0;border-radius:16px;background:#2a3142;box-shadow:inset 0 0 0 1px var(--rule);cursor:pointer;transition:background .25s}
+.switch{position:relative;flex:none;width:52px;height:32px;padding:0;border:0;border-radius:16px;background:#3a3a3c;box-shadow:inset 0 0 0 1px var(--rule);cursor:pointer;transition:background .25s}
 .switch[aria-checked=true]{background:var(--done)}
-.switch i{position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:13px;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.35);transition:transform .3s cubic-bezier(.34,1.56,.64,1)}
+.switch i{position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:13px;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.35);transition:transform .25s cubic-bezier(.22,1,.36,1)}
 .switch[aria-checked=true] i{transform:translateX(20px)}
 .task{display:flex;flex-direction:column;gap:14px;max-width:340px;margin-top:24px}
 .or+.task{margin-top:8px}
 .field{display:flex;flex-direction:column;gap:6px;color:var(--ink2);font-size:15px}
-.field input{height:48px;padding:0 20px;font:17px var(--ui);color:var(--ink);background:#0f1522;border:0;border-radius:24px;box-shadow:inset 0 0 0 1px var(--rule);transition:box-shadow .2s}
-.field input:focus{outline:none;box-shadow:inset 0 0 0 1px var(--acc),0 0 0 4px rgba(159,212,255,.18)}
+.field input{height:48px;padding:0 20px;font:17px var(--ui);color:var(--ink);background:#1c1c1e;border:0;border-radius:24px;box-shadow:inset 0 0 0 1px var(--rule);transition:box-shadow .2s}
+.field input:focus{outline:none;box-shadow:inset 0 0 0 1px var(--ink)}
 .hint{color:var(--ink3);font-size:14px}
-.task button{align-self:flex-start;height:48px;margin-top:6px;padding:0 28px;font:600 16px var(--ui);color:#0b111d;background:var(--acc);border:0;border-radius:24px;cursor:pointer;transition:background .2s,transform .2s}
-.task button:hover{background:#c4e4ff}
+.task button{align-self:flex-start;height:48px;margin-top:6px;padding:0 28px;font:600 16px var(--ui);color:#141415;background:var(--acc);border:0;border-radius:24px;cursor:pointer;transition:background .2s,transform .2s}
+.task button:hover{background:#dcdcdf}
 .task button:active{transform:scale(.97)}
 .task button:disabled{opacity:.6;cursor:default}
 .task+.note{margin-top:22px}
@@ -66,7 +66,7 @@ a.ghost,span.ghost{display:inline-flex;align-items:center;text-decoration:none}
 .change{border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
 .change summary{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:14px 0;list-style:none;cursor:pointer}
 .change summary::-webkit-details-marker{display:none}
-.change summary:hover .ghost{background:#262f42}
+.change summary:hover .ghost{background:#3d3d3f}
 .change summary:focus-visible{outline-offset:6px;border-radius:12px}
 .change[open] .closed,.change:not([open]) .opened{display:none}
 .change .task{margin:4px 0 0;padding:0 0 24px}

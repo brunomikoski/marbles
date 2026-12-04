@@ -3,60 +3,145 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Marbles showcase</title>
+<title>Marbles: everything that needs you, in the Windows taskbar</title>
+<meta name="description" content="Small widgets in the empty part of your Windows 11 taskbar: Claude Code waiting on a yes, your next meeting, the song that's playing. Ask your own AI for any marble you need. In private beta.">
+<meta property="og:title" content="Marbles: everything that needs you, in the Windows taskbar">
+<meta property="og:description" content="Small widgets in the empty part of your Windows 11 taskbar. Answer Claude from the taskbar, and ask your own AI for any marble you need.">
+<meta property="og:type" content="website">
 <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADOElEQVR4nLWXS4iNYRjHf99lKON+KVIjmhIWFkRDMnZikoUFodjIUqOwt5AUO5QsJLeFBRmyQcqCKYyVrF0a11zimHHm6J3+z/Scz3fmfMec+dfbd3nf97k/7/O8Uak0QEFEQKznkEZ2PgEqmgvPukgLMg+EyxqGFmCy3n8Cv4E/mT11BUnrMI5FoKz3dcBGoANoA6Zr3TfgDdAL3AXuAyVHI2utEUSjuMC0DtgDHACWUwyvgLPAaVnG0yokQCpztgPngE79D5oMyt+pnshKNmKNgD5gH/DE0awrQKqFgel1YKa+Kxmmo8GCNJUFggWv5gkRZzYmWrAe6HHMYwVdYP5Igo2GWMyC2ScCV4DtopXUEiCW1AuBG8AkF3xh3AE2yDLbgDPa949ZMwqZNS4Bq0UzqWWBgIvANEc4rDkEbAIeuP9T9YwKZlJ4XgZa9R15AVJJuQtYKyZ2sBwFTmhdsM5x4DGwU4SqTFoD5tpFQLd4JRaEpkEQ5gWwRItblNerNL9MOT5f3yNaFMSQ1n9Sdn0N3+bfQGwNsDSj1RFtmgPcFvMBR6wRWIzNBrrMMrFzQ5eYD+rfPeCh5g7r5AtzE2rEThHYWbHFfqTuhOqQVqZZyQVcl/fbGGDFbIXFReoOjDYnVEVRf0sFZ/F/+DwPtn+uXNFvxWiKUs8W2cLNejaDuUerCll/msPUw9wzVtPnoeoc+AF817uv38k4Mf+lEo4FRUit1zkCNBtG+z3wwQQwN/S6NBkvWIfUp5ROfLfS4/q+8UQkXsPvkTuKwwHzEljgikczUXHx1i43RHYMJ2ocTrmut9koi/Z5MR/uoCN1RJaGIR6eqvBU1e0xwmrHR9WbzxZvceagCdLsdn1fMyxh94RAb6+EiMwlsVtoGj+TEJaiud1sQfjesFvBV9Uhx5kNZS2+BuxwQllT2ojW1kuG/QcVX7745QqANqbqYjuVGdYN2+3I8tmPIc1ZNxX2vAW2AicbacsNZqpWabAfmEcxfAEuAMdcxDd0MTH4jTNUHUOZXilh/N2wH3iutu0m8C6HRsMC4E5HTyQQneXuhqGQhV7PEyt0OS0igBfErt+1NArzta7vufgLDNX7+0CjwW4AAAAASUVORK5CYII=">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-/* VOICE a friend showing off what they built: proud, playful, exact about every number
-   IDEA a row of real Windows 11 desktops, each caught in the middle of one Marbles moment
-   PICTURE live taskbar stages: wallpaper, the real taskbar and tray, flat marbles that move, cards that rise, a pointer that clicks
-   COLOUR night desk #070b14 and glass ink; yellow, green and Claude terracotta only for what they mean in the product
-   TYPE Segoe UI Variable on Windows, Inter elsewhere; Cascadia Mono for commands
-   LAYOUT hero: name and pitch, a wide stage, a figure row; then features alternating text and stage; the numbers band last */
-:root{color-scheme:dark;--bg:#070b14;--bg2:#0b111d;--ink:#f3f5fa;--ink2:rgba(226,232,244,.74);--ink3:rgba(226,232,244,.5);--rule:rgba(255,255,255,.1);--acc:#9fd4ff;--wait:#FFD45C;--done:#30D158;--amber:#FF9F0A;--green:#32D74B;--claude:#D97757;--glass:#1b2231;--cglass:#161c29;--ui:"Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;--disp:"Segoe UI Variable Display","Segoe UI",Inter,system-ui,sans-serif;--mono:"Cascadia Mono","Cascadia Code",Consolas,ui-monospace,monospace;--spring:cubic-bezier(.3,1.32,.4,1);--out:cubic-bezier(.16,1,.3,1)}
-:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:dark;--bg:#111112;--bg2:#161617;--card:#1c1c1e;--ink:#ededed;--ink2:#a1a1a6;--ink3:#85858b;--rule:rgba(237,237,237,.08);--btn:#f2f2f2;--btnh:#dcdcdf;--btnink:#141415;--marble:#323232;--wait:#FFD45C;--done:#30D158;--block:#D12A36;--red:#FF6961;--amber:#FF9F0A;--green:#32D74B;--claude:#D97757;--ui:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;--disp:"Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,sans-serif;--mono:"Cascadia Mono","Cascadia Code",Consolas,ui-monospace,monospace;--spring:cubic-bezier(.3,1.32,.4,1);--out:cubic-bezier(.22,1,.36,1)}
 *{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:72px}
+html{scroll-padding-top:72px;-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 var(--ui);overflow-x:clip;-webkit-font-smoothing:antialiased}
-a{color:var(--acc)}
-.band{padding:clamp(44px,6vw,92px) max(5vw,16px)}
+a{color:var(--ink);text-decoration-color:rgba(237,237,237,.35);text-underline-offset:.2em;transition:text-decoration-color .15s}
+a:hover{text-decoration-color:currentColor}
+:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+::selection{background:rgba(237,237,237,.22)}
+p{margin:0 0 16px;max-width:62ch}
+.wrap{max-width:1200px;margin:0 auto}
+.band{padding:clamp(64px,9vw,128px) max(5vw,20px)}
 .band.alt{background:var(--bg2)}
-.wrap{max-width:1240px;margin:0 auto}
-p{margin:0 0 14px;max-width:62ch}
-h1{margin:0;font:700 clamp(64px,11vw,140px)/.9 var(--disp);letter-spacing:-.04em}
-h2{margin:0 0 16px;font:700 clamp(30px,3.6vw,46px)/1.05 var(--disp);letter-spacing:-.02em;text-wrap:balance}
-.top{position:sticky;top:0;z-index:20;background:rgba(7,11,20,.86);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid var(--rule)}
-.nav{display:flex;align-items:center;gap:24px;height:56px;padding:0 max(5vw,16px)}
-.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font:700 18px var(--disp);flex:none}
-.scroll{display:flex;gap:22px;overflow-x:auto;scrollbar-width:none;margin-left:auto}
-.scroll a{flex:none;color:var(--ink2);text-decoration:none;font-size:15px;padding:16px 0}
-.scroll a:hover{color:var(--ink)}
-.intro{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,64px);align-items:end;margin-bottom:clamp(24px,3vw,40px)}
-.lede{font-size:clamp(18px,1.6vw,21px);color:var(--ink2);margin:0}
-.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(12em,1fr));margin-top:clamp(24px,3vw,36px);border-top:1px solid var(--rule)}
-.figs a{display:block;padding:18px 20px 4px 0;color:var(--ink2);text-decoration:none;font-size:15px;line-height:1.4}
-.figs b{display:block;color:var(--ink);font:700 clamp(34px,4vw,48px)/1.05 var(--disp);letter-spacing:-.02em;margin-bottom:6px;white-space:nowrap}
-.note{color:var(--ink3);font-size:14px;margin-top:22px}
-.feat{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,64px);align-items:center}
-.feat.flip{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
-.feat.flip .txt{order:2}
+h1{margin:0 0 20px;font:600 clamp(44px,6.2vw,84px)/1.02 var(--disp);letter-spacing:-.03em;text-wrap:balance;max-width:13ch}
+h2{margin:0 0 16px;font:600 clamp(30px,3.4vw,44px)/1.1 var(--disp);letter-spacing:-.02em;text-wrap:balance}
+h3{margin:0 0 8px;font:600 20px/1.3 var(--disp)}
+.lede{font-size:clamp(18px,1.5vw,20px);line-height:1.5;color:var(--ink2);max-width:36rem}
+.say{color:var(--ink2)}
+.note{color:var(--ink3);font-size:14px}
+
+.top{position:sticky;top:0;z-index:20;background:rgba(17,17,18,.84);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-bottom:1px solid var(--rule)}
+.nav{display:flex;align-items:center;gap:24px;height:56px;padding:0 max(5vw,20px)}
+.brand{display:flex;align-items:center;gap:8px;color:var(--ink);text-decoration:none;font:600 17px var(--disp);flex:none}
+.brand img{width:22px;height:22px;display:block}
+.links{display:flex;gap:24px;margin-left:auto}
+.links a,.signin{color:var(--ink2);text-decoration:none;font-size:15px;transition:color .15s}
+.links a:hover,.signin:hover{color:var(--ink)}
+@media(max-width:760px){.links{display:none}.signin{margin-left:auto}}
+
+.go{display:inline-flex;align-items:center;justify-content:center;flex:none;height:48px;padding:0 24px;border:0;border-radius:24px;background:var(--btn);color:var(--btnink);font:600 16px var(--ui);text-decoration:none;white-space:nowrap;cursor:pointer;transition:background-color .15s,transform .15s var(--out)}
+.go:hover{background:var(--btnh)}
+.go:active{transform:scale(.97)}
+.go:disabled{opacity:.6;cursor:default}
+.go.sm{height:36px;padding:0 16px;font-size:14px;border-radius:18px}
+
+.join{margin-top:32px;max-width:520px}
+.join .say{margin-bottom:12px}
+.join form{display:flex;flex-wrap:wrap;gap:8px}
+.join input{flex:1 1 240px;height:48px;padding:0 20px;font:17px var(--ui);color:var(--ink);caret-color:var(--ink);background:rgba(17,17,18,.8);border:0;border-radius:24px;box-shadow:inset 0 0 0 1px rgba(237,237,237,.16);transition:box-shadow .15s}
+.join input::placeholder{color:var(--ink3)}
+.join input:focus{outline:none;box-shadow:inset 0 0 0 1px var(--ink)}
+.join .trap{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
+.join .error{margin:12px 0 0;color:var(--red)}
+.join .error:empty{display:none}
+.join .note{margin:12px 0 0}
+.joined{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px}
+.joined p{margin:0}
+
+.marble{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:16px;background:var(--marble);color:rgba(255,255,255,.95);font:13px/16px var(--ui);white-space:nowrap;font-variant-numeric:tabular-nums;vertical-align:middle}
+.marble b{font-weight:600}
+.marble.done{background:var(--done);color:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72)}
+.marble.wait{background:var(--wait);color:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72)}
+.marble.red{background:var(--block);color:#fff;--lab:rgba(255,255,255,.88)}
+
+.hero{position:relative;height:clamp(640px,calc(100svh - 56px),920px);overflow:hidden;background:#0f2350}
+.hero-copy{position:relative;z-index:2;max-width:1200px;margin:0 auto;padding:clamp(48px,9vh,112px) max(5vw,20px) 0;pointer-events:none}
+.hero-copy>*{pointer-events:auto}
+.hero .desk{position:absolute;inset:0;border-radius:0;box-shadow:none}
+.hero .lede,.hero .say{color:rgba(240,242,248,.84)}
+.hero .note{color:rgba(240,242,248,.68)}
+@media(max-width:719px){
+.hero{height:auto}
+.hero-copy{padding:40px max(5vw,20px) 232px}
+}
+
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(32px,5vw,72px);align-items:center}
+.split.flip{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+.split.flip .txt{order:2}
 .txt p{color:var(--ink2)}
-.facts{margin:20px 0 0;padding:0;list-style:none;border-top:1px solid var(--rule)}
-.facts li{padding:10px 0;border-bottom:1px solid var(--rule);font-size:15px;color:var(--ink2)}
+.facts{margin:24px 0 0;padding:0;list-style:none;border-top:1px solid var(--rule)}
+.facts li{padding:12px 0;border-bottom:1px solid var(--rule);font-size:15px;color:var(--ink2)}
 .facts b{color:var(--ink);font-weight:600}
-.try{display:inline-block;margin-top:18px;font-size:14px;color:var(--wait)}
-.cap{margin:0 0 12px;min-height:1.5em;font-size:16px;color:var(--ink);font-weight:600}
-.head2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,64px);align-items:end;margin-bottom:24px}
-.head2 p{color:var(--ink2);margin:0}
-@media(max-width:860px){.feat,.feat.flip,.intro,.head2{grid-template-columns:minmax(0,1fr)}.feat.flip .txt{order:0}}
+.try{margin:16px 0 0;font-size:14px;color:var(--ink3)}
+.head2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,5vw,72px);align-items:end;margin-bottom:40px}
+.head2 h2{margin:0}
+.head2 p{margin:0;color:var(--ink2)}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px clamp(32px,4vw,56px)}
+.pair p{color:var(--ink2);font-size:16px}
+.pair .desk{margin-top:24px}
+.cap{margin:0 0 12px;min-height:1.55em;font-size:16px;font-weight:600}
+
+.buildgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(16px,2.5vw,32px);align-items:start}
+.term{border-radius:14px;background:#0c0c0d;box-shadow:inset 0 0 0 1px var(--rule);overflow:hidden}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;padding:8px;border-bottom:1px solid var(--rule)}
+.tabs button{height:36px;padding:0 14px;border:0;border-radius:10px;background:transparent;color:var(--ink2);font:500 14px var(--ui);cursor:pointer;transition:background-color .15s,color .15s}
+.tabs button:hover{background:rgba(237,237,237,.06);color:var(--ink)}
+.tabs button[aria-selected=true]{background:rgba(237,237,237,.1);color:var(--ink)}
+.out{height:240px;overflow:hidden;padding:16px;font:13px/1.55 var(--mono);color:#d4d4d8;display:flex;flex-direction:column;justify-content:flex-end;-webkit-mask-image:linear-gradient(transparent,#000 48px);mask-image:linear-gradient(transparent,#000 48px)}
+@media(max-width:719px){.out{height:300px}}
+.l{overflow-wrap:anywhere;padding:2px 0}
+.l.you{color:var(--ink);font-family:var(--ui);font-size:15px;padding:8px 0}
+.l.you::before{content:"You  ";color:var(--ink3);font-weight:600}
+.l.sh::before{content:"> ";color:var(--ink3)}
+.l.ok{color:var(--green)}
+.more{margin-top:56px}
+.asks{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin:16px 0 0;padding:0;list-style:none}
+.asks li{padding:10px 16px;border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 1px var(--rule);font-size:15px}
+.prompt{margin:16px 0 0;padding:16px 20px;border-radius:14px;background:var(--card);box-shadow:inset 0 0 0 1px var(--rule);font-size:15px;max-width:none}
+
+.leaves{margin:0;padding:0;list-style:none;border-top:1px solid var(--rule)}
+.leaves li{display:grid;grid-template-columns:7em minmax(0,1fr);gap:16px;padding:12px 0;border-bottom:1px solid var(--rule);font-size:15px;color:var(--ink2)}
+.leaves b{color:var(--ink);font-weight:600}
+.leaves+.note{margin-top:16px}
+
+.figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px;margin-top:48px;padding-top:24px;border-top:1px solid var(--rule)}
+.figs div{color:var(--ink2);font-size:15px;line-height:1.4}
+.figs b{display:block;margin-bottom:8px;color:var(--ink);font:600 clamp(36px,4vw,52px)/1 var(--disp);letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.story{margin-top:48px;max-width:62ch}
+.story p{color:var(--ink2)}
+.fine{margin-top:24px;color:var(--ink3);font-size:13px;max-width:80ch}
+
+.faq{margin-top:32px;max-width:800px;border-top:1px solid var(--rule)}
+.faq details{border-bottom:1px solid var(--rule)}
+.faq summary{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;padding:20px 0;cursor:pointer;list-style:none;font:600 18px/1.4 var(--disp)}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"";flex:none;width:9px;height:9px;margin:6px 4px 0 0;border-right:1.5px solid var(--ink3);border-bottom:1.5px solid var(--ink3);transform:rotate(45deg);transition:transform .2s var(--out)}
+.faq details[open] summary::after{transform:translateY(4px) rotate(-135deg)}
+.faq details p{margin:0;padding:0 0 20px;color:var(--ink2)}
+.end{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:24px}
+.end h2{margin:0 0 8px}
+.end p{margin:0;color:var(--ink2)}
+footer{padding:32px max(5vw,20px) 48px;border-top:1px solid var(--rule);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--ink3)}
+footer a{color:var(--ink2);text-decoration:none}
+footer a:hover{color:var(--ink)}
+@media(max-width:860px){.split,.split.flip,.head2,.pair,.buildgrid{grid-template-columns:minmax(0,1fr)}.split.flip .txt{order:0}.figs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.leaves li{grid-template-columns:minmax(0,1fr);gap:2px}}
 
 .desk:empty{min-height:220px}
-.desk{position:relative;overflow:hidden;border-radius:14px;background:#0d1626;box-shadow:0 30px 70px -30px rgba(0,0,0,.85),0 0 0 1px rgba(255,255,255,.07);user-select:none;-webkit-user-select:none}
+.desk{position:relative;overflow:hidden;border-radius:14px;background:#0d1626;box-shadow:0 0 0 1px var(--rule),0 24px 48px -24px rgba(0,0,0,.7);user-select:none;-webkit-user-select:none}
 .world{position:absolute;left:0;top:0;transform-origin:0 0;font:13px/16px var(--ui);font-variant-numeric:tabular-nums;color:rgba(255,255,255,.95)}
 .wall{position:absolute;inset:0;width:100%;height:100%;display:block}
-.tb{position:absolute;left:0;right:0;bottom:0;height:48px;background:rgba(32,32,34,.78);-webkit-backdrop-filter:blur(26px) saturate(1.5);backdrop-filter:blur(26px) saturate(1.5);border-top:1px solid rgba(255,255,255,.08)}
+.tb{position:absolute;left:0;right:0;bottom:0;height:48px;background:rgba(32,32,34,.8);-webkit-backdrop-filter:blur(26px) saturate(1.5);backdrop-filter:blur(26px) saturate(1.5);border-top:1px solid rgba(255,255,255,.08)}
 .ic{position:absolute;bottom:4px;width:40px;height:40px;border-radius:5px;display:grid;place-items:center;transition:background-color .2s}
 .ic>svg{width:24px;height:24px;display:block}
 .ic::after{content:"";position:absolute;left:50%;bottom:1px;width:0;height:3px;border-radius:2px;background:rgba(255,255,255,.55);transform:translateX(-50%);opacity:0;transition:width .3s var(--spring),opacity .2s,background-color .2s}
@@ -68,22 +153,9 @@ h2{margin:0 0 16px;font:700 clamp(30px,3.6vw,46px)/1.05 var(--disp);letter-spaci
 .tg svg,.tg img{width:16px;height:16px;display:block}
 .clk{display:flex;flex-direction:column;align-items:flex-end;padding:0 8px;white-space:nowrap}
 .narrow .w6,.tiny .w5{display:none}
-.win{position:absolute;border-radius:8px;background:#202020;box-shadow:0 24px 48px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.09);overflow:hidden;opacity:0;transform:translateY(18px) scale(.9);transition:opacity .2s,transform .42s var(--spring);color:#fff;font-size:12px}
-.win.open{opacity:1;transform:none}
-.wt{display:flex;align-items:center;gap:8px;height:32px;padding-left:12px}
-.wt svg{width:14px;height:14px;display:block}
-.cb{margin-left:auto;display:flex}
-.cb span{width:40px;height:32px;display:grid;place-items:center;color:rgba(255,255,255,.75);font-size:13px}
-.cb .hot{background:#c42b1c;color:#fff}
-.wb{position:absolute;left:0;right:0;top:32px;bottom:0;padding:8px 12px 12px;display:grid;gap:10px}
-.sk{height:8px;border-radius:4px;background:rgba(255,255,255,.1)}
-.inp{align-self:end;height:30px;border-radius:9px;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);color:rgba(255,255,255,.45);padding:7px 10px}
-.vp{border-radius:6px;background:radial-gradient(circle at 60% 55%,#f6c27a 0 14%,transparent 15%),linear-gradient(160deg,#2a4b6e,#0f1d2e 70%);position:relative}
-.vp i{position:absolute;left:0;bottom:0;height:3px;width:var(--p,0%);background:#f08a24;transition:width .5s var(--out)}
 
 .goo{position:absolute;inset:0;filter:url(#goo);pointer-events:none}
-.mb{position:absolute;left:0;bottom:8px;height:32px;width:32px;border-radius:16px;background-color:var(--glass);overflow:hidden;pointer-events:auto;color:rgba(255,255,255,.95);transition:transform .55s var(--spring),width .5s var(--spring),background-color .35s,color .35s,opacity .3s,scale .3s var(--spring)}
-.mb::before,.cd::before{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(rgba(255,255,255,.13),rgba(255,255,255,0) 60%);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 0 0 1px rgba(255,255,255,.05);pointer-events:none}
+.mb{position:absolute;left:0;bottom:8px;height:32px;width:32px;border-radius:16px;background-color:var(--marble);overflow:hidden;pointer-events:auto;color:rgba(255,255,255,.95);transition:transform .55s var(--spring),width .5s var(--spring),background-color .35s,color .35s,opacity .3s,scale .3s var(--spring)}
 .mb[data-t=wait]{background-color:var(--wait);color:rgba(0,0,0,.86);--claude:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72);--trk:rgba(0,0,0,.2)}
 .mb[data-t=done]{background-color:var(--done);color:rgba(0,0,0,.86);--claude:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72);--trk:rgba(0,0,0,.2)}
 .mb.gone{visibility:hidden;opacity:0;pointer-events:none}
@@ -114,8 +186,8 @@ h2{margin:0 0 16px;font:700 clamp(30px,3.6vw,46px)/1.05 var(--disp);letter-spaci
 .roll .d span.next{position:absolute;left:0;top:0;transform:translateY(105%);opacity:0;filter:blur(2px)}
 .roll .d span.gone{transform:translateY(-105%);opacity:0;filter:blur(2px)}
 
-.cd,.nk{position:absolute;left:0;bottom:16px;width:28px;height:0;background:var(--cglass);visibility:hidden;transition:left .5s var(--spring),bottom .38s var(--spring),width .52s var(--spring),height .54s var(--spring)}
-.cd{border-radius:24px;overflow:hidden;pointer-events:auto;color:rgba(255,255,255,.95)}
+.cd,.nk{position:absolute;left:0;bottom:16px;width:28px;height:0;background:var(--marble);visibility:hidden;transition:left .5s var(--spring),bottom .38s var(--spring),width .52s var(--spring),height .54s var(--spring)}
+.cd{border-radius:22px;overflow:hidden;pointer-events:auto;color:rgba(255,255,255,.95)}
 .nk{border-radius:10px}
 .cd.up,.nk.up{visibility:visible}
 .in{position:absolute;left:50%;top:50%;display:flex;flex-direction:column;padding:16px 18px;transform:translate(-50%,-50%) scale(.96);opacity:0;filter:blur(6px);transition:opacity .15s,filter .15s,transform .3s var(--spring)}
@@ -126,17 +198,17 @@ h2{margin:0 0 16px;font:700 clamp(30px,3.6vw,46px)/1.05 var(--disp);letter-spaci
 .grow{flex:1}
 .title{font:600 14px/20px var(--disp)}
 .muted{color:rgba(235,235,245,.74);font-size:12px}
-.chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.28);color:var(--amber);font-size:12px;font-weight:600;white-space:nowrap}
+.chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.32);color:var(--wait);font-size:12px;font-weight:600;white-space:nowrap}
 .chip.n{color:#fff}
 .ask{margin:10px 0 0;color:rgba(235,235,245,.74);font-size:12px;line-height:16px}
 .q{margin:10px 0 0;font:600 14px/20px var(--disp)}
-.cmd{align-self:flex-start;margin-top:6px;padding:6px 10px;border-radius:9px;background:rgba(255,255,255,.09);font:12.5px/18px var(--mono)}
+.cmd{align-self:flex-start;margin-top:6px;padding:6px 10px;border-radius:10px;background:rgba(0,0,0,.35);font:12.5px/18px var(--mono)}
 .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:auto}
-.btn{height:30px;padding:0 15px;border:0;border-radius:15px;font:600 13px var(--ui);color:#fff;cursor:pointer;transition:transform .24s var(--spring),background-color .15s}
-.btn.solid{background:#fff;color:#000}
+.btn{height:30px;padding:0 15px;border:0;border-radius:15px;font:600 13px var(--ui);color:#fff;cursor:pointer;transition:transform .15s var(--out),background-color .15s}
+.btn.solid{background:#fff;color:rgba(24,16,4,.92)}
 .btn.solid:hover{background:#e6e6eb}
-.btn.ghost{background:rgba(0,0,0,.24);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
-.btn.ghost:hover{background:rgba(0,0,0,.36)}
+.btn.ghost{background:rgba(255,255,255,.1)}
+.btn.ghost:hover{background:rgba(255,255,255,.17)}
 .btn:active,.btn.press{transform:scale(.93);transition-duration:.08s}
 .btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .res{display:flex;align-items:center;gap:14px;white-space:nowrap}
@@ -152,211 +224,186 @@ h2{margin:0 0 16px;font:700 clamp(30px,3.6vw,46px)/1.05 var(--disp);letter-spaci
 .poof i{position:absolute;left:-3px;top:-3px;width:6px;height:6px;border-radius:50%;background:rgba(235,240,250,.9);animation:poof .5s var(--out) forwards}
 @keyframes poof{from{transform:rotate(var(--a)) translateX(6px) scale(1);opacity:1}to{transform:rotate(var(--a)) translateX(30px) scale(.3);opacity:0}}
 .pl{display:flex;align-items:center;gap:12px}
-.art{width:52px;height:52px;flex:none;border-radius:10px;display:grid;place-items:center;background:radial-gradient(circle at 32% 30%,#ffd28a 0 16%,transparent 17%),linear-gradient(140deg,#e0567a,#5b3bb5 60%,#1f2b6e)}
+.art{width:52px;height:52px;flex:none;border-radius:10px;display:grid;place-items:center;background:radial-gradient(circle at 32% 30%,#ffe2b0 0 16%,transparent 17%),linear-gradient(160deg,#f0a35e,#b4503c 58%,#3a1f2b)}
 .art.mic{background:rgba(255,255,255,.09)}
 .art.mic .g{width:24px;height:24px}
 .tl{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:11px;color:rgba(235,235,245,.74);font-variant-numeric:tabular-nums}
 .tl .pb{flex:1;width:auto}
 .ctl{display:flex;justify-content:center;gap:26px;margin-top:10px}
 .ctl svg{width:18px;height:18px;display:block}
-
-.term{border-radius:14px;background:#0c0f16;box-shadow:0 0 0 1px rgba(255,255,255,.08);overflow:hidden}
-.tabs{display:flex;flex-wrap:wrap;gap:4px;padding:8px;border-bottom:1px solid var(--rule)}
-.tabs button{height:36px;padding:0 14px;border:0;border-radius:9px;background:transparent;color:var(--ink2);font:500 14px var(--ui);cursor:pointer}
-.tabs button:hover{background:rgba(255,255,255,.06)}
-.tabs button[aria-selected=true]{background:rgba(255,255,255,.12);color:var(--ink)}
-.out{height:236px;overflow:hidden;padding:14px 16px;font:13px/1.55 var(--mono);color:#d7dde8;display:flex;flex-direction:column;justify-content:flex-end}
-.l{overflow-wrap:anywhere;padding:2px 0}
-.l.you{color:var(--ink);font-family:var(--ui);font-size:15px;padding:6px 0}
-.l.you::before{content:"You  ";color:var(--claude);font-weight:600}
-.l.sh::before{content:"$ ";color:var(--ink3)}
-.l.ok{color:var(--green)}
-.buildgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(16px,2.5vw,32px);align-items:start;margin-top:28px}
-@media(max-width:860px){.buildgrid{grid-template-columns:minmax(0,1fr)}}
-
-.perf h2{max-width:22ch}
-.charts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(28px,4vw,56px);margin-top:clamp(28px,4vw,48px)}
-@media(max-width:900px){.charts{grid-template-columns:minmax(0,1fr)}}
-figure{margin:0}
-figcaption{font:600 18px/1.3 var(--disp);margin-bottom:6px}
-.sub{color:var(--ink3);font-size:14px;margin-bottom:16px}
-.br{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) 5.6em;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--rule);font-size:15px;color:var(--ink2)}
-.bt{position:relative;height:12px;border-radius:6px;background:rgba(255,255,255,.06)}
-.bt i{position:absolute;left:0;top:0;bottom:0;min-width:3px;border-radius:6px;background:rgba(255,255,255,.32)}
-.br.me{color:var(--ink)}
-.br.me .bt i{background:var(--acc)}
-.bv{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--ink);font-weight:600}
-.tgt{position:absolute;top:-9px;bottom:-9px;border-left:1px dashed rgba(255,213,92,.8)}
-.cnote{margin-top:14px;color:var(--ink2);font-size:15px}
-.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(28px,4vw,56px);margin-top:clamp(36px,5vw,64px)}
-@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
-.two h3{margin:0 0 8px;font:600 20px/1.3 var(--disp)}
-.two p{color:var(--ink2);font-size:15px}
-table{width:100%;border-collapse:collapse;font-size:15px}
-th,td{padding:9px 8px 9px 0;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
-th{font-weight:600;color:var(--ink3);font-size:13px}
-td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-td.n{color:var(--ink);font-weight:600}
-td.k{color:var(--acc)}
-.fine{margin-top:36px;color:var(--ink3);font-size:13px;max-width:90ch}
-footer{padding:32px max(5vw,16px) 48px;color:var(--ink3);font-size:14px;border-top:1px solid var(--rule)}
-@media(max-width:600px){table{font-size:13px}th,td{padding:7px 6px 7px 0}.br{grid-template-columns:minmax(0,1fr) 5.2em;font-size:14px}.br .bt{grid-column:1/-1;order:3}}
-@media(prefers-reduced-motion:reduce){.mb,.cd,.nk,.v,.v.on,.in,.in.on,.win,.roll .d span{transition-duration:.01s!important;transition-delay:0s!important}.pulse{animation:none}}
+@media(prefers-reduced-motion:reduce){.mb,.cd,.nk,.v,.v.on,.in,.in.on,.roll .d span,.go,.faq summary::after{transition-duration:.01s!important;transition-delay:0s!important}.pulse{animation:none}}
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="goo" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="4" result="b"/><feColorMatrix in="b" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 22 -10" result="g"/><feComposite in="SourceGraphic" in2="g" operator="atop"/></filter></svg>
-<header class="top"><div class="nav"><a class="brand" href="#top"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADOElEQVR4nLWXS4iNYRjHf99lKON+KVIjmhIWFkRDMnZikoUFodjIUqOwt5AUO5QsJLeFBRmyQcqCKYyVrF0a11zimHHm6J3+z/Scz3fmfMec+dfbd3nf97k/7/O8Uak0QEFEQKznkEZ2PgEqmgvPukgLMg+EyxqGFmCy3n8Cv4E/mT11BUnrMI5FoKz3dcBGoANoA6Zr3TfgDdAL3AXuAyVHI2utEUSjuMC0DtgDHACWUwyvgLPAaVnG0yokQCpztgPngE79D5oMyt+pnshKNmKNgD5gH/DE0awrQKqFgel1YKa+Kxmmo8GCNJUFggWv5gkRZzYmWrAe6HHMYwVdYP5Igo2GWMyC2ScCV4DtopXUEiCW1AuBG8AkF3xh3AE2yDLbgDPa949ZMwqZNS4Bq0UzqWWBgIvANEc4rDkEbAIeuP9T9YwKZlJ4XgZa9R15AVJJuQtYKyZ2sBwFTmhdsM5x4DGwU4SqTFoD5tpFQLd4JRaEpkEQ5gWwRItblNerNL9MOT5f3yNaFMSQ1n9Sdn0N3+bfQGwNsDSj1RFtmgPcFvMBR6wRWIzNBrrMMrFzQ5eYD+rfPeCh5g7r5AtzE2rEThHYWbHFfqTuhOqQVqZZyQVcl/fbGGDFbIXFReoOjDYnVEVRf0sFZ/F/+DwPtn+uXNFvxWiKUs8W2cLNejaDuUerCll/msPUw9wzVtPnoeoc+AF817uv38k4Mf+lEo4FRUit1zkCNBtG+z3wwQQwN/S6NBkvWIfUp5ROfLfS4/q+8UQkXsPvkTuKwwHzEljgikczUXHx1i43RHYMJ2ocTrmut9koi/Z5MR/uoCN1RJaGIR6eqvBU1e0xwmrHR9WbzxZvceagCdLsdn1fMyxh94RAb6+EiMwlsVtoGj+TEJaiud1sQfjesFvBV9Uhx5kNZS2+BuxwQllT2ojW1kuG/QcVX7745QqANqbqYjuVGdYN2+3I8tmPIc1ZNxX2vAW2AicbacsNZqpWabAfmEcxfAEuAMdcxDd0MTH4jTNUHUOZXilh/N2wH3iutu0m8C6HRsMC4E5HTyQQneXuhqGQhV7PEyt0OS0igBfErt+1NArzta7vufgLDNX7+0CjwW4AAAAASUVORK5CYII=" alt="" width="22" height="22">Marbles</a><nav class="scroll" aria-label="Sections"><a href="#appears">Shows up</a><a href="#claude">Answer Claude</a><a href="#arrange">Arrange</a><a href="#meeting">Meetings</a><a href="#music">Music</a><a href="#build">Build your own</a><a href="#light">How light</a></nav></div></header>
+<header class="top"><div class="nav"><a class="brand" href="#top"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADOElEQVR4nLWXS4iNYRjHf99lKON+KVIjmhIWFkRDMnZikoUFodjIUqOwt5AUO5QsJLeFBRmyQcqCKYyVrF0a11zimHHm6J3+z/Scz3fmfMec+dfbd3nf97k/7/O8Uak0QEFEQKznkEZ2PgEqmgvPukgLMg+EyxqGFmCy3n8Cv4E/mT11BUnrMI5FoKz3dcBGoANoA6Zr3TfgDdAL3AXuAyVHI2utEUSjuMC0DtgDHACWUwyvgLPAaVnG0yokQCpztgPngE79D5oMyt+pnshKNmKNgD5gH/DE0awrQKqFgel1YKa+Kxmmo8GCNJUFggWv5gkRZzYmWrAe6HHMYwVdYP5Igo2GWMyC2ScCV4DtopXUEiCW1AuBG8AkF3xh3AE2yDLbgDPa949ZMwqZNS4Bq0UzqWWBgIvANEc4rDkEbAIeuP9T9YwKZlJ4XgZa9R15AVJJuQtYKyZ2sBwFTmhdsM5x4DGwU4SqTFoD5tpFQLd4JRaEpkEQ5gWwRItblNerNL9MOT5f3yNaFMSQ1n9Sdn0N3+bfQGwNsDSj1RFtmgPcFvMBR6wRWIzNBrrMMrFzQ5eYD+rfPeCh5g7r5AtzE2rEThHYWbHFfqTuhOqQVqZZyQVcl/fbGGDFbIXFReoOjDYnVEVRf0sFZ/F/+DwPtn+uXNFvxWiKUs8W2cLNejaDuUerCll/msPUw9wzVtPnoeoc+AF817uv38k4Mf+lEo4FRUit1zkCNBtG+z3wwQQwN/S6NBkvWIfUp5ROfLfS4/q+8UQkXsPvkTuKwwHzEljgikczUXHx1i43RHYMJ2ocTrmut9koi/Z5MR/uoCN1RJaGIR6eqvBU1e0xwmrHR9WbzxZvceagCdLsdn1fMyxh94RAb6+EiMwlsVtoGj+TEJaiud1sQfjesFvBV9Uhx5kNZS2+BuxwQllT2ojW1kuG/QcVX7745QqANqbqYjuVGdYN2+3I8tmPIc1ZNxX2vAW2AicbacsNZqpWabAfmEcxfAEuAMdcxDd0MTH4jTNUHUOZXilh/N2wH3iutu0m8C6HRsMC4E5HTyQQneXuhqGQhV7PEyt0OS0igBfErt+1NArzta7vufgLDNX7+0CjwW4AAAAASUVORK5CYII=" alt="" width="22" height="22">Marbles</a><nav class="links" aria-label="Sections"><a href="#agents">AI agents</a><a href="#build">Your own marbles</a><a href="#light">How light</a><a href="#faq">Questions</a></nav><a class="signin" href="/account">Sign in</a><a class="go sm" href="#join">Get an invite</a></div></header>
 <main id="top">
-<section class="band">
-  <div class="wrap">
-    <div class="intro">
-      <h1>Marbles</h1>
-      <p class="lede">Little marbles that live in the empty part of your Windows taskbar. They show what Claude, your calendar, your music and the markets are doing, rise into a card when something needs you, and stay out of the way when nothing does.</p>
-    </div>
-    <div class="desk" id="s-hero" role="img" aria-label="Marbles on a Windows 11 taskbar: a clock and calendar marble, a Bitcoin price, a Claude marble that asks for permission, and a music marble"></div>
-    <div class="figs">
-      <a href="#light"><b>0.01%</b>of the CPU, measured today with five marbles and a busy Claude session</a>
-      <a href="#light"><b>3 ms</b>of CPU every 30 seconds at rest</a>
-      <a href="#light"><b>0</b>timers running while a game is fullscreen</a>
-      <a href="#light"><b>2.8 MB</b>for the dock program, with no browser engine inside</a>
-    </div>
-    <p class="note">Every demo on this page runs live in your browser, with sample sessions, prices and meetings. Click the buttons and drag the marbles.</p>
+<section class="hero">
+  <div class="hero-copy">
+    <h1>Everything that needs you, in the taskbar</h1>
+    <p class="lede">Marbles puts small widgets in the empty part of your Windows 11 taskbar: Claude Code waiting on a yes, a meeting about to start, the song that's playing. They stay quiet until something needs you, and they never take focus.</p>
+    <div class="join" id="join">
+<p class="say">Marbles is in private beta. Leave your email and we'll send you an invite when there's a spot.</p>
+<form method="post" action="/">
+<input type="email" name="email" value="" placeholder="you@example.com" aria-label="Your email" autocomplete="email" maxlength="254" required>
+<input class="trap" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+<button class="go" type="submit">Request an invite</button>
+</form>
+<p class="error" role="alert"></p>
+<p class="note">We keep only your email, only to invite you. <a href="/privacy">Privacy policy</a></p>
+</div>
   </div>
+  <div class="desk" id="s-hero" role="img" aria-label="A Windows 11 desktop with Marbles in the taskbar: a London clock with the next meeting, a Bitcoin price, a music marble and a Claude marble that asks for permission"></div>
 </section>
 
-<section class="band alt" id="appears">
-  <div class="wrap feat">
+<section class="band" id="agents">
+  <div class="wrap split flip">
     <div class="txt">
-      <h2>It shows up when you open the tool</h2>
-      <p>Open Claude and its marble grows out of a dot beside the clock. Start a render and the render gets one too, with its progress. Close the app and the marble shrinks away.</p>
-      <ul class="facts"><li><b>Built in:</b> Claude Code, Codex and Antigravity</li><li><b>Your own:</b> any script can name its app and get the same</li><li><b>Never in the way:</b> it never covers a taskbar button and hides for fullscreen apps</li></ul>
+      <h2>Claude asks. You answer from the taskbar</h2>
+      <p>When Claude Code needs a yes, its marble turns yellow and the question rises out of it. Allow the command, pick an answer or take one of Claude's next steps, then get back to what you were doing.</p>
+      <p>A notification slides away after a few seconds. The marble stays yellow until you answer, and it never pulls focus from the window you're typing in.</p>
+      <ul class="facts"><li><b>Claude Code, Codex and Antigravity</b> each get a marble: what they're working on, when they finish and how much of your usage limit is left</li><li><b>Several sessions:</b> each gets a row in the card, and the one waiting on you comes first</li><li><b>Codex and Antigravity</b> turn yellow when they wait for you, with the question in the card</li></ul>
+      <p class="try">The buttons in the demo work. Try one.</p>
     </div>
-    <div class="desk" id="s-appears" role="img" aria-label="Opening Claude and a render app on the taskbar makes their marbles appear"></div>
+    <div class="desk" id="s-claude" aria-label="Claude asks for permission from its marble on the taskbar"></div>
   </div>
 </section>
 
-<section class="band" id="claude">
-  <div class="wrap feat flip">
-    <div class="txt">
-      <h2>Answer Claude right from the taskbar</h2>
-      <p>When Claude needs a yes, its marble turns yellow and the question rises out of it. Allow a command, pick an answer, or take one of Claude's next steps, without hunting for the window.</p>
-      <ul class="facts"><li><b>0.1 s</b> from your click to Claude having the answer</li><li><b>Desktop and terminal:</b> works for Claude Desktop and the CLI</li><li><b>Many sessions:</b> each one gets a row, and the one that needs you comes first</li></ul>
-      <span class="try">The buttons in the demo work. Click one.</span>
-    </div>
-    <div class="desk" id="s-claude" aria-label="Claude asks for permission from its marble"></div>
-  </div>
-</section>
-
-<section class="band alt" id="arrange">
+<section class="band alt" id="day">
   <div class="wrap">
     <div class="head2">
-      <h2>Drag it, snap it, merge it</h2>
-      <p>Pick a marble up and slide it along the bar while the others make room. Let go near an end and it snaps in. Drop one on another and they melt into one. Press and hold to pull it back out. Over the app icons it floats, and lets go back home. Pull one up off the taskbar, let go, and it pops.</p>
+      <h2>The rest of your day sits there too</h2>
+      <p>The time in the cities you work with, the prices you follow, your calendar and whatever is playing. Plain until something changes.</p>
     </div>
-    <p class="cap" id="arr-cap" aria-live="polite"></p>
-    <div class="desk" id="s-arrange" aria-label="Marbles being dragged, merged and pulled apart on the taskbar. You can drag them too."></div>
-  </div>
-</section>
-
-<section class="band" id="meeting">
-  <div class="wrap feat">
-    <div class="txt">
-      <h2>Your meeting taps you on the shoulder</h2>
-      <p>Five minutes before, the calendar marble turns yellow. Two minutes before, a small card rises with where the meeting is. When it starts, Join is one click away.</p>
-      <ul class="facts"><li><b>Online rooms:</b> Google Meet, Zoom, Teams and Webex links</li><li><b>Quiet:</b> meetings you declined never show</li><li><b>Do Not Disturb:</b> nothing rises by itself, the colour still shows</li></ul>
+    <div class="pair">
+      <div>
+        <h3>Your next meeting taps you on the shoulder</h3>
+        <p>Five minutes before, the calendar marble turns yellow. Two minutes before, a small card rises with where it is. When it starts, Join is one click away. Meetings you declined never show.</p>
+        <div class="desk" id="s-meeting" aria-label="A calendar marble turns yellow and offers to join the meeting"></div>
+      </div>
+      <div>
+        <h3>Your music, until a call starts</h3>
+        <p>Now playing follows Spotify, a YouTube tab or any other player, and a hover gives you the controls. When Meet, Teams or Zoom turns your microphone on, it shows the call instead.</p>
+        <div class="desk" id="s-music" role="img" aria-label="A Now playing marble shows a song and its player, then the call with the meeting's name"></div>
+      </div>
     </div>
-    <div class="desk" id="s-meeting" aria-label="A calendar marble turns yellow and asks you to join a meeting"></div>
-  </div>
-</section>
-
-<section class="band alt" id="music">
-  <div class="wrap feat flip">
-    <div class="txt">
-      <h2>Your music, until a call starts</h2>
-      <p>Now playing shows the song from whatever plays, and a hover gives you a player. When Meet, Teams or Zoom turns your microphone on, the marble shows the call instead, and goes back to your music when you hang up.</p>
-      <ul class="facts"><li><b>Any player:</b> Spotify, a YouTube tab, Media Player, VLC</li><li><b>Any call:</b> Meet, Teams, Zoom, Discord, anything with your mic on</li><li><b>With your calendar:</b> the call shows the meeting's name</li></ul>
-    </div>
-    <div class="desk" id="s-music" role="img" aria-label="A Now playing marble shows a song and its player, then a call with the meeting's name"></div>
   </div>
 </section>
 
 <section class="band" id="build">
   <div class="wrap">
     <div class="head2">
-      <h2>Anyone can build a marble, including your AI</h2>
-      <p>Ask your own AI for “my render progress on the taskbar”. It sends one line of JSON to Marbles and the marble looks and moves like ours. No plugin, no install, no change to the app.</p>
+      <h2>No widget store. Ask your AI for the marble you need</h2>
+      <p>Claude Code, Codex and Antigravity already know your projects. Ask in your own words, and your AI reads how Marbles works, sends it one line, and the marble looks and moves like ours. No plugin, nothing to install, no change to the app.</p>
     </div>
     <div class="buildgrid">
       <div class="term" id="term">
         <div class="tabs" role="tablist" aria-label="Examples"><button role="tab" aria-selected="true">Render progress</button><button role="tab" aria-selected="false">Shop sales</button><button role="tab" aria-selected="false">Deploy approval</button></div>
         <div class="out" aria-live="polite"></div>
       </div>
-      <div class="desk" id="s-build" aria-label="The marble built from the command above appears on the taskbar"></div>
+      <div class="desk" id="s-build" aria-label="The marble your AI built appears on the taskbar"></div>
+    </div>
+    <div class="pair more">
+      <div>
+        <h3>Things to ask for</h3>
+        <ul class="asks"><li>“Show my Blender render's progress while it runs”</li><li>“Tell me when a deploy is waiting for my approval”</li><li>“Show the dollar in reais instead of the euro”</li><li>“Every evening, show the price of the arroba do boi and whether it went up”</li><li>“Show the top 5 AI stories, updated a few times a day”</li></ul>
+      </div>
+      <div>
+        <h3>Not sure what you'd use?</h3>
+        <p>Once Marbles is installed, the Make it yours marble copies a prompt like this one for your AI. It asks what you check every day and builds only the marbles you pick.</p>
+        <p class="prompt">Suggest a few marbles for my taskbar that I'd use every day. Ask me what I check often first, and build only the ones I pick.</p>
+      </div>
     </div>
   </div>
 </section>
 
-<section class="band alt perf" id="light">
+<section class="band alt" id="yours">
+  <div class="wrap pair">
+    <div class="txt">
+      <h2>Runs on the tools you already pay for</h2>
+      <p>Marbles listens to what Claude Code, Codex and Antigravity already report on your PC. There's no API key to paste and no extra plan to buy, and watching your agents costs no tokens.</p>
+      <p>A marble your AI keeps up to date on a schedule does use a little of your plan each time it runs. Your AI asks before it sets one up, and you can switch it off under the marble's gear.</p>
+    </div>
+    <div>
+      <h3>What leaves your PC</h3>
+      <ul class="leaves"><li><b>Sign-in</b><span>Your account and your PC's name, to marbles.bar, every 6 hours</span></li><li><b>Calendar</b><span>Straight between your PC and Google</span></li><li><b>Prices</b><span>From CoinGecko and AwesomeAPI</span></li><li><b>Updates</b><span>A check on GitHub every 6 hours</span></li><li><b>Feedback</b><span>Only when you press Send</span></li></ul>
+      <p class="note">Marbles never sends your prompts, your code or your agents' replies. <a href="/privacy">Privacy policy</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="arrange">
   <div class="wrap">
-    <h2>At rest, Marbles uses 3 ms of CPU every 30 seconds</h2>
-    <p class="lede">It's written in Rust and drawn by the Windows compositor, with no browser engine inside. It waits for Windows to say something changed instead of checking on a timer. While a game or video is fullscreen, or the PC is locked, it rests: nothing drawn, nothing fetched, until you're back.</p>
-    <div class="charts">
-      <figure>
-        <figcaption>CPU time used every 30 seconds</figcaption>
-        <div class="sub">Lower is better. A 16-thread CPU has 480,000 ms of time every 30 s.</div>
-        <div class="br"><span>First prototype, checking the taskbar on timers</span><span class="bt"><i style="width:100%"></i></span><span class="bv">160 ms</span></div>
-        <div class="br me"><span>Today: five marbles and a busy Claude session</span><span class="bt"><i style="width:39%"></i></span><span class="bv">63 ms</span></div>
-        <div class="br me"><span>One Claude session working</span><span class="bt"><i style="width:12%"></i></span><span class="bv">19 ms</span></div>
-        <div class="br me"><span>At rest, listening to Windows events</span><span class="bt"><i style="width:2.5%"></i></span><span class="bv">2–4 ms</span></div>
-        <div class="br me"><span>Hidden behind a fullscreen game</span><span class="bt"><i style="width:.1%"></i></span><span class="bv">0.1 ms</span></div>
-        <p class="cnote">At rest that is 40 to 80 times less than the first build, under 0.001% of the CPU.</p>
-      </figure>
-      <figure>
-        <figcaption>Memory Marbles keeps for itself</figcaption>
-        <div class="sub">Private memory. The dashed line is the 20 MB goal.</div>
-        <div class="br"><span>Glass that bent the screen behind it (removed)</span><span class="bt"><i style="width:100%"></i><b class="tgt" style="left:28.2%"></b></span><span class="bv">63–71 MB</span></div>
-        <div class="br"><span>Text drawn on the graphics card (not used)</span><span class="bt"><i style="width:84.5%"></i><b class="tgt" style="left:28.2%"></b></span><span class="bv">60 MB</span></div>
-        <div class="br me"><span>Today: five marbles, music art, calendar, prices</span><span class="bt"><i style="width:35.4%"></i><b class="tgt" style="left:28.2%"></b></span><span class="bv">25 MB</span></div>
-        <div class="br me"><span>Bare dock with one Claude session</span><span class="bt"><i style="width:13.9%"></i><b class="tgt" style="left:28.2%"></b></span><span class="bv">9.5–9.9 MB</span></div>
-        <div class="br me"><span>Bare dock at rest</span><span class="bt"><i style="width:12.1%"></i><b class="tgt" style="left:28.2%"></b></span><span class="bv">7.5–8.6 MB</span></div>
-        <p class="cnote">Today's full setup sits above the goal, so trimming it is next on the list.</p>
-      </figure>
+    <div class="head2">
+      <h2>Drag it, snap it, merge it</h2>
+      <p>Slide a marble along the taskbar and the others make room. Drop one on another and they become one. Press and hold to pull it back out, or pull it up off the taskbar to put it away. Marbles never cover an app icon: when space runs out, they shrink to small circles.</p>
     </div>
-    <div class="two">
-      <div>
-        <h3>We built glass that bends the screen. Then we measured it and took it out.</h3>
-        <p>Real refraction meant capturing the screen many times a second. It looked great and cost too much, so it came out. Today's marbles are flat, in your taskbar's own colour.</p>
-        <table>
-          <thead><tr><th></th><th class="n">Light glass</th><th class="n">Bending glass, removed</th></tr></thead>
-          <tbody>
-            <tr><td>CPU at rest, 20 s</td><td class="n">1.3 M cycles</td><td class="n">430 M cycles</td></tr>
-            <tr><td>Private memory</td><td class="n">10.3–11.4 MB</td><td class="n">63–71 MB</td></tr>
-            <tr><td>Graphics memory</td><td class="n">0 MB</td><td class="n">113–115 MB</td></tr>
-            <tr><td>Start-up</td><td class="n">58 ms</td><td class="n">326 ms</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div>
-        <h3>Quick where it counts</h3>
-        <p>Light is half of it. The other half is never making you wait.</p>
-        <table>
-          <tbody>
-            <tr><td>A Claude tool starts, and the marble knows</td><td class="n">0.4 s</td></tr>
-            <tr><td>You click Allow, and Claude has the answer</td><td class="n">0.1 s</td></tr>
-            <tr><td>The taskbar jumps over the marbles, and they are back on top</td><td class="n">3 ms</td></tr>
-            <tr><td>A new version installs itself and restarts, from a 45 KB download</td><td class="n">2.9 s</td></tr>
-            <tr><td>Prices and calendar from the web, and none while hidden</td><td class="n">1 per min</td></tr>
-          </tbody>
-        </table>
-      </div>
+    <p class="cap" id="arr-cap" aria-live="polite"></p>
+    <div class="desk" id="s-arrange" aria-label="Marbles being dragged, merged and pulled apart on the taskbar. You can drag them too."></div>
+  </div>
+</section>
+
+<section class="band alt" id="light">
+  <div class="wrap">
+    <h2>Light enough to forget it's running</h2>
+    <p class="lede">Marbles is written in Rust and drawn by the Windows compositor, with no browser engine inside. It waits for Windows to say something changed instead of checking on a timer. While a game or a video is fullscreen, or the PC is locked, it rests: nothing drawn, nothing fetched.</p>
+    <div class="figs">
+      <div><b>2.9 MB</b>the whole app</div>
+      <div><b>11.8 MB</b>of memory, 3 minutes after start</div>
+      <div><b>2–4 ms</b>of CPU every 30 seconds when nothing changes</div>
+      <div><b>0</b>timers firing while a game is fullscreen</div>
     </div>
-    <p class="fine">Measured on the founder's PC: 3840 × 2160 at 125%, 16 threads at 4.2 GHz, Windows 11 build 26300, 1 to 3 December 2026. CPU time comes from the process cycle counter; "at rest" is a test dock with no hooks over 30 s, "today" is the real dock over 60 s while this page was being built. This page follows the same rule as the app: a demo you scroll past stops.</p>
+    <div class="story">
+      <h3>We built glass that bent the screen, then took it out</h3>
+      <p>Each marble used to refract the wallpaper behind it. It looked great, but it raised idle CPU from almost nothing to about 110 ms every 20 seconds and held 113 MB of graphics memory. So the marbles are flat now, in your taskbar's own colour.</p>
+    </div>
+    <p class="fine">Measured on the founder's PC: 3840 × 2160 at 125%, 16 threads, Windows 11 build 26300, on 1, 2 and 4 December 2026.</p>
+  </div>
+</section>
+
+<section class="band" id="faq">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <div class="faq">
+      <details><summary>Why pay for this when I could build it with my AI?</summary><p>You could build the first 80% in a weekend. The last 20% is where the time goes: never covering a taskbar button on any monitor or display scale, resting while you play, answering Claude without stealing focus, and every change moving like it belongs in Windows. That 20% is what Marbles is.</p></details>
+      <details><summary>Which AI tools does it work with?</summary><p>Claude Code, Codex and Antigravity have their own marbles, and any of them can build new marbles for you. So can any script that can run a command. A chat on claude.ai or chatgpt.com can't reach your PC, so it can't.</p></details>
+      <details><summary>Will it cover my taskbar buttons?</summary><p>Never. Marbles uses only the empty part of the taskbar beside your app icons, on every monitor. As apps open and the space shrinks, the marbles get smaller, and they hide while a fullscreen app is up.</p></details>
+      <details><summary>What happens in Do Not Disturb?</summary><p>In Do Not Disturb, Focus or presentation mode, nothing rises, pulses or makes a sound by itself. The colours still show, so you can look when you're ready.</p></details>
+      <details><summary>Why does Windows warn me when I install it?</summary><p>Marbles isn't signed with a certificate yet during the beta, so Windows says "Windows protected your PC". Click More info, then Run anyway. Marbles needs Windows 11.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="band alt">
+  <div class="wrap end">
+    <div><h2>Try it on your taskbar</h2><p>Marbles is in private beta, for Windows 11.</p></div>
+    <a class="go" href="#join">Request an invite</a>
   </div>
 </section>
 </main>
-<footer><div class="wrap">Marbles for Windows 11 · private beta, invite only · built in Rust</div></footer>
-
+<footer><div class="wrap"><span>Marbles for Windows 11</span><a href="/guide">Getting started</a><a href="/privacy">Privacy policy</a><a href="/account">Sign in</a></div></footer>
+<script>
+document.addEventListener("submit", async (event) => {
+	const form = event.target.closest(".join form");
+	if (!form) return;
+	event.preventDefault();
+	const button = form.querySelector("button");
+	button.disabled = true;
+	try {
+		const response = await fetch("/", { method: "POST", body: new URLSearchParams(new FormData(form)) });
+		const page = new DOMParser().parseFromString(await response.text(), "text/html");
+		const swap = () => document.querySelector(".join").replaceWith(page.querySelector(".join"));
+		if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+			swap();
+			return;
+		}
+		document.startViewTransition(swap);
+	} catch {
+		button.disabled = false;
+		form.parentElement.querySelector(".error").textContent = "Couldn't reach Marbles. Check your connection and try again.";
+	}
+});
+</script>
 <script>
 {
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -408,23 +455,22 @@ ICON.claude=logo('#D97757','');
 const TRAY='<span class="tg w6"><svg viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADOElEQVR4nLWXS4iNYRjHf99lKON+KVIjmhIWFkRDMnZikoUFodjIUqOwt5AUO5QsJLeFBRmyQcqCKYyVrF0a11zimHHm6J3+z/Scz3fmfMec+dfbd3nf97k/7/O8Uak0QEFEQKznkEZ2PgEqmgvPukgLMg+EyxqGFmCy3n8Cv4E/mT11BUnrMI5FoKz3dcBGoANoA6Zr3TfgDdAL3AXuAyVHI2utEUSjuMC0DtgDHACWUwyvgLPAaVnG0yokQCpztgPngE79D5oMyt+pnshKNmKNgD5gH/DE0awrQKqFgel1YKa+Kxmmo8GCNJUFggWv5gkRZzYmWrAe6HHMYwVdYP5Igo2GWMyC2ScCV4DtopXUEiCW1AuBG8AkF3xh3AE2yDLbgDPa949ZMwqZNS4Bq0UzqWWBgIvANEc4rDkEbAIeuP9T9YwKZlJ4XgZa9R15AVJJuQtYKyZ2sBwFTmhdsM5x4DGwU4SqTFoD5tpFQLd4JRaEpkEQ5gWwRItblNerNL9MOT5f3yNaFMSQ1n9Sdn0N3+bfQGwNsDSj1RFtmgPcFvMBR6wRWIzNBrrMMrFzQ5eYD+rfPeCh5g7r5AtzE2rEThHYWbHFfqTuhOqQVqZZyQVcl/fbGGDFbIXFReoOjDYnVEVRf0sFZ/F/+DwPtn+uXNFvxWiKUs8W2cLNejaDuUerCll/msPUw9wzVtPnoeoc+AF817uv38k4Mf+lEo4FRUit1zkCNBtG+z3wwQQwN/S6NBkvWIfUp5ROfLfS4/q+8UQkXsPvkTuKwwHzEljgikczUXHx1i43RHYMJ2ocTrmut9koi/Z5MR/uoCN1RJaGIR6eqvBU1e0xwmrHR9WbzxZvceagCdLsdn1fMyxh94RAb6+EiMwlsVtoGj+TEJaiud1sQfjesFvBV9Uhx5kNZS2+BuxwQllT2ojW1kuG/QcVX7745QqANqbqYjuVGdYN2+3I8tmPIc1ZNxX2vAW2AicbacsNZqpWabAfmEcxfAEuAMdcxDd0MTH4jTNUHUOZXilh/N2wH3iutu0m8C6HRsMC4E5HTyQQneXuhqGQhV7PEyt0OS0igBfErt+1NArzta7vufgLDNX7+0CjwW4AAAAASUVORK5CYII=" alt=""></span><span class="tg"><svg class="w5" viewBox="0 0 16 16"><path d="M1.8 6.2a9 9 0 0 1 12.4 0M4 8.6a6 6 0 0 1 8 0M6.2 11a3 3 0 0 1 3.6 0" stroke="#fff" stroke-width="1.3" fill="none" stroke-linecap="round"/><circle cx="8" cy="13.2" r="1" fill="#fff"/></svg><svg viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10l-3.5-3H2.5z" fill="none" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4" stroke="#fff" stroke-width="1.2" fill="none" stroke-linecap="round"/></svg><svg class="w6" viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="11.5" height="7" rx="1.6" stroke="#fff" fill="none" stroke-width="1.1"/><rect x="3" y="6" width="7" height="4" rx=".6" fill="#fff"/><path d="M14.3 6.6v2.8" stroke="#fff" stroke-width="1.2" stroke-linecap="round"/></svg></span><span class="clk"><span></span><span></span></span>';
 const PAL={
   hero:{sky:['#0f2350','#3b5fa8','#eaa181'],sun:'#ffd9ad',sx:.7,h:['#2c4179','#1b2a55','#101a38']},
-  appears:{sky:['#0c2c38','#2c7c84','#f2c78c'],sun:'#fff0c7',sx:.3,h:['#1d5a5e','#133f45','#0b282e']},
   claude:{sky:['#2a1626','#93514c','#f0b083'],sun:'#ffdcb5',sx:.62,h:['#5a2d37','#3c1f2a','#24131b']},
   arrange:{sky:['#0c2420','#2c6a55','#d6dfa0'],sun:'#fbf6d0',sx:.42,h:['#1f4b3c','#15362b','#0b221b']},
   meeting:{sky:['#1d4f8f','#79aee0','#f6e2b6'],sun:'#fff6dc',sx:.78,h:['#3c6c99','#2a5079','#1b3656']},
-  music:{sky:['#1a1033','#5b3a8c','#e59a9a'],sun:'#ffe0d0',sx:.55,h:['#3a2a66','#271c4a','#160f2e']},
+  music:{sky:['#0e1c2b','#3d5f73','#e7b48a'],sun:'#fff0dc',sx:.55,h:['#244556','#18323f','#0d1f28']},
   build:{sky:['#0a1430','#244a7a','#6fb4bb'],sun:'#e9fbff',sx:.25,h:['#18395c','#102a45','#09192e']},
 };
 let wid=0;
 function wall(p,W,H){
-  const id='w'+(++wid);
+  const id='w'+(++wid),tall=H>W*.9,sy=tall?.8:.44;
   const hill=(base,amp,col,seed)=>{
     const pts=[];for(let i=0;i<=6;i++)pts.push([W*i/6,base+Math.sin(i*1.9+seed)*amp+Math.cos(i*.7+seed*2)*amp*.5]);
     let d=`M0 ${H} L0 ${pts[0][1]}`;
     for(let i=1;i<pts.length;i++){const[x0,y0]=pts[i-1],[x1,y1]=pts[i];d+=` Q${x0} ${y0} ${(x0+x1)/2} ${(y0+y1)/2}`;}
     return `<path d="${d} L${W} ${pts[6][1]} L${W} ${H}Z" fill="${col}"/>`;
   };
-  return `<defs><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${p.sky[0]}"/><stop offset=".62" stop-color="${p.sky[1]}"/><stop offset="1" stop-color="${p.sky[2]}"/></linearGradient><radialGradient id="${id}g"><stop offset="0" stop-color="${p.sun}" stop-opacity=".8"/><stop offset=".3" stop-color="${p.sun}" stop-opacity=".28"/><stop offset="1" stop-color="${p.sun}" stop-opacity="0"/></radialGradient></defs><rect width="${W}" height="${H}" fill="url(#${id}s)"/><circle cx="${W*p.sx}" cy="${H*.44}" r="${H*.6}" fill="url(#${id}g)"/><circle cx="${W*p.sx}" cy="${H*.44}" r="${Math.max(14,H*.07)}" fill="${p.sun}"/>${hill(H*.55,H*.06,p.h[0],1)}${hill(H*.66,H*.05,p.h[1],2.3)}${hill(H*.78,H*.04,p.h[2],4.1)}`;
+  return `<defs><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${p.sky[0]}"/><stop offset=".62" stop-color="${p.sky[1]}"/><stop offset="1" stop-color="${p.sky[2]}"/></linearGradient><radialGradient id="${id}g"><stop offset="0" stop-color="${p.sun}" stop-opacity=".8"/><stop offset=".3" stop-color="${p.sun}" stop-opacity=".28"/><stop offset="1" stop-color="${p.sun}" stop-opacity="0"/></radialGradient></defs><rect width="${W}" height="${H}" fill="url(#${id}s)"/><circle cx="${W*p.sx}" cy="${H*sy}" r="${Math.min(W,H)*.6}" fill="url(#${id}g)"/>${tall?'':`<circle cx="${W*p.sx}" cy="${H*sy}" r="${Math.max(14,H*.07)}" fill="${p.sun}"/>`}${hill(H*.55,H*.06,p.h[0],1)}${hill(H*.66,H*.05,p.h[1],2.3)}${hill(H*.78,H*.04,p.h[2],4.1)}`;
 }
 
 function roll(el,text){
@@ -444,9 +490,9 @@ function roll(el,text){
 
 const scenes=[];
 function stage(host,def){
-  const sc={host,def,o:def.o,gen:0,live:false,vis:false,held:false,W:0,H:def.o.h,k:1,ms:[],groups:[]};
-  host.innerHTML=`<div class="world"><svg class="wall" preserveAspectRatio="none"></svg><div class="win"></div><div class="tb"><div class="apps"></div><div class="tray">${TRAY}</div></div><div class="goo"><div class="nk"></div><div class="cd"><div class="in"></div></div></div><div class="cur"><span class="rg"></span><svg viewBox="0 0 24 24"><path d="M5 2.8v16.4l4.1-4 2.8 6.4 2.7-1.2-2.8-6.3h5.7z"/></svg></div></div>`;
-  for(const k of ['world','wall','win','apps','tray','goo','nk','cd','in','cur'])sc[k]=$('.'+k,host);
+  const sc={host,def,o:def.o,gen:0,live:false,vis:false,held:false,W:0,H:0,k:1,ms:[],groups:[]};
+  host.innerHTML=`<div class="world"><svg class="wall" preserveAspectRatio="none"></svg><div class="tb"><div class="apps"></div><div class="tray">${TRAY}</div></div><div class="goo"><div class="nk"></div><div class="cd"><div class="in"></div></div></div><div class="cur"><span class="rg"></span><svg viewBox="0 0 24 24"><path d="M5 2.8v16.4l4.1-4 2.8 6.4 2.7-1.2-2.8-6.3h5.7z"/></svg></div></div>`;
+  for(const k of ['world','wall','apps','tray','goo','nk','cd','in','cur'])sc[k]=$('.'+k,host);
   host.addEventListener('click',e=>{
     const b=e.target.closest('[data-act]');if(!b)return;
     b.classList.add('press');setTimeout(()=>b.classList.remove('press'),120);
@@ -457,12 +503,14 @@ function stage(host,def){
 }
 function fit(sc){
   const cw=sc.host.clientWidth;if(!cw)return;
-  const k=clamp(cw/sc.o.w,.72,1.3),W=Math.round(cw/k);
+  const k=clamp(cw/sc.o.w,.8,1.3),W=Math.round(cw/k);
+  const fill=sc.o.fill&&getComputedStyle(sc.host).position==='absolute';
+  const H=fill?Math.round(sc.host.clientHeight/k):sc.o.h;
   sc.k=k;
-  Object.assign(sc.world.style,{width:W+'px',height:sc.H+'px',transform:`scale(${k})`});
-  sc.host.style.height=Math.round(sc.H*k)+'px';
-  if(Math.abs(W-sc.W)<3)return;
-  sc.W=W;build(sc);sc.def.setup(sc);
+  Object.assign(sc.world.style,{width:W+'px',height:H+'px',transform:`scale(${k})`});
+  sc.host.style.height=fill?'':Math.round(H*k)+'px';
+  if(Math.abs(W-sc.W)<3&&Math.abs(H-sc.H)<3)return;
+  sc.W=W;sc.H=H;build(sc);sc.def.setup(sc);
   if(sc.live)start(sc);
 }
 function build(sc){
@@ -483,7 +531,7 @@ function clear(sc){
   for(const m of sc.ms)m.el.remove();
   sc.ms=[];sc.groups=[];sc.drag=null;sc.press=null;sc.pending=null;sc.cardM=null;clearInterval(sc.iv);
   sc.cd.classList.remove('up');sc.nk.classList.remove('up');sc.in.className='in';snapCss(sc.nk,{height:0});
-  sc.cur.className='cur';sc.cur.style.opacity=0;sc.win.className='win';
+  sc.cur.className='cur';sc.cur.style.opacity=0;
   $$('.ic',sc.apps).forEach(i=>i.className='ic'+((sc.o.run||[]).includes(i.dataset.id)?' run':''));
 }
 function css(e,o){for(const k in o)e.style[k]=typeof o[k]==='number'?o[k]+'px':o[k];}
@@ -540,6 +588,7 @@ function bump(m){m.el.style.scale='1.07';setTimeout(()=>m.el.style.scale='',150)
 
 function cardAt(sc,m,w){const mcx=m.x+m.w/2;return[mcx,clamp(mcx,w/2+8,sc.W-8-w/2)];}
 function rise(sc,m,html,w,h){
+  w=Math.min(w,sc.W-16);
   const[mcx,cx]=cardAt(sc,m,w),nw=Math.max(16,Math.min(46,m.w-24));
   sc.in.className='in';sc.in.innerHTML=html;css(sc.in,{width:w,height:h});
   snapCss(sc.cd,{left:mcx-14,bottom:16,width:28,height:20});snapCss(sc.nk,{left:mcx-nw/2,bottom:22,width:nw,height:0});
@@ -567,11 +616,11 @@ function measureIn(sc,html){
 }
 
 const ASK={
-  perm:{w:376,h:156,yes:'allow',html:()=>`<div class="row">${cl()}<span class="title">smart-dock</span><span class="grow"></span><span class="chip">Waiting <span class="el">0:00</span></span></div><p class="ask">Claude wants to run</p><code class="cmd">cargo build --release</code><div class="acts"><button class="btn ghost" data-act="deny">Deny</button><button class="btn ghost" data-act="always">Always allow</button><button class="btn solid" data-act="allow">Allow</button></div>`},
-  q:{w:376,h:146,yes:'ship',html:()=>`<div class="row">${cl()}<span class="title">smart-dock</span><span class="grow"></span><span class="chip">Waiting <span class="el">0:00</span></span></div><p class="q">Ship the showcase page now?</p><p class="ask">Claude is asking</p><div class="acts"><button class="btn ghost" data-act="later">Not yet</button><button class="btn solid" data-act="ship">Ship it</button></div>`},
+  perm:{w:376,h:156,yes:'allow',html:()=>`<div class="row">${cl()}<span class="title">billing-api</span><span class="grow"></span><span class="chip">Waiting <span class="el">0:00</span></span></div><p class="ask">Claude wants to run</p><code class="cmd">cargo build --release</code><div class="acts"><button class="btn ghost" data-act="deny">Deny</button><button class="btn ghost" data-act="always">Always allow</button><button class="btn solid" data-act="allow">Allow</button></div>`},
+  q:{w:376,h:146,yes:'open',html:()=>`<div class="row">${cl()}<span class="title">billing-api</span><span class="grow"></span><span class="chip">Waiting <span class="el">0:00</span></span></div><p class="q">Open a pull request for the fix?</p><p class="ask">Claude is asking</p><div class="acts"><button class="btn ghost" data-act="later">Not yet</button><button class="btn solid" data-act="open">Open it</button></div>`},
   meet:{w:320,h:122,yes:'join',html:()=>`<div class="row">${G.cal}<span class="title">Standup</span><span class="grow"></span><span class="chip n">now</span></div><p class="ask">Google Meet · 4 people</p><div class="acts"><button class="btn ghost" data-act="dismiss">Dismiss</button><button class="btn solid" data-act="join">Join</button></div>`},
 };
-const RES={allow:['Allowed','cargo build --release is running',1],always:['Always allowed','Claude won’t ask for this again',1],deny:['Denied','Claude will try another way',0],ship:['Ship it','Sent to Claude',1],later:['Not yet','Sent to Claude',1]};
+const RES={allow:['Allowed','cargo build --release is running',1],always:['Always allowed','Claude won’t ask for this again',1],deny:['Denied','Claude will try another way',0],open:['Open it','Sent to Claude',1],later:['Not yet','Sent to Claude',1]};
 function ask(sc,m,kind){
   const A=ASK[kind];sc.pending=kind;sc.askAt=Date.now();rise(sc,m,A.html(),A.w,A.h);
   clearInterval(sc.iv);
@@ -637,7 +686,7 @@ const V={
 };
 const rollIn=(m,t)=>{const r=$('.v.on .roll',m.el);if(r)roll(r,t);};
 
-const HERO={o:{w:1100,h:340,apps:['claude','web','files','term'],run:['claude','web'],pal:PAL.hero},
+const HERO={o:{w:1280,h:300,fill:1,apps:['claude','web','files','term'],run:['claude','web'],pal:PAL.hero},
   setup(sc){
     clear(sc);
     const day=mk(sc,V.day(),{prio:2}),btc=mk(sc,V.btc('$52,874 ▼'),{prio:3}),c=mk(sc,V.idle(62),{prio:0}),mu=mk(sc,G.note,{round:1,prio:1});
@@ -660,7 +709,7 @@ const HERO={o:{w:1100,h:340,apps:['claude','web','files','term'],run:['claude','
 const CL={o:{w:600,h:290,apps:['claude','term','files','web'],run:['claude','term'],pal:PAL.claude},
   setup(sc){
     clear(sc);
-    const c=mk(sc,V.work('2m','smart-dock'),{prio:0}),mu=mk(sc,G.note,{round:1,prio:1});
+    const c=mk(sc,V.work('2m','billing-api'),{prio:0}),mu=mk(sc,G.note,{round:1,prio:1});
     sc.r={c};sc.groups=[{s:9,end:'R',list:[mu,c]}];seat(sc,1);
   },
   async run(sc,w){
@@ -669,51 +718,9 @@ const CL={o:{w:600,h:290,apps:['claude','term','files','web'],run:['claude','ter
     await w(800);ask(sc,c,kind);
     await w(2200);await clickAct(sc,w,ASK[kind].yes);
     await w(1300);
-    if(kind==='perm'){view(sc,c,V.work('2m','smart-dock'),{tint:''});sink(sc);await w(2600);return;}
-    view(sc,c,V.done('4m 12s','smart-dock'),{tint:'done'});sink(sc);
-    await w(2800);view(sc,c,V.done('4m 12s','smart-dock'),{tint:''});await w(2000);
-  }};
-
-function win(sc,kind){
-  const W=Math.min(340,sc.W*.6),H=Math.min(178,sc.H-96),left=24,bottom=62;
-  const ix=icX(sc,kind)??left+W/2;
-  css(sc.win,{left,bottom,width:W,height:H,transformOrigin:`${ix-left}px 100%`});
-  const body=kind==='claude'
-    ?`<div class="sk" style="width:62%"></div><div class="sk" style="width:84%"></div><div class="sk" style="width:48%"></div><div class="inp">Reply to Claude…</div>`
-    :`<div class="vp" style="--p:10%"><i></i></div>`;
-  sc.win.innerHTML=`<div class="wt">${kind==='claude'?logo('#D97757',''):ICON.render}<span>${kind==='claude'?'Claude':'Render · Shot 12'}</span><div class="cb"><span>–</span><span>▢</span><span class="x">✕</span></div></div><div class="wb" style="${kind==='claude'?'grid-template-rows:auto auto auto 1fr':'grid-template-rows:1fr'}">${body}</div>`;
-  sc.win.className='win';sc.win.offsetWidth;sc.win.className='win open';
-  sc.winBox={left,W,top:sc.H-bottom-H};
-}
-async function closeWin(sc,w){
-  const b=sc.winBox;curTo(sc,b.left+b.W-20,b.top+16,800);await w(850);
-  $('.x',sc.win)?.classList.add('hot');tap(sc);await w(160);sc.win.className='win';
-}
-const RENDER=p=>`${G.spark('#f08a24')}${pbar(p)}<b>Shot 12</b><span class="lab pct">${p}%</span>`;
-const AP={o:{w:640,h:300,apps:['claude','render','files','web'],pal:PAL.appears},
-  setup(sc){clear(sc);sc.groups=[{s:9,end:'R',list:[]}];seat(sc,1);},
-  async run(sc,w){
-    const g=sc.groups[0],Y=sc.H-24;
-    curFrom(sc,{x:icX(sc,'claude'),y:Y});await w(1050);tap(sc);icon(sc,'claude','run act');win(sc,'claude');
-    await w(500);const c=mk(sc,V.idle(12),{prio:0});g.list.push(c);grow(sc,c);
-    await w(1800);view(sc,c,V.work('1m'));
-    await w(1300);
-    const r=mk(sc,RENDER(100),{prio:1}),[a,b]=sc.L.st[sc.L.st.length-1];
-    if(icX(sc,'render')!=null&&c.w+12+r.w<=b-a){
-      curTo(sc,icX(sc,'render'),Y,900);await w(950);tap(sc);icon(sc,'claude','run');icon(sc,'render','run act');win(sc,'render');
-      await w(500);view(sc,r,RENDER(10),{snap:1});g.list.push(r);grow(sc,r);
-      for(const p of [35,62,88,100]){
-        await w(650);const v=$('.v.on',r.el);if(!v)continue;
-        $('.pb i',v).style.width=p+'%';$('.pct',v).textContent=p+'%';$('.vp',sc.win)?.style.setProperty('--p',p+'%');
-        r.w=Math.ceil(v.offsetWidth)+28;seat(sc);
-      }
-      await w(500);view(sc,r,`${G.check}<b>Shot 12</b><span class="lab">done in 6m</span>`,{tint:'done'});
-      await w(2000);await closeWin(sc,w);icon(sc,'render','');
-      await w(400);shrink(sc,r);
-      await w(1400);icon(sc,'claude','run act');win(sc,'claude');
-    }else{r.el.remove();sc.ms=sc.ms.filter(x=>x!==r);}
-    await w(1700);await closeWin(sc,w);icon(sc,'claude','');
-    await w(450);shrink(sc,c);await w(700);hideCur(sc);await w(1600);
+    if(kind==='perm'){view(sc,c,V.work('2m','billing-api'),{tint:''});sink(sc);await w(2600);return;}
+    view(sc,c,V.done('4m 12s','billing-api'),{tint:'done'});sink(sc);
+    await w(2800);view(sc,c,V.done('4m 12s','billing-api'),{tint:''});await w(2000);
   }};
 
 const MV=(left,calm)=>`${G.cal}<b>Standup</b>${left?`<span class="${left<=5?'hot':'lab'}">in ${left}m</span>`:`<span class="${calm?'lab':'hot'}">now</span>`}`;
@@ -967,7 +974,7 @@ function init(){
     if(!sc.vis&&sc.live)stop(sc);
   }),{threshold:.35});
   const ro=new ResizeObserver(es=>es.forEach(en=>{const sc=scenes.find(s=>s.host===en.target);if(sc)fit(sc);}));
-  for(const[id,def]of[['s-hero',HERO],['s-appears',AP],['s-claude',CL],['s-arrange',AR],['s-meeting',MT],['s-music',MP],['s-build',BD]]){
+  for(const[id,def]of[['s-hero',HERO],['s-claude',CL],['s-arrange',AR],['s-meeting',MT],['s-music',MP],['s-build',BD]]){
     const host=document.getElementById(id);const sc=stage(host,def);
     if(def===BD){
       sc.out=$('#term .out');sc.tabs=$$('#term [role=tab]');

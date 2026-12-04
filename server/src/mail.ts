@@ -29,13 +29,13 @@ export interface Mail {
 const UI = "'Segoe UI Variable Text','Segoe UI',Inter,-apple-system,Roboto,Helvetica,Arial,sans-serif";
 const DISPLAY = "'Segoe UI Variable Display','Segoe UI',Inter,-apple-system,Roboto,Helvetica,Arial,sans-serif";
 const MONO = "'Cascadia Mono',Consolas,Menlo,monospace";
-const BG = "#070b14";
-const INK = "#f3f5fa";
-const INK2 = "#a9afba";
-const INK3 = "#8a8f99";
-const RULE = "#20232c";
-const ACC = "#9fd4ff";
-const GLASS = "#1b2231";
+const BG = "#111112";
+const INK = "#ededed";
+const INK2 = "#a1a1a6";
+const INK3 = "#85858b";
+const RULE = "#252527";
+const ACC = "#f2f2f2";
+const MARBLE = "#323232";
 const DONE = "#30D158";
 
 export function headlines(notes: string): string[] {
@@ -235,7 +235,7 @@ function page(said: Words, told: News, listed: Step[], letter: Letter, title: st
 <tr><td align="center" style="padding:32px 16px 40px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font-family:${UI};color:${INK};">
 ${brand(letter.origin)}
-<tr><td style="padding:0 0 14px;font:700 36px/1.05 ${DISPLAY};letter-spacing:-0.02em;color:${INK};">${escape(title)}</td></tr>
+<tr><td style="padding:0 0 14px;font:600 36px/1.05 ${DISPLAY};letter-spacing:-0.02em;color:${INK};">${escape(title)}</td></tr>
 <tr><td style="padding:0 0 24px;font:17px/1.55 ${UI};color:${INK2};">${escape(said.lede)}</td></tr>
 <tr><td style="padding:0 0 28px;">${desk(said.marble)}</td></tr>
 <tr><td style="padding:0 0 ${gap(listed)};">${button(download, "Download Marbles")}
@@ -260,19 +260,19 @@ function gap(listed: Step[]): string {
 function desk(marble: string): string {
 	const app = (colour: string) =>
 		`<td width="22" height="22" bgcolor="${colour}" style="width:22px;height:22px;border-radius:6px;background-color:${colour};font-size:0;line-height:0;">&nbsp;</td><td width="12" style="width:12px;font-size:0;">&nbsp;</td>`;
-	return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#16283e" style="border-radius:14px;background-color:#16283e;background-image:radial-gradient(120% 120% at 18% 0%,#33557a 0,#16283e 42%,#0d1626 78%);">
+	return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#2a4a8a" style="border-radius:14px;background-color:#2a4a8a;background-image:linear-gradient(#0f2350,#3b5fa8 62%,#eaa181);">
 <tr><td height="96" style="height:96px;font-size:0;line-height:0;">&nbsp;</td></tr>
 <tr><td bgcolor="#202022" style="background-color:#202022;border-top:1px solid #34373d;border-radius:0 0 14px 14px;padding:8px 8px 8px 14px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
 <td style="width:102px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>${app("#444446")}${app("#3b82c4")}${app("#d4a541")}</tr></table></td>
-<td align="right"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${GLASS}" style="background-color:${GLASS};background-image:linear-gradient(rgba(255,255,255,0.13),rgba(255,255,255,0) 60%);border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.2);padding:8px 14px;font:13px/16px ${UI};color:${INK};white-space:nowrap;">${marble}</td></tr></table></td>
+<td align="right"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${MARBLE}" style="background-color:${MARBLE};border-radius:16px;padding:8px 14px;font:13px/16px ${UI};color:${INK};white-space:nowrap;">${marble}</td></tr></table></td>
 </tr></table>
 </td></tr>
 </table>`;
 }
 
 function button(href: string, label: string): string {
-	return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${ACC}" style="border-radius:24px;background-color:${ACC};"><a href="${href}" style="display:inline-block;padding:14px 28px;font:600 16px/20px ${UI};color:#0b111d;text-decoration:none;border-radius:24px;">${label}</a></td></tr></table>`;
+	return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${ACC}" style="border-radius:24px;background-color:${ACC};"><a href="${href}" style="display:inline-block;padding:14px 28px;font:600 16px/20px ${UI};color:#141415;text-decoration:none;border-radius:24px;">${label}</a></td></tr></table>`;
 }
 
 function stepRows(listed: Step[]): string {
@@ -282,7 +282,7 @@ function stepRows(listed: Step[]): string {
 	const rows = listed
 		.map(
 			(step, index) =>
-				`<tr><td width="30" valign="top" style="width:30px;padding:0 0 18px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="30" height="30" align="center" bgcolor="${GLASS}" style="width:30px;height:30px;border-radius:15px;background-color:${GLASS};box-shadow:inset 0 1px 0 rgba(255,255,255,0.2);font:600 14px/30px ${DISPLAY};color:${INK};">${index + 1}</td></tr></table></td><td valign="top" style="padding:4px 0 18px 16px;font:16px/1.55 ${UI};color:${INK2};"><b style="font-weight:600;color:${INK};">${step.lead}</b>${step.rest}</td></tr>`,
+				`<tr><td width="30" valign="top" style="width:30px;padding:0 0 18px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="30" height="30" align="center" bgcolor="${MARBLE}" style="width:30px;height:30px;border-radius:15px;background-color:${MARBLE};font:600 14px/30px ${DISPLAY};color:${INK};">${index + 1}</td></tr></table></td><td valign="top" style="padding:4px 0 18px 16px;font:16px/1.55 ${UI};color:${INK2};"><b style="font-weight:600;color:${INK};">${step.lead}</b>${step.rest}</td></tr>`,
 		)
 		.join("\n");
 	return `<tr><td style="padding:0 0 18px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
@@ -302,7 +302,7 @@ function newsRows(told: News): string {
 		more = `<tr><td style="padding:12px 0 0;border-top:1px solid ${RULE};font:15px/1.5 ${UI};"><a href="${told.link}" style="color:${ACC};">See all ${told.total} changes</a></td></tr>`;
 	}
 	return `<tr><td style="padding:0 0 36px;">
-<p style="margin:0 0 12px;font:700 22px/1.15 ${DISPLAY};letter-spacing:-0.01em;color:${INK};">${escape(told.title)}</p>
+<p style="margin:0 0 12px;font:600 22px/1.15 ${DISPLAY};letter-spacing:-0.01em;color:${INK};">${escape(told.title)}</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 ${rows}
 ${more}
@@ -329,7 +329,7 @@ function text(said: Words, told: News, listed: Step[], letter: Letter, title: st
 function brand(origin: string): string {
 	return `<tr><td style="padding:0 0 28px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
 <td style="padding:0 10px 0 0;vertical-align:middle;"><img src="${origin}/mark.png" width="24" height="24" alt="" style="display:block;border:0;"></td>
-<td style="vertical-align:middle;font:700 18px/24px ${DISPLAY};color:${INK};">Marbles</td>
+<td style="vertical-align:middle;font:600 18px/24px ${DISPLAY};color:${INK};">Marbles</td>
 </tr></table></td></tr>`;
 }
 
@@ -351,7 +351,7 @@ export function reset(email: string, link: string, origin: string): Mail {
 <tr><td align="center" style="padding:32px 16px 40px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font-family:${UI};color:${INK};">
 ${brand(origin)}
-<tr><td style="padding:0 0 14px;font:700 36px/1.05 ${DISPLAY};letter-spacing:-0.02em;color:${INK};">Set a new password</td></tr>
+<tr><td style="padding:0 0 14px;font:600 36px/1.05 ${DISPLAY};letter-spacing:-0.02em;color:${INK};">Set a new password</td></tr>
 <tr><td style="padding:0 0 28px;font:17px/1.55 ${UI};color:${INK2};">${escape(lede)}</td></tr>
 <tr><td style="padding:0 0 36px;">${button(link, "Set a new password")}</td></tr>
 <tr><td style="padding:28px 0 0;border-top:1px solid ${RULE};font:13px/1.6 ${UI};color:${INK3};">${escape(why)} Questions? Reply to this email.</td></tr>

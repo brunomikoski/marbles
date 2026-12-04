@@ -8,16 +8,16 @@ const EMAIL_LIMIT = 254;
 const look = `
 .hero{padding-top:clamp(64px,14vh,150px)}
 .corner{position:absolute;top:0;right:0;z-index:5;padding:18px max(5vw,16px)}
-.corner a{display:inline-flex;align-items:center;height:36px;padding:0 16px;border-radius:18px;background:var(--glass);color:var(--ink);font:600 14px var(--ui);text-decoration:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.14);transition:background .2s}
-.corner a:hover{background:#262f42}
+.corner a{display:inline-flex;align-items:center;height:36px;padding:0 16px;border-radius:18px;background:var(--glass);color:var(--ink);font:600 14px var(--ui);text-decoration:none;transition:background .2s}
+.corner a:hover{background:#3d3d3f}
 .desk{view-transition-name:desk}
 .join{margin-top:28px}
 .join form{display:flex;flex-wrap:wrap;gap:10px;max-width:520px}
-.join input{flex:1 1 240px;height:48px;padding:0 20px;font:17px var(--ui);color:var(--ink);background:#0f1522;border:0;border-radius:24px;box-shadow:inset 0 0 0 1px var(--rule);transition:box-shadow .2s}
+.join input{flex:1 1 240px;height:48px;padding:0 20px;font:17px var(--ui);color:var(--ink);background:#1c1c1e;border:0;border-radius:24px;box-shadow:inset 0 0 0 1px var(--rule);transition:box-shadow .2s}
 .join input::placeholder{color:var(--ink3)}
-.join input:focus{outline:none;box-shadow:inset 0 0 0 1px var(--acc),0 0 0 4px rgba(159,212,255,.18)}
-.join button{flex:none;height:48px;padding:0 24px;font:600 16px var(--ui);color:#0b111d;background:var(--acc);border:0;border-radius:24px;cursor:pointer;transition:background .2s,transform .2s}
-.join button:hover{background:#c4e4ff}
+.join input:focus{outline:none;box-shadow:inset 0 0 0 1px var(--ink)}
+.join button{flex:none;height:48px;padding:0 24px;font:600 16px var(--ui);color:#141415;background:var(--acc);border:0;border-radius:24px;cursor:pointer;transition:background .2s,transform .2s}
+.join button:hover{background:#dcdcdf}
 .join button:active{transform:scale(.97)}
 .join button:disabled{opacity:.6;cursor:default}
 .join .trap{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
@@ -69,7 +69,7 @@ function shell(join: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Marbles</title>
-<meta name="description" content="Small glass widgets for the empty space in your Windows 11 taskbar. In private beta.">
+<meta name="description" content="Small widgets for the empty part of your Windows 11 taskbar. In private beta.">
 <link rel="icon" href="${icon}">
 <style>${style}${look}</style>
 </head>
@@ -77,7 +77,7 @@ function shell(join: string): string {
 <header class="corner"><a href="/account">Sign in</a></header>
 <section class="band hero"><div class="wrap">
 <h1>Marbles</h1>
-<p class="lede">Small glass widgets for the empty space in your Windows 11 taskbar: your next meeting, the time in other cities, prices, what's playing and the AI agents you run.</p>
+<p class="lede">Small widgets for the empty part of your Windows 11 taskbar: your next meeting, the time in other cities, prices, what's playing and the AI agents you run.</p>
 ${join}
 ${desk}
 </div></section>
