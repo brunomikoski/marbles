@@ -163,14 +163,14 @@ impl Rows<'_> {
             let (starts, ends) = self.members(k);
             let queue = folding(self.wants, &starts, &ends);
             for &at in &queue {
-                self.round[at] = false;
-            }
-            for &at in &queue {
                 if self.fits(k) {
                     continue 'crowded;
                 }
                 if let Some(to) = self.haven(at, k) {
                     self.homes[at] = Some((to, to < k));
+                    for &other in &queue {
+                        self.round[other] = false;
+                    }
                     continue 'crowded;
                 }
                 self.round[at] = true;
@@ -218,7 +218,8 @@ fn refuge(free: &[(f32, f32)], from: usize, tried: &[usize]) -> Home {
 // takes the outer side of the group at the tray end of the nearest stretch where all keep theirs. When even round
 // islands overflow a stretch, the innermost moves to the nearest stretch it has not tried. When a stretch has no
 // room for every island's text, its calmest island (the innermost among equals) moves to the nearest stretch that
-// has room for its text and has nobody round, or else goes round, until the rest fit. Room is judged on `need`,
+// has room for its text and has nobody round, or else goes round, until the rest fit. One that moves away gives
+// back the text of those that went round before it. Room is judged on `need`,
 // the widest an island's text has been while it is busy, so a changing step text does not send others back and
 // forth. A stretch where nobody went round shows its islands roomy when they all fit.
 pub fn settle(free: &[(f32, f32)], wants: &[Want], space: f32) -> Vec<Option<Seat>> {
@@ -468,6 +469,17 @@ mod tests {
             at(&seats),
             [(0.0, 380.0), (392.0, 350.0), (2500.0, 370.0), (3010.0, 370.0), (3392.0, 40.0), (3444.0, 56.0)],
             "with no room for it anywhere, it goes round instead"
+        );
+    }
+
+    #[test]
+    fn an_island_that_went_round_gets_its_text_back_when_a_busier_one_moves_away() {
+        let wants = [loose(210.0), working(loose(180.0)), working(loose(170.0))];
+        let seats = settle(&[(0.0, 200.0), (300.0, 700.0)], &wants, SPACE);
+        assert_eq!(
+            at(&seats),
+            [(308.0, 210.0), (20.0, 180.0), (530.0, 170.0)],
+            "the calm one has nowhere to go, the working one moves, and that leaves room for the calm one's text"
         );
     }
 
