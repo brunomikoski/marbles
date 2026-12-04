@@ -269,20 +269,6 @@ export const mailLinkBroken = page(
 <p class="note">Or turn the emails off from <a href="/account">your account</a>.</p>`,
 );
 
-export function showcaseGate(error: string): string {
-	return page(
-		"Marbles showcase",
-		"showcase",
-		`<h1>Marbles showcase</h1>
-<p class="lede">A first look at Marbles, shared with friends. Type the password that came with the link.</p>
-<p class="error" role="alert">${escape(error)}</p>
-<form class="task" method="post" action="/showcase">
-<label class="field">Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
-<button type="submit">Show me</button>
-</form>`,
-	);
-}
-
 export const privacy = page(
 	"Marbles privacy policy",
 	"privacy",

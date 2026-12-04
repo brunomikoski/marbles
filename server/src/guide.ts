@@ -82,7 +82,7 @@ details li{margin:6px 0}
 footer{padding:28px max(5vw,16px);border-top:1px solid var(--rule)}
 `;
 
-export const desk = `<div class="desk" role="img" aria-label="A Windows taskbar with three marbles beside the app icons">
+const desk = `<div class="desk" role="img" aria-label="A Windows taskbar with three marbles beside the app icons">
 <div class="tb">
 <span class="mb">${clock}<span class="lab">Lisbon</span><b>14:02</b><i class="sep"></i><span class="lab">Tokyo</span><b>22:02</b></span>
 <span class="apps"><span></span><span></span><span></span><span></span><span></span></span>

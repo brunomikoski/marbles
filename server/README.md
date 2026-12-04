@@ -50,9 +50,9 @@ The first run only notes the newest rows, so old news never shows. It keeps them
 
 To take the marbles away, delete `beta-signups.json` and `crash-reports.json` from the dock's `packages` folder. A scheduled task from an older setup is no longer needed: `Unregister-ScheduledTask -TaskName "Marbles sign-ups and crashes"`.
 
-## Showcase page
+## Homepage
 
-`/showcase` serves `showcase/index.html` from the repo root, behind one shared password, for friends. A right password keeps that browser in for 30 days. To change the password, which also sends everyone back to the form, run `npx wrangler secret put SHOWCASE_PASSWORD` from `server/`. For `npm run dev`, put `SHOWCASE_PASSWORD=<password>` in `server/.dev.vars`, which git ignores. The page ships with the Worker, so edit it and run `npx wrangler deploy`.
+`/` serves `showcase/index.html` from the repo root. `src/home.ts` swaps its invite block (`<div class="join" id="join">`) for the live form, or for "You're on the list" after a sign-up, so keep that block in the page. The old `/showcase` address redirects to `/`. The page ships with the Worker, so edit it and run `npx wrangler deploy`.
 
 ## Getting-started page
 

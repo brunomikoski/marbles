@@ -9,14 +9,12 @@ import { passwordPage, redeem, setPassword, signInPage, signInWithPassword } fro
 import { announce, OFF, SETUP_URL, stop, stopPage } from "./release";
 import { Device, file } from "./reports";
 import { html, reply } from "./respond";
-import { enterShowcase, showcase } from "./showcase";
 
 export interface Env {
 	DB: D1Database;
 	GOOGLE_CLIENT_IDS: string;
 	GOOGLE_WEB_CLIENT_ID?: string;
 	PASS_KEY: string;
-	SHOWCASE_PASSWORD?: string;
 	RELEASE_KEY?: string;
 	RESEND_API_KEY?: string;
 }
@@ -96,9 +94,7 @@ export default {
 			case "GET /mark.png":
 				return new Response(MARK, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
 			case "GET /showcase":
-				return showcase(request, env.SHOWCASE_PASSWORD ?? "");
-			case "POST /showcase":
-				return enterShowcase(request, env.SHOWCASE_PASSWORD ?? "");
+				return Response.redirect(`${url.origin}/`, 301);
 			default:
 				return reply(404, "not_found", "Nothing here.");
 		}

@@ -451,7 +451,7 @@ describe("changing the password", () => {
 describe("the website's pages", () => {
 	it("all share the site's header and footer", async () => {
 		const loopback = `/signin?redirect=${encodeURIComponent("http://127.0.0.1:5123")}&challenge=${random()}&state=s1`;
-		for (const path of ["/privacy", "/signin", loopback, `/password/${random()}`, "/showcase", "/forgot", "/account", `/mail/off/${"a".repeat(22)}`]) {
+		for (const path of ["/privacy", "/signin", loopback, `/password/${random()}`, "/", "/forgot", "/account", `/mail/off/${"a".repeat(22)}`]) {
 			const page = await (await get(path)).text();
 			expect(page).toContain('<header class="top">');
 			expect(page).toContain('<a href="/privacy">Privacy policy</a>');

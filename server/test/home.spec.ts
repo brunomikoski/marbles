@@ -27,6 +27,20 @@ describe("home page", () => {
 		expect(page).toContain("Request an invite");
 	});
 
+	it("is the whole homepage, open to everyone", async () => {
+		const page = await (await worker.fetch(new Request(`${ORIGIN}/`), env)).text();
+		expect(page).toContain('id="s-hero"');
+		expect(page).toContain('id="build"');
+		expect(page).not.toContain('type="password"');
+	});
+
+	it("shows a sign-up as a done marble where the form was", async () => {
+		const page = await (await ask({ email: "ana@example.com" })).text();
+		expect(page).toContain('<span class="marble done">');
+		expect(page).not.toContain('<form method="post" action="/">');
+		expect(page).toContain('id="s-hero"');
+	});
+
 	it("lets invited people sign in to their account", async () => {
 		const page = await (await worker.fetch(new Request(`${ORIGIN}/`), env)).text();
 		expect(page).toContain('<a href="/account">Sign in</a>');
