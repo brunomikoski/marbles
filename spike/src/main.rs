@@ -1198,12 +1198,19 @@ impl App {
     fn open(&mut self, key: &str) -> Result<()> {
         let (source, key) = self.route(key);
         let action = self.sources[source].open(key, Instant::now());
-        if action == Action::Connect {
-            self.connect_google();
-            return self.refresh();
-        }
-        perform(self.hwnd, &action);
+        self.take_action(&action);
         self.refresh()
+    }
+
+    fn take_action(&mut self, action: &Action) {
+        match action {
+            Action::Connect => self.connect_google(),
+            Action::Disconnect(id) => {
+                account::disconnect(id);
+                self.keep();
+            }
+            _ => perform(self.hwnd, action),
+        }
     }
 
     fn timer(&mut self, id: usize) -> Result<()> {
@@ -1384,7 +1391,7 @@ fn logged(ids: &[String], status: &Status) -> String {
 
 fn perform(hwnd: HWND, action: &Action) {
     match action {
-        Action::None | Action::Connect => {}
+        Action::None | Action::Connect | Action::Disconnect(_) => {}
         Action::Open(url) => {
             note!("open {}", fetch::host(url));
             unsafe {
@@ -2000,7 +2007,7 @@ fn run() -> Result<()> {
             (vec![signin], Vec::new(), None, vec![vec![SignIn::ID.to_string()]], None)
         }
         false => {
-            let calendar = signed.as_ref().map(|account| account.calendar);
+            let calendar = signed.as_ref().map(|account| account.google.iter().map(|google| (google.id(), google.email.clone())).collect());
             let (remote, listener) = media::channel();
             let mut claude = Claude::default();
             if let Some(dir) = claude_folder() {

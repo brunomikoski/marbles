@@ -23,6 +23,7 @@ const SECRET: Option<&str> = option_env!("MARBLES_GOOGLE_SECRET");
 const AUTH: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN: &str = "https://oauth2.googleapis.com/token";
 const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
+const PRIMARY: &str = "https://www.googleapis.com/calendar/v3/users/me/calendarList/primary?fields=id";
 const CALENDAR_SCOPES: [&str; 2] =
     ["https://www.googleapis.com/auth/calendar.calendarlist.readonly", "https://www.googleapis.com/auth/calendar.events.readonly"];
 const NO_SECRET: &str = "This copy of Marbles was built without its Google sign-in key.";
@@ -39,11 +40,31 @@ pub enum Way {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Google {
+    pub email: String,
+    refresh: String,
+}
+
+impl Google {
+    pub fn id(&self) -> String {
+        let digest = secure::sha256(self.refresh.as_bytes()).unwrap_or_default();
+        secure::base64url(&digest[..6])
+    }
+
+    fn to_json(&self) -> Value {
+        json!({ "email": self.email, "refresh": self.refresh })
+    }
+
+    fn from_json(value: &Value) -> Option<Self> {
+        Some(Self { email: value["email"].as_str().unwrap_or("").to_string(), refresh: value["refresh"].as_str()?.to_string() })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Account {
     pub email: String,
-    pub calendar: bool,
+    pub google: Vec<Google>,
     device: String,
-    google: String,
     pass: String,
     expires: u64,
 }
@@ -53,12 +74,20 @@ impl Account {
         self.expires > now
     }
 
+    fn link(&mut self, google: Google) {
+        let same = self.google.iter().position(|held| !google.email.is_empty() && held.email == google.email);
+        // The old token is dropped, not revoked: Google revokes the app's whole grant for that person, the new token too.
+        match same {
+            Some(at) => self.google[at] = google,
+            None => self.google.push(google),
+        }
+    }
+
     fn to_json(&self) -> Value {
         json!({
             "email": self.email,
-            "calendar": self.calendar,
+            "google": self.google.iter().map(Google::to_json).collect::<Vec<_>>(),
             "device": self.device,
-            "google": self.google,
             "pass": self.pass,
             "expires": self.expires,
         })
@@ -67,13 +96,25 @@ impl Account {
     fn from_json(value: &Value) -> Option<Self> {
         Some(Self {
             email: value["email"].as_str()?.to_string(),
-            calendar: value["calendar"].as_bool().unwrap_or(false),
+            google: linked(value),
             device: value["device"].as_str()?.to_string(),
-            google: value["google"].as_str().unwrap_or("").to_string(),
             pass: value["pass"].as_str()?.to_string(),
             expires: value["expires"].as_u64()?,
         })
     }
+}
+
+fn linked(value: &Value) -> Vec<Google> {
+    if let Some(list) = value["google"].as_array() {
+        return list.iter().filter_map(Google::from_json).collect();
+    }
+    let Some(refresh) = value["google"].as_str().filter(|refresh| !refresh.is_empty()) else {
+        return Vec::new();
+    };
+    if value["calendar"].as_bool() != Some(true) {
+        return Vec::new();
+    }
+    vec![Google { email: String::new(), refresh: refresh.to_string() }]
 }
 
 pub fn required() -> bool {
@@ -106,26 +147,24 @@ pub fn forget() {
     if let Some(path) = crate::data_path(FILE) {
         let _ = std::fs::remove_file(path);
     }
-    *GOOGLE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    GOOGLE.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 struct Token {
+    id: String,
     refresh: String,
     access: Option<(String, Instant)>,
 }
 
-static GOOGLE: Mutex<Option<Token>> = Mutex::new(None);
+static GOOGLE: Mutex<Vec<Token>> = Mutex::new(Vec::new());
 
-pub fn bearer() -> Option<String> {
+pub fn bearer(id: &str) -> Option<String> {
     let mut held = GOOGLE.lock().unwrap_or_else(|e| e.into_inner());
-    if held.is_none() {
-        let account = load()?;
-        if account.google.is_empty() {
-            return None;
-        }
-        *held = Some(Token { refresh: account.google, access: None });
+    if !held.iter().any(|token| token.id == id) {
+        let google = load()?.google.into_iter().find(|google| google.id() == id)?;
+        held.push(Token { id: id.to_string(), refresh: google.refresh, access: None });
     }
-    let token = held.as_mut()?;
+    let token = held.iter_mut().find(|token| token.id == id)?;
     if let Some((access, until)) = &token.access {
         if *until > Instant::now() + EARLY {
             return Some(access.clone());
@@ -156,11 +195,28 @@ pub fn bearer() -> Option<String> {
     Some(access)
 }
 
-pub fn expire() {
+pub fn expire(id: &str) {
     let mut held = GOOGLE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(token) = held.as_mut() {
+    if let Some(token) = held.iter_mut().find(|token| token.id == id) {
         token.access = None;
     }
+}
+
+pub fn disconnect(id: &str) {
+    GOOGLE.lock().unwrap_or_else(|e| e.into_inner()).retain(|token| token.id != id);
+    let Some(mut account) = load() else {
+        return;
+    };
+    let Some(at) = account.google.iter().position(|google| google.id() == id) else {
+        return;
+    };
+    let google = account.google.remove(at);
+    if let Err(e) = store(&account) {
+        note!("google: the account was not removed: {e}");
+        return;
+    }
+    note!("disconnected a Google account, {} left", account.google.len());
+    std::thread::spawn(move || revoke(&google.refresh));
 }
 
 fn reply_letter(post: &Post, path: &str, body: Value) {
@@ -238,8 +294,8 @@ pub fn sign_out() {
     std::thread::spawn(move || {
         let bearer = format!("Bearer {}", account.device);
         let _ = fetch::call("DELETE", &format!("{API}/v1/session"), &[("Authorization", &bearer)], b"");
-        if !account.google.is_empty() {
-            revoke(&account.google);
+        for google in &account.google {
+            revoke(&google.refresh);
         }
         note!("signed out {}", account.email);
     });
@@ -304,7 +360,7 @@ struct Trip {
 struct Grant {
     refresh: String,
     calendar: bool,
-    access: Option<(String, Instant)>,
+    access: Option<String>,
 }
 
 fn flow(way: Way, cancel: &AtomicBool) -> Outcome {
@@ -415,10 +471,7 @@ fn grant(tokens: &Value) -> Option<Grant> {
     let refresh = tokens["refresh_token"].as_str()?.to_string();
     let granted = tokens["scope"].as_str().unwrap_or("");
     let calendar = CALENDAR_SCOPES.iter().all(|scope| granted.split(' ').any(|given| given == *scope));
-    let access = tokens["access_token"].as_str().map(|access| {
-        let life = Duration::from_secs(tokens["expires_in"].as_u64().unwrap_or(3600));
-        (access.to_string(), Instant::now() + life)
-    });
+    let access = tokens["access_token"].as_str().map(str::to_string);
     Some(Grant { refresh, calendar, access })
 }
 
@@ -441,19 +494,32 @@ fn finish_link(trip: &Trip, secret: &str) -> Outcome {
     let Some(grant) = grant(&tokens) else {
         return Outcome::Failed("Google didn't give Marbles lasting access. Try again.".into());
     };
+    if !grant.calendar {
+        return Outcome::Failed("Tick both calendar boxes on Google's page so Marbles can read your calendars, then try again.".into());
+    }
     let Some(mut account) = load() else {
         revoke(&grant.refresh);
         return Outcome::Failed("Sign in to Marbles first, then connect your calendar.".into());
     };
-    account.google = grant.refresh.clone();
-    account.calendar = grant.calendar;
+    let email = grant.access.as_deref().and_then(primary).unwrap_or_default();
+    account.link(Google { email, refresh: grant.refresh.clone() });
     if let Err(e) = store(&account) {
         revoke(&grant.refresh);
         return Outcome::Failed(format!("Marbles couldn't save the calendar access: {e}"));
     }
-    *GOOGLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Token { refresh: grant.refresh, access: grant.access });
-    note!("connected Google (calendar {})", account.calendar);
+    note!("connected a Google account, {} in all", account.google.len());
     Outcome::In(account)
+}
+
+fn primary(access: &str) -> Option<String> {
+    let bearer = format!("Bearer {access}");
+    let (code, text) = fetch::call("GET", PRIMARY, &[("Authorization", &bearer)], b"").ok()?;
+    if code != 200 {
+        note!("google: the main calendar was not named (HTTP {code})");
+        return None;
+    }
+    let reply: Value = serde_json::from_str(&text).ok()?;
+    Some(reply["id"].as_str()?.to_string())
 }
 
 fn session(mut request: Value, google: Option<Grant>) -> Outcome {
@@ -487,22 +553,21 @@ fn session(mut request: Value, google: Option<Grant>) -> Outcome {
         drop_grant();
         return Outcome::Failed("Marbles' server sent an answer it couldn't read. Try again.".into());
     };
-    let account = Account {
-        email: email.to_string(),
-        calendar: google.as_ref().is_some_and(|grant| grant.calendar),
-        device: device.to_string(),
-        google: google.as_ref().map(|grant| grant.refresh.clone()).unwrap_or_default(),
-        pass: pass.to_string(),
-        expires,
-    };
+    let kept = load().filter(|old| old.email == email).map(|old| old.google).unwrap_or_default();
+    let mut account = Account { email: email.to_string(), google: kept, device: device.to_string(), pass: pass.to_string(), expires };
+    if let Some(grant) = google.as_ref().filter(|grant| grant.calendar) {
+        account.link(Google { email: email.to_string(), refresh: grant.refresh.clone() });
+    }
     if let Err(e) = store(&account) {
         drop_grant();
         return Outcome::Failed(format!("Marbles couldn't save the sign-in: {e}"));
     }
-    if let Some(grant) = google {
-        *GOOGLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Token { refresh: grant.refresh, access: grant.access });
-    }
-    note!("signed in as {} (calendar {}, pass until {})", account.email, account.calendar, account.expires.saturating_sub(epoch()));
+    note!(
+        "signed in as {} ({} Google accounts, pass until {})",
+        account.email,
+        account.google.len(),
+        account.expires.saturating_sub(epoch())
+    );
     Outcome::In(account)
 }
 
@@ -655,21 +720,57 @@ mod tests {
         assert!(!url.contains(CLIENT_ID));
     }
 
+    fn google(email: &str, refresh: &str) -> Google {
+        Google { email: email.into(), refresh: refresh.into() }
+    }
+
+    fn account(google: Vec<Google>) -> Account {
+        Account { email: "a@b.c".into(), google, device: "d".into(), pass: "p".into(), expires: 42 }
+    }
+
     #[test]
     fn an_email_account_has_no_google_token() {
         let saved = json!({ "email": "a@b.c", "device": "d", "pass": "p", "expires": 42 });
         let account = Account::from_json(&saved).expect("an account without Google still loads");
-        assert_eq!(account.google, "");
-        assert!(!account.calendar);
+        assert!(account.google.is_empty());
     }
 
     #[test]
     fn an_account_survives_its_json() {
-        let account =
-            Account { email: "a@b.c".into(), calendar: true, device: "d".into(), google: "g".into(), pass: "p".into(), expires: 42 };
+        let account = account(vec![google("me@gmail.com", "g1"), google("", "g2")]);
         assert_eq!(Account::from_json(&account.to_json()), Some(account.clone()));
         assert!(account.fresh(41));
         assert!(!account.fresh(42));
+    }
+
+    #[test]
+    fn the_one_google_token_saved_before_becomes_one_account_only_if_it_reads_calendars() {
+        let saved = json!({ "email": "a@b.c", "device": "d", "pass": "p", "expires": 42, "google": "g", "calendar": true });
+        assert_eq!(Account::from_json(&saved).map(|account| account.google), Some(vec![google("", "g")]));
+        let unticked = json!({ "email": "a@b.c", "device": "d", "pass": "p", "expires": 42, "google": "g", "calendar": false });
+        assert_eq!(Account::from_json(&unticked).map(|account| account.google), Some(Vec::new()));
+    }
+
+    #[test]
+    fn linking_the_same_google_account_again_replaces_it_and_another_one_adds_to_it() {
+        let mut account = account(vec![google("me@gmail.com", "old")]);
+        account.link(google("me@gmail.com", "new"));
+        assert_eq!(account.google, [google("me@gmail.com", "new")]);
+        account.link(google("work@example.com", "w"));
+        account.link(google("", "nameless"));
+        account.link(google("", "nameless too"));
+        let emails: Vec<&str> = account.google.iter().map(|google| google.email.as_str()).collect();
+        assert_eq!(emails, ["me@gmail.com", "work@example.com", "", ""]);
+    }
+
+    #[test]
+    fn a_google_account_id_is_short_stable_and_safe_in_a_link() {
+        let one = google("me@gmail.com", "refresh-1");
+        assert_eq!(one.id(), google("other@gmail.com", "refresh-1").id(), "the id follows the token, not the name");
+        assert_ne!(one.id(), google("me@gmail.com", "refresh-2").id());
+        assert_eq!(one.id().len(), 8);
+        assert!(one.id().chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert!(!one.id().contains("refresh"));
     }
 
     #[test]

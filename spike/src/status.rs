@@ -86,10 +86,11 @@ pub enum Action {
     Select(u32, String),
     Copy(String, Box<Action>),
     Connect,
+    Disconnect(String),
 }
 
 pub struct Command {
-    pub key: &'static str,
+    pub key: String,
     pub label: String,
 }
 

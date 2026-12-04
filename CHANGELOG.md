@@ -7,6 +7,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Added
 
 - Now playing can put back, play or pause and next on the marble itself, for Spotify, TIDAL, a browser tab or any app that plays. Turn on "Buttons on the marble" under the Now playing gear. A button the app doesn't offer stays dimmed, and after a pause the buttons stay so you can resume from the taskbar. A click elsewhere on the marble still opens the player.
+- The Calendar marble shows more than one Google account, such as your personal and your work calendars side by side. Pick "Add another Google account" under the Calendar gear and sign in with the other account. Each account lists its own calendars to tick, a calendar both accounts share is read once, and "Disconnect" with the account's address removes it again. An account you add shows its main calendars right away, even if you picked calendars by hand for another one. Your calendar picks reset to Google's own ticks once after this update.
 
 ### Changed
 

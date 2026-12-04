@@ -439,7 +439,7 @@ impl App {
                 });
                 let member_list: Vec<(String, String)> =
                     members.iter().filter_map(|mid| self.index(mid).map(|i| (mid.clone(), self.sources[i].title().to_string()))).collect();
-                let mut commands: Vec<(String, String)> = source.commands().into_iter().map(|c| (c.key.to_string(), c.label)).collect();
+                let mut commands: Vec<(String, String)> = source.commands().into_iter().map(|c| (c.key, c.label)).collect();
                 let mut fields = source.fields();
                 let mut values = source.settings();
                 if let Some((more, set)) = self.refresh_fields(source.id()) {
@@ -755,7 +755,7 @@ impl App {
         }
         let index = self.index(island).ok_or_else(|| format!("there is no island \"{island}\""))?;
         let action = self.sources[index].command(key, Instant::now());
-        perform(self.hwnd, &action);
+        self.take_action(&action);
         Ok(())
     }
 }

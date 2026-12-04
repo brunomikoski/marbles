@@ -30,6 +30,9 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 const HELP: &str = "https://support.google.com/calendar/answer/37648";
 const GOOGLE_WEB: &str = "https://calendar.google.com/calendar/r";
 const CONNECT: &str = "connect";
+const ADD: &str = "add-google";
+const REMOVE: &str = "remove-";
+const PICK: &str = "google-";
 const LIST: &str = "https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&fields=items(id,summary,summaryOverride,primary,selected)";
 const EVENTS: &str = "https://www.googleapis.com/calendar/v3/calendars/";
 const EVENT_FIELDS: &str = "items(status,summary,location,description,start,end,hangoutLink,attendees(email,self,responseStatus),conferenceData(entryPoints(entryPointType,uri)))";
@@ -124,10 +127,9 @@ struct Book {
     problem: Option<Problem>,
 }
 
-#[derive(Default)]
 struct Google {
-    on: bool,
-    offer: bool,
+    id: String,
+    email: String,
     listed: Option<Vec<Listed>>,
     picked: Option<Vec<String>>,
     books: Vec<Book>,
@@ -135,6 +137,34 @@ struct Google {
 }
 
 impl Google {
+    fn new(id: String, email: String) -> Self {
+        Self { id, email, listed: None, picked: None, books: Vec::new(), problem: None }
+    }
+
+    fn name(&self) -> String {
+        if !self.email.is_empty() {
+            return self.email.clone();
+        }
+        let primary = self.listed.iter().flatten().find(|calendar| calendar.primary);
+        primary.map_or_else(|| "Google account".to_string(), |calendar| calendar.id.clone())
+    }
+
+    fn key(&self) -> String {
+        format!("{PICK}{}", self.id)
+    }
+
+    fn list_url(&self) -> String {
+        format!("{LIST}#{}", self.id)
+    }
+
+    fn picks(&self) -> Value {
+        match (&self.picked, &self.listed) {
+            (Some(picked), _) => json!(picked),
+            (None, Some(_)) => json!(self.chosen().iter().map(|calendar| calendar.id.as_str()).collect::<Vec<_>>()),
+            (None, None) => Value::Null,
+        }
+    }
+
     fn chosen(&self) -> Vec<&Listed> {
         let Some(listed) = &self.listed else {
             return Vec::new();
@@ -145,8 +175,8 @@ impl Google {
         }
     }
 
-    fn shelve(&mut self) {
-        let wanted: Vec<String> = self.chosen().iter().map(|calendar| calendar.id.clone()).collect();
+    fn shelve(&mut self, taken: &mut HashSet<String>) {
+        let wanted: Vec<String> = self.chosen().iter().map(|calendar| calendar.id.clone()).filter(|id| taken.insert(id.clone())).collect();
         let mut old = std::mem::take(&mut self.books);
         for id in wanted {
             let book = match old.iter().position(|book| book.id == id) {
@@ -174,7 +204,8 @@ impl Google {
 
 pub struct Calendar {
     feeds: Vec<Feed>,
-    google: Google,
+    signed: bool,
+    google: Vec<Google>,
     lead: i64,
     near: Vec<Event>,
     shown: Option<i64>,
@@ -212,7 +243,8 @@ impl Calendar {
     pub fn new() -> Self {
         Self {
             feeds: Vec::new(),
-            google: Google::default(),
+            signed: false,
+            google: Vec::new(),
             lead: LEAD,
             near: Vec::new(),
             shown: None,
@@ -222,46 +254,64 @@ impl Calendar {
         }
     }
 
-    pub fn google(mut self, access: Option<bool>) -> Self {
-        self.google.on = access == Some(true);
-        self.google.offer = access == Some(false);
+    pub fn google(mut self, accounts: Option<Vec<(String, String)>>) -> Self {
+        self.signed = accounts.is_some();
+        self.google = accounts.unwrap_or_default().into_iter().map(|(id, email)| Google::new(id, email)).collect();
         self
     }
 
     fn offer(&self) -> bool {
-        self.google.offer && self.feeds.is_empty()
+        self.signed && self.google.is_empty() && self.feeds.is_empty()
     }
 
     fn ready(&self) -> bool {
-        self.feeds.iter().any(|feed| feed.loaded) || self.google.loaded()
+        self.feeds.iter().any(|feed| feed.loaded) || self.google.iter().any(Google::loaded)
     }
 
     fn empty(&self) -> bool {
-        self.feeds.is_empty() && !self.google.on
+        self.feeds.is_empty() && self.google.is_empty()
     }
 
     fn problem(&self) -> Option<Problem> {
-        self.feeds.iter().find_map(|feed| feed.problem).or_else(|| self.google.problem())
+        self.feeds.iter().find_map(|feed| feed.problem).or_else(|| self.google.iter().find_map(Google::problem))
     }
 
-    fn take_list(&mut self, body: Option<&str>, now: i64) {
+    fn account(&mut self, id: &str) -> Option<&mut Google> {
+        self.google.iter_mut().find(|google| google.id == id)
+    }
+
+    fn shelve(&mut self) {
+        let mut taken = HashSet::new();
+        for google in &mut self.google {
+            google.shelve(&mut taken);
+        }
+    }
+
+    fn take_list(&mut self, account: &str, body: Option<&str>, now: i64) {
+        let Some(google) = self.account(account) else {
+            return;
+        };
         let Some(listed) = body.and_then(listed) else {
-            self.google.problem = Some(Problem::Offline);
+            google.problem = Some(Problem::Offline);
             self.rebuild(now);
             return;
         };
-        self.google.listed = Some(listed);
-        self.google.problem = None;
-        self.google.shelve();
-        note!("calendar: {} Google calendars, {} shown", self.google.listed.as_ref().map_or(0, Vec::len), self.google.books.len());
+        google.listed = Some(listed);
+        google.problem = None;
+        self.shelve();
+        let books: usize = self.google.iter().map(|google| google.books.len()).sum();
+        note!("calendar: {} Google accounts, {books} calendars shown", self.google.len());
         self.rebuild(now);
     }
 
-    fn take_book(&mut self, url: &str, body: Option<&str>, now: i64) {
+    fn take_book(&mut self, account: &str, url: &str, body: Option<&str>, now: i64) {
         let Some(id) = book_id(url) else {
             return;
         };
-        let Some(book) = self.google.books.iter_mut().find(|book| book.id == id) else {
+        let Some(google) = self.account(account) else {
+            return;
+        };
+        let Some(book) = google.books.iter_mut().find(|book| book.id == id) else {
             return;
         };
         let Some(raws) = body.and_then(google_raws) else {
@@ -294,7 +344,7 @@ impl Calendar {
 
     fn expand(&self, from: i64, to: i64) -> Vec<Event> {
         let ical = self.feeds.iter().map(|feed| &feed.raws);
-        let google = self.google.books.iter().map(|book| &book.raws);
+        let google = self.google.iter().flat_map(|google| &google.books).map(|book| &book.raws);
         let mut events: Vec<Event> = ical.chain(google).flat_map(|raws| expand(raws, from, to)).collect();
         events.sort_by(|a, b| (a.start, &a.name, a.end).cmp(&(b.start, &b.name, b.end)));
         events.dedup_by(|a, b| a.start == b.start && a.end == b.end && a.name == b.name);
@@ -621,7 +671,7 @@ impl Calendar {
     }
 
     fn web(&self) -> Action {
-        if self.google.on {
+        if !self.google.is_empty() {
             return Action::Open(GOOGLE_WEB.into());
         }
         for feed in &self.feeds {
@@ -744,17 +794,25 @@ impl Integration for Calendar {
         let names = self.feeds.iter().map(Feed::label).collect();
         let leads = LEADS.iter().map(|(value, label, _)| Choice::new(value, label, "")).collect();
         let mut fields = Vec::new();
-        let listed = self.google.listed.as_deref().unwrap_or_default();
-        if self.google.on && !listed.is_empty() {
+        for google in &self.google {
+            let listed = google.listed.as_deref().unwrap_or_default();
+            if listed.is_empty() {
+                continue;
+            }
             let choices = listed.iter().map(|calendar| Choice::new(&calendar.id, &calendar.name, "")).collect();
-            fields.push(
-                Field::new("google", "Google calendars", Kind::Pick { choices, many: true })
-                    .with_description("Pick the calendars to show. Marbles only reads them."),
-            );
+            let label = match self.google.len() {
+                1 => "Google calendars".to_string(),
+                _ => google.name(),
+            };
+            let mut field = Field::new(&google.key(), &label, Kind::Pick { choices, many: true });
+            if fields.is_empty() {
+                field = field.with_description("Pick the calendars to show. Marbles only reads them.");
+            }
+            fields.push(field);
         }
-        let (label, about) = match self.google.on {
-            true => ("Other calendars", "Paste a secret iCal address from Outlook or iCloud to add it"),
-            false => ("Calendars", "Copy a secret iCal address from Google Calendar, Outlook or iCloud, then paste it here"),
+        let (label, about) = match self.google.is_empty() {
+            false => ("Other calendars", "Paste a secret iCal address from Outlook or iCloud to add it"),
+            true => ("Calendars", "Copy a secret iCal address from Google Calendar, Outlook or iCloud, then paste it here"),
         };
         fields.push(Field::new("links", label, Kind::Links { help: HELP.into(), names }).with_description(about));
         fields.push(
@@ -766,12 +824,11 @@ impl Integration for Calendar {
 
     fn settings(&self) -> Value {
         let lead = LEADS.iter().find(|(_, _, seconds)| *seconds == self.lead).map_or("off", |(value, _, _)| value);
-        let google = match (&self.google.picked, &self.google.listed) {
-            (Some(picked), _) => json!(picked),
-            (None, Some(_)) => json!(self.google.chosen().iter().map(|calendar| calendar.id.as_str()).collect::<Vec<_>>()),
-            (None, None) => Value::Null,
-        };
-        json!({ "links": self.links(), "lead": lead, "google": google })
+        let mut values = json!({ "links": self.links(), "lead": lead });
+        for google in &self.google {
+            values[google.key()] = google.picks();
+        }
+        values
     }
 
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
@@ -793,13 +850,16 @@ impl Integration for Calendar {
                 self.connect(links, now);
                 Ok(())
             }
-            "google" => {
-                self.google.picked = match value {
+            key if key.starts_with(PICK) => {
+                let Some(google) = self.google.iter_mut().find(|google| google.key() == key) else {
+                    return Err(format!("Calendar has no setting \"{key}\""));
+                };
+                google.picked = match value {
                     Value::Null => None,
                     Value::Array(ids) => Some(ids.iter().filter_map(|id| id.as_str().map(str::to_string)).collect()),
                     _ => return Err("send a list of calendar ids".into()),
                 };
-                self.google.shelve();
+                self.shelve();
                 self.rebuild(now);
                 Ok(())
             }
@@ -814,42 +874,66 @@ impl Integration for Calendar {
     }
 
     fn commands(&self) -> Vec<Command> {
-        vec![Command { key: "help", label: "How to get your calendar link".into() }]
+        let mut commands = vec![Command { key: "help".into(), label: "How to get your calendar link".into() }];
+        if !self.signed {
+            return commands;
+        }
+        let add = match self.google.is_empty() {
+            true => "Connect Google Calendar",
+            false => "Add another Google account",
+        };
+        commands.push(Command { key: ADD.into(), label: add.into() });
+        for google in &self.google {
+            commands.push(Command { key: format!("{REMOVE}{}", google.id), label: format!("Disconnect {}", google.name()) });
+        }
+        commands
     }
 
     fn command(&mut self, key: &str, _: Instant) -> Action {
-        if key != "help" {
-            return Action::None;
+        if key == "help" {
+            return Action::Open(HELP.into());
         }
-        Action::Open(HELP.into())
+        if key == ADD && self.signed {
+            return Action::Connect;
+        }
+        let Some(id) = key.strip_prefix(REMOVE) else {
+            return Action::None;
+        };
+        let Some(at) = self.google.iter().position(|google| google.id == id) else {
+            return Action::None;
+        };
+        self.google.remove(at);
+        self.shelve();
+        self.rebuild(epoch() as i64);
+        Action::Disconnect(id.to_string())
     }
 
     fn fetches(&self) -> Vec<Fetch> {
         let mut fetches: Vec<Fetch> = self.feeds.iter().map(|feed| Fetch { url: feed.url.clone(), every: EVERY }).collect();
-        if !self.google.on {
-            return fetches;
-        }
-        fetches.push(Fetch { url: LIST.into(), every: LIST_EVERY });
-        let Some(today) = today(epoch() as i64) else {
-            return fetches;
-        };
-        for book in &self.google.books {
-            fetches.push(Fetch { url: book_url(&book.id, today), every: GOOGLE_EVERY });
+        let today = today(epoch() as i64);
+        for google in &self.google {
+            fetches.push(Fetch { url: google.list_url(), every: LIST_EVERY });
+            let Some(today) = today else {
+                continue;
+            };
+            for book in &google.books {
+                fetches.push(Fetch { url: format!("{}#{}", book_url(&book.id, today), google.id), every: GOOGLE_EVERY });
+            }
         }
         fetches
     }
 
     fn fetched(&mut self, url: &str, body: Option<&str>, _: Instant) {
         let now = epoch() as i64;
-        if url == LIST {
-            self.take_list(body, now);
+        let Some((google, account)) = url.split_once('#').filter(|_| fetch::google(url)) else {
+            self.take(url, body, now);
+            return;
+        };
+        if google == LIST {
+            self.take_list(account, body, now);
             return;
         }
-        if url.starts_with(EVENTS) {
-            self.take_book(url, body, now);
-            return;
-        }
-        self.take(url, body, now);
+        self.take_book(account, google, body, now);
     }
 }
 
@@ -1495,14 +1579,37 @@ mod tests {
         bounds(day).unwrap().0 + 12 * HOUR
     }
 
-    fn google(now: i64, events: &str) -> Calendar {
-        let mut calendar = Calendar::new().google(Some(true));
+    const LISTED: &str = r#"{"items":[{"id":"me@gmail.com","summary":"me@gmail.com","primary":true},{"id":"pt.brazilian#holiday@group.v.calendar.google.com","summary":"Holidays","selected":true},{"id":"team@group.calendar.google.com","summary":"Team","summaryOverride":"Work team"}]}"#;
+    const WORK: &str = r#"{"items":[{"id":"ana@work.example","summary":"ana@work.example","primary":true},{"id":"pt.brazilian#holiday@group.v.calendar.google.com","summary":"Holidays","selected":true},{"id":"sprint@group.calendar.google.com","summary":"Sprint"}]}"#;
+
+    fn accounts(ids: &[(&str, &str)]) -> Calendar {
+        let mut calendar = Calendar::new().google(Some(ids.iter().map(|(id, email)| (id.to_string(), email.to_string())).collect()));
         calendar.hour24 = true;
-        let list = r#"{"items":[{"id":"me@gmail.com","summary":"me@gmail.com","primary":true},{"id":"pt.brazilian#holiday@group.v.calendar.google.com","summary":"Holidays","selected":true},{"id":"team@group.calendar.google.com","summary":"Team","summaryOverride":"Work team"}]}"#;
-        calendar.take_list(Some(list), now);
-        let url = book_url("me@gmail.com", today(now).unwrap());
-        calendar.take_book(&url, Some(&format!(r#"{{"items":[{events}]}}"#)), now);
         calendar
+    }
+
+    fn deliver(calendar: &mut Calendar, url: &str, body: &str) {
+        calendar.fetched(url, Some(body), Instant::now());
+    }
+
+    fn events(events: &str) -> String {
+        format!(r#"{{"items":[{events}]}}"#)
+    }
+
+    fn google(now: i64, events: &str) -> Calendar {
+        let mut calendar = accounts(&[("a", "")]);
+        calendar.take_list("a", Some(LISTED), now);
+        let url = book_url("me@gmail.com", today(now).unwrap());
+        calendar.take_book("a", &url, Some(&format!(r#"{{"items":[{events}]}}"#)), now);
+        calendar
+    }
+
+    fn shown(calendar: &Calendar) -> Vec<(String, String)> {
+        calendar.google.iter().flat_map(|google| google.books.iter().map(|book| (google.id.clone(), book.id.clone()))).collect()
+    }
+
+    fn urls(calendar: &Calendar) -> Vec<String> {
+        calendar.fetches().into_iter().map(|fetch| fetch.url).collect()
     }
 
     #[test]
@@ -1538,19 +1645,88 @@ mod tests {
     fn google_shows_the_primary_and_ticked_calendars_until_you_pick() {
         let now = noon();
         let mut calendar = google(now, "");
-        let shown: Vec<&str> = calendar.google.books.iter().map(|book| book.id.as_str()).collect();
+        let shown: Vec<&str> = calendar.google[0].books.iter().map(|book| book.id.as_str()).collect();
         assert_eq!(shown, ["me@gmail.com", "pt.brazilian#holiday@group.v.calendar.google.com"]);
-        assert_eq!(calendar.settings()["google"], json!(["me@gmail.com", "pt.brazilian#holiday@group.v.calendar.google.com"]));
-        let field = calendar.fields().into_iter().find(|field| field.key == "google").unwrap();
+        assert_eq!(calendar.settings()["google-a"], json!(["me@gmail.com", "pt.brazilian#holiday@group.v.calendar.google.com"]));
+        let field = calendar.fields().into_iter().find(|field| field.key == "google-a").unwrap();
         assert_eq!(field.label, "Google calendars");
-        calendar.set("google", &json!(["team@group.calendar.google.com"])).unwrap();
-        let shown: Vec<&str> = calendar.google.books.iter().map(|book| book.id.as_str()).collect();
+        calendar.set("google-a", &json!(["team@group.calendar.google.com"])).unwrap();
+        let shown: Vec<&str> = calendar.google[0].books.iter().map(|book| book.id.as_str()).collect();
         assert_eq!(shown, ["team@group.calendar.google.com"]);
-        let urls: Vec<String> = calendar.fetches().into_iter().map(|fetch| fetch.url).collect();
-        assert_eq!(urls[0], LIST);
+        let urls = urls(&calendar);
+        assert_eq!(urls[0], format!("{LIST}#a"));
         assert_eq!(book_id(&urls[1]).as_deref(), Some("team@group.calendar.google.com"));
-        calendar.set("google", &json!([])).unwrap();
+        assert!(urls[1].ends_with("#a"), "each Google call names the account it is for");
+        calendar.set("google-a", &json!([])).unwrap();
         assert!(calendar.ready(), "no calendars picked is a quiet day, not a load that never ends");
+        assert!(calendar.set("google", &json!([])).is_err());
+    }
+
+    #[test]
+    fn two_google_accounts_list_their_own_calendars_and_a_shared_one_is_read_once() {
+        let now = noon();
+        let mut calendar = accounts(&[("a", "me@gmail.com"), ("b", "ana@work.example")]);
+        deliver(&mut calendar, &format!("{LIST}#a"), LISTED);
+        deliver(&mut calendar, &format!("{LIST}#b"), WORK);
+        let holiday = "pt.brazilian#holiday@group.v.calendar.google.com";
+        let pairs = [("a", "me@gmail.com"), ("a", holiday), ("b", "ana@work.example")];
+        assert_eq!(shown(&calendar), pairs.map(|(account, id)| (account.to_string(), id.to_string())));
+        let labels: Vec<String> = calendar.fields().into_iter().map(|field| field.label).collect();
+        assert_eq!(labels[..2], ["me@gmail.com", "ana@work.example"]);
+        let start = now + 30 * MINUTE;
+        let meeting = |name: &str| {
+            format!(
+                r#"{{"summary":"{name}","start":{{"dateTime":"{}"}},"end":{{"dateTime":"{}"}}}}"#,
+                rfc3339(start),
+                rfc3339(start + HOUR)
+            )
+        };
+        let today = today(now).unwrap();
+        deliver(&mut calendar, &format!("{}#b", book_url("ana@work.example", today)), &events(&meeting("Sprint review")));
+        deliver(&mut calendar, &format!("{}#a", book_url("me@gmail.com", today)), &events(&meeting("Dentist")));
+        let names: Vec<&str> = calendar.near.iter().map(|event| event.name.as_str()).collect();
+        assert_eq!(names, ["Dentist", "Sprint review"]);
+        deliver(&mut calendar, &format!("{}#b", book_url("me@gmail.com", today)), &events(&meeting("Not hers")));
+        assert_eq!(calendar.near.len(), 2, "a calendar answers only for the account that asked");
+    }
+
+    #[test]
+    fn an_account_you_add_later_shows_its_main_calendars_after_you_picked_for_another() {
+        let now = noon();
+        let mut calendar = accounts(&[("a", "me@gmail.com"), ("b", "ana@work.example")]);
+        calendar.set("google-a", &json!(["team@group.calendar.google.com"])).unwrap();
+        calendar.take_list("a", Some(LISTED), now);
+        calendar.take_list("b", Some(WORK), now);
+        let books: Vec<String> = shown(&calendar).into_iter().map(|(_, id)| id).collect();
+        assert_eq!(books, ["team@group.calendar.google.com", "ana@work.example", "pt.brazilian#holiday@group.v.calendar.google.com"]);
+        calendar.set("google-b", &json!([])).unwrap();
+        assert_eq!(shown(&calendar).len(), 1, "unticking every calendar of an account keeps it empty");
+    }
+
+    #[test]
+    fn the_gear_adds_and_disconnects_google_accounts_in_plain_words() {
+        let now = noon();
+        let labels = |calendar: &Calendar| calendar.commands().into_iter().map(|command| command.label).collect::<Vec<_>>();
+        let mut none = accounts(&[]);
+        assert_eq!(labels(&none), ["How to get your calendar link", "Connect Google Calendar"]);
+        assert_eq!(none.command(ADD, Instant::now()), Action::Connect);
+        assert_eq!(labels(&Calendar::new()), ["How to get your calendar link"], "not signed in, there is no Google to connect");
+        assert_eq!(Calendar::new().command(ADD, Instant::now()), Action::None);
+        let mut two = accounts(&[("a", ""), ("b", "ana@work.example")]);
+        two.take_list("a", Some(LISTED), now);
+        two.take_list("b", Some(WORK), now);
+        let named =
+            ["How to get your calendar link", "Add another Google account", "Disconnect me@gmail.com", "Disconnect ana@work.example"];
+        assert_eq!(labels(&two), named, "an account saved without its address is named by its main calendar");
+        let keys: Vec<String> = two.commands().into_iter().map(|command| command.key).collect();
+        assert_eq!(two.command(&keys[3], Instant::now()), Action::Disconnect("b".into()));
+        assert!(!urls(&two).iter().any(|url| url.ends_with("#b")));
+        assert!(two.settings().get("google-b").is_none());
+        assert_eq!(labels(&two).len(), 3);
+        assert_eq!(two.command(&keys[3], Instant::now()), Action::None, "a second click has nothing left to disconnect");
+        let only = two.commands().into_iter().map(|command| command.key).nth(2).unwrap();
+        two.command(&only, Instant::now());
+        assert_eq!(two.status(now).conform().summary(), "Calm [Connect calendar]");
     }
 
     #[test]
@@ -1596,8 +1772,8 @@ mod tests {
     #[test]
     fn a_google_calendar_that_fails_says_so() {
         let now = noon();
-        let mut calendar = Calendar::new().google(Some(true));
-        calendar.take_list(None, now);
+        let mut calendar = accounts(&[("a", "")]);
+        calendar.take_list("a", None, now);
         assert!(!calendar.ready());
         assert_eq!(calendar.problem(), Some(Problem::Offline));
     }
@@ -1605,7 +1781,7 @@ mod tests {
     #[test]
     fn signed_in_without_calendar_access_offers_google_or_an_ical_link() {
         let now = noon();
-        let mut calendar = Calendar::new().google(Some(false));
+        let mut calendar = Calendar::new().google(Some(Vec::new()));
         assert_eq!(calendar.status(now).conform().summary(), "Calm [Connect calendar]");
         let keys: Vec<String> = calendar.rows(now).into_iter().map(|row| row.key).collect();
         assert_eq!(keys, [CONNECT, "help"]);
