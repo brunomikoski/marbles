@@ -2,6 +2,10 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first. Keep each to the rule and a line of why, and delete it once a test guards it.
 
+## Laying out can rebuild the lanes
+
+Laying out can hide a taskbar's dock, which closes the card, refreshes and may rebuild `lanes`. A lane-indexed list read before the layout then points past the end: the dock crashed in `travel` on an index out of bounds. Read `statuses()` and any other lane-indexed list again after anything that lays out.
+
 ## Now playing must not wait on a hung media service
 
 Windows' Now Playing service (`NPSMSvc_<luid>`) once hung for days, and `RequestAsync().get()` never returned. Never `.get()` a WinRT request answered by another process on a thread that does anything else: keep one request open, let its completion wake the thread, and never send a second while the first is unanswered (`media.rs`). Before blaming the dock, ask the service from a fresh process.

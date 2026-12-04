@@ -1188,10 +1188,107 @@ fn state_says_which_marbles_went_round_for_lack_of_room() {
         let run = dock.send(&format!("island/wide-{n}"), body);
         assert_eq!(run.code, 0, "{}", run.err);
     }
-    let crowded = dock.wait_for("a crowded stretch", |s| island(s, "island/wide-13")["round"] == true);
-    let rect = &island(&crowded, "island/wide-13")["rect"];
+    let round = |s: &Value| s["islands"].as_array().into_iter().flatten().find(|island| island["round"] == true).cloned();
+    let crowded = dock.wait_for("a crowded stretch", |s| round(s).is_some());
+    let marble = round(&crowded).unwrap();
+    let rect = &marble["rect"];
     let (width, height) = (rect[2].as_i64().unwrap() - rect[0].as_i64().unwrap(), rect[3].as_i64().unwrap() - rect[1].as_i64().unwrap());
     assert!(width <= height, "a round marble is no wider than it is tall: {rect}");
+    assert_eq!(marble["spinning"], true, "a round working marble spins: {marble}");
+}
+
+fn stretch_of(state: &Value, rect: &[i64]) -> Option<Vec<i64>> {
+    let bars = state["bars"].as_array().cloned().unwrap_or_default();
+    let free = bars.iter().flat_map(|bar| bar["free"].as_array().cloned().unwrap_or_default()).map(|free| numbers(&free));
+    free.into_iter().find(|free| rect[0] >= free[0] && rect[2] <= free[2] && rect[1] >= free[1] && rect[3] <= free[3])
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_busy_marble_keeps_its_text_when_its_stretch_overflows() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let state = dock.state();
+    if state["bars"][0]["edge"] == "Left" || state["bars"][0]["edge"] == "Right" {
+        return;
+    }
+    let busy = json!({ "kind": "activity", "title": "Render",
+        "parts": [["glyph", "spark"], ["title", "Rendering shot twelve"], ["detail", "frame 96 of 240"]] });
+    let run = dock.send("island/busy", busy);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the busy marble's text", |s| !painted(s, "island/busy").is_empty());
+    let bar = numbers(&state["bars"][0]["rect"]);
+    let scale = state["bars"][0]["scale"].as_f64().unwrap();
+    let calm = json!({ "kind": "widget", "title": "Visitors",
+        "parts": [["glyph", "chart"], ["title", "Visitors on the shop"], ["detail", "1,284 today"]] });
+    for n in 0..16 {
+        let id = format!("island/calm-{n}");
+        let run = dock.send(&id, calm.clone());
+        assert_eq!(run.code, 0, "{}", run.err);
+        dock.run(&["pick", &format!("show:{id}")]);
+        let state = dock.wait_for("the calm marble", |s| !island(s, &id)["rect"].is_null());
+        let busy = rect_of(&state, "island/busy");
+        let x = (((busy[0] - bar[0]) as f64) / scale - 8.0).round().to_string();
+        let run = dock.run(&["move", &id, &x, "0"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        let state = dock.state();
+        assert_eq!(island(&state, "island/busy")["round"], false, "the busy marble keeps its text: {state}");
+        assert_eq!(painted(&state, "island/busy").len(), texts_of(&state, "island/busy").len(), "both its texts show: {state}");
+        let home = stretch_of(&state, &rect_of(&state, "island/busy"));
+        let made_room = (0..=n)
+            .map(|m| island(&state, &format!("island/calm-{m}")))
+            .any(|calm| calm["round"] == true || !calm["visiting"].is_null() || stretch_of(&state, &numbers(&calm["rect"])) != home);
+        if !made_room {
+            continue;
+        }
+        let moved: Vec<String> = (0..=n)
+            .map(|m| format!("island/calm-{m}"))
+            .filter(|id| {
+                let calm = island(&state, id);
+                calm["round"] == false && calm["visiting"].is_null() && stretch_of(&state, &numbers(&calm["rect"])) != home
+            })
+            .collect();
+        let run = dock.send("island/busy/clear", json!({}));
+        assert_eq!(run.code, 0, "{}", run.err);
+        dock.wait_for("the marbles moved for room back where they were put", |s| {
+            moved.iter().all(|id| stretch_of(s, &numbers(&island(s, id)["rect"])) == home)
+        });
+        return;
+    }
+    panic!("sixteen calm marbles never crowded the busy marble's stretch");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_marble_with_no_room_on_its_taskbar_visits_another_with_its_text() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let state = dock.state();
+    let bars = state["bars"].as_array().cloned().unwrap_or_default();
+    let flat = bars.iter().filter(|bar| bar["edge"] == "Top" || bar["edge"] == "Bottom").count();
+    if bars.len() < 2 || flat < 2 || bars[0]["edge"] == "Left" || bars[0]["edge"] == "Right" {
+        return;
+    }
+    let calm = json!({ "kind": "widget", "title": "Visitors",
+        "parts": [["glyph", "chart"], ["title", "Visitors on the shop"], ["detail", "1,284 today"]] });
+    for n in 0..24 {
+        let id = format!("island/calm-{n}");
+        let run = dock.send(&id, calm.clone());
+        assert_eq!(run.code, 0, "{}", run.err);
+        dock.run(&["pick", &format!("show:{id}")]);
+        dock.wait_for("the calm marble", |s| !island(s, &id)["rect"].is_null());
+        let run = dock.run(&["move", &id, "-10", "0"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        let state = dock.state();
+        let Some(visitor) = (0..=n).map(|m| island(&state, &format!("island/calm-{m}"))).find(|calm| !calm["visiting"].is_null()) else {
+            continue;
+        };
+        assert_ne!(visitor["visiting"], bars[0]["id"], "{visitor}");
+        assert_eq!(visitor["bar"], visitor["visiting"], "it is drawn on the taskbar it visits: {visitor}");
+        assert_eq!(visitor["round"], false, "it keeps its text there: {visitor}");
+        return;
+    }
+    panic!("twenty-four marbles on the first taskbar and none visited another");
 }
 
 fn painted(state: &Value, id: &str) -> Vec<String> {

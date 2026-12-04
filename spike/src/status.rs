@@ -258,11 +258,16 @@ pub struct Status {
     pub tone: Tone,
     pub parts: Vec<Part>,
     pub old: Vec<bool>,
+    pub busy: bool,
 }
 
 impl Status {
     pub fn new(tone: Tone, parts: Vec<Part>) -> Self {
-        Self { tone, parts, old: Vec::new() }
+        Self { tone, parts, old: Vec::new(), busy: false }
+    }
+
+    pub fn rank(&self) -> u8 {
+        self.tone.rank(self.busy)
     }
 
     pub fn aged(mut self) -> Self {
@@ -320,10 +325,12 @@ impl Status {
         let mut parts = Vec::new();
         let mut old = Vec::new();
         let mut tone = Tone::Calm;
+        let mut busy = false;
         for status in statuses {
             if status.tone.rank(false) < tone.rank(false) {
                 tone = status.tone;
             }
+            busy |= status.busy;
             for (index, segment) in status.parts.split(|part| *part == Part::Divider).enumerate() {
                 if segment.is_empty() {
                     continue;
@@ -335,7 +342,7 @@ impl Status {
                 old.push(status.is_old(index));
             }
         }
-        Self { tone, parts, old }.conform()
+        Self { tone, parts, old, busy }.conform()
     }
 
     pub fn summary(&self) -> String {
@@ -598,7 +605,7 @@ mod tests {
                 parts in prop::collection::vec(part(), 0..=25),
                 old in prop::collection::vec(any::<bool>(), 0..=8),
             ) {
-                let conformed = Status { tone, parts, old }.conform();
+                let conformed = Status { tone, parts, old, busy: false }.conform();
                 prop_assert_eq!(conformed.clone().conform(), conformed.clone());
                 let dividers = conformed.parts.iter().filter(|p| **p == Part::Divider).count();
                 prop_assert!(dividers < MAX_SEGMENTS);

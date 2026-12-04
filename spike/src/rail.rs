@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -18,7 +19,7 @@ use crate::glass::Shared;
 use crate::island::{self, Island};
 use crate::spot::{self, Aim, Place, Seat, Spot, Want};
 use crate::stage::{Look, Stage};
-use crate::status::{Status, TEXT_LIMIT};
+use crate::status::{Status, Tone, TEXT_LIMIT};
 use crate::taskbar::Taskbar;
 use crate::{
     morph, tray, App, TOP_FALLBACK_MS, TOP_RISE_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS, WATCH_SETTLE_MAX,
@@ -186,13 +187,23 @@ impl App {
         let key = self.spot_key(id);
         self.spots.retain(|(owner, _)| *owner != key);
         if let Some(spot) = spot {
-            self.spots.push((key, spot));
+            self.spots.push((key.clone(), spot));
         }
+        for lane in self.lanes.iter_mut().filter(|lane| lane.key() == key) {
+            lane.visit = None;
+        }
+    }
+
+    fn visit(&self, key: &str) -> Option<&Spot> {
+        self.lanes.iter().find(|lane| lane.key() == key).and_then(|lane| lane.visit.as_ref())
     }
 
     pub(crate) fn rail_for(&self, key: &str) -> usize {
         if let Some(grab) = self.grab.as_ref().filter(|grab| grab.key == key) {
             return grab.rail.min(self.rails.len() - 1);
+        }
+        if let Some(rail) = self.visit(key).and_then(|spot| self.rail_named(&spot.bar)) {
+            return rail;
         }
         self.spot(key).and_then(|spot| self.rail_named(&spot.bar)).unwrap_or(0)
     }
@@ -247,9 +258,12 @@ impl App {
         let mut moved = false;
         for at in 0..self.lanes.len() {
             let rail = self.rail_for(self.lanes[at].key());
-            if rail == self.lanes[at].rail {
+            let old = self.lanes[at].rail;
+            if rail == old {
                 continue;
             }
+            let was = self.rails.get(old).map_or(self.rails[rail].bar.scale, |old| old.bar.scale);
+            self.lanes[at].widest *= self.rails[rail].bar.scale / was;
             self.lanes[at].rail = rail;
             self.dress(at)?;
             moved = true;
@@ -349,7 +363,144 @@ impl App {
         Ok((roomy, full))
     }
 
+    fn widths_on(&self, status: &Status, r: usize) -> Result<(f32, f32)> {
+        let rail = &self.rails[r];
+        if !rail.bar.horizontal() {
+            return Ok((rail.capsule, rail.capsule));
+        }
+        let roomy = island::width(&rail.painter, rail.capsule, status)?.max(rail.capsule);
+        let full = island::width(&rail.painter, rail.capsule, &status.clipped(TEXT_LIMIT))?.max(rail.capsule);
+        Ok((roomy, full))
+    }
+
+    fn want(&self, at: usize, r: usize, status: &Status, length: f32) -> Result<Want> {
+        let lane = &self.lanes[at];
+        let rail = &self.rails[r];
+        let (roomy, full, need) = match r == lane.rail {
+            true => {
+                let (roomy, full) = self.widths(at, status)?;
+                (roomy, full, lane.widest)
+            }
+            false => {
+                let (roomy, full) = self.widths_on(status, r)?;
+                (roomy, full, full.max(lane.widest * rail.bar.scale / self.rails[lane.rail].bar.scale))
+            }
+        };
+        let key = lane.key();
+        // At one width for all, a group keeps the order of its saved spots however long each text grows.
+        let saved = [self.visit(key), self.spot(key)].into_iter().flatten().find(|spot| spot.bar == rail.bar.id);
+        let place = saved.map(|spot| spot.place(length, rail.capsule, rail.bar.scale));
+        let new = self.spot(key).is_none() && lane.seat.is_none();
+        Ok(Want { place, new, roomy, full, need, least: rail.capsule, rank: status.rank() })
+    }
+
+    fn squeezed(&self, at: usize, status: &Status) -> Result<bool> {
+        let lane = &self.lanes[at];
+        if self.rails[lane.rail].fullscreen {
+            return Ok(false);
+        }
+        let Some(seat) = lane.seat else {
+            return Ok(true);
+        };
+        let (_, full) = self.widths(at, status)?;
+        Ok(seat.length + 0.5 < full)
+    }
+
+    fn fits_home(&self, at: usize, statuses: &[Status]) -> Result<bool> {
+        let key = self.lanes[at].key();
+        let home = self.spot(key).and_then(|spot| self.rail_named(&spot.bar)).unwrap_or(0);
+        let rail = &self.rails[home];
+        if rail.fullscreen {
+            return Ok(false);
+        }
+        let length = rail.bar.length(&rail.bar.rect()?) as f32;
+        let mut wants = Vec::new();
+        for other in 0..self.lanes.len() {
+            if other != at && self.lanes[other].rail != home {
+                continue;
+            }
+            wants.push(self.want(other, home, &statuses[other], length)?);
+        }
+        let seats = spot::settle(&rail.open_spans(), &wants, morph::SPACE * rail.bar.scale);
+        Ok(seats.iter().zip(&wants).all(|(seat, want)| seat.is_some_and(|seat| seat.length + 0.5 >= want.full)))
+    }
+
+    fn haven(&self, at: usize, statuses: &[Status]) -> Result<Option<Spot>> {
+        let home = self.lanes[at].rail;
+        for (r, rail) in self.rails.iter().enumerate() {
+            if r == home || rail.fullscreen || !rail.bar.horizontal() {
+                continue;
+            }
+            let length = rail.bar.length(&rail.bar.rect()?) as f32;
+            let need = self.want(at, r, &statuses[at], length)?.need;
+            let space = morph::SPACE * rail.bar.scale;
+            for &(start, end) in rail.open_spans().iter().rev() {
+                let mut used = need;
+                for other in (0..self.lanes.len()).filter(|&other| self.lanes[other].rail == r) {
+                    let Some(seat) = self.lanes[other].seat.filter(|seat| seat.centre() >= start && seat.centre() <= end) else {
+                        continue;
+                    };
+                    if seat.length + 0.5 < self.widths(other, &statuses[other])?.1 {
+                        used = f32::INFINITY;
+                    }
+                    used += self.lanes[other].widest + space;
+                }
+                if used > end - start + 1e-3 {
+                    continue;
+                }
+                return Ok(Some(Spot::at(&rail.bar.id, Seat { along: end - need, length: need }, length, rail.bar.scale, true)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn travel(&mut self, statuses: &[Status]) -> Result<bool> {
+        if self.grab.is_some() || self.card.open {
+            return Ok(false);
+        }
+        for at in 0..self.lanes.len() {
+            let Some(visit) = self.lanes[at].visit.as_ref() else {
+                continue;
+            };
+            if self.rail_named(&visit.bar).is_some() && !self.fits_home(at, statuses)? {
+                continue;
+            }
+            note!("{} has room again on its own taskbar", self.lanes[at].key());
+            self.lanes[at].visit = None;
+            return Ok(true);
+        }
+        let mut squeezed = Vec::new();
+        for (at, status) in statuses.iter().enumerate() {
+            if self.squeezed(at, status)? {
+                squeezed.push(at);
+            }
+        }
+        squeezed.sort_by_key(|&at| Reverse(statuses[at].rank()));
+        for at in squeezed {
+            let Some(spot) = self.haven(at, statuses)? else {
+                continue;
+            };
+            note!("{} has no room for its text on its taskbar, so it visits {}", self.lanes[at].key(), spot.bar);
+            self.lanes[at].visit = Some(spot);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub(crate) fn place(&mut self, statuses: Vec<Status>) -> Result<()> {
+        self.lay(&statuses)?;
+        for _ in 0..self.lanes.len() {
+            // Laying out can hide a taskbar's dock, which closes the card and may rebuild the lanes.
+            let statuses = self.statuses();
+            if !self.travel(&statuses)? {
+                return Ok(());
+            }
+            self.lay(&statuses)?;
+        }
+        Ok(())
+    }
+
+    fn lay(&mut self, statuses: &[Status]) -> Result<()> {
         self.rehome()?;
         for r in 0..self.rails.len() {
             let on: Vec<usize> = (0..self.lanes.len()).filter(|&at| self.lanes[at].rail == r).collect();
@@ -362,12 +513,14 @@ impl App {
             let mut ends = Vec::new();
             let mut lifted = None;
             for (slot, &at) in on.iter().enumerate() {
+                let (_, full) = self.widths(at, &statuses[at])?;
+                let lane = &mut self.lanes[at];
+                lane.widest = lane.widest.max(full);
+                if statuses[at].rank() == Tone::Calm.rank(false) {
+                    lane.widest = full;
+                }
+                wants.push(self.want(at, r, &statuses[at], length)?);
                 let key = self.lanes[at].key();
-                let (roomy, full) = self.widths(at, &statuses[at])?;
-                // At one width for all, a group keeps the order of its saved spots however long each text grows.
-                let place = self.spot(key).filter(|spot| spot.bar == rail.bar.id).map(|spot| spot.place(length, capsule, scale));
-                let new = self.spot(key).is_none() && self.lanes[at].seat.is_none();
-                wants.push(Want { place, new, roomy, full, least: capsule });
                 ends.push(self.hugs_end(key, r));
                 if held.is_some_and(|grab| grab.key == key) {
                     lifted = Some(slot);

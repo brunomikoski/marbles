@@ -1329,6 +1329,7 @@ fn choose(items: &[Item], idle: Status, turn: usize) -> Choice {
     if pick.busy || pick.status.alerts() {
         status = pick.status.clone().roomy();
     }
+    status.busy = pick.busy;
     if items.len() > 1 {
         status.parts.push(Part::Count(items.len() - 1));
     }
@@ -2267,6 +2268,7 @@ mod tests {
             format!("for {} s when the item carries a prompt, {} s otherwise", HOLD_MS / 1000, LINGER_MS / 1000),
             format!("It holds for {} s, or for as long as the pointer is on it", HOLD_MS / 1000),
             format!("holding a merged island for {SPLIT_MS} ms"),
+            format!("one turn every {} s", island::ARC_TURN_MS as f32 / 1000.0),
         ] {
             assert!(dock.contains(&phrase), "DOCK.md no longer says \"{phrase}\": make it match the code");
         }

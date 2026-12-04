@@ -200,6 +200,19 @@ impl App {
         self.join_group(at, centre, end)
     }
 
+    fn home_stretch(&self, at: usize, spans: &[(f32, f32)], length: f32) -> Option<usize> {
+        let lane = &self.lanes[at];
+        if lane.visit.is_some() {
+            return None;
+        }
+        let rail = &self.rails[lane.rail];
+        let Some(spot) = self.spot(lane.key()).filter(|spot| spot.bar == rail.bar.id) else {
+            return spans.len().checked_sub(1);
+        };
+        let size = lane.seat.map_or(rail.capsule, |seat| seat.length);
+        Some(spot::nearest(spans, spot.place(length, size, rail.bar.scale).along))
+    }
+
     fn join_group(&mut self, at: usize, centre: f32, end: bool) -> Result<()> {
         let rail = self.lanes[at].rail;
         let spans = self.rails[rail].open_spans();
@@ -219,6 +232,9 @@ impl App {
             if spot::nearest(&spans, seat.centre()) != stretch {
                 continue;
             }
+            if self.home_stretch(other, &spans, length) != Some(stretch) {
+                continue;
+            }
             if self.hugs_end(lane.key(), rail) != end {
                 continue;
             }
@@ -233,6 +249,9 @@ impl App {
             let Some(seat) = self.lanes.iter().find(|lane| lane.rail == rail && lane.key() == key).and_then(|lane| lane.seat) else {
                 continue;
             };
+            if spot::nearest(&spans, seat.centre()) != stretch {
+                continue;
+            }
             self.set_spot(key, Some(Spot::at(&id, seat, length, scale, end)));
         }
         let side = if end { "end" } else { "start" };

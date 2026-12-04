@@ -54,13 +54,13 @@ The gear shows only when the island has something to set. Left-clicking the tray
 The user arranges the islands by hand, the dock sizes them, and an integration never picks its own place or width:
 
 1. Islands live in groups. Each group hugs one end of a free stretch of a taskbar, on any monitor, and its islands sit side by side 12 px apart in the order the user gave them. Dropped in a stretch, an island joins the group it is near, or else the group at the nearer end of that stretch, and its card opens on that taskbar.
-2. An island never covers the taskbar's own buttons: Start, pinned and open apps, the tray. When they grow, the group closes up; when its stretch has no room for every island's text they all go round together, and when even round ones overflow the innermost moves to the nearest other stretch. A new island that would make the stretch by the tray go round lands instead on the outer side of the group at the tray end of the nearest stretch where every island keeps its usual size, so the others stay put, and it stays there as if dropped.
+2. An island never covers the taskbar's own buttons: Start, pinned and open apps, the tray. When they grow, the group closes up. When its stretch has no room for every island's text, islands make room one at a time: the calmest first (Calm, then an activity in progress, then Success, Alert and Attention), and the innermost first among equals. Each moves with its text to the nearest other stretch that has room for it; when no stretch on its taskbar has room, it visits the stretch nearest the tray on another taskbar that has, and comes home as soon as its own taskbar has room again. Only when nothing has room does it go round, and when even round ones overflow the innermost moves to the nearest other stretch. Room is judged on the widest text a busy or alerting island has shown, so it does not hop as its text changes. A move made for room is never saved as the island's place. A new island that would make the stretch by the tray go round lands instead on the outer side of the group at the tray end of the nearest stretch where every island keeps its usual size, so the others stay put, and it stays there as if dropped.
 3. Nobody sets a width. An island fits its text. One that is busy or alerting may keep a little more of its text (22 characters instead of 18), but only while every island in its stretch still fits; otherwise it shows the usual 18.
 4. While an island is dragged it follows the pointer. Over a free stretch the others open a slot for it where the pointer is, and it springs into that slot when let go. Pointing at the middle of another island offers a merge and nothing moves. Over the taskbar's own buttons it floats just above the taskbar, the others keep its old place, and let go there it springs back to where it was.
 5. Dropping an island on the middle of another merges them. Pressing and holding a merged island for 450 ms pulls out the member under the pointer, which then follows the pointer.
 6. An island nobody placed joins the group before the tray of the main taskbar, nearest the tray. "Reset position" in the right-click menu sends a placed island back there.
 
-From the command line, `marbles-cli move <island> <x> [bar]` drops an island `x` px from the start of a taskbar into the group there (negative: from its end, `auto`: back to the row), and `marbles-cli pointer down|move <x> <y>`, `marbles-cli pointer up` and `marbles-cli pointer hold` replay a drag. `x` counts pixels at 100% display scale: divide a screen position by the taskbar's `scale`. `marbles-cli state` lists every taskbar under `bars` with its `scale` and its free stretches in screen pixels, each island's `bar`, `rect`, `placed` and `round` (true while it is drawn smaller than its usual size for lack of room; a marble that is only a glyph is a circle by nature and stays false), and while a drag is on, `held` and `floating`.
+From the command line, `marbles-cli move <island> <x> [bar]` drops an island `x` px from the start of a taskbar into the group there (negative: from its end, `auto`: back to the row), and `marbles-cli pointer down|move <x> <y>`, `marbles-cli pointer up` and `marbles-cli pointer hold` replay a drag. `x` counts pixels at 100% display scale: divide a screen position by the taskbar's `scale`. `marbles-cli state` lists every taskbar under `bars` with its `scale` and its free stretches in screen pixels, each island's `bar`, `rect`, `placed`, `round` (true while it is drawn smaller than its usual size for lack of room; a marble that is only a glyph is a circle by nature and stays false), `visiting` (the taskbar it visits for lack of room on its own, else null) and `spinning` (true while the working arc circles it), and while a drag is on, `held` and `floating`.
 
 An integration never draws a menu or a settings window. It declares **fields**, and the dock draws them, keeps their values and hands them back on the next start:
 
@@ -81,18 +81,18 @@ From the command line, `marbles-cli settings <island>` prints an island's fields
 ## Priority
 
 - Inside one integration, the integration ranks its own statuses. Claude Code ranks: waiting on you, then blocked, then just finished, then idle.
-- Across islands, the dock ranks: Attention, then Alert, then Success, then an activity in progress, then Calm. When islands do not all fit, the lowest rank folds to Minimal first, then waits.
+- Across islands, the dock ranks: Attention, then Alert, then Success, then an activity in progress, then Calm. When islands do not all fit, the lowest rank makes room first: it moves where it keeps its text, and goes round only when nothing has room (rule 2 of arranging).
 
 ## Motion
 
 - Every change of size or position is a spring. Every content swap is a crossfade.
 - A new tone or a new presentation adds a small scale pop on the incoming content. A value change in the same tone (62% to 63%) only crossfades.
-- An idle island never moves. The Main island's rotation is a crossfade every 5 s, paused while the pointer is over it.
+- An idle island never moves, except to make room. A working island drawn round shows a thin arc circling it, one turn every 1.1 s, fading in and out with the round shape. The Main island's rotation is a crossfade every 5 s, paused while the pointer is over it.
 - The Beacon pulses four times, then rests at full strength.
 
 ## Quiet
 
-- Do Not Disturb, Focus, presentation mode and quiet hours: colour still shows; nothing pulses; nothing rises by itself.
+- Do Not Disturb, Focus, presentation mode and quiet hours: colour still shows; nothing pulses or spins; nothing rises by itself.
 - Fullscreen apps and games: islands hide.
 - While an app is fullscreen on any screen, or the PC is locked, the dock rests: no fetches, refresh scripts, update checks or rotation, and Windows runs it in efficiency mode at below-normal priority. When that ends it catches up once.
 - The right-click menu's "Pause alerts" counts as quiet.

@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use serde_json::{json, Map, Value};
 
 use crate::settings::DOCK;
@@ -62,24 +64,9 @@ pub struct Want {
     pub new: bool,
     pub roomy: f32,
     pub full: f32,
+    pub need: f32,
     pub least: f32,
-}
-
-#[derive(Clone, Copy)]
-enum Size {
-    Roomy,
-    Full,
-    Least,
-}
-
-impl Want {
-    fn length(&self, size: Size) -> f32 {
-        match size {
-            Size::Roomy => self.roomy,
-            Size::Full => self.full,
-            Size::Least => self.least,
-        }
-    }
+    pub rank: u8,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -106,19 +93,93 @@ fn group(homes: &[Home], order: &[f32], k: usize, end: bool) -> Vec<usize> {
     list
 }
 
-fn extent(wants: &[Want], list: &[usize], size: Size, space: f32) -> f32 {
+fn extent(list: &[usize], length: &impl Fn(usize) -> f32, space: f32) -> f32 {
     if list.is_empty() {
         return 0.0;
     }
-    list.iter().map(|&at| wants[at].length(size) + space).sum::<f32>() - space
+    list.iter().map(|&at| length(at) + space).sum::<f32>() - space
 }
 
-fn fits(span: (f32, f32), wants: &[Want], starts: &[usize], ends: &[usize], size: Size, space: f32) -> bool {
-    let mut used = extent(wants, starts, size, space) + extent(wants, ends, size, space);
+fn fits(span: (f32, f32), starts: &[usize], ends: &[usize], length: impl Fn(usize) -> f32, space: f32) -> bool {
+    let mut used = extent(starts, &length, space) + extent(ends, &length, space);
     if !starts.is_empty() && !ends.is_empty() {
         used += space;
     }
     used <= span.1 - span.0 + 1e-3
+}
+
+fn folding(wants: &[Want], starts: &[usize], ends: &[usize]) -> Vec<usize> {
+    let depths = ends.iter().rev().enumerate().chain(starts.iter().enumerate());
+    let mut queue: Vec<(usize, usize)> = depths.map(|(depth, &at)| (at, depth)).collect();
+    queue.sort_by_key(|&(at, depth)| (Reverse(wants[at].rank), Reverse(depth)));
+    queue.into_iter().map(|(at, _)| at).collect()
+}
+
+struct Rows<'a> {
+    free: &'a [(f32, f32)],
+    wants: &'a [Want],
+    space: f32,
+    homes: Vec<Home>,
+    order: Vec<f32>,
+    round: Vec<bool>,
+}
+
+impl Rows<'_> {
+    fn members(&self, k: usize) -> (Vec<usize>, Vec<usize>) {
+        (group(&self.homes, &self.order, k, false), group(&self.homes, &self.order, k, true))
+    }
+
+    fn size(&self, at: usize) -> f32 {
+        if self.round[at] {
+            return self.wants[at].least;
+        }
+        self.wants[at].need
+    }
+
+    fn fits(&self, k: usize) -> bool {
+        let (starts, ends) = self.members(k);
+        fits(self.free[k], &starts, &ends, |at| self.size(at), self.space)
+    }
+
+    fn room(&self, at: usize, from: usize, to: usize) -> bool {
+        let mut homes = self.homes.clone();
+        homes[at] = Some((to, to < from));
+        let starts = group(&homes, &self.order, to, false);
+        let ends = group(&homes, &self.order, to, true);
+        if starts.iter().chain(&ends).any(|&other| self.round[other]) {
+            return false;
+        }
+        fits(self.free[to], &starts, &ends, |other| self.wants[other].need, self.space)
+    }
+
+    fn haven(&self, at: usize, from: usize) -> Option<usize> {
+        let mut near: Vec<usize> = (0..self.free.len()).filter(|&to| to != from).collect();
+        near.sort_by(|a, b| apart(self.free, from, *a).total_cmp(&apart(self.free, from, *b)));
+        near.into_iter().find(|&to| self.room(at, from, to))
+    }
+
+    fn make_room(&mut self) {
+        'crowded: while let Some(k) = (0..self.free.len()).find(|&k| !self.fits(k)) {
+            let (starts, ends) = self.members(k);
+            let queue = folding(self.wants, &starts, &ends);
+            for &at in &queue {
+                self.round[at] = false;
+            }
+            for &at in &queue {
+                if self.fits(k) {
+                    continue 'crowded;
+                }
+                if let Some(to) = self.haven(at, k) {
+                    self.homes[at] = Some((to, to < k));
+                    continue 'crowded;
+                }
+                self.round[at] = true;
+            }
+            if !self.fits(k) {
+                return;
+            }
+        }
+    }
 }
 
 fn land(free: &[(f32, f32)], wants: &[Want], homes: &mut [Home], order: &mut [f32], at: usize, space: f32) {
@@ -130,7 +191,7 @@ fn land(free: &[(f32, f32)], wants: &[Want], homes: &mut [Home], order: &mut [f3
         if k != last {
             order[at] = f32::MIN;
         }
-        if fits(free[k], wants, &group(homes, order, k, false), &group(homes, order, k, true), Size::Full, space) {
+        if fits(free[k], &group(homes, order, k, false), &group(homes, order, k, true), |other| wants[other].need, space) {
             return;
         }
     }
@@ -138,14 +199,15 @@ fn land(free: &[(f32, f32)], wants: &[Want], homes: &mut [Home], order: &mut [f3
     order[at] = usual;
 }
 
+fn apart(free: &[(f32, f32)], from: usize, to: usize) -> f32 {
+    if to < from {
+        return free[from].0 - free[to].1;
+    }
+    free[to].0 - free[from].1
+}
+
 fn refuge(free: &[(f32, f32)], from: usize, tried: &[usize]) -> Home {
-    let far = |at: &usize| {
-        if *at < from {
-            return free[from].0 - free[*at].1;
-        }
-        free[*at].0 - free[from].1
-    };
-    let at = (0..free.len()).filter(|at| !tried.contains(at)).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+    let at = (0..free.len()).filter(|at| !tried.contains(at)).min_by(|a, b| apart(free, from, *a).total_cmp(&apart(free, from, *b)))?;
     Some((at, at < from))
 }
 
@@ -153,9 +215,12 @@ fn refuge(free: &[(f32, f32)], from: usize, tried: &[usize]) -> Home {
 // a stretch: the stretch around its place, or the nearest one. Groups pack from their end with one space between
 // islands, in the order of their places. Islands nobody placed join the group against the tray, nearest the
 // tray. One just arriving goes there only while every island in that stretch keeps its usual size; otherwise it
-// takes the outer side of the group at the tray end of the nearest stretch where all keep theirs. A stretch shows
-// its islands roomy when they all fit, at their usual size when that fits, and round otherwise; when even round
-// ones overflow, the innermost moves to the nearest stretch it has not tried.
+// takes the outer side of the group at the tray end of the nearest stretch where all keep theirs. When even round
+// islands overflow a stretch, the innermost moves to the nearest stretch it has not tried. When a stretch has no
+// room for every island's text, its calmest island (the innermost among equals) moves to the nearest stretch that
+// has room for its text and has nobody round, or else goes round, until the rest fit. Room is judged on `need`,
+// the widest an island's text has been while it is busy, so a changing step text does not send others back and
+// forth. A stretch where nobody went round shows its islands roomy when they all fit.
 pub fn settle(free: &[(f32, f32)], wants: &[Want], space: f32) -> Vec<Option<Seat>> {
     let mut seats = vec![None; wants.len()];
     let Some(&(_, tray)) = free.last() else {
@@ -182,7 +247,7 @@ pub fn settle(free: &[(f32, f32)], wants: &[Want], space: f32) -> Vec<Option<Sea
         let crowded = (0..free.len()).find_map(|k| {
             let starts = group(&homes, &order, k, false);
             let ends = group(&homes, &order, k, true);
-            if fits(free[k], wants, &starts, &ends, Size::Least, space) {
+            if fits(free[k], &starts, &ends, |at| wants[at].least, space) {
                 return None;
             }
             Some((k, starts, ends))
@@ -196,22 +261,29 @@ pub fn settle(free: &[(f32, f32)], wants: &[Want], space: f32) -> Vec<Option<Sea
         tried[victim].push(k);
         homes[victim] = refuge(free, k, &tried[victim]);
     }
+    let mut rows = Rows { free, wants, space, homes, order, round: vec![false; wants.len()] };
+    rows.make_room();
     for (k, &(start, end)) in free.iter().enumerate() {
-        let starts = group(&homes, &order, k, false);
-        let ends = group(&homes, &order, k, true);
-        let sizes = [Size::Roomy, Size::Full, Size::Least];
-        let size = sizes.into_iter().find(|size| fits((start, end), wants, &starts, &ends, *size, space)).unwrap_or(Size::Least);
+        let (starts, ends) = rows.members(k);
+        let roomy = !starts.iter().chain(&ends).any(|&at| rows.round[at]) && fits(free[k], &starts, &ends, |at| wants[at].roomy, space);
+        let length = |at: usize| {
+            if rows.round[at] {
+                return wants[at].least;
+            }
+            if roomy {
+                return wants[at].roomy;
+            }
+            wants[at].full
+        };
         let mut along = start;
         for &at in &starts {
-            let length = wants[at].length(size);
-            seats[at] = Some(Seat { along, length });
-            along += length + space;
+            seats[at] = Some(Seat { along, length: length(at) });
+            along += length(at) + space;
         }
         let mut along = end;
         for &at in ends.iter().rev() {
-            let length = wants[at].length(size);
-            along -= length;
-            seats[at] = Some(Seat { along, length });
+            along -= length(at);
+            seats[at] = Some(Seat { along, length: length(at) });
             along -= space;
         }
     }
@@ -321,23 +393,32 @@ pub fn store(spots: &[(String, Spot)]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::Tone;
 
     const SPACE: f32 = 12.0;
 
     fn loose(full: f32) -> Want {
-        Want { place: None, new: false, roomy: full, full, least: 40.0 }
+        Want { place: None, new: false, roomy: full, full, need: full, least: 40.0, rank: Tone::Calm.rank(false) }
     }
 
     fn arriving(full: f32) -> Want {
-        Want { place: None, new: true, roomy: full, full, least: 40.0 }
+        Want { new: true, ..loose(full) }
     }
 
     fn placed(along: f32, end: bool, full: f32) -> Want {
-        Want { place: Some(Place { along, end }), new: false, roomy: full, full, least: 40.0 }
+        Want { place: Some(Place { along, end }), ..loose(full) }
+    }
+
+    fn working(want: Want) -> Want {
+        Want { rank: Tone::Calm.rank(true), ..want }
     }
 
     fn at(seats: &[Option<Seat>]) -> Vec<(f32, f32)> {
         seats.iter().map(|seat| seat.map_or((-1.0, 0.0), |seat| (seat.along, seat.length))).collect()
+    }
+
+    fn lengths(seats: &[Option<Seat>]) -> Vec<f32> {
+        seats.iter().map(|seat| seat.map_or(0.0, |seat| seat.length)).collect()
     }
 
     fn row(seats: &[(f32, f32)]) -> Vec<Option<Seat>> {
@@ -351,12 +432,60 @@ mod tests {
     }
 
     #[test]
-    fn a_tight_row_goes_round_together_then_spills_into_the_stretch_before() {
+    fn a_tight_row_sends_its_innermost_where_it_keeps_its_text() {
         let free = [(100.0, 400.0), (900.0, 1040.0)];
         let seats = settle(&free, &[loose(120.0), loose(80.0)], SPACE);
-        assert_eq!(at(&seats), [(948.0, 40.0), (1000.0, 40.0)]);
+        assert_eq!(at(&seats), [(280.0, 120.0), (960.0, 80.0)], "it moves to the end facing its stretch");
         let seats = settle(&free, &[loose(120.0), loose(80.0), loose(90.0)], SPACE);
-        assert_eq!(at(&seats), [(280.0, 120.0), (948.0, 40.0), (1000.0, 40.0)], "the innermost moves to the end facing its stretch");
+        assert_eq!(at(&seats), [(188.0, 120.0), (320.0, 80.0), (950.0, 90.0)]);
+    }
+
+    #[test]
+    fn with_no_room_for_text_anywhere_they_go_round_and_spill_when_even_that_overflows() {
+        let free = [(100.0, 200.0), (900.0, 1040.0)];
+        let seats = settle(&free, &[loose(120.0), loose(80.0), loose(90.0)], SPACE);
+        assert_eq!(at(&seats), [(160.0, 40.0), (948.0, 40.0), (1000.0, 40.0)]);
+    }
+
+    #[test]
+    fn a_crowded_stretch_sends_its_calmest_island_where_it_keeps_its_text() {
+        let wants = [
+            placed(100.0, false, 380.0),
+            placed(500.0, false, 350.0),
+            working(placed(2600.0, false, 370.0)),
+            working(placed(3300.0, true, 370.0)),
+            placed(3400.0, true, 300.0),
+            placed(3480.0, true, 56.0),
+        ];
+        let seats = settle(&[(0.0, 1300.0), (2500.0, 3500.0)], &wants, SPACE);
+        assert_eq!(
+            at(&seats),
+            [(0.0, 380.0), (392.0, 350.0), (2500.0, 370.0), (3062.0, 370.0), (1000.0, 300.0), (3444.0, 56.0)],
+            "the calm one leaves for the stretch before and the working ones keep their place and text"
+        );
+        let seats = settle(&[(0.0, 800.0), (2500.0, 3500.0)], &wants, SPACE);
+        assert_eq!(
+            at(&seats),
+            [(0.0, 380.0), (392.0, 350.0), (2500.0, 370.0), (3010.0, 370.0), (3392.0, 40.0), (3444.0, 56.0)],
+            "with no room for it anywhere, it goes round instead"
+        );
+    }
+
+    #[test]
+    fn the_calmest_go_round_first_and_the_innermost_among_equals() {
+        let attention = Want { rank: Tone::Attention.rank(false), ..loose(100.0) };
+        let wants = [loose(100.0), working(loose(120.0)), loose(100.0), attention];
+        assert_eq!(lengths(&settle(&[(0.0, 400.0)], &wants, SPACE)), [40.0, 120.0, 100.0, 100.0]);
+        assert_eq!(lengths(&settle(&[(0.0, 340.0)], &wants, SPACE)), [40.0, 120.0, 40.0, 100.0]);
+        assert_eq!(lengths(&settle(&[(0.0, 280.0)], &wants, SPACE)), [40.0, 40.0, 40.0, 100.0]);
+        assert_eq!(lengths(&settle(&[(0.0, 200.0)], &wants, SPACE)), [40.0, 40.0, 40.0, 40.0]);
+    }
+
+    #[test]
+    fn room_is_kept_for_the_widest_a_busy_text_has_been() {
+        let busy = Want { need: 300.0, ..working(loose(200.0)) };
+        assert_eq!(lengths(&settle(&[(0.0, 400.0)], &[busy, loose(100.0)], SPACE)), [200.0, 40.0]);
+        assert_eq!(lengths(&settle(&[(0.0, 420.0)], &[busy, loose(100.0)], SPACE)), [200.0, 100.0]);
     }
 
     #[test]
@@ -404,10 +533,15 @@ mod tests {
 
     #[test]
     fn a_busy_island_grows_only_when_its_whole_stretch_has_room() {
-        let busy = Want { place: None, new: false, roomy: 150.0, full: 120.0, least: 40.0 };
+        let busy = Want { roomy: 150.0, ..working(loose(120.0)) };
         let wants = [busy, loose(100.0)];
         assert_eq!(at(&settle(&[(900.0, 1200.0)], &wants, SPACE)), [(938.0, 150.0), (1100.0, 100.0)]);
         assert_eq!(at(&settle(&[(900.0, 1150.0)], &wants, SPACE)), [(918.0, 120.0), (1050.0, 100.0)], "short of room, its usual size");
+        assert_eq!(
+            at(&settle(&[(900.0, 1080.0)], &wants, SPACE)),
+            [(908.0, 120.0), (1040.0, 40.0)],
+            "shorter, the calm one goes round though it sits nearer the tray"
+        );
         assert_eq!(at(&settle(&[(900.0, 1000.0)], &wants, SPACE)), [(908.0, 40.0), (960.0, 40.0)], "shorter still, both go round");
     }
 
@@ -417,7 +551,9 @@ mod tests {
         let wants = [placed(950.0, false, 120.0), loose(100.0)];
         assert_eq!(at(&settle(&free, &wants, SPACE)), [(900.0, 120.0), (1050.0, 100.0)]);
         let free = [(900.0, 1120.0)];
-        assert_eq!(at(&settle(&free, &wants, SPACE)), [(900.0, 40.0), (1080.0, 40.0)]);
+        assert_eq!(at(&settle(&free, &wants, SPACE)), [(900.0, 120.0), (1080.0, 40.0)]);
+        let free = [(900.0, 1000.0)];
+        assert_eq!(at(&settle(&free, &wants, SPACE)), [(900.0, 40.0), (960.0, 40.0)]);
     }
 
     #[test]
@@ -543,15 +679,16 @@ mod tests {
         }
 
         fn want() -> impl Strategy<Value = Want> {
-            (proptest::option::of((0.0f32..=2500.0, any::<bool>())), any::<bool>(), 40.0f32..=220.0, 0.0f32..=80.0).prop_map(
-                |(place, new, full, extra)| Want {
+            (proptest::option::of((0.0f32..=2500.0, any::<bool>())), any::<bool>(), 40.0f32..=220.0, 0.0f32..=80.0, 0.0f32..=60.0, 0u8..=4)
+                .prop_map(|(place, new, full, extra, wider, rank)| Want {
                     place: place.map(|(along, end)| Place { along, end }),
                     new,
                     roomy: full + extra,
                     full,
+                    need: full + wider,
                     least: 40.0,
-                },
-            )
+                    rank,
+                })
         }
 
         proptest! {
@@ -582,6 +719,35 @@ mod tests {
             }
 
             #[test]
+            fn an_island_goes_round_only_for_lack_of_room_and_after_every_calmer_one(
+                free in stretches(),
+                wants in prop::collection::vec(want(), 1..=6),
+            ) {
+                let seats = settle(&free, &wants, SPACE);
+                let round = |at: usize, seat: Seat| seat.length < wants[at].full - 1e-2;
+                for &(start, end) in &free {
+                    let members: Vec<(usize, Seat)> = seats
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(at, seat)| seat.map(|seat| (at, seat)))
+                        .filter(|(_, seat)| seat.along >= start - 1e-2 && seat.end() <= end + 1e-2)
+                        .collect();
+                    let need = members.iter().map(|(at, _)| wants[*at].need + SPACE).sum::<f32>() - SPACE;
+                    if need <= end - start + 1e-3 {
+                        prop_assert!(!members.iter().any(|&(at, seat)| round(at, seat)), "round with room to spare: {members:?}");
+                    }
+                    for &(a, seat) in members.iter().filter(|&&(at, seat)| round(at, seat)) {
+                        for &(b, other) in &members {
+                            if wants[b].rank <= wants[a].rank {
+                                continue;
+                            }
+                            prop_assert!(other.length <= wants[b].least + 1e-2, "{b} is calmer than {a} yet kept its text: {seat:?} {other:?}");
+                        }
+                    }
+                }
+            }
+
+            #[test]
             fn growing_a_placed_marble_s_text_never_swaps_neighbours(
                 end in any::<bool>(),
                 offsets in prop::collection::btree_set(100u32..=1800, 2..=4),
@@ -598,7 +764,7 @@ mod tests {
                     places
                         .iter()
                         .zip(widths)
-                        .map(|(&p, &w)| Want { place: Some(p), new: false, roomy: w, full: w, least: capsule })
+                        .map(|(&p, &w)| Want { place: Some(p), new: false, roomy: w, full: w, need: w, least: capsule, rank: 4 })
                         .collect()
                 };
                 let order = |seats: Vec<Option<Seat>>| -> Vec<usize> {

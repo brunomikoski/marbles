@@ -288,6 +288,8 @@ impl App {
                     "rect": seat.map(rect),
                     "round": seat.is_some() && squeezed(lane.seat, full),
                     "placed": spot.is_some(),
+                    "visiting": lane.visit.as_ref().map(|visit| visit.bar.clone()),
+                    "spinning": lane.island.spinning(),
                 });
                 if told {
                     island["status"] = status(lane.island.status());

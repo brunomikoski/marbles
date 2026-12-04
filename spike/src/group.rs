@@ -9,7 +9,7 @@ use crate::icon::Icon;
 use crate::island::Island;
 use crate::presence;
 use crate::settings::{self, DOCK};
-use crate::spot::{self, Seat};
+use crate::spot::{self, Seat, Spot};
 use crate::status::{Ask, Glyph, Item, Part, Section, Tone};
 use crate::App;
 
@@ -22,6 +22,8 @@ pub struct Lane {
     pub current: Option<String>,
     pub rail: usize,
     pub seat: Option<Seat>,
+    pub widest: f32,
+    pub visit: Option<Spot>,
 }
 
 impl Lane {
@@ -289,7 +291,7 @@ impl App {
                         status,
                         rail.bar.theme.light,
                     )?;
-                    Lane { ids, island, current: None, rail: at, seat: None }
+                    Lane { ids, island, current: None, rail: at, seat: None, widest: 0.0, visit: None }
                 }
             };
             lanes.push(lane);

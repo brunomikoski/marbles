@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 use windows::core::{h, IInspectable, Interface, Result};
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Composition::{
-    CompositionBatchCompletedEventArgs, CompositionBatchTypes, CompositionEffectBrush, CompositionSurfaceBrush, Compositor,
-    ContainerVisual, LayerVisual, ShapeVisual, SpriteVisual,
+    AnimationIterationBehavior, CompositionBatchCompletedEventArgs, CompositionBatchTypes, CompositionEffectBrush, CompositionStrokeCap,
+    CompositionSurfaceBrush, Compositor, ContainerVisual, LayerVisual, ShapeVisual, SpriteVisual,
 };
 use windows_numerics::{Vector2, Vector3};
 
 use crate::draw::{Item, Painter, Rgba};
-use crate::glass::{argb, ms, Blur, Motion, Shared, BLUR_AMOUNT};
+use crate::glass::{argb, color, ms, Blur, Motion, Shared, BLUR_AMOUNT};
 use crate::spot;
 use crate::status::{Glyph, Part, Status, Tone, TEXT_LIMIT};
 use crate::tally::{self, Tally};
@@ -25,6 +25,10 @@ const USAGE_WARN: f32 = 0.8;
 const DIVIDER_WEIGHT: f32 = 0.75;
 const OLD_INK: f32 = 0.5;
 const PALE: f32 = 0.9;
+const ARC_INSET: f32 = 3.0;
+const ARC_WEIGHT: f32 = 1.5;
+const ARC_LENGTH: f32 = 0.28;
+pub(crate) const ARC_TURN_MS: u32 = 1100;
 
 pub const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 pub const INK2: Rgba = Rgba(0.922, 0.922, 0.961, 0.74);
@@ -64,6 +68,7 @@ pub struct Island {
     painted: Status,
     tally: Option<(Tally, Instant)>,
     sizes: RefCell<Vec<(Status, Vec<f32>)>>,
+    arc: Option<ShapeVisual>,
     height: f32,
     pad: f32,
     line_h: f32,
@@ -82,7 +87,7 @@ impl Island {
         status: Status,
         light: bool,
     ) -> Result<Self> {
-        let pad = (height * 14.0 / 32.0).round();
+        let pad = pad(height);
         let mut line_h = painter.line_height();
         if (height - line_h) as i32 % 2 != 0 {
             line_h += 1.0;
@@ -104,6 +109,7 @@ impl Island {
             face,
             tally: None,
             sizes: RefCell::new(Vec::new()),
+            arc: None,
             height,
             pad,
             line_h,
@@ -185,6 +191,64 @@ impl Island {
         Ok(count)
     }
 
+    pub fn spinning(&self) -> bool {
+        self.arc.is_some()
+    }
+
+    fn spin(&mut self, on: bool) -> Result<()> {
+        if on == self.arc.is_some() {
+            return Ok(());
+        }
+        let Some(arc) = self.arc.take() else {
+            return self.start_arc();
+        };
+        let exit = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
+        self.motion.fade(&arc.cast()?, 0.0, 180, 0)?;
+        exit.End()?;
+        let content = self.content.clone();
+        exit.Completed(&TypedEventHandler::<IInspectable, CompositionBatchCompletedEventArgs>::new(move |_, _| {
+            let _ = content.Children().and_then(|children| children.Remove(&arc));
+            Ok(())
+        }))?;
+        Ok(())
+    }
+
+    fn start_arc(&mut self) -> Result<()> {
+        let mut ink = INK2;
+        if self.light {
+            ink = LIGHT_INK2;
+        }
+        let side = self.height;
+        let circle = self.comp.CreateEllipseGeometry()?;
+        let radius = side / 2.0 - ARC_INSET * self.scale;
+        circle.SetCenter(Vector2::new(side / 2.0, side / 2.0))?;
+        circle.SetRadius(Vector2::new(radius, radius))?;
+        circle.SetTrimEnd(ARC_LENGTH)?;
+        let stroke = self.comp.CreateSpriteShapeWithGeometry(&circle)?;
+        stroke.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(color(ink))?)?;
+        stroke.SetStrokeThickness(ARC_WEIGHT * self.scale)?;
+        stroke.SetStrokeStartCap(CompositionStrokeCap::Round)?;
+        stroke.SetStrokeEndCap(CompositionStrokeCap::Round)?;
+        let arc = self.comp.CreateShapeVisual()?;
+        arc.SetSize(Vector2::new(side, side))?;
+        arc.SetOffset(Vector3::new(-side / 2.0, -side / 2.0, 0.0))?;
+        arc.SetCenterPoint(Vector3::new(side / 2.0, side / 2.0, 0.0))?;
+        arc.Shapes()?.Append(&stroke)?;
+        arc.SetOpacity(0.0)?;
+        self.content.Children()?.InsertAtTop(&arc)?;
+        self.motion.fade(&arc.cast()?, 1.0, 220, 0)?;
+        if !self.quiet {
+            let turn = self.comp.CreateScalarKeyFrameAnimation()?;
+            turn.InsertKeyFrame(0.0, 0.0)?;
+            turn.InsertKeyFrameWithEasingFunction(1.0, 360.0, &self.comp.CreateLinearEasingFunction()?)?;
+            turn.SetDuration(ms(ARC_TURN_MS))?;
+            turn.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+            arc.StartAnimation(h!("RotationAngleInDegrees"), &turn)?;
+        }
+        self.arc = Some(arc);
+        Ok(())
+    }
+
     pub fn cut(&self) -> bool {
         self.count < self.status.parts.len()
     }
@@ -195,6 +259,7 @@ impl Island {
             drawn = status.clipped(TEXT_LIMIT);
         }
         let count = self.fitting(&drawn, length)?;
+        self.spin(status.busy && status.tone == Tone::Calm && count == 1)?;
         let face = visible(&drawn, count);
         let pop = status.tone != self.status.tone || (count == 1) != (self.count == 1);
         self.status = status;
@@ -389,6 +454,14 @@ fn visible(status: &Status, count: usize) -> Status {
 
 fn holder_offset(size: Vector2) -> Vector3 {
     Vector3::new(-(size.X / 2.0).round(), -(size.Y / 2.0).round(), 0.0)
+}
+
+fn pad(height: f32) -> f32 {
+    (height * 14.0 / 32.0).round()
+}
+
+pub fn width(painter: &Painter, height: f32, status: &Status) -> Result<f32> {
+    Ok(painter.measure(&items(status, status.parts.len().max(1), false))? + pad(height) * 2.0)
 }
 
 fn items(status: &Status, count: usize, light: bool) -> Vec<Item> {

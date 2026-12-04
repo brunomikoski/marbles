@@ -85,6 +85,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- A working or waiting marble keeps its text when its stretch of the taskbar runs out of room. The calmest marble makes room first: it moves, text and all, to another free stretch, or to another monitor's taskbar until its own has room again, and goes round only when nothing has room. A working marble that does go round shows a thin arc spinning around it, so it never looks idle. Marbles moved for room go back to the place you gave them.
 - Marbles uses much less CPU and memory across the board, with the same glass and motion: opening cards, menus and settings uses roughly five times less CPU, session turns use under a fifth as much, idle memory drops by about 1.5–2 MB, and closed cards and settings release their visuals right away.
 - Numbers count to their new value. When a price, a rate or any other number changes on a marble or on an open card (its tiles and usage meters), it runs through the values in between and settles on the new one, while everything else holds still. A usage bar grows or shrinks along with its number. Changed words still crossfade, now without the moment where the marble looked empty, and an update that changes nothing on screen no longer redraws it.
 - Marbles works less hard while your AI sessions take turns on the Claude marble: it uses less than half the CPU it did, with the same look.
