@@ -111,7 +111,7 @@ function command(text: string): string {
 export function guide(origin: string): string {
 	const line = `irm ${origin}/install.ps1 | iex`;
 	const prompt = `Install Marbles on this PC: run "${line}" in Windows PowerShell, then tell me what it printed.`;
-	const suggest = "Suggest a few marbles for my taskbar that I'd use every day. Ask me what I check often first, and build only the ones I pick.";
+	const suggest = "Suggest a few marbles for my taskbar that I'd use every day. Ask me what I check often first, and build only the ones I pick. Marbles is the widget bar in my Windows taskbar: run %LOCALAPPDATA%\\Marbles\\current\\marbles-cli.exe guide and read it before you build anything.";
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -122,11 +122,11 @@ export function guide(origin: string): string {
 <style>${style}</style>
 </head>
 <body>
-<header class="top"><div class="nav"><a class="brand" href="/"><img src="${icon}" alt="">Marbles</a><nav class="scroll"><a href="#install">Install</a><a href="#use">Use</a><a href="#colours">Colours</a><a href="#claude">Ask Claude</a><a href="#help">Help</a></nav></div></header>
+<header class="top"><div class="nav"><a class="brand" href="/"><img src="${icon}" alt="">Marbles</a><nav class="scroll"><a href="#install">Install</a><a href="#use">Use</a><a href="#colours">Colours</a><a href="#claude">Ask your AI</a><a href="#help">Help</a></nav></div></header>
 
 <section class="band"><div class="wrap">
 <h1>Getting started</h1>
-<p class="lede">Marbles puts small glass widgets, called marbles, in the empty space of your Windows 11 taskbar: your next meeting, the time in other cities, prices, what's playing and the AI agents you run.</p>
+<p class="lede">Marbles puts small widgets, called marbles, in the empty space of your Windows 11 taskbar: your next meeting, the time in other cities, prices, what's playing and the AI agents you run.</p>
 ${desk}
 </div></section>
 
@@ -136,7 +136,8 @@ ${desk}
 <a class="get" href="/download">Download Marbles</a>
 <ol class="steps">
 <li>Run <b>Marbles-win-Setup.exe</b>. If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>. Marbles isn't signed with a certificate yet during the beta.</li>
-<li>Click the <b>Sign in to Marbles</b> marble on your taskbar and pick Google or email. With Google, allow calendar access to see your meetings.</li>
+<li>A second later the <b>Sign in to Marbles</b> card rises from your taskbar. Pick <b>Sign in with Google</b> and allow calendar access to see your meetings, or <b>Sign in with email</b> and use the password you set from your invite's link. In Do Not Disturb or Focus the card waits: click the Sign in to Marbles marble.</li>
+<li>Your first marbles grow in: the AI tools found on your PC, your calendar, what's playing, Feedback and <b>Make it yours</b>. Add World clock and Markets from the right-click menu, Show.</li>
 </ol>
 <h3>Use Claude Code?</h3>
 <p class="say">Install with this line in PowerShell instead: press the Windows key, type PowerShell, press Enter and paste it. It downloads and installs Marbles too, then connects Claude Code to it and teaches Claude how to build marbles, after saving a backup of Claude's settings. It's safe to run again, so installed Marbles already? Run it to connect Claude Code.</p>
@@ -149,11 +150,13 @@ ${command(prompt)}
 <section class="band" id="use"><div class="wrap">
 <h2>Use your marbles</h2>
 <ul class="facts">
-<li><b>Hover</b> a marble and its card rises with more: every city, the day's meetings, your Claude sessions.</li>
+<li><b>Hover</b> a marble and its card rises with more: every city, the day's meetings, your Claude and Codex chats, a player for what's playing.</li>
 <li><b>Click</b> to open what it shows: the meeting's link, the Claude session, the price page.</li>
 <li><b>Drag</b> a marble along the taskbar to move it, even to another screen. Drop it on another marble to merge the two; press and hold a merged one for half a second to pull one back out. Pull a marble up off the taskbar and let go to take it off; right-click, Show brings it back.</li>
 <li><b>The gear</b> at the top right of a card holds that marble's settings: the cities, the coins and currencies, which calendars show.</li>
-<li><b>Right-click</b> a marble for Show (add or hide marbles), Pause alerts, How Marbles works (this page), Send feedback and Quit.</li>
+<li><b>Now playing</b> follows any app that plays: Spotify, a YouTube tab, VLC. While Meet, Teams, Zoom or any other app has your microphone on, it shows "On a call" instead.</li>
+<li><b>The speech bubble</b> is Feedback: click it, write what happened or what you'd like Marbles to do, and press Enter to send it to us.</li>
+<li><b>Right-click</b> a marble for Show (add or hide marbles), Pause alerts, How Marbles works (this page), Send feedback, Sign out and Quit.</li>
 <li><b>The Marbles icon</b> next to the clock opens Marbles Settings, with every marble Marbles has.</li>
 </ul>
 </div></section>
@@ -161,36 +164,36 @@ ${command(prompt)}
 <section class="band alt" id="colours"><div class="wrap">
 <h2>What the colours mean</h2>
 <ul class="legend">
-<li><span class="mb wait"><i class="beacon"></i><b>my-project</b><span class="lab">needs you</span></span><span><b>Yellow:</b> something needs you. Claude is waiting for your answer, or a meeting starts in 5 minutes.</span></li>
+<li><span class="mb wait"><i class="beacon"></i><b>my-project</b><span class="lab">needs you</span></span><span><b>Yellow:</b> something needs you. Claude, Codex or Antigravity is waiting for your answer, or a meeting starts in 5 minutes.</span></li>
 <li><span class="mb red"><b>Limit reached</b><span class="lab">resets 14:15</span></span><span><b>Red:</b> something is stuck until it changes, like a usage limit.</span></li>
 <li><span class="mb done">${check}<b>my-project</b><span class="lab">done in 4m</span></span><span><b>Green:</b> something you started just finished.</span></li>
-<li><span class="mb">${chart}<b>BTC</b><span class="lab">$96,120 ▲</span></span><span><b>Glass:</b> everything else. Prices never turn green or red: a ▲ or ▼ shows the direction.</span></li>
+<li><span class="mb">${chart}<b>BTC</b><span class="lab">$96,120 ▲</span></span><span><b>Plain:</b> everything else, in a shade of your taskbar's own colour. Prices never turn green or red: a ▲ or ▼ shows the direction.</span></li>
 </ul>
-<p class="note">While Do Not Disturb or Focus is on, colours still show, but nothing pulses or pops up. Marbles hides while a game or another fullscreen app is open.</p>
+<p class="note">While Do Not Disturb, Focus or presentation mode is on, colours still show, but nothing pulses or pops up. While a game or another app is fullscreen, or the PC is locked, Marbles hides and rests: it fetches nothing until you're back.</p>
 </div></section>
 
 <section class="band" id="claude"><div class="wrap">
-<h2>Ask Claude for a new marble</h2>
-<p class="say">Want the dollar in reais instead of the euro, a price you follow for work, or the day's top AI stories? Ask Claude in your own words, in Claude Code or the Code tab of the Claude Desktop app. A chat on claude.ai can't reach your PC.</p>
+<h2>Ask your AI for a new marble</h2>
+<p class="say">Want the dollar in reais instead of the euro, a price you follow for work, or the day's top AI stories? Ask in your own words, in Claude Code (or the Code tab of the Claude Desktop app), Codex or Antigravity. A chat on claude.ai or chatgpt.com can't reach your PC.</p>
 <ul class="ask">
 <li>"Show the dollar in reais on my taskbar instead of the euro."</li>
 <li>"Every evening, show me the price of the arroba do boi and whether it went up or down."</li>
 <li>"Show the top 5 AI and tech stories on my taskbar, updated a few times a day."</li>
 </ul>
-<p class="say" style="margin-top:18px">Not sure what to ask for? Paste this and Claude suggests marbles for your day:</p>
+<p class="say" style="margin-top:18px">Not sure what to ask for? Paste this and your AI suggests marbles for your day. The Make it yours marble copies the same kind of sentence.</p>
 ${command(suggest)}
-<p class="say" style="margin-top:18px">Claude first checks whether a marble you already have can do it. It asks you before it sets up anything that runs on a schedule. A marble that Claude itself refreshes uses a little of your Claude usage each time it runs.</p>
-<p class="note">Claude learns about Marbles from the install line. Installed Claude Code after Marbles? Paste the install line again.</p>
+<p class="say" style="margin-top:18px">Your AI first checks whether a marble you already have can do it. It asks you before it sets up anything that runs on a schedule, and <b>Keep up to date</b> under the marble's gear turns that on or off. A marble your AI refreshes itself uses a little of your AI plan each time it runs.</p>
+<p class="note">Claude Code learns about Marbles from the install line; installed Claude Code after Marbles? Paste the install line again. Codex and Antigravity learn from the sentence above, so start with it.</p>
 </div></section>
 
 <section class="band alt" id="help"><div class="wrap">
 <h2>If something looks wrong</h2>
 <ul class="facts">
-<li><b>No marbles on the taskbar.</b> Close any fullscreen app or game. If they're still missing, Marbles is closed: open it from the Start menu.</li>
-<li><b>The marbles turned into small circles.</b> The taskbar ran out of room. Close a few apps, or drag a marble to the other side of the taskbar.</li>
+<li><b>No marbles on the taskbar.</b> Close any fullscreen app or game. If they're still missing, open Marbles from the Start menu: if it's already running, a card rises to show where it is.</li>
+<li><b>The marbles turned into small circles.</b> Every stretch of the taskbar ran out of room. Close a few apps, or pull a marble you don't need up off the taskbar.</li>
 <li><b>"isn't on the list yet" when you sign in.</b> That email wasn't invited. Pick Switch account and use the email your invite went to.</li>
 <li><b>The Claude marble stays empty while Claude Code works.</b> Paste the install line again: it connects Claude Code.</li>
-<li><b>Anything else.</b> Right-click a marble and pick Send feedback. It tells us what happened, with the log of this session unless you untick it.</li>
+<li><b>Anything else.</b> Click the speech bubble on your taskbar, or right-click a marble and pick Send feedback, and tell us what happened. It sends your setup and Marbles' log with it, unless you untick the log, and never your calendar.</li>
 </ul>
 </div></section>
 

@@ -9,12 +9,12 @@ function get(path: string): Promise<Response> {
 }
 
 describe("getting started", () => {
-	it("walks through install, use and asking Claude", async () => {
+	it("walks through install, use and asking your AI", async () => {
 		const response = await get("/guide");
 		const page = await response.text();
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toContain("text/html");
-		for (const heading of ["Install", "Use your marbles", "What the colours mean", "Ask Claude for a new marble", "If something looks wrong"]) {
+		for (const heading of ["Install", "Use your marbles", "What the colours mean", "Ask your AI for a new marble", "If something looks wrong"]) {
 			expect(page).toContain(`<h2>${heading}</h2>`);
 		}
 	});
