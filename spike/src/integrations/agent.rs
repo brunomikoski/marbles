@@ -803,18 +803,16 @@ impl<T: Tool> Integration for Agents<T> {
         if !self.idle_limits {
             return Status::new(Tone::Calm, vec![logo::<T>()]);
         }
-        let epoch = clock::epoch();
+        if self.stale(clock::epoch()) {
+            return Status::new(Tone::Calm, vec![logo::<T>()]);
+        }
         let Some(w) = self.live_windows().next() else {
             return Status::new(Tone::Calm, vec![logo::<T>()]);
         };
-        let status = Status::new(
+        Status::new(
             Tone::Calm,
             vec![logo::<T>(), Part::Detail(w.short()), Part::Title(format!("{:.0}%", w.used)), Part::Usage(w.used / 100.0)],
-        );
-        if self.stale(epoch) {
-            return status.aged();
-        }
-        status
+        )
     }
 
     fn header(&self, now: Instant) -> Vec<Part> {

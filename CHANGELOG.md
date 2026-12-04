@@ -6,7 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
-- The resting Claude marble shows your usage when you use Claude Desktop, not only the CLI. Marbles reads what Desktop saves about your plan's 5-hour and weekly use; the card says when it was read ("as of 14:02") instead of a reset time, and the marble dims once the reading is 20 minutes old. Desktop refreshes it while you open its tray icon now and then. Once the 5-hour reading has run out, the marble shows the weekly one.
+- The resting Claude marble shows your usage when you use Claude Desktop, not only the CLI. Marbles reads what Desktop saves about your plan's 5-hour and weekly use; the card says when it was read ("as of 14:02") instead of a reset time, and once the reading is 20 minutes old, the marble shows just the Claude mark and only the card keeps it. Desktop refreshes it while you open its tray icon now and then. Once the 5-hour reading has run out, the marble shows the weekly one.
 - Click a resting Claude, Codex or Antigravity marble to bring the app to the front: the terminal or desktop window of your last session, or the app itself. A pushed island that names its `app` does the same. With the app closed to the tray, or Claude still waiting to connect, the click opens the card as before.
 - Antigravity CLI usage limits now show on the Antigravity marble when idle and on its card: connecting Antigravity also wires `statusLine` in `~/.gemini/antigravity-cli/settings.json` (leaving your own status line alone) so 5-hour and weekly quota meters update whenever `agy` runs.
 - Antigravity subagents, background tasks, and questions now show on your Antigravity marble: subagents stay grouped under their parent conversation with their role and live step instead of spawning separate "Smart Dock" rows, background tasks and plan-to-execution handoffs no longer flash "done" early, and closing questions, subagent questions, `notify_user` blocks, and review prompts turn the marble amber and show on the card.
@@ -112,6 +112,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- A marble's settings no longer stay open over a closed marble. Passing the pointer over a neighbouring marble while the settings were open closed the marble's card and left its settings floating; now the marble stays open until you close its settings.
 - Now playing no longer goes blank when Windows' media service gets stuck. That service can hang for days, and Marbles waited on it forever: the marble showed nothing while a video played, and the card lost its volume slider. Now the volume slider and calls work either way, the card says "Can't see what's playing" and "Restart Windows to fix it" while Windows doesn't answer, and what's playing comes back by itself once it does.
 - Marbles no longer stays hidden after a fullscreen window closes while the Snipping Tool is in front. That screen used to count as fullscreen until Marbles restarted.
 - Your marbles no longer vanish for a few seconds after you pick something in the right-click menu. It happened when the taskbar had focus before you right-clicked, as it does right after you pull a marble off the dock: closing the menu gave focus back to the taskbar, which rose over your marbles. Now they come back on top at once.

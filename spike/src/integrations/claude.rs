@@ -1243,7 +1243,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_usage_shows_when_idle_as_of_its_reading_and_dims_once_old() {
+    fn desktop_usage_shows_when_idle_as_of_its_reading_and_leaves_the_marble_once_old() {
         let now = clock::epoch();
         let mut claude = Claude::default();
         send(&mut claude, "usage", sample(now, 19.0, 36.0));
@@ -1252,9 +1252,11 @@ mod tests {
         assert!(notes(&claude).iter().all(|note| note.starts_with("as of ")), "{:?}", notes(&claude));
         let mut old = Claude::default();
         send(&mut old, "usage", sample(now - 30 * 60, 19.0, 36.0));
-        assert!(old.idle(Instant::now()).is_old(0), "a reading 30 minutes old dims");
+        assert_eq!(old.idle(Instant::now()).summary(), "Calm []", "a reading 30 minutes old leaves the marble");
+        assert_eq!(notes(&old).len(), 2, "the card keeps it");
+        assert!(notes(&old).iter().all(|note| note.starts_with("as of ")), "{:?}", notes(&old));
         let back = restarted(&old);
-        assert!(back.idle(Instant::now()).is_old(0), "it is still a Desktop reading after a restart");
+        assert_eq!(back.idle(Instant::now()).summary(), "Calm []", "it is still a Desktop reading after a restart");
     }
 
     #[test]

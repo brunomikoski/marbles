@@ -980,6 +980,9 @@ impl App {
             self.over_island = true;
             self.sync_rotation();
         }
+        if self.sheet.is_open() {
+            return Ok(());
+        }
         let mut along = x;
         if !self.rails[rail].bar.horizontal() {
             along = y;
