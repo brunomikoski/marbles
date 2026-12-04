@@ -26,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const ANCESTORS: usize = 8;
 const HOSTS: [&str; 2] = ["conhost.exe", "openconsole.exe"];
+const SHELL: &str = "explorer.exe";
 const SELECT_TRIES: usize = 5;
 const SELECT_GAP: Duration = Duration::from_millis(120);
 const WALK_UP: usize = 6;
@@ -91,10 +92,19 @@ pub fn window_pid(name: &str) -> Option<u32> {
     fallback
 }
 
+pub fn app_window(name: &str) -> Option<u32> {
+    let want = name.to_lowercase();
+    processes().into_iter().filter(|(_, entry)| entry.name == want).map(|(pid, _)| pid).find(|pid| window_of(*pid).is_some())
+}
+
 fn focus_window(pid: u32) -> Option<HWND> {
     let table = processes();
     let mut current = pid;
     for _ in 0..ANCESTORS {
+        // An app hidden in the tray has no window of its own; walking on would raise a File Explorer window instead.
+        if table.get(&current).is_some_and(|entry| entry.name == SHELL) {
+            return None;
+        }
         let mut owners = vec![current];
         owners.extend(table.iter().filter(|(_, e)| e.parent == current && HOSTS.contains(&e.name.as_str())).map(|(p, _)| *p));
         if let Some(window) = owners.into_iter().find_map(window_of) {

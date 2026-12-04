@@ -812,6 +812,21 @@ impl<T: Tool> Integration for Agents<T> {
         T::APPS.to_vec()
     }
 
+    fn front(&self) -> Option<u32> {
+        if self.link != Link::Heard {
+            return None;
+        }
+        let last = self
+            .sessions
+            .values()
+            .filter(|session| session.pid != 0 && session.live())
+            .max_by_key(|session| session.finished.map(|f| f.at));
+        if let Some(session) = last {
+            return Some(session.pid);
+        }
+        T::APPS.iter().find_map(|app| process::app_window(app))
+    }
+
     fn open(&mut self, key: &str, _: Instant) -> Action {
         let Some(session) = self.sessions.get_mut(key) else {
             return Action::None;
@@ -1230,6 +1245,18 @@ mod tests {
         assert!(offer(&agents, now).is_none());
         assert_eq!(agents.idle(now).summary(), "Calm []", "the marble goes back to its logo");
         assert_eq!(agents.answer(CONNECT, 0, now), (Action::None, None), "a connected tool is not set up again");
+    }
+
+    #[test]
+    fn a_resting_click_brings_the_last_live_session_forward_once_connected() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let now = Instant::now();
+        let mut agents = reached(temp.path());
+        agents.session("gone").pid = u32::MAX - 3;
+        agents.session("here").pid = std::process::id();
+        assert_eq!(agents.front(), None, "a tool that needs connecting keeps its card");
+        agents.answer(CONNECT, 0, now);
+        assert_eq!(agents.front(), Some(std::process::id()), "the session whose process is gone is skipped");
     }
 
     #[test]

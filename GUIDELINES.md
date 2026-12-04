@@ -20,7 +20,7 @@ These are the rules every island follows. An island never draws its own pixels: 
 
 - **Minimal:** a circle as tall as the capsule, showing the status's first part only (a glyph or a meter). Used on left and right taskbars, in gaps too small for Compact, and for islands waiting their turn.
 - **Compact:** the capsule in the taskbar, with the full list of parts.
-- **Expanded:** the card that rises above the island on hover, on a click when the island shows no item, or by itself for an Attention status or a heads-up outside quiet mode. See "Expanded card" below.
+- **Expanded:** the card that rises above the island on hover, on a click when the island shows no item and has no app window to bring forward, or by itself for an Attention status or a heads-up outside quiet mode. See "Expanded card" below.
 
 ## Parts of a Compact status
 
@@ -53,7 +53,7 @@ One integration can watch many things together: Claude sessions in four projects
 
 ## Expanded card
 
-The card rises above the island on hover, on a click on an island that shows no item, or by itself for an Attention item or a heads-up, never in quiet. The dock lays it out; your body says what goes in it:
+The card rises above the island on hover, on a click on an island that shows no item and has no app window to bring forward, or by itself for an Attention item or a heads-up, never in quiet. The dock lays it out; your body says what goes in it:
 
 - **Rows:** your `items`, most urgent first. Each row is a state dot, the name in bold, its status, and a quiet second line from `activity`. A click runs the row's `open` or `focus` and closes the card.
 - **Agenda:** your `agenda` lines in time order, in three columns: the time in quiet ink, the name, and a quiet note on the right that turns bold while the line is `hot`. A click runs the line's `open` and closes the card.
@@ -67,6 +67,7 @@ Rows come first, an agenda stands where rows would, then tiles. A section with n
 An island that belongs to an app shows only while that app runs. Claude Code belongs to Claude (`claude.exe`); a pushed island names its program with `app`. Widgets belong to no app and always show.
 
 - It also stays while it has something live: a session still working, a prompt waiting. It never leaves while it needs the user.
+- A click on it while it shows no item brings its app to the front: the window of its last session when the dock knows that session's process (an item's `focus`), otherwise the app's own window. The card opens instead when the app's window is hidden (closed to the tray), when the island still needs connecting, or when two merged members each have an app.
 - "Keep on the dock when closed" in its gear panel, or ticking it under Show, keeps it on the dock with its app closed. Unticking it lets it follow its app again.
 - It keeps its place in the row while hidden, so it comes back where the user put it.
 - The dock learns that an app started from Windows' foreground event and that it ended from a wait on the process. It never polls the process list.

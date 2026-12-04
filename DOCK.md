@@ -8,7 +8,7 @@ One per taskbar. It holds widgets: values that are always true and need no actio
 
 ## Expanded card
 
-- Opens when the pointer rests on the island for 300 ms. A click on the island opens the item it shows; with no item showing, the click opens the card. Closes 400 ms after the pointer leaves both the island and the card, or the gear panel over it.
+- Opens when the pointer rests on the island for 300 ms. A click on the island opens the item it shows. With no item showing, it brings the island's app to the front (an AI tool's last session window: its terminal or desktop app), and opens the card when there is no window to raise, the tool still needs connecting, or two merged members each have an app. Closes 400 ms after the pointer leaves both the island and the card, or the gear panel over it.
 - Opens by itself when an item turns Attention, never in quiet: for 7 s when the item carries a prompt, 6 s otherwise, and for as long as the pointer is on it. A prompt card that sinks unanswered pulses the island again; the island stays amber, and while the source holds the prompt (a permission, a question) a hover brings the same card back.
 - One card at a time. When the pointer moves on to another island while a card is open, the open card sinks back into its own island at once, and the new island's card rises from the new island. A card never slides sideways from one island to the next.
 - Rises above the island (below it on a top taskbar) in the same glass. The card's glass stays neutral; tone colours only each row's dot.

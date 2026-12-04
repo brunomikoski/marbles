@@ -649,6 +649,26 @@ fn an_app_island_waits_for_its_app_unless_kept() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_click_on_a_resting_app_island_brings_its_app_forward_instead_of_the_card() {
+    let mut app = Command::new("charmap.exe").spawn().expect("start Character Map");
+    let dock = Dock::start();
+    let body = json!({ "kind": "own", "title": "Map", "app": "charmap.exe",
+        "tone": "calm", "parts": [["glyph", "spark"], ["title", "Map"]] });
+    let run = dock.send("island/map", body);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the map island on the taskbar", |s| !island(s, "island/map")["rect"].is_null());
+    let rect = rect_of(&state, "island/map");
+    pointer(&dock, "down", Some(((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2)));
+    let state = pointer(&dock, "up", None);
+    let _ = app.kill();
+    let _ = app.wait();
+    assert_eq!(state["card"]["open"], false, "the click went to Character Map, not the card: {state}");
+    let log = std::fs::read_to_string(std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.log")));
+    assert!(log.unwrap_or_default().contains(&format!("resting click: pid {} raised=true", app.id())));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_card_opens_closes_and_shoots() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));

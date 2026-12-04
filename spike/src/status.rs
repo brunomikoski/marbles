@@ -8,6 +8,7 @@ use crate::draw::Rgba;
 use crate::fetch::Fetch;
 use crate::icon::Icon;
 use crate::inbox::Reply;
+use crate::process;
 use crate::settings::Field;
 
 pub const TEXT_LIMIT: usize = 18;
@@ -396,6 +397,9 @@ pub trait Integration {
     fn submit(&mut self, _: &str, _: Value, _: Instant) {}
     fn apps(&self) -> Vec<&str> {
         Vec::new()
+    }
+    fn front(&self) -> Option<u32> {
+        self.apps().into_iter().find_map(process::app_window)
     }
     fn wake(&self, now: Instant) -> Option<Duration>;
     fn backdate(&mut self, _: Duration, _: Instant) {}

@@ -1090,13 +1090,28 @@ impl App {
             return Ok(());
         }
         let Some(key) = self.lanes.get(self.focus).and_then(|lane| lane.current.clone()) else {
-            if self.card.open {
-                return self.close_card();
-            }
-            return self.open_card();
+            return self.click_resting();
         };
         self.close_card()?;
         self.open(&key)
+    }
+
+    fn click_resting(&mut self) -> Result<()> {
+        let fronts: Vec<u32> = self.members(self.focus).into_iter().filter_map(|index| self.sources[index].front()).collect();
+        let was_open = self.card.open;
+        if let [pid] = fronts[..] {
+            self.close_card()?;
+            let raised = process::focus(pid);
+            note!("resting click: pid {pid} raised={raised}");
+            if raised || was_open {
+                return Ok(());
+            }
+            return self.open_card();
+        }
+        if was_open {
+            return self.close_card();
+        }
+        self.open_card()
     }
 
     fn click_card(&mut self, x: f32, y: f32) -> Result<()> {

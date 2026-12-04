@@ -254,6 +254,15 @@ fn a_click_opens_the_session<S: Script>() -> Option<()> {
     Some(())
 }
 
+fn a_resting_click_brings_the_session_forward<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Finish)?;
+    let pid = run.island.sessions.get(S::KEY).map(|session| session.pid).filter(|pid| *pid != 0)?;
+    assert_eq!(run.island.front(), Some(pid), "{}", S::T::TITLE);
+    Some(())
+}
+
 fn connects_without_powershell<S: Script>() -> Option<()> {
     let mut run = Run::<S>::new();
     let dir = run.temp.path().join("config");
@@ -274,7 +283,7 @@ fn connects_without_powershell<S: Script>() -> Option<()> {
 }
 
 fn gaps<S: Script>() -> Vec<&'static str> {
-    let scenarios: [(&str, Scenario); 17] = [
+    let scenarios: [(&str, Scenario); 18] = [
         ("works then finishes", works_then_finishes::<S>),
         ("shows the running command", shows_the_running_command::<S>),
         ("follows the plan", follows_the_plan::<S>),
@@ -291,6 +300,7 @@ fn gaps<S: Script>() -> Vec<&'static str> {
         ("usage shows as meters", usage_shows_as_meters::<S>),
         ("a full window says the limit is reached", a_full_window_says_the_limit_is_reached::<S>),
         ("a click opens the session", a_click_opens_the_session::<S>),
+        ("a resting click brings the session forward", a_resting_click_brings_the_session_forward::<S>),
         ("connects without PowerShell", connects_without_powershell::<S>),
     ];
     scenarios.into_iter().filter(|(_, scenario)| scenario().is_none()).map(|(name, _)| name).collect()
@@ -502,7 +512,8 @@ fn codex_matches_claude_code_but_for_its_gaps() {
             "a subagent's question needs you",
             "a question is answered from the island",
             "a permission is answered from the island",
-            "a failure shows red"
+            "a failure shows red",
+            "a resting click brings the session forward"
         ]
     );
 }

@@ -155,7 +155,7 @@ ${command(prompt)}
 <h2>Use your marbles</h2>
 <ul class="facts">
 <li><b>Hover</b> a marble and its card rises with more: every city, the day's meetings, your Claude and Codex chats, a player for what's playing.</li>
-<li><b>Click</b> to open what it shows: the meeting's link, the Claude session, the price page.</li>
+<li><b>Click</b> to open what it shows: the meeting's link, the Claude session, the price page. With nothing to show, a click on Claude, Codex or Antigravity brings that app to the front.</li>
 <li><b>Drag</b> a marble along the taskbar to move it, even to another screen. Drop it on another marble to merge the two; press and hold a merged one for half a second to pull one back out. Pull a marble up off the taskbar and let go to take it off; right-click, Show brings it back.</li>
 <li><b>The gear</b> at the top right of a card holds that marble's settings: the cities, the coins and currencies, which calendars show.</li>
 <li><b>Now playing</b> follows any app that plays: Spotify, a YouTube tab, VLC. While Meet, Teams, Zoom or any other app has your microphone on, it shows "On a call" instead.</li>
