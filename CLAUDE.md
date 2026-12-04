@@ -8,7 +8,7 @@ Run these from `spike/`.
 
 - Build: `cargo build --release`. Quit the running dock first (`./target/release/marbles-cli.exe quit`): Windows locks the exe while it runs.
 - Run: `./target/release/Marbles.exe`. The log is `target/release/marbles.log`.
-- Before every commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. CI runs the same (`.github/workflows/ci.yml`).
+- Before every commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. CI runs the same, but only on pull requests and by hand (`gh workflow run CI`), so on a straight push to `main` your local run is the only check.
 - Before a release, on a Windows desktop: `cargo test --release -- --include-ignored`. It starts test docks beside the real one and spends one short turn each of the real Claude Code, Codex and Antigravity CLIs, so all three must be installed and signed in.
 - Drive a running dock: `./target/release/marbles-cli.exe help`. Fake any marble state at `http://127.0.0.1:47821/panel`.
 

@@ -1,12 +1,7 @@
 name: Server
 
 on:
-  push:
-    branches: [main, develop]
-    paths:
-      - 'server/**'
-      - 'showcase/**'
-      - '.github/workflows/server.yml'
+  workflow_dispatch:
   pull_request:
     branches: [main, develop]
     paths:
