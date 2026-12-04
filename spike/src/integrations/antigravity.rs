@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 
+use crate::clock;
 use crate::draw::Rgba;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
@@ -14,6 +15,7 @@ use crate::integrations::agent::{folder, running, short, text, Agents, Data, Mar
 use crate::process;
 use crate::setup::{self, Saved};
 use crate::status::Action;
+use crate::zone::days_from_civil;
 
 static LOGO: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(include_str!("../../assets/icons/antigravity.path"), Rule::NonZero));
 const BLUE: Rgba = Rgba(0.420, 0.643, 1.0, 1.0);
@@ -108,8 +110,12 @@ impl Tool for Hooks {
     fn hear(agy: &mut Antigravity, route: &str, query: &str, input: &Value, reply: Reply, now: Instant) {
         if route == "event" {
             hook(agy, input, query_pid(query), now);
-        } else if route == "status" {
-            learn_limits(agy, input);
+            reply.send("ok".into());
+            return;
+        }
+        if route == "status" {
+            reply.send(status_line(agy, input));
+            return;
         }
         reply.send("ok".into());
     }
@@ -186,11 +192,159 @@ fn titled(session: &mut Session<Hooks>, id: &str) {
     }
 }
 
+fn status_line(agy: &mut Antigravity, input: &Value) -> String {
+    learn_limits(agy, input);
+    let mut line = Vec::new();
+    let model = text(&input["model"], "display_name").trim();
+    if !model.is_empty() {
+        line.push(model.to_string());
+    }
+    if let Some(used) = input["context_window"]["used_percentage"].as_f64().filter(|v| v.is_finite()) {
+        line.push(format!("ctx {used:.0}%"));
+    }
+    if let Some(w) = agy.window(FIVE_HOURS) {
+        line.push(format!("5h {:.0}% until {}", w.used, clock::local_time(w.resets)));
+    }
+    if let Some(w) = agy.window(SEVEN_DAYS) {
+        line.push(format!("7d {:.0}%", w.used));
+    }
+    line.join(" \u{b7} ")
+}
+
 fn learn_limits(agy: &mut Antigravity, event: &Value) {
     let limits = if !event["rate_limits"].is_null() { &event["rate_limits"] } else { &event["rateLimits"] };
     let five = Window::read(FIVE_HOURS, &limits["five_hour"]).or_else(|| Window::read(FIVE_HOURS, &limits["fiveHour"]));
     let seven = Window::read(SEVEN_DAYS, &limits["seven_day"]).or_else(|| Window::read(SEVEN_DAYS, &limits["sevenDay"]));
-    agy.limits(five.into_iter().chain(seven));
+    agy.limits(five.into_iter().chain(seven).chain(quota_windows(event, clock::epoch())));
+}
+
+fn quota_windows(event: &Value, now: u64) -> Vec<Window> {
+    let Some(buckets) = event["quota"].as_object() else {
+        return Vec::new();
+    };
+    let model_id = text(&event["model"], "id").trim().to_ascii_lowercase();
+    let prefer_gemini = (!model_id.is_empty()).then(|| model_id.starts_with("gemini"));
+    let mut five: Option<(bool, Window)> = None;
+    let mut seven: Option<(bool, Window)> = None;
+    for (key, bucket) in buckets {
+        if bucket["disabled"].as_bool() == Some(true) {
+            continue;
+        }
+        let used = ["remaining_fraction", "remainingFraction"]
+            .iter()
+            .find_map(|k| bucket[*k].as_f64())
+            .filter(|v| v.is_finite())
+            .map(|rem| ((1.0 - rem.clamp(0.0, 1.0)) * 100.0) as f32)
+            .or_else(|| {
+                ["used_percentage", "usedPercentage", "used_percent"]
+                    .iter()
+                    .find_map(|k| bucket[*k].as_f64())
+                    .filter(|v| v.is_finite())
+                    .map(|used| used.clamp(0.0, 100.0) as f32)
+            });
+        let Some(used) = used else {
+            continue;
+        };
+        let resets = ["reset_time", "resetTime"]
+            .iter()
+            .find_map(|k| bucket[*k].as_str())
+            .and_then(parse_rfc3339)
+            .or_else(|| {
+                ["reset_in_seconds", "resetInSeconds"]
+                    .iter()
+                    .find_map(|k| bucket[*k].as_f64())
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .map(|secs| now.saturating_add(secs as u64))
+            })
+            .or_else(|| {
+                ["resets_at", "resetsAt"]
+                    .iter()
+                    .find_map(|k| bucket[*k].as_f64())
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .map(|at| at as u64)
+            });
+        let Some(resets) = resets else {
+            continue;
+        };
+        let lower = key.to_ascii_lowercase();
+        let minutes = if lower.contains("week") || lower.contains("7d") {
+            SEVEN_DAYS
+        } else if lower.contains("5h") || lower.contains("five") || lower.contains("short") || resets.saturating_sub(now) <= 6 * 3600 {
+            FIVE_HOURS
+        } else {
+            SEVEN_DAYS
+        };
+        let matches_model = prefer_gemini.is_some_and(|want| want == lower.contains("gemini"));
+        let candidate = Window { minutes, used, resets };
+        let slot = if minutes == FIVE_HOURS { &mut five } else { &mut seven };
+        let replace = slot.as_ref().is_none_or(|(best_match, best)| (matches_model, used) > (*best_match, best.used));
+        if replace {
+            *slot = Some((matches_model, candidate));
+        }
+    }
+    five.into_iter().chain(seven).map(|(_, window)| window).collect()
+}
+
+fn parse_ascii_digits(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(bytes).ok()?.parse().ok()
+}
+
+fn parse_rfc3339(text: &str) -> Option<u64> {
+    let trimmed = text.trim();
+    let b = trimmed.as_bytes();
+    if b.len() < 20 {
+        return None;
+    }
+    if b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let year = parse_ascii_digits(&b[0..4])? as i32;
+    let month = parse_ascii_digits(&b[5..7])?;
+    let day = parse_ascii_digits(&b[8..10])?;
+    let hour = parse_ascii_digits(&b[11..13])?;
+    let minute = parse_ascii_digits(&b[14..16])?;
+    let second = parse_ascii_digits(&b[17..19])?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let mut idx = 19;
+    if b.get(idx) == Some(&b'.') {
+        idx += 1;
+        let start = idx;
+        while b.get(idx).is_some_and(u8::is_ascii_digit) {
+            idx += 1;
+        }
+        if idx == start {
+            return None;
+        }
+    }
+    let tz = &b[idx..];
+    let offset = match tz {
+        b"Z" | b"z" => 0i64,
+        [sign @ (b'+' | b'-'), rest @ ..] => {
+            let (oh, om) = match rest {
+                [h1, h2, b':', m1, m2] => (parse_ascii_digits(&[*h1, *h2])?, parse_ascii_digits(&[*m1, *m2])?),
+                [h1, h2, m1, m2] => (parse_ascii_digits(&[*h1, *h2])?, parse_ascii_digits(&[*m1, *m2])?),
+                _ => return None,
+            };
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            let secs = oh as i64 * 3600 + om as i64 * 60;
+            if *sign == b'+' {
+                secs
+            } else {
+                -secs
+            }
+        }
+        _ => return None,
+    };
+    let days = days_from_civil(year, month, day);
+    let secs = days * 86_400 + hour as i64 * 3600 + minute as i64 * 60 + second.min(59) as i64 - offset;
+    u64::try_from(secs).ok()
 }
 
 fn steps(args: &Value) -> Option<Vec<Step>> {
@@ -939,7 +1093,7 @@ mod tests {
     use super::*;
     use crate::inbox;
     use crate::integrations::agent::{KEPT, LIT};
-    use crate::status::{Integration, Item, Part, Tone};
+    use crate::status::{Integration, Item, Part, Section, Tone};
 
     fn send(agy: &mut Antigravity, body: Value, now: Instant) -> String {
         let (reply, answer) = inbox::reply();
@@ -1548,10 +1702,66 @@ mod tests {
         assert_eq!(only(&agy, now).ask.as_ref().map(|a| a.text.as_str()), Some("First? (+1 more)"));
     }
 
+    #[test]
+    fn quota_status_line_parses_antigravity_buckets_and_formats_reply() {
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        let (reply, answer) = inbox::reply();
+        let payload = json!({
+            "model": { "id": "gemini-3.8-flash", "display_name": "Gemini 3.8 Flash" },
+            "context_window": { "used_percentage": 14.2 },
+            "quota": {
+                "gemini-5h": { "remaining_fraction": 0.38, "reset_time": "2099-06-14T20:30:44Z" },
+                "gemini-weekly": { "remaining_fraction": 0.16, "reset_time": "2099-06-19T00:21:02Z" },
+                "3p-5h": { "remaining_fraction": 0.90, "reset_time": "2099-06-14T21:00:00Z" },
+                "disabled-5h": { "remaining_fraction": 0.0, "reset_time": "2099-06-14T21:00:00Z", "disabled": true }
+            }
+        });
+        agy.receive("status", payload.to_string().as_bytes(), reply, now);
+        let line = answer.recv().unwrap();
+        assert!(line.contains("Gemini 3.8 Flash"), "{line}");
+        assert!(line.contains("ctx 14%"), "{line}");
+        assert!(line.contains("5h 62% until "), "{line}");
+        assert!(line.contains("7d 84%"), "{line}");
+
+        let idle = agy.idle(now);
+        assert!(idle.parts.iter().any(|p| matches!(p, Part::Usage(u) if (*u - 0.62).abs() < 0.01)));
+        assert_eq!(idle.summary(), "Calm [5h · 62%]");
+        let Section::Meters(meters) = &agy.sections(now)[1] else {
+            panic!("expected usage meters section");
+        };
+        let shown: Vec<(&str, &str)> = meters.iter().map(|m| (m.label.as_str(), m.value.as_str())).collect();
+        assert_eq!(shown, [("5-hour", "62%"), ("Weekly", "84%")]);
+
+        let (reply, answer) = inbox::reply();
+        let non_gemini = json!({
+            "model": { "id": "claude-sonnet-4-6", "display_name": "Claude Sonnet" },
+            "quota": {
+                "gemini-5h": { "remaining_fraction": 0.80, "reset_in_seconds": 1800 },
+                "3p-5h": { "remaining_fraction": 0.55, "reset_in_seconds": 1800 }
+            }
+        });
+        agy.receive("status", non_gemini.to_string().as_bytes(), reply, now);
+        let line = answer.recv().unwrap();
+        assert!(line.contains("5h 45% until "), "{line}");
+    }
+
+    #[test]
+    fn parse_rfc3339_handles_z_fractional_and_offsets() {
+        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_rfc3339("2026-12-04T15:00:00.123456Z"), parse_rfc3339("2026-12-04T15:00:00Z"));
+        assert_eq!(parse_rfc3339("2026-12-04T12:00:00-03:00"), parse_rfc3339("2026-12-04T15:00:00Z"));
+        assert_eq!(parse_rfc3339("2026-12-04T17:00:00+0200"), parse_rfc3339("2026-12-04T15:00:00Z"));
+        for bad in ["", "2026-12-04", "2026-13-01T00:00:00Z", "2026-12-04T25:00:00Z", "2026-12-04T12:00:00.Z", "2026-12-04T12:00:00Zextra"]
+        {
+            assert_eq!(parse_rfc3339(bad), None, "{bad}");
+        }
+    }
+
     mod prop {
         use proptest::prelude::*;
 
-        use super::parse_sender;
+        use super::{days_from_civil, parse_rfc3339, parse_sender};
 
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(128))]
@@ -1575,6 +1785,27 @@ mod tests {
                         prop_assert_eq!(parsed.as_deref(), Some(id.as_str()));
                     }
                 }
+            }
+
+            #[test]
+            fn parse_rfc3339_never_panics_and_matches_utc_math(
+                arbitrary in ".*",
+                year in 1970i32..=2100,
+                month in 1u32..=12,
+                day in 1u32..=28,
+                hour in 0u32..=23,
+                minute in 0u32..=59,
+                second in 0u32..=59,
+                off_h in 0i64..=23,
+                off_m in 0i64..=59,
+                plus in any::<bool>(),
+            ) {
+                let _ = parse_rfc3339(&arbitrary);
+                let sign = if plus { '+' } else { '-' };
+                let formatted = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{sign}{off_h:02}:{off_m:02}");
+                let offset = (if plus { 1 } else { -1 }) * (off_h * 3600 + off_m * 60);
+                let expected = days_from_civil(year, month, day) * 86_400 + hour as i64 * 3600 + minute as i64 * 60 + second as i64 - offset;
+                prop_assert_eq!(parse_rfc3339(&formatted), u64::try_from(expected).ok());
             }
         }
     }

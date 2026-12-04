@@ -73,16 +73,67 @@ pub fn antigravity_folder() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".gemini").join("config"))
 }
 
+fn antigravity_cli_folder(dir: &Path) -> Option<PathBuf> {
+    dir.parent().map(|parent| parent.join("antigravity-cli")).filter(|cli| cli.is_dir())
+}
+
 pub fn antigravity(dir: &Path, port: u16) -> Result<Saved, String> {
-    let (saved, _) = rewrite(dir, "hooks.json", "Antigravity", "Antigravity", |hooks| antigravity_connect(hooks, port))?;
-    Ok(saved)
+    let (hooks_saved, _) = rewrite(dir, "hooks.json", "Antigravity", "Antigravity", |hooks| antigravity_connect(hooks, port))?;
+    if let Some(cli) = antigravity_cli_folder(dir) {
+        let (cli_saved, _) =
+            rewrite(&cli, "settings.json", "Antigravity CLI", "Antigravity", |settings| antigravity_status_connect(settings, port))?;
+        if hooks_saved == Saved::Already {
+            return Ok(cli_saved);
+        }
+    }
+    Ok(hooks_saved)
 }
 
 pub fn antigravity_missing(dir: &Path, port: u16) -> bool {
     if !dir.is_dir() {
         return false;
     }
-    unhooked(&dir.join("hooks.json"), |hooks| antigravity_hooked(hooks, port))
+    if unhooked(&dir.join("hooks.json"), |hooks| antigravity_hooked(hooks, port)) {
+        return true;
+    }
+    let Some(cli) = antigravity_cli_folder(dir) else {
+        return false;
+    };
+    unhooked(&cli.join("settings.json"), |settings| antigravity_status_ok(settings, port))
+}
+
+fn antigravity_status_command(port: u16) -> String {
+    // Antigravity CLI disables statusLine after 30 consecutive non-zero exits; swallow dock-closed failures.
+    format!("curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:{port}/antigravity/status\" 2>NUL & exit /b 0")
+}
+
+fn antigravity_status_line(port: u16) -> Value {
+    json!({ "type": "command", "command": antigravity_status_command(port), "enabled": true })
+}
+
+fn antigravity_status_connect(settings: &mut Value, port: u16) -> Option<StatusLine> {
+    let inbox = format!("127.0.0.1:{port}/antigravity/");
+    let settings = settings.as_object_mut()?;
+    let theirs = settings.get("statusLine").and_then(|line| line["command"].as_str()).is_some_and(|command| !command.contains(&inbox));
+    if theirs {
+        return Some(StatusLine::Theirs);
+    }
+    settings.insert("statusLine".into(), antigravity_status_line(port));
+    Some(StatusLine::Ours)
+}
+
+fn antigravity_status_ok(settings: &Value, port: u16) -> bool {
+    let Some(line) = settings.get("statusLine").filter(|value| !value.is_null()) else {
+        return false;
+    };
+    let Some(command) = line["command"].as_str() else {
+        return false;
+    };
+    let inbox = format!("127.0.0.1:{port}/antigravity/");
+    if !command.contains(&inbox) {
+        return true;
+    }
+    command == antigravity_status_command(port) && line["enabled"] != false
 }
 
 fn unhooked(file: &Path, hooked: impl Fn(&Value) -> bool) -> bool {
@@ -559,5 +610,34 @@ mod tests {
             assert_eq!(std::fs::read_to_string(dir.join("hooks.json")).unwrap(), broken);
             assert!(!dir.join("hooks.json.bak-smartdock2").exists());
         }
+    }
+
+    #[test]
+    fn antigravity_connects_cli_status_line_when_cli_folder_exists_and_keeps_user_status_line() {
+        let temp = home();
+        let dir = temp.path().join(".gemini").join("config");
+        let cli = temp.path().join(".gemini").join("antigravity-cli");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&cli).unwrap();
+        assert_eq!(antigravity(&dir, PORT), Ok(Saved::Fresh));
+        assert!(!antigravity_missing(&dir, PORT));
+
+        let settings: Value = serde_json::from_str(&std::fs::read_to_string(cli.join("settings.json")).unwrap()).unwrap();
+        let command = settings["statusLine"]["command"].as_str().unwrap();
+        assert!(command.contains("127.0.0.1:47821/antigravity/status"), "{command}");
+        assert!(command.ends_with("2>NUL & exit /b 0"), "{command}");
+        assert_eq!(settings["statusLine"]["enabled"], true);
+        assert_eq!(antigravity(&dir, PORT), Ok(Saved::Already));
+
+        let mut disabled = settings.clone();
+        disabled["statusLine"]["enabled"] = json!(false);
+        std::fs::write(cli.join("settings.json"), disabled.to_string()).unwrap();
+        assert!(antigravity_missing(&dir, PORT));
+        assert_eq!(antigravity(&dir, PORT), Ok(Saved::Backed("settings.json.bak-smartdock1".into())));
+        assert!(!antigravity_missing(&dir, PORT));
+
+        std::fs::write(cli.join("settings.json"), r#"{"statusLine":{"command":"my-status"}}"#).unwrap();
+        assert!(!antigravity_missing(&dir, PORT), "a user's own statusLine counts as connected");
+        assert_eq!(antigravity(&dir, PORT), Ok(Saved::Already));
     }
 }
