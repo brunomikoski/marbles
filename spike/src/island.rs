@@ -16,10 +16,9 @@ use crate::draw::{Item, Painter, Rgba};
 use crate::glass::{argb, ms, Blur, Motion, BLUR_AMOUNT};
 use crate::spot;
 use crate::status::{Glyph, Part, Status, Tone, TEXT_LIMIT};
-use crate::tally::Tally;
+use crate::tally::{self, Tally};
 
 const LEAVE_AFTER: Duration = Duration::from_millis(400);
-const COUNT: Duration = Duration::from_millis(700);
 const SWAP_BLUR: f32 = 5.0;
 const BLUR_ROOM: f32 = 10.0;
 const USAGE_WARN: f32 = 0.8;
@@ -126,7 +125,7 @@ impl Island {
         let Some((tally, start)) = &self.tally else {
             return Ok(());
         };
-        let mut progress = now.saturating_duration_since(*start).as_secs_f32() / COUNT.as_secs_f32();
+        let mut progress = tally::progress(*start, now);
         if !seen {
             progress = 1.0;
         }

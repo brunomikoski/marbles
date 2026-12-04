@@ -8,8 +8,8 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    AnimationIterationBehavior, CompositionColorBrush, CompositionObject, CompositionRoundedRectangleGeometry, CompositionStrokeCap,
-    Compositor, ContainerVisual, ShapeVisual, SpriteVisual,
+    AnimationIterationBehavior, CompositionColorBrush, CompositionObject, CompositionRoundedRectangleGeometry, CompositionSpriteShape,
+    CompositionStrokeCap, Compositor, ContainerVisual, ShapeVisual, SpriteVisual,
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -18,6 +18,7 @@ use crate::glass::{argb, color, ms, Motion};
 use crate::icon::Icon;
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{Ask, Compose, Delivery, Glyph, Item, Meter, Note, Outcome, Pager, Part, Player, Section, Slot, Tile, Timeline, Tone};
+use crate::tally::{self, Digits};
 
 const MIN_WIDTH: f32 = 280.0;
 const ASK_WIDTH: f32 = 360.0;
@@ -329,16 +330,54 @@ struct Planned {
 struct PlannedTile {
     key: String,
     label: draw::Line,
-    value: draw::Line,
-    note: Option<draw::Line>,
+    value: Figure,
+    note: Option<Figure>,
     dot: Option<(Rgba, bool)>,
 }
 
 struct PlannedMeter {
     label: draw::Line,
-    value: draw::Line,
-    note: draw::Line,
+    value: Figure,
+    note: Figure,
     used: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Face {
+    Big,
+    Small,
+    Bold,
+}
+
+impl Face {
+    fn item(self, text: String, color: Rgba) -> draw::Item {
+        match self {
+            Face::Big => draw::Item::Big(text, color),
+            Face::Small => draw::Item::Small(text, color),
+            Face::Bold => draw::Item::Text { text, bold: true, color },
+        }
+    }
+}
+
+struct Figure {
+    key: String,
+    text: String,
+    line: draw::Line,
+    face: Face,
+    color: Rgba,
+    used: Option<f32>,
+}
+
+struct Counter {
+    key: String,
+    shown: String,
+    rolling: Option<(Digits, Instant)>,
+    face: Face,
+    color: Rgba,
+    height: f32,
+    at: Vector2,
+    holder: ContainerVisual,
+    used: Option<f32>,
 }
 
 struct PlannedNote {
@@ -433,6 +472,7 @@ pub struct Card {
     gear: Option<GearSpot>,
     chip: Option<Chip>,
     clock: Option<Clock>,
+    counters: Vec<Counter>,
     held: Option<Held>,
     art: RefCell<KnownArt>,
     hot: Option<usize>,
@@ -469,6 +509,7 @@ impl Card {
             gear: None,
             chip: None,
             clock: None,
+            counters: Vec::new(),
             held: None,
             art: RefCell::new(None),
             hot: None,
@@ -549,6 +590,7 @@ impl Card {
         let mut chip = None;
         let mut clock = None;
         let mut field = None;
+        let mut counters = Vec::new();
         let size = match (&content.asked, &content.noted) {
             (Some(asked), _) => {
                 let (size, made) = self.question(&sheet, asked, &mut spots, &mut buttons)?;
@@ -556,10 +598,13 @@ impl Card {
                 size
             }
             (None, Some(noted)) => self.notice(&sheet, noted, &mut spots)?,
-            (None, None) => self.list(&sheet, &content, slide, &mut spots, &mut buttons, &mut gear, &mut clock, &mut field)?,
+            (None, None) => {
+                self.list(&sheet, &content, slide, &mut spots, &mut buttons, &mut gear, &mut clock, &mut field, &mut counters)?
+            }
         };
         self.install(sheet, spots, buttons, gear, chip, size)?;
         self.clock = clock;
+        self.counters = counters;
         self.landed |= delivered(Some(&content)) && !delivered(self.content.as_ref());
         self.content = Some(content);
         self.field = field;
@@ -749,6 +794,7 @@ impl Card {
         gear: &mut Option<GearSpot>,
         clock: &mut Option<Clock>,
         field: &mut Option<Field>,
+        counters: &mut Vec<Counter>,
     ) -> Result<Vector2> {
         let s = self.scale;
         let line_h = self.painter.line_height();
@@ -813,9 +859,9 @@ impl Card {
             y = match block {
                 Block::Rows(rows) => self.rows(&body, rows, y, width, spots, buttons)?,
                 Block::Agenda(slots, more) => self.agenda(&body, slots, more, y, width, spots)?,
-                Block::Tiles(tiles) => self.tiles(&body, tiles, y, width, spots)?,
+                Block::Tiles(tiles) => self.tiles(&body, tiles, y, width, spots, counters)?,
                 Block::Notes(notes, dot) => self.notes(&body, notes, &dot, y, width, spots)?,
-                Block::Meters(meters) => self.meters(&body, meters, y, width)?,
+                Block::Meters(meters) => self.meters(&body, meters, y, width, counters)?,
                 Block::Player(player) => self.player(&body, *player, y, width, spots, buttons, clock)?,
                 Block::Compose(planned) => self.compose(&body, *planned, y, width, spots, buttons, field)?,
             };
@@ -1082,6 +1128,97 @@ impl Card {
         self.clock.as_ref().is_some_and(|clock| clock.playing)
     }
 
+    pub fn painted(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.counters.iter().map(|counter| (counter.key.as_str(), counter.shown.as_str()))
+    }
+
+    pub fn rolling(&self) -> bool {
+        self.counters.iter().any(|counter| counter.rolling.is_some())
+    }
+
+    pub fn roll(&mut self, now: Instant) -> Result<()> {
+        let mut counters = std::mem::take(&mut self.counters);
+        let mut drawn = Ok(());
+        for counter in &mut counters {
+            let Some((digits, start)) = &counter.rolling else {
+                continue;
+            };
+            let mut progress = tally::progress(*start, now);
+            if !self.open {
+                progress = 1.0;
+            }
+            let text = digits.at(progress);
+            if progress >= 1.0 {
+                counter.rolling = None;
+            }
+            if text == counter.shown {
+                continue;
+            }
+            counter.shown = text;
+            drawn = drawn.and(self.draw_figure(counter));
+        }
+        self.counters = counters;
+        drawn
+    }
+
+    fn shown(&self, key: &str) -> Option<&Counter> {
+        if !self.open {
+            return None;
+        }
+        self.counters.iter().find(|counter| counter.key == key)
+    }
+
+    fn figure(&self, sheet: &ContainerVisual, figure: Figure, at: Vector2, counters: &mut Vec<Counter>) -> Result<()> {
+        let holder = self.comp.CreateContainerVisual()?;
+        sheet.Children()?.InsertAtTop(&holder)?;
+        let rolling = self.shown(&figure.key).and_then(|old| Digits::between(&old.shown, &figure.text));
+        let mut counter = Counter {
+            key: figure.key,
+            shown: figure.text,
+            rolling: None,
+            face: figure.face,
+            color: figure.color,
+            height: figure.line.height,
+            at,
+            holder,
+            used: figure.used,
+        };
+        match rolling {
+            None => self.put(&counter.holder, &figure.line, at.X, at.Y)?,
+            Some(digits) => {
+                counter.shown = digits.at(0.0);
+                counter.rolling = Some((digits, Instant::now()));
+                self.draw_figure(&counter)?;
+            }
+        }
+        counters.push(counter);
+        Ok(())
+    }
+
+    fn draw_figure(&self, counter: &Counter) -> Result<()> {
+        counter.holder.Children()?.RemoveAll()?;
+        let line = self.painter.line(&[counter.face.item(counter.shown.clone(), counter.color)], counter.height)?;
+        self.put(&counter.holder, &line, counter.at.X, counter.at.Y)
+    }
+
+    fn grow(&self, bar: &ShapeVisual, from: f32, to: f32) -> Result<()> {
+        let height = bar.Size()?.Y;
+        let shape: CompositionSpriteShape = bar.Shapes()?.GetAt(0)?.cast()?;
+        let geometry = shape.Geometry()?;
+        bar.SetSize(Vector2::new(from.max(to), height))?;
+        let ease = self.comp.CreateCubicBezierEasingFunction(Vector2::new(0.33, 1.0), Vector2::new(0.68, 1.0))?;
+        let size = self.comp.CreateVector2KeyFrameAnimation()?;
+        size.InsertKeyFrame(0.0, Vector2::new(from, height))?;
+        size.InsertKeyFrameWithEasingFunction(1.0, Vector2::new(to, height), &ease)?;
+        size.SetDuration(ms(tally::COUNT.as_millis() as u32))?;
+        geometry.StartAnimation(h!("Size"), &size)
+    }
+
+    fn plan_figure(&self, key: String, text: String, face: Face, color: Rgba, height: f32) -> Result<Figure> {
+        let line = self.painter.line(&[face.item(text.clone(), color)], height)?;
+        Ok(Figure { key, text, line, face, color, used: None })
+    }
+
     fn draw_elapsed(&self, holder: &ContainerVisual, text: &str, left: f32, top: f32) -> Result<()> {
         holder.Children()?.RemoveAll()?;
         let line = self.painter.line(&[draw::Item::Small(text.to_string(), self.palette.ink2)], (TIME_H * self.scale).ceil())?;
@@ -1147,8 +1284,8 @@ impl Card {
             }
             Block::Tiles(tiles) => {
                 let columns = tiles.len().clamp(1, TILE_COLUMNS) as f32;
-                let note = |tile: &PlannedTile| tile.note.as_ref().map_or(0.0, |note| note.width);
-                let column = tiles.iter().map(|t| t.label.width.max(t.value.width).max(note(t))).fold(0.0, f32::max);
+                let note = |tile: &PlannedTile| tile.note.as_ref().map_or(0.0, |note| note.line.width);
+                let column = tiles.iter().map(|t| t.label.width.max(t.value.line.width).max(note(t))).fold(0.0, f32::max);
                 let inner = column + (TILE_PAD * s).round() * 2.0;
                 (INSET * s).round() * 2.0 + inner * columns + (TILE_GAP * s).round() * (columns - 1.0)
             }
@@ -1158,8 +1295,8 @@ impl Card {
                 let gaps = (METER_GAP * s).round() * 3.0;
                 pad * 2.0
                     + widest(|m| m.label.width)
-                    + widest(|m| m.value.width)
-                    + widest(|m| m.note.width)
+                    + widest(|m| m.value.line.width)
+                    + widest(|m| m.note.line.width)
                     + gaps
                     + (METER_MIN_BAR * s).round()
             }
@@ -1383,7 +1520,15 @@ impl Card {
         Ok(y)
     }
 
-    fn tiles(&self, sheet: &ContainerVisual, tiles: Vec<PlannedTile>, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
+    fn tiles(
+        &self,
+        sheet: &ContainerVisual,
+        tiles: Vec<PlannedTile>,
+        top: f32,
+        width: f32,
+        spots: &mut Vec<Spot>,
+        counters: &mut Vec<Counter>,
+    ) -> Result<f32> {
         let s = self.scale;
         let inset = (INSET * s).round();
         let gap = (TILE_GAP * s).round();
@@ -1413,16 +1558,16 @@ impl Card {
                 let at = left + column - tile_pad - dot - (slot - dot) / 2.0;
                 self.dot(sheet, at, y + tile_pad + tile.label.height / 2.0, tone, breathe)?;
             }
-            self.put(sheet, &tile.value, x, y + tile_pad + small)?;
-            if let Some(note) = &tile.note {
-                self.put(sheet, note, x, y + tile_pad + small + big)?;
+            self.figure(sheet, tile.value, Vector2::new(x, y + tile_pad + small), counters)?;
+            if let Some(note) = tile.note {
+                self.figure(sheet, note, Vector2::new(x, y + tile_pad + small + big), counters)?;
             }
             spots.push(Spot { left, top: y, width: column, height, hit: Some(Hit::Open(tile.key)) });
         }
         Ok(y + height)
     }
 
-    fn meters(&self, sheet: &ContainerVisual, meters: Vec<PlannedMeter>, top: f32, width: f32) -> Result<f32> {
+    fn meters(&self, sheet: &ContainerVisual, meters: Vec<PlannedMeter>, top: f32, width: f32, counters: &mut Vec<Counter>) -> Result<f32> {
         let s = self.scale;
         let pad = (PAD * s).round();
         let gap = (METER_GAP * s).round();
@@ -1430,8 +1575,8 @@ impl Card {
         let bar_h = (METER_BAR * s).round();
         let widest = |pick: fn(&PlannedMeter) -> f32| meters.iter().map(pick).fold(0.0, f32::max);
         let label_w = widest(|m| m.label.width);
-        let value_w = widest(|m| m.value.width);
-        let note_w = widest(|m| m.note.width);
+        let value_w = widest(|m| m.value.line.width);
+        let note_w = widest(|m| m.note.line.width);
         let bar_left = pad + label_w + gap;
         let bar_w = (width - pad * 2.0 - label_w - value_w - note_w - gap * 3.0).max(bar_h * 2.0);
         let mut y = top + (SPACE * s).round();
@@ -1447,11 +1592,17 @@ impl Card {
                     false => self.palette.bar_fill,
                 };
                 let span = (bar_w * used).max(bar_h);
-                self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(span, bar_h), bar_h / 2.0, fill, None)?;
+                let (bar, _) = self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(span, bar_h), bar_h / 2.0, fill, None)?;
+                let before = self.shown(&meter.value.key).and_then(|old| old.used).map(|old| old.clamp(0.0, 1.0));
+                if let Some(before) = before.filter(|before| *before != used) {
+                    self.grow(&bar, (bar_w * before).max(bar_h), span)?;
+                }
             }
             let value_right = bar_left + bar_w + gap + value_w;
-            self.put(sheet, &meter.value, value_right - meter.value.width, middle(&meter.value))?;
-            self.put(sheet, &meter.note, width - pad - meter.note.width, middle(&meter.note))?;
+            let value_at = Vector2::new(value_right - meter.value.line.width, middle(&meter.value.line));
+            let note_at = Vector2::new(width - pad - meter.note.line.width, middle(&meter.note.line));
+            self.figure(sheet, meter.value, value_at, counters)?;
+            self.figure(sheet, meter.note, note_at, counters)?;
             y += row_h;
         }
         Ok(y)
@@ -1836,7 +1987,10 @@ impl Card {
             let dot = tone_dot(tile.tone, &p);
             let note = match tile.note.is_empty() {
                 true => None,
-                false => Some(self.painter.line(&[draw::Item::Small(clip(&tile.note, TILE_TEXT_LIMIT), p.ink2)], small)?),
+                false => {
+                    let text = clip(&tile.note, TILE_TEXT_LIMIT);
+                    Some(self.plan_figure(format!("{}|note", tile.key), text, Face::Small, p.ink2, small)?)
+                }
             };
             let mut label = vec![draw::Item::Small(clip(&tile.label, TILE_TEXT_LIMIT), p.ink2)];
             if dot.is_some() {
@@ -1845,7 +1999,7 @@ impl Card {
             planned.push(PlannedTile {
                 key: tile.key.clone(),
                 label: self.painter.line(&label, small)?,
-                value: self.painter.line(&[draw::Item::Big(clip(&tile.value, TILE_TEXT_LIMIT), p.ink)], big)?,
+                value: self.plan_figure(format!("{}|value", tile.key), clip(&tile.value, TILE_TEXT_LIMIT), Face::Big, p.ink, big)?,
                 note,
                 dot,
             });
@@ -1932,12 +2086,13 @@ impl Card {
         let p = self.palette;
         let mut planned = Vec::new();
         for meter in meters {
+            let key = format!("meter|{}", meter.label);
+            let mut value = self.plan_figure(format!("{key}|value"), clip(&meter.value, TILE_TEXT_LIMIT), Face::Bold, p.ink, line_h)?;
+            value.used = Some(meter.used);
             planned.push(PlannedMeter {
                 label: self.painter.line(&[draw::Item::Small(clip(&meter.label, TILE_TEXT_LIMIT), p.ink2)], line_h)?,
-                value: self
-                    .painter
-                    .line(&[draw::Item::Text { text: clip(&meter.value, TILE_TEXT_LIMIT), bold: true, color: p.ink }], line_h)?,
-                note: self.painter.line(&[draw::Item::Small(clip(&meter.note, TILE_TEXT_LIMIT), p.ink2)], line_h)?,
+                value,
+                note: self.plan_figure(format!("{key}|note"), clip(&meter.note, TILE_TEXT_LIMIT), Face::Small, p.ink2, line_h)?,
                 used: meter.used,
             });
         }

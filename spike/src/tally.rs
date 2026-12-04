@@ -1,5 +1,8 @@
+use std::time::{Duration, Instant};
+
 use crate::status::{Part, Status};
 
+pub const COUNT: Duration = Duration::from_millis(700);
 const STEPS: f64 = 20.0;
 const LONGEST: usize = 15;
 
@@ -35,8 +38,7 @@ impl Tally {
     }
 
     pub fn at(&self, progress: f32) -> Status {
-        let eased = 1.0 - (1.0 - f64::from(progress.clamp(0.0, 1.0))).powi(3);
-        let level = (eased * STEPS).round() / STEPS;
+        let level = level(progress);
         if level >= 1.0 {
             return self.to.clone();
         }
@@ -46,6 +48,40 @@ impl Tally {
         }
         status
     }
+}
+
+pub struct Digits {
+    from: String,
+    to: String,
+}
+
+impl Digits {
+    pub fn between(from: &str, to: &str) -> Option<Digits> {
+        if from == to {
+            return None;
+        }
+        if !same_shape(from, to) {
+            return None;
+        }
+        Some(Digits { from: from.to_string(), to: to.to_string() })
+    }
+
+    pub fn at(&self, progress: f32) -> String {
+        let level = level(progress);
+        if level >= 1.0 {
+            return self.to.clone();
+        }
+        blend(&self.from, &self.to, level)
+    }
+}
+
+pub fn progress(start: Instant, now: Instant) -> f32 {
+    now.saturating_duration_since(start).as_secs_f32() / COUNT.as_secs_f32()
+}
+
+fn level(progress: f32) -> f64 {
+    let eased = 1.0 - (1.0 - f64::from(progress.clamp(0.0, 1.0))).powi(3);
+    (eased * STEPS).round() / STEPS
 }
 
 fn alike(a: &Part, b: &Part) -> bool {
@@ -230,6 +266,16 @@ mod tests {
         let mut longer = price("$5");
         longer.parts.push(Part::Detail("BTC".into()));
         assert!(Tally::between(&price("$4"), &longer).is_none());
+    }
+
+    #[test]
+    fn a_tile_value_counts_on_its_own_and_words_do_not() {
+        let digits = Digits::between("1,284", "1,302").expect("only the number changed");
+        assert_eq!(digits.at(0.0), "1,284");
+        assert_eq!(digits.at(1.0), "1,302");
+        assert!(Digits::between("Up", "Down").is_none());
+        assert!(Digits::between("since 10:42", "since 10:43").is_none());
+        assert!(Digits::between("1,284", "1,284").is_none());
     }
 
     #[test]

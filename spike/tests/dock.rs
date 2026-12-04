@@ -1195,6 +1195,83 @@ fn a_changed_number_counts_to_its_new_value_and_changed_words_swap_at_once() {
     assert_eq!(painted(&state, "island/boi"), ["Market closed"], "words do not count: {state}");
 }
 
+fn card_counts(dock: &Dock, key: &str, from: u32, to: &str) -> Vec<String> {
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = dock.state();
+        let shown = state["card"]["painted"][key].as_str().unwrap_or_default().to_string();
+        if shown == to {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{key} never landed on {to}: {seen:?} {state}");
+        seen.push(shown);
+    }
+    let target: u32 = to.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap();
+    let (low, high) = (from.min(target), from.max(target));
+    let between: Vec<u32> = seen
+        .iter()
+        .filter_map(|text| text.chars().filter(char::is_ascii_digit).collect::<String>().parse().ok())
+        .filter(|value| *value != from)
+        .collect();
+    assert!(!between.is_empty(), "{key} showed no value between: {seen:?}");
+    assert!(between.iter().all(|value| *value > low && *value < high), "{key} stepped outside the two values: {seen:?}");
+    seen
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn an_open_card_s_tile_counts_to_its_new_value() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let visitors = |value: &str| {
+        json!({
+            "kind": "widget", "title": "Site visitors", "parts": [["glyph", "chart"], ["title", "shop"]],
+            "tiles": [{ "key": "shop", "label": "shop.example.com", "value": value, "note": "today" }],
+        })
+    };
+    let run = dock.send("island/visitors", visitors("1,284"));
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.run(&["pick", "show:island/visitors"]);
+    dock.wait_for("the visitors marble", |s| !island(s, "island/visitors").is_null());
+    dock.run(&["card", "open", "island/visitors"]);
+    let key = "island/visitors|shop|value";
+    dock.wait_for("the shop tile", |s| s["card"]["painted"][key] == "1,284");
+
+    let run = dock.send("island/visitors", visitors("1,902"));
+    assert_eq!(run.code, 0, "{}", run.err);
+    card_counts(&dock, key, 1284, "1,902");
+
+    let run = dock.send("island/visitors", visitors("Paused"));
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the new words", |s| s["sections"][0]["tiles"][0]["value"] == "Paused");
+    assert_eq!(state["card"]["painted"][key], "Paused", "words do not count: {state}");
+    dock.run(&["card", "close"]);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn an_open_card_s_usage_counts_to_its_new_value() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    let status = "claude/status?entry=claude-desktop&host=local_test&attended=1&pid=";
+    let usage = |used: f64| {
+        json!({ "session_id": "e2e",
+            "rate_limits": { "five_hour": { "used_percentage": used, "resets_at": 4102444800u64 },
+                             "seven_day": { "used_percentage": 30.0, "resets_at": 4102444800u64 } } })
+    };
+    dock.send(status, usage(12.0));
+    dock.wait_for("the usage meters", |s| s["sections"][1]["meters"].is_array());
+    dock.run(&["card", "open"]);
+    let key = "meter|5-hour|value";
+    dock.wait_for("the 5-hour meter", |s| s["card"]["painted"][key] == "12%");
+
+    dock.send(status, usage(62.0));
+    card_counts(&dock, key, 12, "62%");
+    dock.run(&["card", "close"]);
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+}
+
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_group_keeps_its_order_when_a_marble_s_text_grows() {

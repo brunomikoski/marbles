@@ -215,6 +215,7 @@ impl App {
                 "notice": content.noted.as_ref().map(|noted| json!({ "key": noted.key, "chip": noted.chip, "text": noted.text })),
                 "typing": self.card.typing(),
                 "sending": self.card.sending(),
+                "painted": self.card.painted().map(|(key, text)| (key.to_string(), json!(text))).collect::<serde_json::Map<_, _>>(),
             },
             "menu": self.popup.describe(),
             "settings": self.sheet.describe(),

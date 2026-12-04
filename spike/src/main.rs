@@ -304,6 +304,7 @@ impl App {
             let seen = self.rails.get(lane.rail).is_some_and(|rail| rail.shown);
             lane.island.tick(now, seen)?;
         }
+        self.card.roll(now)?;
         for rail in &mut self.rails {
             rail.stage.tick(&self.card)?;
         }
@@ -1350,6 +1351,7 @@ fn busy() -> bool {
                 app.as_ref().map(|app| {
                     app.rails.iter().any(|rail| rail.stage.busy())
                         || app.lanes.iter().any(|lane| lane.island.counting())
+                        || app.card.rolling()
                         || app.popup.busy()
                         || app.sheet.busy()
                 })
