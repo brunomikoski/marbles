@@ -2,6 +2,7 @@ param(
     [Parameter(Position = 0, Mandatory)]
     [string]$Version,
     [switch]$Send,
+    [switch]$Invite,
     [string]$To,
     [switch]$Local
 )
@@ -40,6 +41,9 @@ if (-not $notes) {
 }
 
 $body = @{ version = $Version; notes = $notes }
+if ($Invite) {
+    $body.kind = 'invite'
+}
 if ($To) {
     $body.to = $To
 } elseif (-not $Send) {
@@ -64,6 +68,10 @@ if ($body.dry) {
     }
     Write-Host "Due an email for ${Version}:"
     $answer.audience | Format-Table email, kind -AutoSize
+    if ($Invite) {
+        Write-Host "Send with: ./mail.ps1 $Version -Invite -Send"
+        return
+    }
     Write-Host "Send with: ./mail.ps1 $Version -Send"
     return
 }

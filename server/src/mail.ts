@@ -5,7 +5,7 @@ export const SHOWN = 6;
 const HEADLINE_LIMIT = 160;
 const TERSE = 24;
 
-export type Kind = "new" | "back";
+export type Kind = "new" | "back" | "invite";
 
 export interface Release {
 	version: string;
@@ -83,7 +83,7 @@ interface News {
 	link: string;
 }
 
-function news(releases: Release[]): News {
+function news(releases: Release[], kind: Kind): News {
 	const all = releases.flatMap((release) => headlines(release.notes));
 	let title = `What's new in ${releases[0].version}`;
 	let link = `${RELEASES}/tag/v${releases[0].version}`;
@@ -91,28 +91,63 @@ function news(releases: Release[]): News {
 		title = "What's new since you last used Marbles";
 		link = RELEASES;
 	}
+	if (kind === "invite") {
+		title = "What's in this build";
+	}
 	return { title, lines: all.slice(0, SHOWN), total: all.length, link };
+}
+
+export function develop(version: string): boolean {
+	return version.includes("-dev");
 }
 
 interface Words {
 	subject: string;
+	title: string;
 	lede: string;
 	why: string;
 	marble: string;
 }
 
+const SIGN_IN = `<b style="font-weight:600;">Sign in to Marbles</b>`;
+
+function invite(version: string): Words {
+	const why = "You get this because you're on the Marbles beta invite list.";
+	if (develop(version)) {
+		return {
+			subject: `Your invite to the Marbles alpha (${version})`,
+			title: "The Marbles alpha is ready",
+			lede: `You're on the Marbles beta list, and the first build is out: ${version}, a develop alpha. Expect rough edges: some things will break or look unfinished, and we're looking for your feedback on all of it. Installing takes about two minutes, and you'll see the marble below on your taskbar.`,
+			why,
+			marble: SIGN_IN,
+		};
+	}
+	return {
+		subject: `Your invite to Marbles ${version}`,
+		title: `Marbles ${version} is ready`,
+		lede: "You're on the Marbles beta list, and your spot is ready. Installing takes about two minutes, and you'll see the marble below on your taskbar.",
+		why,
+		marble: SIGN_IN,
+	};
+}
+
 function words(letter: Letter): Words {
 	const version = letter.releases[0].version;
+	if (letter.kind === "invite") {
+		return invite(version);
+	}
 	if (letter.kind === "new") {
 		return {
 			subject: `Marbles ${version} is out, and your spot is waiting`,
+			title: `Marbles ${version} is out`,
 			lede: "Your invite to the Marbles beta is still open. Installing takes about two minutes, and you'll see the marble below on your taskbar.",
 			why: "You get this because you're invited to the Marbles beta and haven't signed in yet.",
-			marble: `<b style="font-weight:600;">Sign in to Marbles</b>`,
+			marble: SIGN_IN,
 		};
 	}
 	return {
 		subject: `What's new in Marbles ${version}`,
+		title: `Marbles ${version} is out`,
 		lede: `Marbles hasn't run on your PC for a while. It updates itself when it starts: open it from the Start menu and ${version} arrives on its own. Removed it? Download it again.`,
 		why: "You get this because you're invited to the Marbles beta and Marbles hasn't run on your PC lately.",
 		marble: `<span style="color:${DONE};font-weight:700;">&#10003;</span>&nbsp;&nbsp;<b style="font-weight:600;">Updated to ${escape(version)}</b>&nbsp;&nbsp;<span style="color:#bcc0c8;">What's new</span>`,
@@ -135,8 +170,12 @@ function steps(letter: Letter): Step[] {
 		password = ` No password yet? <a href="${letter.password}" style="color:${ACC};">Set one</a>. The link works once, for 7 days.`;
 		passwordText = ` No password yet? Set one, once, within 7 days: ${letter.password}`;
 	}
+	if (letter.password && letter.kind === "invite") {
+		password = ` To use email, <a href="${letter.password}" style="color:${ACC};">set your password</a> first. The link is yours alone and works once, for 7 days.`;
+		passwordText = ` To use email, set your password first. The link is yours alone and works once, for 7 days: ${letter.password}`;
+	}
 	const guide = `${letter.origin}/guide`;
-	return [
+	const listed = [
 		{
 			lead: "Run the download",
 			rest: `, Marbles-win-Setup.exe. If Windows says "Windows protected your PC", click More info, then Run anyway: Marbles isn't signed with a certificate yet during the beta.`,
@@ -153,24 +192,34 @@ function steps(letter: Letter): Step[] {
 			text: `Hover a marble to see more, and drag it to move it. Getting started shows the rest: ${guide}`,
 		},
 	];
+	if (letter.kind !== "invite") {
+		return listed;
+	}
+	listed.push({
+		lead: "Tell us what you think",
+		rest: `: click the Feedback marble, the speech bubble by the tray, or right-click any marble and pick Send feedback. Write what broke, what confused you or what you'd like Marbles to do; it sends Marbles' log along, so we see what you saw. Or just reply to this email.`,
+		text: `Tell us what you think: click the Feedback marble, the speech bubble by the tray, or right-click any marble and pick Send feedback. Write what broke, what confused you or what you'd like Marbles to do; it sends Marbles' log along. Or just reply to this email.`,
+	});
+	return listed;
 }
 
 export function compose(letter: Letter): Mail {
 	const said = words(letter);
-	const told = news(letter.releases);
+	const told = news(letter.releases, letter.kind);
 	const listed = steps(letter);
-	const version = letter.releases[0].version;
 	const download = `${letter.origin}/download`;
-	const title = `Marbles ${version} is out`;
 	return {
 		subject: said.subject,
-		html: page(said, told, listed, letter, title, download),
-		text: text(said, told, listed, letter, title, download),
+		html: page(said, told, listed, letter, said.title, download),
+		text: text(said, told, listed, letter, said.title, download),
 	};
 }
 
 function page(said: Words, told: News, listed: Step[], letter: Letter, title: string, download: string): string {
-	const preheader = plain(told.lines[0] ?? said.lede);
+	let preheader = plain(told.lines[0] ?? said.lede);
+	if (letter.kind === "invite") {
+		preheader = said.lede;
+	}
 	return `<!doctype html>
 <html lang="en">
 <head>

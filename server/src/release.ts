@@ -31,6 +31,7 @@ interface Stored extends Release {
 
 interface Run {
 	version: string;
+	invite: boolean;
 	history: Stored[];
 	db: D1Database;
 	key: string | undefined;
@@ -55,11 +56,22 @@ export async function announce(body: Record<string, unknown>, db: D1Database, ke
 	if (notes.length > NOTES_LIMIT) {
 		return reply(413, "too_large", "The release notes are too long.");
 	}
+	if (body.kind !== undefined && body.kind !== "invite") {
+		return reply(400, "bad_request", "Send kind as invite, or leave it out.");
+	}
 	const older = await db
 		.prepare("select version, notes, published_at from releases where version != ? order by published_at desc")
 		.bind(version)
 		.all<Stored>();
-	const run: Run = { version, history: [{ version, notes, published_at: now }, ...older.results], db, key, now, origin };
+	const run: Run = {
+		version,
+		invite: body.kind === "invite",
+		history: [{ version, notes, published_at: now }, ...older.results],
+		db,
+		key,
+		now,
+		origin,
+	};
 	if (body.dry === true) {
 		return preview(run);
 	}
@@ -119,6 +131,10 @@ async function audience(run: Run): Promise<[Person, Kind][]> {
 		.all<Person>();
 	const picked: [Person, Kind][] = [];
 	for (const person of people.results) {
+		if (run.invite) {
+			picked.push([person, "invite"]);
+			continue;
+		}
 		const kind = due(person, run.now);
 		if (kind) {
 			picked.push([person, kind]);
@@ -129,7 +145,11 @@ async function audience(run: Run): Promise<[Person, Kind][]> {
 
 async function preview(run: Run): Promise<Response> {
 	const picked = await audience(run);
-	const previews = (["new", "back"] as Kind[]).map((kind) => ({
+	let kinds: Kind[] = ["new", "back"];
+	if (run.invite) {
+		kinds = ["invite"];
+	}
+	const previews = kinds.map((kind) => ({
 		kind,
 		...compose({
 			kind,
@@ -151,6 +171,9 @@ async function tryOne(email: string, run: Run): Promise<Response> {
 	if (person.seen_at === null) {
 		kind = "new";
 	}
+	if (run.invite) {
+		kind = "invite";
+	}
 	const error = await deliver(person, kind, run);
 	if (error) {
 		return reply(502, error, `Resend didn't send the email to ${email}: ${error}.`);
@@ -161,7 +184,7 @@ async function tryOne(email: string, run: Run): Promise<Response> {
 async function deliver(person: Person, kind: Kind, run: Run): Promise<string | null> {
 	const stop = `${run.origin}/mail/off/${await mailToken(person, run.db)}`;
 	let password = "";
-	if (kind === "new" && person.password === "") {
+	if (kind === "invite" || (kind === "new" && person.password === "")) {
 		password = await setupLink(person.email, run.db, run.now, run.origin);
 	}
 	const letter = compose({ kind, releases: since(person, kind, run.history), password, stop, origin: run.origin });
@@ -175,7 +198,7 @@ async function deliver(person: Person, kind: Kind, run: Run): Promise<string | n
 }
 
 function since(person: Person, kind: Kind, history: Stored[]): Release[] {
-	if (kind === "new") {
+	if (kind !== "back") {
 		return [history[0]];
 	}
 	const seen = person.seen_at ?? 0;

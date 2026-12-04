@@ -79,6 +79,18 @@ From `server/`:
 
 The first sends nothing: it lists who is due an email and saves both emails to `reports/mail-new.html` and `reports/mail-back.html` to open in a browser. Before the version has its changelog section it uses Unreleased. The second sends one real email to an invited address, without counting it. The third sends what the workflow sends, for when it could not. Add `-Local` for `npm run dev`, with `RELEASE_KEY` in `.dev.vars`.
 
+### Invite everyone to a version
+
+`-Invite` sends the invite email instead, by hand only: to every tester whose access runs and who hasn't stopped the emails, whatever the rules above say. Each gets their own set-password link, the install steps, a step that asks for feedback through the Feedback marble or a reply, and the version's six biggest changes. A develop build (`X.Y.Z-dev.N`) is called a develop alpha in the subject, title and first lines. It counts like a release email, so nobody gets it twice for one version, nor the automatic one within 30 days.
+
+```powershell
+./mail.ps1 0.1.0-dev.1 -Invite
+./mail.ps1 0.1.0-dev.1 -Invite -To you@gmail.com
+./mail.ps1 0.1.0-dev.1 -Invite -Send
+```
+
+The first previews it to `reports/mail-invite.html` and lists who would get it, the second sends one test, the third sends it to everyone.
+
 One-time setup, about 15 minutes:
 
 1. In Resend, Domains, Add Domain, `marbles.bar`, and add the DNS records it shows to `marbles.bar` in Cloudflare. Once it says Verified, API Keys, Create API Key, with Sending access to `marbles.bar` only, and from `server/` run `npx wrangler secret put RESEND_API_KEY` and paste it.
@@ -127,7 +139,7 @@ Google sign-in on the website uses its own OAuth client, of type Web application
 | `GET /install.ps1` | | The install script, as `text/plain` |
 | `GET /download` | | 302 to `Marbles-win-Setup.exe` in the latest release |
 | `GET /mark.png` | | The Marbles mark, for emails |
-| `POST /v1/release` | `Authorization: Bearer <release key>`, `{"version": "X.Y.Z", "notes": "<the version's changelog section>"}`; add `"dry": true` to only preview, or `"to": "<invited email>"` to send one test | 200 `{version, sent, failed}`, or with `dry` `{version, audience, previews}`; 401 `bad_key`; 400 `bad_request`; 404 `not_invited` for `to` |
+| `POST /v1/release` | `Authorization: Bearer <release key>`, `{"version": "X.Y.Z", "notes": "<the version's changelog section>"}`; add `"dry": true` to only preview, `"to": "<invited email>"` to send one test, or `"kind": "invite"` to invite every tester instead | 200 `{version, sent, failed}`, or with `dry` `{version, audience, previews}`; 401 `bad_key`; 400 `bad_request`; 404 `not_invited` for `to` |
 | `GET /mail/off/<token>` | | "Stop these emails?" with a button |
 | `POST /mail/off/<token>` | Anything; a mail app's one-click stop sends `List-Unsubscribe=One-Click` | "Done"; 404 for a link that matches no one |
 | `GET /showcase` | | The password form, or the showcase once the cookie is set |

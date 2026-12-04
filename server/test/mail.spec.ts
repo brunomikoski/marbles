@@ -153,8 +153,27 @@ describe("the email", () => {
 		expect(mail.html).toContain("&lt;script&gt;");
 	});
 
-	it("carries the stop link in the footer of both versions", () => {
-		for (const kind of ["new", "back"] as const) {
+	it("invites a tester to a develop build as an alpha, with their password link and a feedback ask", () => {
+		const mail = compose({ ...base, kind: "invite", releases: [{ version: "0.4.0-dev.2", notes: NOTES }], password: `${ORIGIN}/password/abc` });
+		expect(mail.subject).toContain("alpha");
+		expect(mail.subject).toContain("0.4.0-dev.2");
+		for (const body of [mail.html, mail.text]) {
+			expect(body).toContain("develop alpha");
+			expect(body).toContain(`${ORIGIN}/password/abc`);
+			expect(body).toContain(`${ORIGIN}/download`);
+			expect(body).toContain("Send feedback");
+			expect(body).toContain("What's in this build");
+		}
+	});
+
+	it("doesn't call an invite to a stable build an alpha", () => {
+		const mail = compose({ ...base, kind: "invite", password: `${ORIGIN}/password/abc` });
+		expect(mail.subject).not.toContain("alpha");
+		expect(mail.html).not.toContain("alpha");
+	});
+
+	it("carries the stop link in the footer of every kind", () => {
+		for (const kind of ["new", "back", "invite"] as const) {
 			const mail = compose({ ...base, kind });
 			expect(mail.html).toContain(`href="${ORIGIN}/mail/off/x"`);
 			expect(mail.text).toContain(`Stop these emails: ${ORIGIN}/mail/off/x`);
@@ -258,6 +277,56 @@ describe("announcing a release", () => {
 		expect(sent.map((message) => message.to)).toEqual(["me@gmail.com"]);
 		const mailings = await env.DB.prepare("select count(*) as n from mailings").first<{ n: number }>();
 		expect(mailings?.n).toBe(0);
+	});
+
+	it("invites every tester whose access runs, once per version, each with their own password link", async () => {
+		const at = now();
+		await invite("busy@gmail.com", at - 90 * DAY, at - DAY, "salt.hash");
+		await invite("fresh@gmail.com", at - DAY, null);
+		await invite("gone@gmail.com", at - 90 * DAY, at - 30 * DAY);
+		await invite("off@gmail.com", at - 90 * DAY, null);
+		await env.DB.prepare("update invites set access_until = ? where email = 'gone@gmail.com'").bind(at - DAY).run();
+		await env.DB.prepare("update invites set mail_off = 1 where email = 'off@gmail.com'").run();
+		const { sent } = mailer();
+		const response = await announce({ version: "0.4.0-dev.1", notes: NOTES, kind: "invite" });
+		expect(response.status).toBe(200);
+		expect(sent.map((message) => message.to).sort()).toEqual(["busy@gmail.com", "fresh@gmail.com"]);
+		const links = sent.map((message) => /\/password\/([A-Za-z0-9_-]{43})/.exec(message.text)?.[1]);
+		expect(new Set(links).size).toBe(2);
+		for (const link of links) {
+			expect((await get(`/password/${link}`)).status).toBe(200);
+		}
+		const again = mailer();
+		await announce({ version: "0.4.0-dev.1", notes: NOTES, kind: "invite" });
+		expect(again.sent).toHaveLength(0);
+	});
+
+	it("leaves an invited tester out of the next release email for a month", async () => {
+		await invite("new@gmail.com", now() - 10 * DAY, null);
+		mailer();
+		await announce({ version: "0.4.0-dev.1", notes: NOTES, kind: "invite" });
+		const next = mailer();
+		await announce({ version: "0.4.0-dev.2", notes: NOTES });
+		expect(next.sent).toHaveLength(0);
+	});
+
+	it("refuses a kind it doesn't know", async () => {
+		const { sent } = mailer();
+		await invite("new@gmail.com", now() - 10 * DAY, null);
+		expect((await announce({ version: "0.3.0", notes: NOTES, kind: "everyone" })).status).toBe(400);
+		expect(sent).toHaveLength(0);
+	});
+
+	it("previews only the invite on an invite dry run", async () => {
+		await invite("busy@gmail.com", now() - 90 * DAY, now() - DAY);
+		const { sent } = mailer();
+		const body = await (await announce({ version: "0.4.0-dev.1", notes: NOTES, kind: "invite", dry: true })).json<{
+			audience: { email: string; kind: string }[];
+			previews: { kind: string }[];
+		}>();
+		expect(body.audience).toEqual([{ email: "busy@gmail.com", kind: "invite" }]);
+		expect(body.previews.map((preview) => preview.kind)).toEqual(["invite"]);
+		expect(sent).toHaveLength(0);
 	});
 
 	it("tells someone coming back about every version since Marbles last ran", async () => {
