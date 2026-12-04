@@ -288,6 +288,7 @@ pub struct SettingsSheet {
     shrink_at: Option<f32>,
     want: bool,
     previous: Option<HWND>,
+    handed_back: bool,
     clock: f32,
     last: Instant,
     dirty: bool,
@@ -374,6 +375,7 @@ impl SettingsSheet {
             shrink_at: None,
             want: false,
             previous: None,
+            handed_back: false,
             clock: 0.0,
             last: Instant::now(),
             dirty: false,
@@ -505,6 +507,11 @@ impl SettingsSheet {
             }
             let _ = SetForegroundWindow(previous);
         }
+        self.handed_back = true;
+    }
+
+    pub fn take_handed_back(&mut self) -> bool {
+        std::mem::take(&mut self.handed_back)
     }
 
     pub fn busy(&self) -> bool {

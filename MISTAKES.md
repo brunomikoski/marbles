@@ -143,6 +143,9 @@ The check later looked only at the window that takes the pointer. Once the stage
 The focus event did not cover every press. Held on the hidden-icons arrow to close its flyout, the taskbar rises at the press but takes focus only when the button is let go, so the island stayed hidden for the whole press: 33 to 167 ms in the founder's recording.
 **Rule:** also re-check 10 ms after every foreground change. To line a screen recording up with the log, use the session's wall-clock start at the top of the log and the recording's `creation_time` (ffprobe).
 
+The foreground hook skips the dock's own process, so a focus change the dock made itself started no check. Pull a marble off the dock and the taskbar has focus; right-click, pick Show, and the menu gave focus back to the taskbar, which rose over every marble until the 5 s fallback: 1.3 s in a real right-click run, up to 3.2 s in the founder's log. `marbles-cli menu open` never gets focus (Windows refuses it without real input), so a scripted menu never hands it back and can't show this.
+**Rule:** when the menu or the settings popup gives focus back, start the same 10 ms check as a foreground change (`take_handed_back`). Test focus handback with real input (`SendInput`), not `marbles-cli menu`.
+
 ## Marble text stayed soft after every colour change
 
 A marble that pops on a tone change scales from 0.9 back to 1 with a Composition spring. The spring reports 1.0 when it ends, but the text it leaves behind measured 197 at its sharpest edge, against 208 after a plain swap. The founder's soft text was also, in part, a dock built before the earlier sharpness fix: it had run since 12:57 while the fix landed at 13:40.

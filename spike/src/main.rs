@@ -308,6 +308,12 @@ impl App {
         for rail in &mut self.rails {
             rail.stage.tick(&self.card)?;
         }
+        // Focus handed back to the taskbar raises it over the dock, and the foreground hook skips our own process.
+        let menu = self.popup.take_handed_back();
+        let sheet = self.sheet.take_handed_back();
+        if menu || sheet {
+            self.check_top(TOP_RISE_MS);
+        }
         self.popup.tick()?;
         self.sheet.tick()
     }

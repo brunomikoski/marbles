@@ -237,6 +237,7 @@ pub struct Popup {
     focus: usize,
     region: RECT,
     previous: Option<HWND>,
+    handed_back: bool,
     picked: Option<(usize, usize)>,
     pending: Option<(usize, usize)>,
     clock: f32,
@@ -275,6 +276,7 @@ impl Popup {
             focus: 0,
             region: RECT::default(),
             previous: None,
+            handed_back: false,
             picked: None,
             pending: None,
             clock: 0.0,
@@ -361,6 +363,11 @@ impl Popup {
             }
             let _ = SetForegroundWindow(previous);
         }
+        self.handed_back = true;
+    }
+
+    pub fn take_handed_back(&mut self) -> bool {
+        std::mem::take(&mut self.handed_back)
     }
 
     pub fn hover(&mut self, x: f32, y: f32) -> Result<()> {

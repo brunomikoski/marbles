@@ -106,6 +106,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Your marbles no longer vanish for a few seconds after you pick something in the right-click menu. It happened when the taskbar had focus before you right-clicked, as it does right after you pull a marble off the dock: closing the menu gave focus back to the taskbar, which rose over your marbles. Now they come back on top at once.
 - Starting Marbles while it already runs no longer starts a second copy that can't sign in or show anything. The running Marbles opens its card instead, so clicking Marbles in the Start menu again always shows where it is.
 - Starting Marbles while it already runs no longer starts a second copy that can't sign in or show anything. The running Marbles opens its card instead, so clicking Marbles in the Start menu again always shows where it is.
 - Right-clicking a marble you just pointed at no longer opens its card behind the menu. Pressing the right button cancels the card that was about to rise, and no card rises while the menu or settings are open.
