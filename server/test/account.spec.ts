@@ -19,6 +19,7 @@ interface Sent {
 }
 
 let google: CryptoKeyPair;
+let jwk: object;
 
 beforeAll(async () => {
 	google = (await crypto.subtle.generateKey(
@@ -26,8 +27,8 @@ beforeAll(async () => {
 		true,
 		["sign", "verify"],
 	)) as CryptoKeyPair;
-	const jwk = { ...(await crypto.subtle.exportKey("jwk", google.publicKey)), kid: KID, alg: "RS256", use: "sig" };
-	vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ keys: [jwk] }, { headers: { "cache-control": "public, max-age=600" } }));
+	jwk = { ...(await crypto.subtle.exportKey("jwk", google.publicKey)), kid: KID, alg: "RS256", use: "sig" };
+	mailer();
 });
 
 beforeEach(async () => {
@@ -47,18 +48,19 @@ async function invite(email: string, until: number | null = null): Promise<void>
 	await env.DB.prepare("insert into invites (email, access_until) values (?, ?)").bind(email, until).run();
 }
 
-function mailer(refuse = false): { sent: Sent[]; mail: SendEmail } {
+function mailer(refuse = false): { sent: Sent[] } {
 	const sent: Sent[] = [];
-	const mail = {
-		send: async (message: Sent) => {
-			if (refuse) {
-				throw Object.assign(new Error("refused"), { code: "E_RECIPIENT_PLAN_RESTRICTED" });
-			}
-			sent.push(message);
-			return { messageId: `m${sent.length}` };
-		},
-	} as unknown as SendEmail;
-	return { sent, mail };
+	vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+		if (String(input) !== "https://api.resend.com/emails") {
+			return Response.json({ keys: [jwk] }, { headers: { "cache-control": "public, max-age=600" } });
+		}
+		if (refuse) {
+			return Response.json({ statusCode: 429, name: "daily_quota_exceeded", message: "refused" }, { status: 429 });
+		}
+		sent.push(JSON.parse(String(init?.body)) as Sent);
+		return Response.json({ id: `m${sent.length}` });
+	});
+	return { sent };
 }
 
 function get(path: string, cookie = "", web = WEB): Promise<Response> {
@@ -69,13 +71,13 @@ function get(path: string, cookie = "", web = WEB): Promise<Response> {
 	return worker.fetch(new Request(`${ORIGIN}${path}`, { headers, redirect: "manual" }), { ...env, GOOGLE_WEB_CLIENT_ID: web });
 }
 
-function post(path: string, fields: Record<string, string>, cookie = "", mail: SendEmail = mailer().mail): Promise<Response> {
+function post(path: string, fields: Record<string, string>, cookie = ""): Promise<Response> {
 	const headers: Record<string, string> = {};
 	if (cookie) {
 		headers.cookie = `theme=dark; ${COOKIE}=${cookie}`;
 	}
 	const request = new Request(`${ORIGIN}${path}`, { method: "POST", headers, body: new URLSearchParams(fields), redirect: "manual" });
-	return worker.fetch(request, { ...env, EMAIL: mail });
+	return worker.fetch(request, env);
 }
 
 async function setPassword(email: string, key: string): Promise<void> {
@@ -306,8 +308,8 @@ describe("the account page", () => {
 
 describe("forgot password", () => {
 	it("emails an invited person a link that sets a new password", async () => {
-		const { sent, mail } = mailer();
-		const response = await post("/forgot", { email: " Friend@Example.com " }, "", mail);
+		const { sent } = mailer();
+		const response = await post("/forgot", { email: " Friend@Example.com " });
 		expect(response.status).toBe(200);
 		expect(await response.text()).toContain("If friend@example.com is invited to Marbles, a link to set a new password is on its way.");
 		expect(sent).toHaveLength(1);
@@ -321,41 +323,42 @@ describe("forgot password", () => {
 	});
 
 	it("gives an uninvited email the same answer and sends nothing", async () => {
-		const { sent, mail } = mailer();
-		const invited = await (await post("/forgot", { email: "friend@example.com" }, "", mail)).text();
-		const stranger = await (await post("/forgot", { email: "stranger@example.com" }, "", mail)).text();
+		const { sent } = mailer();
+		const invited = await (await post("/forgot", { email: "friend@example.com" })).text();
+		const stranger = await (await post("/forgot", { email: "stranger@example.com" })).text();
 		expect(stranger.replace("stranger@example.com", "friend@example.com")).toBe(invited);
 		expect(sent.map((message) => message.to)).toEqual(["friend@example.com"]);
 	});
 
 	it("sends one email per 10 minutes for the same address", async () => {
-		const { sent, mail } = mailer();
-		await post("/forgot", { email: "friend@example.com" }, "", mail);
-		const again = await post("/forgot", { email: "friend@example.com" }, "", mail);
+		const { sent } = mailer();
+		await post("/forgot", { email: "friend@example.com" });
+		const again = await post("/forgot", { email: "friend@example.com" });
 		expect(again.status).toBe(200);
 		expect(sent).toHaveLength(1);
 		await env.DB.prepare("update invites set reset_at = ?").bind(now() - RESET_GAP).run();
-		await post("/forgot", { email: "friend@example.com" }, "", mail);
+		await post("/forgot", { email: "friend@example.com" });
 		expect(sent).toHaveLength(2);
 	});
 
-	it("answers the same when Cloudflare refuses to send", async () => {
+	it("answers the same when Resend refuses to send", async () => {
 		const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-		const response = await post("/forgot", { email: "friend@example.com" }, "", mailer(true).mail);
+		mailer(true);
+		const response = await post("/forgot", { email: "friend@example.com" });
 		expect(response.status).toBe(200);
 		expect(await response.text()).toContain("Check your email");
-		expect(quiet).toHaveBeenCalledWith("password email not sent: E_RECIPIENT_PLAN_RESTRICTED");
+		expect(quiet).toHaveBeenCalledWith("password email not sent: daily_quota_exceeded");
 		quiet.mockRestore();
 	});
 
 	it("turns away what isn't an email, keeping what was typed", async () => {
-		const { sent, mail } = mailer();
-		const response = await post("/forgot", { email: '"><b>@x' }, "", mail);
+		const { sent } = mailer();
+		const response = await post("/forgot", { email: '"><b>@x' });
 		expect(response.status).toBe(400);
 		const page = await response.text();
 		expect(page).toContain("That doesn't look like an email.");
 		expect(page).toContain('value="&quot;&gt;&lt;b&gt;@x"');
-		expect((await post("/forgot", {}, "", mail)).status).toBe(400);
+		expect((await post("/forgot", {})).status).toBe(400);
 		expect(sent).toHaveLength(0);
 	});
 

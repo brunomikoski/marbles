@@ -60,7 +60,7 @@ To take the marbles away, delete `beta-signups.json` and `crash-reports.json` fr
 
 ## Release emails
 
-When a version is tagged, the Release workflow sends its changelog section to `POST /v1/release`, and the Worker emails the testers who need a nudge, from `hello@marbles.bar` through Cloudflare Email Service, with replies going to the founder:
+When a version is tagged, the Release workflow sends its changelog section to `POST /v1/release`, and the Worker emails the testers who need a nudge, from `hello@marbles.bar` through Resend, with replies going to the founder:
 
 - **Never signed in**, invited 3 days ago or more: how to install and sign in, a fresh set-password link when they have no password yet, and what's new.
 - **Away**, no PC of theirs has checked in for 14 days: Marbles updates itself when it starts, and what's new since it last ran.
@@ -81,10 +81,10 @@ The first sends nothing: it lists who is due an email and saves both emails to `
 
 One-time setup, about 15 minutes:
 
-1. In the Cloudflare dashboard, Compute, Email Service, Email Sending, Onboard Domain, and pick `marbles.bar`. It adds the DNS records.
+1. In Resend, Domains, Add Domain, `marbles.bar`, and add the DNS records it shows to `marbles.bar` in Cloudflare. Once it says Verified, API Keys, Create API Key, with Sending access to `marbles.bar` only, and from `server/` run `npx wrangler secret put RESEND_API_KEY` and paste it.
 2. Make the release key and put it in three places, from `server/`: `$key = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))`, then `Add-Content ../.env.local "RELEASE_KEY=$key"`, `$key | npx wrangler secret put RELEASE_KEY` and `gh secret set RELEASE_KEY --repo brunomikoski/taslkbar-island --body $key`.
 3. `npx wrangler d1 migrations apply marbles --remote`, then `npx wrangler deploy`.
-4. Emailing anyone but your own verified addresses needs Workers Paid: $5 a month, with 3,000 emails included and $0.35 per 1,000 after. Until then `-To` works for an address verified in Email Routing, and the workflow's sends fail with `E_RECIPIENT_PLAN_RESTRICTED` and are tried again at the next release. Without the `RELEASE_KEY` secret, the workflow skips the step.
+4. Resend's free plan sends 3,000 emails a month and 100 a day, shared by every domain on the account. A send past that fails with `daily_quota_exceeded` or `monthly_quota_exceeded`, and that person is tried again at the next release. Without the `RESEND_API_KEY` secret every send fails with `no_resend_key`; without the `RELEASE_KEY` secret, the workflow skips the step.
 
 ## Account page
 
@@ -92,7 +92,7 @@ One-time setup, about 15 minutes:
 
 The browser keeps a random token in a `__Host-account` cookie: HttpOnly, Secure, SameSite=Lax, for 30 days. D1 keeps only its SHA-256, in `sessions`, like device tokens; signing out deletes the row. Wrong passwords count toward the same 10-try lockout as the app's sign-in page.
 
-"Forgot your password?" on both sign-in pages opens `/forgot`. It emails the same one-time, 7-day set-password link as an invite, through the `EMAIL` binding, at most once every 10 minutes per address (`invites.reset_at`), and gives the same answer whether or not the email is invited. A send Cloudflare refuses is logged as `password email not sent: <code>`; until Workers Paid, only verified addresses get it, as with release emails.
+"Forgot your password?" on both sign-in pages opens `/forgot`. It emails the same one-time, 7-day set-password link as an invite, through Resend, at most once every 10 minutes per address (`invites.reset_at`), and gives the same answer whether or not the email is invited. A send Resend refuses is logged as `password email not sent: <error>`, with Resend's error name.
 
 Change password, in the Password row, takes the current password and the new one, both scrambled in the browser like at sign-in (`old` and `key`). A wrong current password counts toward the same lockout. Someone who has only used Google has no password yet; the row offers Set a password, which needs no current one. Either way the Worker deletes every other `sessions` row of that email, so other browsers sign out; PCs stay signed in. The form posts with `fetch` and the page swaps in the answer, like the PC and email buttons.
 

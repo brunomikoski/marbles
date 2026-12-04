@@ -19,6 +19,7 @@ export default defineConfig(async () => {
 						PASS_KEY: pair.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
 						SHOWCASE_PASSWORD: "m4rbl3s",
 						RELEASE_KEY: "test-release-key",
+						RESEND_API_KEY: "re_test",
 					},
 				},
 			}),

@@ -1,6 +1,7 @@
 import { encode, sha256 } from "./jwt";
 import { compose, Kind, Release } from "./mail";
-import { CONTACT, mailLinkBroken, mailOff, mailStopped } from "./pages";
+import { mailLinkBroken, mailOff, mailStopped } from "./pages";
+import { send } from "./resend";
 import { html, reply } from "./respond";
 
 export const SETUP_URL = "https://github.com/brunomikoski/marbles-releases/releases/latest/download/Marbles-win-Setup.exe";
@@ -13,7 +14,6 @@ export const NUDGES = 3;
 const LINK_SECONDS = 7 * DAY;
 const NOTES_LIMIT = 100_000;
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
-export const FROM = { name: "Marbles", email: "hello@marbles.bar" };
 
 export interface Person {
 	email: string;
@@ -33,7 +33,7 @@ interface Run {
 	version: string;
 	history: Stored[];
 	db: D1Database;
-	mail: SendEmail;
+	key: string | undefined;
 	now: number;
 	origin: string;
 }
@@ -43,7 +43,7 @@ const PEOPLE = `select invites.email as email, invites.added_at as added_at, inv
 (select count(*) from mailings where mailings.email = invites.email and mailings.sent_at > coalesce(invites.seen_at, invites.added_at)) as nudges
 from invites`;
 
-export async function announce(body: Record<string, unknown>, db: D1Database, mail: SendEmail, now: number, origin: string): Promise<Response> {
+export async function announce(body: Record<string, unknown>, db: D1Database, key: string | undefined, now: number, origin: string): Promise<Response> {
 	const version = body.version;
 	if (typeof version !== "string" || !VERSION.test(version)) {
 		return reply(400, "bad_request", "Send version as X.Y.Z.");
@@ -59,7 +59,7 @@ export async function announce(body: Record<string, unknown>, db: D1Database, ma
 		.prepare("select version, notes, published_at from releases where version != ? order by published_at desc")
 		.bind(version)
 		.all<Stored>();
-	const run: Run = { version, history: [{ version, notes, published_at: now }, ...older.results], db, mail, now, origin };
+	const run: Run = { version, history: [{ version, notes, published_at: now }, ...older.results], db, key, now, origin };
 	if (body.dry === true) {
 		return preview(run);
 	}
@@ -153,7 +153,7 @@ async function tryOne(email: string, run: Run): Promise<Response> {
 	}
 	const error = await deliver(person, kind, run);
 	if (error) {
-		return reply(502, error, `Cloudflare didn't send the email to ${email}: ${error}.`);
+		return reply(502, error, `Resend didn't send the email to ${email}: ${error}.`);
 	}
 	return Response.json({ version: run.version, sent: [email], failed: [] });
 }
@@ -165,20 +165,13 @@ async function deliver(person: Person, kind: Kind, run: Run): Promise<string | n
 		password = await setupLink(person.email, run.db, run.now, run.origin);
 	}
 	const letter = compose({ kind, releases: since(person, kind, run.history), password, stop, origin: run.origin });
-	try {
-		await run.mail.send({
-			from: FROM,
-			to: person.email,
-			replyTo: CONTACT,
-			subject: letter.subject,
-			html: letter.html,
-			text: letter.text,
-			headers: { "List-Unsubscribe": `<${stop}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
-		});
-	} catch (error) {
-		return failure(error);
-	}
-	return null;
+	return send(run.key, {
+		to: person.email,
+		subject: letter.subject,
+		html: letter.html,
+		text: letter.text,
+		headers: { "List-Unsubscribe": `<${stop}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+	});
 }
 
 function since(person: Person, kind: Kind, history: Stored[]): Release[] {
@@ -205,13 +198,6 @@ export async function setupLink(email: string, db: D1Database, now: number, orig
 		.bind(await sha256(token), email, now + LINK_SECONDS)
 		.run();
 	return `${origin}/password/${token}`;
-}
-
-export function failure(error: unknown): string {
-	if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-		return error.code;
-	}
-	return "send_failed";
 }
 
 export async function stopPage(token: string, db: D1Database): Promise<Response> {

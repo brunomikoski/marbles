@@ -3,9 +3,10 @@ import { check as checkmark } from "./guide";
 import { EMAIL } from "./home";
 import { encode, sha256 } from "./jwt";
 import { reset } from "./mail";
-import { CONTACT, derive, escape, guideLink, monitor, shell } from "./pages";
+import { derive, escape, guideLink, monitor, shell } from "./pages";
 import { BROKEN_FORM, check, EMAIL_LIMIT, LOCKED, matching, MISMATCH, seal, text, TOKEN } from "./password";
-import { failure, FROM, setupLink } from "./release";
+import { setupLink } from "./release";
+import { send } from "./resend";
 import { html } from "./respond";
 
 export const COOKIE = "__Host-account";
@@ -219,7 +220,7 @@ export function forgotPage(): Response {
 	return page(forgotView("", ""));
 }
 
-export async function forgot(request: Request, db: D1Database, mail: SendEmail, now: number, origin: string): Promise<Response> {
+export async function forgot(request: Request, db: D1Database, key: string | undefined, now: number, origin: string): Promise<Response> {
 	const fields = await form(request);
 	const email = text(fields.get("email")).trim().toLowerCase();
 	if (!email) {
@@ -239,10 +240,9 @@ export async function forgot(request: Request, db: D1Database, mail: SendEmail, 
 		return page(sentView(email));
 	}
 	const letter = reset(email, await setupLink(email, db, now, origin), origin);
-	try {
-		await mail.send({ from: FROM, to: email, replyTo: CONTACT, subject: letter.subject, html: letter.html, text: letter.text });
-	} catch (error) {
-		console.error(`password email not sent: ${failure(error)}`);
+	const error = await send(key, { to: email, subject: letter.subject, html: letter.html, text: letter.text });
+	if (error) {
+		console.error(`password email not sent: ${error}`);
 	}
 	return page(sentView(email));
 }

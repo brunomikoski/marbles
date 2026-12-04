@@ -17,8 +17,8 @@ export interface Env {
 	GOOGLE_WEB_CLIENT_ID?: string;
 	PASS_KEY: string;
 	SHOWCASE_PASSWORD?: string;
-	EMAIL: SendEmail;
 	RELEASE_KEY?: string;
+	RESEND_API_KEY?: string;
 }
 
 interface Access {
@@ -80,7 +80,7 @@ export default {
 			case "GET /forgot":
 				return forgotPage();
 			case "POST /forgot":
-				return forgot(request, env.DB, env.EMAIL, now, url.origin);
+				return forgot(request, env.DB, env.RESEND_API_KEY, now, url.origin);
 			case "GET /":
 				return html(home);
 			case "POST /":
@@ -187,7 +187,7 @@ async function release(request: Request, env: Env, now: number, origin: string):
 	if (!(await releaseKey(request, env))) {
 		return reply(401, "bad_key", "Send the release key as a bearer token.");
 	}
-	return announce(await read(request), env.DB, env.EMAIL, now, origin);
+	return announce(await read(request), env.DB, env.RESEND_API_KEY, now, origin);
 }
 
 async function releaseKey(request: Request, env: Env): Promise<boolean> {

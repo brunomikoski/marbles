@@ -23,7 +23,6 @@
 			"migrations_dir": "migrations"
 		}
 	],
-	"send_email": [{ "name": "EMAIL" }],
 	"vars": {
 		"GOOGLE_CLIENT_IDS": "1010951469254-rdhvpiggaosugacqbnduiu79ugjm06qk.apps.googleusercontent.com",
 		"GOOGLE_WEB_CLIENT_ID": "1010951469254-aln2eitb3bsvov9b6rb5ejspjks1bs3e.apps.googleusercontent.com"

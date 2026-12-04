@@ -315,7 +315,7 @@ export const privacy = page(
 <p>Marbles' use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
 
 <h2>Emails from Marbles</h2>
-<p>Our server notes when Marbles on any of your PCs last checked in. When a new version comes out and you haven't signed in yet, or Marbles hasn't run for two weeks, we email you what's new: at most once a month, and never again after three emails while you haven't used Marbles. Each email has a link that stops them for good. If you ask for a new password, we email you a link to set one, and note when, so nobody can send you more than one every 10 minutes. The emails are sent through Cloudflare.</p>
+<p>Our server notes when Marbles on any of your PCs last checked in. When a new version comes out and you haven't signed in yet, or Marbles hasn't run for two weeks, we email you what's new: at most once a month, and never again after three emails while you haven't used Marbles. Each email has a link that stops them for good. If you ask for a new password, we email you a link to set one, and note when, so nobody can send you more than one every 10 minutes. The emails are sent through Resend.</p>
 
 <h2>Crash reports and feedback</h2>
 <p>If Marbles closes unexpectedly, it asks whether to send a report the next time it starts. The Feedback marble sends what you type in it when you pick Send. Only then, our server keeps:</p>
@@ -329,7 +329,7 @@ export const privacy = page(
 <p>Marbles leaves your calendar out of its log, so a report never carries calendar data. Reports are read only to fix and improve Marbles, and deleted after 90 days.</p>
 
 <h2>Who else sees your data</h2>
-<p>Only the services that run Marbles: Cloudflare, which hosts the server and sends our emails, and Google, if you sign in with Google or connect your Google Calendar.</p>
+<p>Only the services that run Marbles: Cloudflare, which hosts the server, Resend, which sends our emails, and Google, if you sign in with Google or connect your Google Calendar.</p>
 
 <h2>Removing your data</h2>
 <p>Signing out in Marbles, or "Sign out this PC" on your account page, deletes that PC's record; signing out of the account page deletes that browser's, and changing your password there deletes every other browser's. Your account page also turns release emails off and on. To delete everything, email <a href="mailto:${CONTACT}">${CONTACT}</a>: your place on the invite list, your invite, your password, every PC and browser record and every report are deleted within 7 days. You can also remove Marbles' access to your Google account at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>

@@ -1,8 +1,9 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { sha256 } from "../src/jwt";
 import { compose, headlines, SHOWN } from "../src/mail";
+import { CONTACT } from "../src/pages";
 import { due, GAP, LAPSED_AFTER, NEW_AFTER, NUDGES, Person, SETUP_URL } from "../src/release";
 
 const ORIGIN = "https://api.test";
@@ -18,6 +19,8 @@ const NOTES = `### Added
 - \`marbles-cli state\` says which marbles went round. More words here.`;
 
 interface Sent {
+	from: string;
+	reply_to: string;
 	to: string;
 	subject: string;
 	html: string;
@@ -29,29 +32,28 @@ function now(): number {
 	return Math.floor(Date.now() / 1000);
 }
 
-function mailer(refuse: Record<string, string> = {}): { sent: Sent[]; mail: SendEmail } {
+function mailer(refuse: Record<string, string> = {}): { sent: Sent[] } {
 	const sent: Sent[] = [];
-	const mail = {
-		send: async (message: Sent) => {
-			const code = refuse[message.to];
-			if (code) {
-				throw Object.assign(new Error("refused"), { code });
-			}
-			sent.push(message);
-			return { messageId: `m${sent.length}` };
-		},
-	} as unknown as SendEmail;
-	return { sent, mail };
+	vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+		const message = JSON.parse(String(init?.body)) as Sent;
+		const name = refuse[message.to];
+		if (name) {
+			return Response.json({ statusCode: 429, name, message: "refused" }, { status: 429 });
+		}
+		sent.push(message);
+		return Response.json({ id: `m${sent.length}` });
+	});
+	return { sent };
 }
 
-function announce(body: Record<string, unknown>, mail: SendEmail, key: string = env.RELEASE_KEY): Promise<Response> {
+function announce(body: Record<string, unknown>, key: string = env.RELEASE_KEY): Promise<Response> {
 	return worker.fetch(
 		new Request(`${ORIGIN}/v1/release`, {
 			method: "POST",
 			headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
 			body: JSON.stringify(body),
 		}),
-		{ ...env, EMAIL: mail },
+		env,
 	);
 }
 
@@ -162,15 +164,15 @@ describe("the email", () => {
 
 describe("announcing a release", () => {
 	it("refuses a call without the release key", async () => {
-		const { sent, mail } = mailer();
-		const response = await announce({ version: "0.3.0", notes: NOTES }, mail, "wrong");
+		const { sent } = mailer();
+		const response = await announce({ version: "0.3.0", notes: NOTES }, "wrong");
 		expect(response.status).toBe(401);
 		expect(sent).toHaveLength(0);
 	});
 
 	it("refuses a version that isn't X.Y.Z", async () => {
-		const { mail } = mailer();
-		expect((await announce({ version: "Unreleased", notes: NOTES }, mail)).status).toBe(400);
+		mailer();
+		expect((await announce({ version: "Unreleased", notes: NOTES })).status).toBe(400);
 	});
 
 	it("emails only the people it is due for, once per version", async () => {
@@ -179,12 +181,12 @@ describe("announcing a release", () => {
 		await invite("back@gmail.com", at - 90 * DAY, at - 30 * DAY, "salt.hash");
 		await invite("busy@gmail.com", at - 90 * DAY, at - DAY);
 		await invite("fresh@gmail.com", at - DAY, null);
-		const { sent, mail } = mailer();
-		const response = await announce({ version: "0.3.0", notes: NOTES }, mail);
+		const { sent } = mailer();
+		const response = await announce({ version: "0.3.0", notes: NOTES });
 		expect(response.status).toBe(200);
 		expect(sent.map((message) => message.to).sort()).toEqual(["back@gmail.com", "new@gmail.com"]);
 		const again = mailer();
-		await announce({ version: "0.3.0", notes: NOTES }, again.mail);
+		await announce({ version: "0.3.0", notes: NOTES });
 		expect(again.sent).toHaveLength(0);
 	});
 
@@ -192,42 +194,53 @@ describe("announcing a release", () => {
 		const at = now();
 		await invite("gone@gmail.com", at - 90 * DAY, at - 30 * DAY);
 		await env.DB.prepare("update invites set access_until = ?").bind(at - DAY).run();
-		const { sent, mail } = mailer();
-		await announce({ version: "0.3.0", notes: NOTES }, mail);
+		const { sent } = mailer();
+		await announce({ version: "0.3.0", notes: NOTES });
 		expect(sent).toHaveLength(0);
 	});
 
 	it("gives a new tester without a password a link that sets one", async () => {
 		await invite("new@gmail.com", now() - 10 * DAY, null);
-		const { sent, mail } = mailer();
-		await announce({ version: "0.3.0", notes: NOTES }, mail);
+		const { sent } = mailer();
+		await announce({ version: "0.3.0", notes: NOTES });
 		const link = /\/password\/([A-Za-z0-9_-]{43})/.exec(sent[0].text);
 		expect(link).not.toBeNull();
 		expect((await get(`/password/${link?.[1]}`)).status).toBe(200);
 	});
 
+	it("sends through Resend from Marbles, with replies going to the founder", async () => {
+		await invite("new@gmail.com", now() - 10 * DAY, null);
+		const { sent } = mailer();
+		await announce({ version: "0.3.0", notes: NOTES });
+		const [url, init] = vi.mocked(fetch).mock.lastCall ?? [];
+		expect(String(url)).toBe("https://api.resend.com/emails");
+		expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${env.RESEND_API_KEY}`);
+		expect(sent[0].from).toBe("Marbles <hello@marbles.bar>");
+		expect(sent[0].reply_to).toBe(CONTACT);
+	});
+
 	it("sends a one-click stop header that points at the stop link", async () => {
 		await invite("new@gmail.com", now() - 10 * DAY, null);
-		const { sent, mail } = mailer();
-		await announce({ version: "0.3.0", notes: NOTES }, mail);
+		const { sent } = mailer();
+		await announce({ version: "0.3.0", notes: NOTES });
 		expect(sent[0].headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
 		expect(sent[0].headers["List-Unsubscribe"]).toMatch(new RegExp(`^<${ORIGIN}/mail/off/[A-Za-z0-9_-]{22}>$`));
 	});
 
 	it("reports a refused send and tries that person again next time", async () => {
 		await invite("new@gmail.com", now() - 10 * DAY, null);
-		const refused = mailer({ "new@gmail.com": "E_RECIPIENT_PLAN_RESTRICTED" });
-		const body = await (await announce({ version: "0.3.0", notes: NOTES }, refused.mail)).json<{ failed: { error: string }[] }>();
-		expect(body.failed).toEqual([{ email: "new@gmail.com", error: "E_RECIPIENT_PLAN_RESTRICTED" }]);
+		const refused = mailer({ "new@gmail.com": "daily_quota_exceeded" });
+		const body = await (await announce({ version: "0.3.0", notes: NOTES })).json<{ failed: { error: string }[] }>();
+		expect(body.failed).toEqual([{ email: "new@gmail.com", error: "daily_quota_exceeded" }]);
 		const retry = mailer();
-		await announce({ version: "0.3.0", notes: NOTES }, retry.mail);
+		await announce({ version: "0.3.0", notes: NOTES });
 		expect(retry.sent).toHaveLength(1);
 	});
 
 	it("shows who would get it and both emails on a dry run, sending and keeping nothing", async () => {
 		await invite("new@gmail.com", now() - 10 * DAY, null);
-		const { sent, mail } = mailer();
-		const body = await (await announce({ version: "0.3.0", notes: NOTES, dry: true }, mail)).json<{
+		const { sent } = mailer();
+		const body = await (await announce({ version: "0.3.0", notes: NOTES, dry: true })).json<{
 			audience: { email: string; kind: string }[];
 			previews: { kind: string; html: string }[];
 		}>();
@@ -240,8 +253,8 @@ describe("announcing a release", () => {
 
 	it("sends a test to one invited address without counting it", async () => {
 		await invite("me@gmail.com", now(), now());
-		const { sent, mail } = mailer();
-		expect((await announce({ version: "0.3.0", notes: NOTES, to: "Me@Gmail.com" }, mail)).status).toBe(200);
+		const { sent } = mailer();
+		expect((await announce({ version: "0.3.0", notes: NOTES, to: "Me@Gmail.com" })).status).toBe(200);
 		expect(sent.map((message) => message.to)).toEqual(["me@gmail.com"]);
 		const mailings = await env.DB.prepare("select count(*) as n from mailings").first<{ n: number }>();
 		expect(mailings?.n).toBe(0);
@@ -253,8 +266,8 @@ describe("announcing a release", () => {
 			.bind(at - 10 * DAY, at - 60 * DAY)
 			.run();
 		await invite("back@gmail.com", at - 90 * DAY, at - 30 * DAY);
-		const { sent, mail } = mailer();
-		await announce({ version: "0.3.0", notes: NOTES }, mail);
+		const { sent } = mailer();
+		await announce({ version: "0.3.0", notes: NOTES });
 		expect(sent[0].text).toContain("Older change.");
 		expect(sent[0].text).not.toContain("Ancient change.");
 		expect(sent[0].text).toContain("What's new since you last used Marbles");
@@ -264,8 +277,8 @@ describe("announcing a release", () => {
 describe("stopping the emails", () => {
 	async function token(): Promise<string> {
 		await invite("back@gmail.com", now() - 90 * DAY, now() - 30 * DAY);
-		const { sent, mail } = mailer();
-		await announce({ version: "0.3.0", notes: NOTES }, mail);
+		const { sent } = mailer();
+		await announce({ version: "0.3.0", notes: NOTES });
 		return /\/mail\/off\/([A-Za-z0-9_-]{22})/.exec(sent[0].text)?.[1] ?? "";
 	}
 
@@ -282,8 +295,8 @@ describe("stopping the emails", () => {
 		const response = await get(`/mail/off/${stop}`, { method: "POST", body: "List-Unsubscribe=One-Click" });
 		expect(response.status).toBe(200);
 		await env.DB.prepare("delete from mailings").run();
-		const { sent, mail } = mailer();
-		await announce({ version: "0.4.0", notes: NOTES }, mail);
+		const { sent } = mailer();
+		await announce({ version: "0.4.0", notes: NOTES });
 		expect(sent).toHaveLength(0);
 	});
 
