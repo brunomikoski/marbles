@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6780e4168157dface96d99f7c7be8d56e0a28d7c4a1602f5495b17aeaa57f1d0 # shrinks to free = [(20.0, 359.258), (500.00647, 591.8793)], wants = [Want { place: None, new: false, roomy: 40.0, full: 40.0, least: 40.0 }, Want { place: None, new: false, roomy: 40.0, full: 40.0, least: 40.0 }]

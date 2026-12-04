@@ -118,7 +118,7 @@ fn fits(span: (f32, f32), wants: &[Want], starts: &[usize], ends: &[usize], size
     if !starts.is_empty() && !ends.is_empty() {
         used += space;
     }
-    used <= span.1 - span.0 + 0.5
+    used <= span.1 - span.0 + 1e-3
 }
 
 fn land(free: &[(f32, f32)], wants: &[Want], homes: &mut [Home], order: &mut [f32], at: usize, space: f32) {
