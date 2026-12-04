@@ -320,6 +320,12 @@ impl Stage {
         self.morph.dim();
     }
 
+    pub fn sleep(&mut self, on: bool) {
+        if self.morph.sleep(on, self.shown) {
+            self.wake();
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.dirty || self.morph.moving()
     }

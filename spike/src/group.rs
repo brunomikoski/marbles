@@ -474,6 +474,9 @@ impl App {
                 sections.push(section);
             }
         }
+        if let Some(game) = self.game_name() {
+            sections.push(crate::rest::economy_note(game));
+        }
         let asked = question(&sections, alert).map(|(item, ask, of)| Asked {
             key: item.key.clone(),
             head: heading(item),

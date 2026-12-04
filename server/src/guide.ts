@@ -173,7 +173,7 @@ ${command(prompt)}
 <li><span class="mb done">${check}<b>my-project</b><span class="lab">done in 4m</span></span><span><b>Green:</b> something you started just finished.</span></li>
 <li><span class="mb">${chart}<b>BTC</b><span class="lab">$96,120 ▲</span></span><span><b>Plain:</b> everything else, in a shade of your taskbar's own colour. Prices never turn green or red: a ▲ or ▼ shows the direction.</span></li>
 </ul>
-<p class="note">While Do Not Disturb, Focus or presentation mode is on, colours still show, but nothing pulses or pops up. While a game or another app is fullscreen, or the PC is locked, Marbles hides and rests: it fetches nothing until you're back.</p>
+<p class="note">While Do Not Disturb, Focus or presentation mode is on, colours still show, but nothing pulses or pops up. While a game or another app is fullscreen, or the PC is locked, Marbles hides and rests: it fetches nothing until you're back. Alt-tab out of a game and the marbles come back faded, in economy mode: they wait for the game to close before they update, unless you right-click one and pick Refresh now.</p>
 </div></section>
 
 <section class="band" id="claude"><div class="wrap">

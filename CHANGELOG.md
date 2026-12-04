@@ -6,6 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- Economy mode. Alt-tab out of a game and your marbles come back, faded, instead of staying hidden until the game closes. They hold off on fetching and refresh scripts while the game still runs, and their card says so: "Updates are paused while Dota 2 runs." Right-click any marble and pick "Refresh now" to update them once. Close the game and they brighten and catch up. In front of the game they still hide. `marbles-cli state` says `"resting": "economy"`.
 - Now playing can put back, play or pause and next on the marble itself, for Spotify, TIDAL, a browser tab or any app that plays. Turn on "Buttons on the marble" under the Now playing gear. A button the app doesn't offer stays dimmed, and after a pause the buttons stay so you can resume from the taskbar. A click elsewhere on the marble still opens the player.
 - The Calendar marble shows more than one Google account, such as your personal and your work calendars side by side. Pick "Add another Google account" under the Calendar gear and sign in with the other account. Each account lists its own calendars to tick, a calendar both accounts share is read once, and "Disconnect" with the account's address removes it again. An account you add shows its main calendars right away, even if you picked calendars by hand for another one. Your calendar picks reset to Google's own ticks once after this update.
 
@@ -16,6 +17,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Marbles started while a game is already fullscreen no longer draws over the game. Before, it hid only once Windows said a fullscreen app had opened, which it says only when that changes.
 - A develop build now shows What's new after it updates to the next develop build, such as 0.1.0-dev.1 to 0.1.0-dev.2. Before, two develop builds of the same version counted as equal, so the marble never appeared.
 
 ## [0.1.0-dev.2] - 2026-12-04

@@ -158,6 +158,10 @@ impl App {
     pub(crate) fn menu(&self) -> Vec<Entry> {
         let members = self.members(self.focus);
         let mut entries = Vec::new();
+        if self.game_name().is_some() {
+            entries.push(Entry::command("catchup".into(), "Refresh now", false));
+            entries.push(Entry::Separator);
+        }
         if !self.gear().is_empty() {
             entries.push(Entry::command("gear".into(), "Settings", false));
         }
@@ -240,6 +244,7 @@ impl App {
             ["unplace", a] => self.unplace(a),
             ["show", island] => self.show(island)?,
             ["pin", island] => self.pin(island),
+            ["catchup"] => self.catch_up()?,
             ["pause"] => {
                 self.paused = !self.paused;
                 note!("pause alerts: {}", self.paused);

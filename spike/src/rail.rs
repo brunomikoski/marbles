@@ -17,6 +17,7 @@ use crate::draw::Painter;
 use crate::gap::{self, Gap, Reading, Scanner};
 use crate::glass::Shared;
 use crate::island::{self, Island};
+use crate::rest::Rest;
 use crate::spot::{self, Aim, Place, Seat, Spot, Want};
 use crate::stage::{Look, Stage};
 use crate::status::{Status, Tone, TEXT_LIMIT};
@@ -632,7 +633,7 @@ impl App {
             crate::schedule_layout(self.hwnd);
         }
         let seats: Vec<Seat> = self.lanes.iter().filter(|lane| lane.rail == r).filter_map(|lane| lane.seat).collect();
-        let away = rail.fullscreen || !rail.bar.visible(&rect);
+        let away = rail.fullscreen || self.covered(r) || !rail.bar.visible(&rect);
         if away {
             self.hide(r, &rect)?;
             return self.rails[r].stage.hide();
@@ -750,7 +751,7 @@ impl App {
         if !self.shown() {
             return;
         }
-        if self.rest.is_some() {
+        if self.rest.is_some_and(|rest| rest != Rest::Economy) {
             return;
         }
         self.top_after = after;

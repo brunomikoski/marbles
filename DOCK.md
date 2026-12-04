@@ -93,8 +93,9 @@ From the command line, `marbles-cli settings <island>` prints an island's fields
 ## Quiet
 
 - Do Not Disturb, Focus, presentation mode and quiet hours: colour still shows; nothing pulses or spins; nothing rises by itself.
-- Fullscreen apps and games: islands hide.
-- While an app is fullscreen on any screen, or the PC is locked, the dock rests: no fetches, refresh scripts, update checks or rotation, and Windows runs it in efficiency mode at below-normal priority. When that ends it catches up once.
+- Fullscreen apps and games: islands hide while the app is in front.
+- Economy mode: switch away from a fullscreen app that still runs (alt-tab, or it minimized itself) and the islands come back with their text and glyphs faded to half, over 0.5 s. The card ends with an "Economy mode" note naming the app, and the right-click menu starts with "Refresh now", which runs the fetches and refresh scripts that are due once, then rests again. When the app closes or leaves fullscreen, the islands brighten and the dock catches up. The desktop itself never counts as a fullscreen app.
+- While an app is fullscreen on any screen, in front or behind, or the PC is locked, the dock rests: no fetches, refresh scripts, update checks or rotation. In front of the app or while locked, Windows runs it in efficiency mode at below-normal priority; in economy mode it keeps its normal priority, so its motion stays smooth. When the rest ends it catches up once.
 - The right-click menu's "Pause alerts" counts as quiet.
 
 ## Data

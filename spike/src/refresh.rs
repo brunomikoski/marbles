@@ -210,6 +210,10 @@ impl Refreshers {
         Some(picked)
     }
 
+    pub fn busy(&self) -> bool {
+        self.running.is_some()
+    }
+
     pub fn wait(&self, on_dock: &[String], now: Instant) -> Option<Duration> {
         if self.running.is_some() {
             return None;
@@ -461,7 +465,7 @@ impl Drop for Job {
 
 impl App {
     pub(crate) fn plan_refreshes(&mut self, now: Instant) {
-        if self.rest.is_some() {
+        if self.rest.is_some() && !self.catching {
             self.stop(REFRESH_TIMER);
             return;
         }
@@ -469,6 +473,11 @@ impl App {
         if let Some((id, script)) = self.refreshers.due(&on_dock, now) {
             note!("refresh {id}: running {}", script.display());
             self.refreshers.start(id, script);
+        }
+        if self.rest.is_some() {
+            self.catching = self.refreshers.busy();
+            self.stop(REFRESH_TIMER);
+            return;
         }
         let Some(after) = self.refreshers.wait(&on_dock, now) else {
             self.stop(REFRESH_TIMER);

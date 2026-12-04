@@ -334,6 +334,8 @@ struct App {
     busy_screen: bool,
     locked: bool,
     rest: Option<rest::Rest>,
+    game: Option<rest::Game>,
+    catching: bool,
     pass_due: bool,
     refreshers: refresh::Refreshers,
     watchers: Watchers,
@@ -1714,6 +1716,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             return LRESULT(0);
         }
+        rest::GAME_MSG => {
+            with_app(|app| app.sense(false));
+            return LRESULT(0);
+        }
         PRESENCE_MSG => {
             with_app(|app| {
                 app.presence.scan();
@@ -2185,6 +2191,8 @@ fn run() -> Result<()> {
             busy_screen: false,
             locked: false,
             rest: None,
+            game: None,
+            catching: false,
             pass_due: false,
             refreshers: refresh::Refreshers::new(hwnd, REFRESH_MSG, &saved[settings::DOCK]["refresh"]),
             watchers,

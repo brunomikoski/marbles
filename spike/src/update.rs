@@ -298,7 +298,7 @@ impl App {
 
     pub(crate) fn check_updates(&mut self) -> windows::core::Result<()> {
         self.stop(CHECK_TIMER);
-        if self.fullscreen() {
+        if self.rest.is_some() {
             return Ok(());
         }
         if self.updater.leaving {
@@ -349,7 +349,7 @@ impl App {
         let moment = Moment {
             open: self.card.open || self.popup.is_open() || self.sheet.is_open() || self.grab.is_some(),
             asking: !self.asking.is_empty(),
-            fullscreen: self.fullscreen(),
+            fullscreen: self.fullscreen() || self.game.is_some(),
             idle: idle(),
         };
         match next(&moment) {

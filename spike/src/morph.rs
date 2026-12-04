@@ -37,6 +37,7 @@ const PULL: f32 = 2.5;
 const FLOAT_GAP: f32 = 6.0;
 const OUT_SIZE: f32 = 0.86;
 const OUT_INK: f32 = 0.5;
+const ASLEEP_INK: f32 = 0.5;
 type Key = (f32, f32, fn(f32) -> f32);
 const POP: [Key; 4] = [(0.12, 1.32, ease_out), (0.22, 1.12, ease_both), (0.3, 1.22, ease_both), (0.46, 0.0, ease_back)];
 const POP_BACK: f32 = 1.2;
@@ -338,6 +339,7 @@ pub struct Morph {
     held: String,
     hint: String,
     pull: Spring,
+    asleep: Spring,
     lane: (f32, f32),
     stem: f32,
     bar_top: f32,
@@ -369,6 +371,7 @@ impl Morph {
             held: String::new(),
             hint: String::new(),
             pull: Spring::new(0.0, 0.3, 0.6),
+            asleep: Spring::new(0.0, 0.5, 1.0),
             lane: (f32::MIN, f32::MAX),
             stem,
             bar_top: 0.0,
@@ -633,7 +636,8 @@ impl Morph {
     }
 
     pub fn veil(&self, key: &str) -> f32 {
-        let ink = self.showing(key).map_or(1.0, |at| self.segments[at].ink());
+        let awake = 1.0 + (ASLEEP_INK - 1.0) * self.asleep.x.clamp(0.0, 1.0);
+        let ink = awake * self.showing(key).map_or(1.0, |at| self.segments[at].ink());
         if key != self.held {
             return ink;
         }
@@ -797,6 +801,22 @@ impl Morph {
         self.later(380.0, Cue::Swell(3.0));
     }
 
+    pub fn sleep(&mut self, on: bool, animate: bool) -> bool {
+        let mut to = 0.0;
+        if on {
+            to = 1.0;
+        }
+        if self.asleep.target() == to {
+            return false;
+        }
+        if !animate {
+            self.asleep.snap(to);
+            return false;
+        }
+        self.asleep.to(to, 0.5, 1.0);
+        true
+    }
+
     pub fn dim(&mut self) {
         if !self.head.want {
             return;
@@ -820,7 +840,7 @@ impl Morph {
     }
 
     pub fn moving(&self) -> bool {
-        let springs = [&self.bulge, &self.fade, &self.pull, &self.head.w, &self.head.h, &self.head.b, &self.head.x];
+        let springs = [&self.bulge, &self.fade, &self.pull, &self.asleep, &self.head.w, &self.head.h, &self.head.b, &self.head.x];
         if !self.cues.is_empty() {
             return true;
         }
@@ -851,7 +871,9 @@ impl Morph {
             self.relax = None;
             self.bulge.to(0.0, 0.5, 0.42);
         }
-        for spring in [&mut self.bulge, &mut self.fade, &mut self.pull, &mut self.head.w, &mut self.head.h, &mut self.head.b] {
+        for spring in
+            [&mut self.bulge, &mut self.fade, &mut self.pull, &mut self.asleep, &mut self.head.w, &mut self.head.h, &mut self.head.b]
+        {
             spring.step(dt);
         }
         for segment in &mut self.segments {

@@ -2,7 +2,7 @@ use std::ffi::c_void;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{
-    OpenProcess, RegisterWaitForSingleObject, UnregisterWait, INFINITE, PROCESS_SYNCHRONIZE, WT_EXECUTEONLYONCE,
+    OpenProcess, RegisterWaitForSingleObject, UnregisterWait, INFINITE, PROCESS_SYNCHRONIZE, WAITORTIMERCALLBACK, WT_EXECUTEONLYONCE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
@@ -13,17 +13,35 @@ pub const PRESENCE_MSG: u32 = WM_APP + 5;
 struct Watch {
     pid: u32,
     name: String,
+    _exit: Exit,
+}
+
+pub struct Exit {
     process: HANDLE,
     wait: HANDLE,
 }
 
-impl Drop for Watch {
+impl Drop for Exit {
     fn drop(&mut self) {
         unsafe {
             let _ = UnregisterWait(self.wait);
             let _ = CloseHandle(self.process);
         }
     }
+}
+
+pub fn on_exit(hwnd: HWND, pid: u32, callback: WAITORTIMERCALLBACK) -> Option<Exit> {
+    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.ok()?;
+    let mut wait = HANDLE::default();
+    let context = hwnd.0 as *const c_void;
+    let registered = unsafe { RegisterWaitForSingleObject(&mut wait, process, callback, Some(context), INFINITE, WT_EXECUTEONLYONCE) };
+    if registered.is_err() {
+        unsafe {
+            let _ = CloseHandle(process);
+        }
+        return None;
+    }
+    Some(Exit { process, wait })
 }
 
 pub struct Presence {
@@ -92,20 +110,10 @@ impl Presence {
     }
 
     fn watch(&mut self, pid: u32, name: String) {
-        let Ok(process) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
+        let Some(exit) = on_exit(self.hwnd, pid, Some(exited)) else {
             return;
         };
-        let mut wait = HANDLE::default();
-        let context = self.hwnd.0 as *const c_void;
-        let registered =
-            unsafe { RegisterWaitForSingleObject(&mut wait, process, Some(exited), Some(context), INFINITE, WT_EXECUTEONLYONCE) };
-        if registered.is_err() {
-            unsafe {
-                let _ = CloseHandle(process);
-            }
-            return;
-        }
-        self.watches.push(Watch { pid, name, process, wait });
+        self.watches.push(Watch { pid, name, _exit: exit });
     }
 }
 
