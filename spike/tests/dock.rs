@@ -2521,6 +2521,47 @@ fn now_playing_shows_the_song_and_a_player_card() {
     assert_eq!(player["toggle"], false, "a call card has no play button");
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn now_playing_buttons_sit_on_the_marble_and_a_click_between_them_still_opens_the_card() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let run = dock.run(&["pick", "show:media"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let run = dock.run(&["settings", "media", r#"{"controls":true}"#]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let song = json!({
+        "app": "Spotify.exe", "title": "Teardrop", "artist": "Massive Attack", "playing": true,
+        "back": true, "forward": false, "toggle": true, "seek": true,
+        "position": 30_000, "length": 330_000, "age": 0, "volume": 0.5, "muted": false
+    });
+    let state = dock.wait_for("three buttons on the marble", |s| {
+        dock.send("media/now", song.clone());
+        island(s, "media")["buttons"].as_array().is_some_and(|buttons| buttons.len() == 3) && texts_of(s, "media").len() == 2
+    });
+    let buttons = island(&state, "media")["buttons"].as_array().cloned().unwrap();
+    let keys: Vec<&str> = buttons.iter().filter_map(|button| button["key"].as_str()).collect();
+    let live: Vec<bool> = buttons.iter().filter_map(|button| button["live"].as_bool()).collect();
+    assert_eq!((keys, live), (vec!["back", "toggle", "forward"], vec![true, true, false]));
+    let rect = rect_of(&state, "media");
+    let points: Vec<Vec<i64>> = buttons.iter().map(|button| numbers(&button["at"])).collect();
+    for point in &points {
+        assert!(
+            rect[0] < point[0] && point[0] < rect[2] && rect[1] < point[1] && point[1] < rect[3],
+            "{point:?} is on the marble {rect:?}"
+        );
+    }
+    assert!(points[0][0] < points[1][0] && points[1][0] < points[2][0], "back, play, next from left to right: {points:?}");
+    pointer(&dock, "down", Some((points[2][0], points[2][1])));
+    pointer(&dock, "up", None);
+    let state = dock.state();
+    assert_eq!(state["card"]["open"], false, "a click on a button the app does not offer does nothing: {}", state["card"]);
+    let title = (points[2][0] + rect[2]) / 2;
+    pointer(&dock, "down", Some((title, points[2][1])));
+    pointer(&dock, "up", None);
+    dock.wait_for("the card from a click on the song", |s| s["card"]["open"] == true);
+}
+
 fn top_window(pid: u32, class: PCWSTR, on: &RECT) -> Option<HWND> {
     let mut after = None;
     loop {

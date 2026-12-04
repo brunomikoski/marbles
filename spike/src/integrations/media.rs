@@ -3,10 +3,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::draw::Rgba;
+use crate::draw::{Rgba, Symbol};
 use crate::inbox::Reply;
 use crate::media::{Order, Remote};
-use crate::status::{Action, Glyph, Integration, Item, Part, Player, Section, Status, Timeline, Tone};
+use crate::settings::{self, Field, Kind};
+use crate::status::{Action, Button, Glyph, Integration, Item, Part, Player, Section, Status, Timeline, Tone};
 
 const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 const WHEEL_STEP: f32 = 0.02;
@@ -63,6 +64,21 @@ impl Now {
     fn rested(&self, at: Instant) -> bool {
         self.paused.is_some_and(|since| at.saturating_duration_since(since) >= LINGER)
     }
+
+    fn buttons(&self) -> Option<Part> {
+        if !self.back && !self.toggle && !self.forward {
+            return None;
+        }
+        let toggle = match self.playing {
+            true => Symbol::Pause,
+            false => Symbol::Play,
+        };
+        Some(Part::Buttons(vec![
+            Button::new("back", Symbol::Previous, self.back),
+            Button::new("toggle", toggle, self.toggle),
+            Button::new("forward", Symbol::Next, self.forward),
+        ]))
+    }
 }
 
 pub struct Media {
@@ -74,11 +90,12 @@ pub struct Media {
     call: Option<String>,
     meeting: Option<String>,
     blind: bool,
+    controls: bool,
 }
 
 impl Media {
     pub fn new(remote: Option<Remote>) -> Self {
-        Self { remote, now: None, art: None, volume: None, muted: false, call: None, meeting: None, blind: false }
+        Self { remote, now: None, art: None, volume: None, muted: false, call: None, meeting: None, blind: false, controls: false }
     }
 
     fn send(&self, order: Order) {
@@ -318,9 +335,16 @@ impl Integration for Media {
             return Status::new(Tone::Calm, [vec![Part::Glyph(Glyph::Mic, INK)], parts].concat());
         }
         let glyph = Part::Glyph(Glyph::Music, INK);
-        let Some(now) = self.now.as_ref().filter(|now| !now.rested(at)) else {
+        let Some(now) = &self.now else {
             return Status::new(Tone::Calm, vec![glyph]);
         };
+        let mut parts = vec![glyph];
+        if self.controls {
+            parts.extend(now.buttons());
+        }
+        if now.rested(at) {
+            return Status::new(Tone::Calm, parts);
+        }
         let title = match now.title.is_empty() {
             true => now.app.clone(),
             false => now.title.clone(),
@@ -330,7 +354,8 @@ impl Integration for Media {
             (true, true) => now.app.clone(),
             (true, false) => now.artist.clone(),
         };
-        Status::new(Tone::Calm, vec![glyph, Part::Title(title), Part::Detail(detail)])
+        parts.extend([Part::Title(title), Part::Detail(detail)]);
+        Status::new(Tone::Calm, parts)
     }
 
     fn header(&self, _: Instant) -> Vec<Part> {
@@ -365,6 +390,23 @@ impl Integration for Media {
 
     fn widget(&self) -> bool {
         true
+    }
+
+    fn fields(&self) -> Vec<Field> {
+        vec![Field::new("controls", "Buttons on the marble", Kind::Toggle)
+            .with_description("Back, play or pause and next on the taskbar, for any app that plays")]
+    }
+
+    fn settings(&self) -> Value {
+        json!({ "controls": self.controls })
+    }
+
+    fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        match key {
+            "controls" => self.controls = settings::toggle(value)?,
+            _ => return Err(format!("Now playing has no setting \"{key}\"")),
+        }
+        Ok(())
     }
 }
 
@@ -577,6 +619,90 @@ mod tests {
         let (reply, _) = inbox::reply();
         media.receive("art", &[], reply, at);
         assert!(player(&media, at).art.is_none());
+    }
+
+    fn buttons(media: &Media, at: Instant) -> Vec<Button> {
+        let found = media.idle(at).parts.into_iter().find_map(|part| match part {
+            Part::Buttons(buttons) => Some(buttons),
+            _ => None,
+        });
+        found.unwrap_or_default()
+    }
+
+    fn controls(media: &mut Media) {
+        media.set("controls", &json!(true)).unwrap();
+    }
+
+    #[test]
+    fn buttons_show_on_the_marble_only_when_asked_for() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        post(&mut media, "now", song(), at);
+        assert!(buttons(&media, at).is_empty());
+        assert_eq!(media.settings(), json!({ "controls": false }));
+        controls(&mut media);
+        let parts = media.idle(at).parts;
+        assert_eq!(parts[0], Part::Glyph(Glyph::Music, INK), "the note stays first, so a round marble is still the note");
+        assert_eq!(parts[2..], [Part::Title("Teardrop".into()), Part::Detail("Massive Attack".into())]);
+        let keys: Vec<(String, Symbol)> = buttons(&media, at).into_iter().map(|button| (button.key, button.symbol)).collect();
+        let expected = [("back", Symbol::Previous), ("toggle", Symbol::Pause), ("forward", Symbol::Next)]
+            .map(|(key, symbol)| (key.to_string(), symbol));
+        assert_eq!(keys, expected);
+    }
+
+    #[test]
+    fn a_marble_button_the_app_does_not_offer_is_shown_dead() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        controls(&mut media);
+        let mut single = song();
+        single["forward"] = json!(false);
+        post(&mut media, "now", single, at);
+        let live: Vec<bool> = buttons(&media, at).iter().map(|button| button.live).collect();
+        assert_eq!(live, [true, true, false]);
+        let mut bare = song();
+        for key in ["back", "toggle", "forward"] {
+            bare[key] = json!(false);
+        }
+        post(&mut media, "now", bare, at);
+        assert!(buttons(&media, at).is_empty(), "an app with no controls gets no buttons");
+    }
+
+    #[test]
+    fn pausing_from_the_marble_turns_its_button_to_play_and_keeps_it_after_the_wait() {
+        let (remote, _listener) = media::channel();
+        let mut media = Media::new(Some(remote));
+        let at = Instant::now();
+        controls(&mut media);
+        post(&mut media, "now", song(), at);
+        media.press("toggle", None, at);
+        assert_eq!(buttons(&media, at)[1].symbol, Symbol::Play);
+        assert_eq!(media.idle(at).parts[3], Part::Detail("Paused".into()));
+        let rested = at + LINGER;
+        let parts = media.idle(rested).parts;
+        assert_eq!(parts.len(), 2, "the song's name leaves, the buttons stay to resume it: {parts:?}");
+        assert_eq!(buttons(&media, rested)[1].symbol, Symbol::Play);
+    }
+
+    #[test]
+    fn a_call_or_silence_has_no_marble_buttons() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        controls(&mut media);
+        post(&mut media, "now", json!({ "volume": 0.3 }), at);
+        assert_eq!(media.idle(at).parts, [Part::Glyph(Glyph::Music, INK)]);
+        let mut calling = song();
+        calling["call"] = json!("Zoom.exe");
+        post(&mut media, "now", calling, at);
+        assert!(buttons(&media, at).is_empty());
+    }
+
+    #[test]
+    fn the_buttons_setting_takes_only_on_or_off() {
+        let mut media = Media::new(None);
+        assert!(media.set("controls", &json!("yes")).is_err());
+        assert!(media.set("loud", &json!(true)).is_err());
+        assert_eq!(media.fields()[0].key, "controls");
     }
 
     #[test]

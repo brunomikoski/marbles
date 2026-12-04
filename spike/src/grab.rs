@@ -155,7 +155,7 @@ impl App {
         }
         self.stop(SPLIT_TIMER);
         if !grab.moved && click {
-            return self.click_island();
+            return self.tap(&grab);
         }
         if !grab.moved {
             return Ok(());
@@ -175,6 +175,20 @@ impl App {
             return self.place(self.statuses());
         };
         self.join_group(at, slot.centre(), end)
+    }
+
+    fn tap(&mut self, grab: &Grab) -> Result<()> {
+        let Some(at) = self.lanes.iter().position(|lane| lane.key() == grab.key) else {
+            return self.click_island();
+        };
+        let Some(seat) = self.lanes[at].seat else {
+            return self.click_island();
+        };
+        let Some(button) = self.lanes[at].island.button(grab.hook - seat.length / 2.0)? else {
+            return self.click_island();
+        };
+        self.stop(OPEN_TIMER);
+        self.press_marble(at, &button)
     }
 
     pub(crate) fn hugs_end(&self, key: &str, rail: usize) -> bool {

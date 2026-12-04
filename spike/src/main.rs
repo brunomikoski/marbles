@@ -124,7 +124,7 @@ use quiet::Quiet;
 use rail::Rail;
 use sheet::{SettingsSheet, Tab};
 use spot::Spot;
-use status::{Action, Integration, Item, Outcome, Part, Section, Status, Tone};
+use status::{Action, Button, Integration, Item, Outcome, Part, Section, Status, Tone};
 use taskbar::Taskbar;
 use tray::TRAY_MSG;
 
@@ -1172,6 +1172,21 @@ impl App {
             Hit::Gear => self.open_gear(),
             Hit::Turn(step) => self.turn_card(step),
         }
+    }
+
+    fn press_marble(&mut self, lane: usize, button: &Button) -> Result<()> {
+        if !button.live {
+            note!("marble button {} is off", button.key);
+            return Ok(());
+        }
+        let now = Instant::now();
+        let shows = |status: &Status| status.parts.iter().any(|part| matches!(part, Part::Buttons(buttons) if buttons.contains(button)));
+        let Some(source) = self.members(lane).into_iter().find(|&index| self.sources[index].pages(now).iter().any(shows)) else {
+            return Ok(());
+        };
+        note!("marble press {}|{}", self.sources[source].id(), button.key);
+        self.sources[source].press(&button.key, None, now);
+        self.refresh()
     }
 
     fn control_card(&mut self, key: &str, value: Option<f32>) -> Result<()> {

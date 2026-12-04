@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Now playing can put back, play or pause and next on the marble itself, for Spotify, TIDAL, a browser tab or any app that plays. Turn on "Buttons on the marble" under the Now playing gear. A button the app doesn't offer stays dimmed, and after a pause the buttons stay so you can resume from the taskbar. A click elsewhere on the marble still opens the player.
+
 ### Fixed
 
 - A develop build now shows What's new after it updates to the next develop build, such as 0.1.0-dev.1 to 0.1.0-dev.2. Before, two develop builds of the same version counted as equal, so the marble never appeared.

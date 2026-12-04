@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::draft::{Draft, Edit};
-use crate::draw::Rgba;
+use crate::draw::{Rgba, Symbol};
 use crate::fetch::Fetch;
 use crate::icon::Icon;
 use crate::inbox::Reply;
@@ -52,6 +52,19 @@ pub enum Glyph {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Button {
+    pub key: String,
+    pub symbol: Symbol,
+    pub live: bool,
+}
+
+impl Button {
+    pub fn new(key: &str, symbol: Symbol, live: bool) -> Self {
+        Self { key: key.to_string(), symbol, live }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub enum Part {
     Glyph(Glyph, Rgba),
     Usage(f32),
@@ -61,6 +74,7 @@ pub enum Part {
     Detail(String),
     Beacon,
     Count(usize),
+    Buttons(Vec<Button>),
     Divider,
 }
 
@@ -464,7 +478,7 @@ fn fit(segment: &[Part], tone: Tone, limit: usize) -> Vec<Part> {
                 texts += 1;
                 texts <= MAX_TEXTS
             }
-            Part::Usage(_) | Part::Progress(_) | Part::Count(_) => true,
+            Part::Usage(_) | Part::Progress(_) | Part::Count(_) | Part::Buttons(_) => true,
             Part::Divider => false,
         })
         .map(|(_, part)| part.clone())
@@ -592,6 +606,7 @@ mod tests {
                 "\\PC{0,40}".prop_map(Part::Detail),
                 Just(Part::Beacon),
                 (1usize..=99).prop_map(Part::Count),
+                Just(Part::Buttons(vec![Button::new("toggle", Symbol::Play, true)])),
                 Just(Part::Divider),
             ]
         }

@@ -15,7 +15,7 @@ use windows_numerics::{Vector2, Vector3};
 use crate::draw::{Item, Painter, Rgba};
 use crate::glass::{argb, color, ms, Blur, Motion, Shared, BLUR_AMOUNT};
 use crate::spot;
-use crate::status::{Glyph, Part, Status, Tone, TEXT_LIMIT};
+use crate::status::{Button, Glyph, Part, Status, Tone, TEXT_LIMIT};
 use crate::tally::{self, Tally};
 
 const LEAVE_AFTER: Duration = Duration::from_millis(400);
@@ -24,6 +24,7 @@ const BLUR_ROOM: f32 = 10.0;
 const USAGE_WARN: f32 = 0.8;
 const DIVIDER_WEIGHT: f32 = 0.75;
 const OLD_INK: f32 = 0.5;
+const DEAD_BUTTON: f32 = 0.32;
 const PALE: f32 = 0.9;
 const ARC_INSET: f32 = 3.0;
 const ARC_WEIGHT: f32 = 1.5;
@@ -129,6 +130,22 @@ impl Island {
 
     pub fn painted(&self) -> &Status {
         &self.painted
+    }
+
+    pub fn buttons(&self) -> Result<Vec<(Button, f32)>> {
+        let list = items(&self.painted, self.painted.parts.len(), self.light);
+        let centres = self.painter.button_centres(&list)?;
+        let buttons = self.painted.parts.iter().filter_map(|part| match part {
+            Part::Buttons(buttons) => Some(buttons),
+            _ => None,
+        });
+        Ok(buttons.flatten().cloned().zip(centres).collect())
+    }
+
+    pub fn button(&self, offset: f32) -> Result<Option<Button>> {
+        let reach = self.painter.button_reach();
+        let found = self.buttons()?.into_iter().find(|(_, centre)| (offset - centre).abs() <= reach);
+        Ok(found.map(|(button, _)| button))
     }
 
     pub fn counting(&self) -> bool {
@@ -524,8 +541,16 @@ pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) ->
         Part::Detail(text) => Item::Text { text: text.clone(), bold: false, color: ink2 },
         Part::Beacon => Item::Slot(7.0),
         Part::Count(more) => Item::Text { text: format!("+{more}"), bold: false, color: ink2 },
+        Part::Buttons(buttons) => Item::Buttons(buttons.iter().map(|button| (button.symbol, button_ink(button, ink))).collect()),
         Part::Divider => Item::Rule(divider(track)),
     }
+}
+
+fn button_ink(button: &Button, ink: Rgba) -> Rgba {
+    if button.live {
+        return ink;
+    }
+    Rgba(ink.0, ink.1, ink.2, ink.3 * DEAD_BUTTON)
 }
 
 fn divider(track: Rgba) -> Rgba {

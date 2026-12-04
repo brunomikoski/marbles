@@ -163,6 +163,20 @@ impl App {
         Some(rail.bar.place(&bar, seat.along.floor() as i32, seat.length.ceil() as i32))
     }
 
+    fn marble_buttons(&self, lane: &Lane) -> Vec<Value> {
+        let Some(seat) = self.seat_rect(lane) else {
+            return Vec::new();
+        };
+        let (x, y) = ((seat.left + seat.right) / 2, (seat.top + seat.bottom) / 2);
+        let horizontal = self.rails[lane.rail].bar.horizontal();
+        let buttons = lane.island.buttons().unwrap_or_default();
+        let point = |offset: f32| match horizontal {
+            true => [x + offset.round() as i32, y],
+            false => [x, y + offset.round() as i32],
+        };
+        buttons.iter().map(|(button, offset)| json!({ "key": button.key, "live": button.live, "at": point(*offset) })).collect()
+    }
+
     pub(crate) fn state(&self) -> Value {
         let home = self.home();
         let island = self
@@ -294,6 +308,7 @@ impl App {
                 if told {
                     island["status"] = status(lane.island.status());
                     island["painted"] = status(lane.island.painted());
+                    island["buttons"] = json!(self.marble_buttons(lane));
                 }
                 island
             })

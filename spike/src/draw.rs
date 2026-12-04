@@ -38,6 +38,7 @@ use crate::icon::{Icon, Point, Rule, Segment};
 const GAP: f32 = 7.0;
 const ICON: f32 = 16.0;
 const ICON_FIT: f32 = 14.0;
+const BUTTON_GAP: f32 = 10.0;
 const LINE: f32 = 20.0;
 const RULE_SPAN: f32 = 7.0;
 const RULE_HALF: f32 = 7.0;
@@ -89,6 +90,7 @@ pub enum Item {
     Small(String, Rgba),
     SmallBold(String, Rgba),
     Slot(f32),
+    Buttons(Vec<(Symbol, Rgba)>),
 }
 
 impl Item {
@@ -119,6 +121,7 @@ impl Item {
             Item::Small(text, color) => Item::Small(text, fade(color)),
             Item::SmallBold(text, color) => Item::SmallBold(text, fade(color)),
             Item::Slot(width) => Item::Slot(width),
+            Item::Buttons(buttons) => Item::Buttons(buttons.into_iter().map(|(symbol, color)| (symbol, fade(color))).collect()),
         }
     }
 }
@@ -131,6 +134,10 @@ pub struct Line {
     pub width: f32,
     pub height: f32,
     pub slot_x: f32,
+}
+
+fn buttons_width(count: usize) -> f32 {
+    count as f32 * ICON + count.saturating_sub(1) as f32 * BUTTON_GAP
 }
 
 pub struct Painter {
@@ -250,6 +257,7 @@ impl Painter {
                     (width, Some((layout, h)))
                 }
                 Item::Slot(w) => (w * s, None),
+                Item::Buttons(buttons) => (buttons_width(buttons.len()) * s, None),
                 Item::Rule(_) => (RULE_SPAN * s, None),
                 _ => (ICON * s, None),
             };
@@ -258,6 +266,25 @@ impl Painter {
         let gaps = items.len().saturating_sub(1) as f32;
         let content = parts.iter().map(|p| p.0).sum::<f32>() + GAP * s * gaps;
         Ok((content, parts))
+    }
+
+    pub fn button_centres(&self, items: &[Item]) -> Result<Vec<f32>> {
+        let s = self.scale;
+        let (content, parts) = self.parts(items)?;
+        let width = content.ceil();
+        let mut x = ((width - content) / 2.0).round() - width / 2.0;
+        let mut centres = Vec::new();
+        for (item, (part_width, _)) in items.iter().zip(&parts) {
+            if let Item::Buttons(buttons) = item {
+                centres.extend((0..buttons.len()).map(|index| x + (index as f32 * (ICON + BUTTON_GAP) + ICON / 2.0) * s));
+            }
+            x += part_width + GAP * s;
+        }
+        Ok(centres)
+    }
+
+    pub fn button_reach(&self) -> f32 {
+        (ICON + BUTTON_GAP) * self.scale / 2.0
     }
 
     pub fn line(&self, items: &[Item], height: f32) -> Result<Line> {
@@ -301,6 +328,13 @@ impl Painter {
                         dc.DrawTextLayout(Vector2::new(x, (mid - h / 2.0).round()), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
                     }
                     Item::Slot(_) => slot_x = x,
+                    Item::Buttons(buttons) => {
+                        let k = ICON * s / 16.0;
+                        for (index, (symbol, c)) in buttons.iter().enumerate() {
+                            let left = x + index as f32 * (ICON + BUTTON_GAP) * s;
+                            self.symbol_at(dc, *symbol, Vector2::new(left, mid - 8.0 * k), k, *c)?;
+                        }
+                    }
                 }
                 x += part_width + GAP * s;
             }
