@@ -1995,11 +1995,6 @@ mod tests {
         says(guide, &format!("Holds `success` for {} s", LIT.as_secs()));
         says(guide, &format!("leaves when it is opened or after {} minutes", KEEP.as_secs() / 60));
         says(guide, &format!("holds a heads-up for {} s", crate::HOLD_MS / 1000));
-        let turns: Vec<&str> = guide.split("crossfade every ").skip(1).collect();
-        assert!(!turns.is_empty());
-        for turn in turns {
-            assert!(turn.starts_with(&format!("{} s", crate::ROTATE_MS / 1000)), "GUIDELINES.md gives another rotation time: {turn:.40}");
-        }
     }
 
     #[test]

@@ -27,6 +27,7 @@ Every change answers to the four pillars in `PRODUCT.md`. Say in the pull reques
 
 - `PRODUCT.md`: who it is for, positioning, what it will not do, claims we never make.
 - `GUIDELINES.md`: the platform contract every integration follows, shipped as `marbles-cli guide`. Tests pin its numbers to the code.
+- `DOCK.md`: how the dock draws and runs islands (the card, settings and arranging, motion, quiet). Not shipped.
 - `DESIGN.md`: the visual system. Detail in `.impeccable/design-full.md`.
 - `MISTAKES.md`: lessons from past bugs. Read the entries for the area you touch.
 - `spike/NOTES.md`: measured results and Windows gotchas.

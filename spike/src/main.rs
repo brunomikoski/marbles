@@ -2236,6 +2236,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_docs_state_the_dock_timings() {
+        let guide = include_str!("../../GUIDELINES.md");
+        let dock = include_str!("../../DOCK.md");
+        for (name, doc) in [("GUIDELINES.md", guide), ("DOCK.md", dock)] {
+            let turns: Vec<&str> = doc.split("crossfade every ").skip(1).collect();
+            assert!(!turns.is_empty(), "{name} no longer gives the rotation time");
+            for turn in turns {
+                assert!(turn.starts_with(&format!("{} s", ROTATE_MS / 1000)), "{name} gives another rotation time: {turn:.40}");
+            }
+        }
+        for phrase in [
+            format!("rests on the island for {OPEN_MS} ms"),
+            format!("Closes {CLOSE_MS} ms after the pointer leaves"),
+            format!("for {} s when the item carries a prompt, {} s otherwise", HOLD_MS / 1000, LINGER_MS / 1000),
+            format!("It holds for {} s, or for as long as the pointer is on it", HOLD_MS / 1000),
+            format!("holding a merged island for {SPLIT_MS} ms"),
+        ] {
+            assert!(dock.contains(&phrase), "DOCK.md no longer says \"{phrase}\": make it match the code");
+        }
+    }
+
+    #[test]
     fn screenshot_overlays_are_not_fullscreen_apps() {
         assert!(capture_overlay("snippingtool.exe"));
         assert!(capture_overlay("screenclippinghost.exe"));
