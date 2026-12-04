@@ -37,6 +37,11 @@ impl App {
                 None => self.open_card()?,
             },
             "card/close" => self.close_card()?,
+            "hello" => {
+                if self.lanes.get(self.focus).is_some() {
+                    self.summon(self.focus)?;
+                }
+            }
             "card/turn" => {
                 let step = param(query, "step").and_then(|step| step.parse().ok()).unwrap_or(0);
                 self.turn_card(step)?;

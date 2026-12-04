@@ -2086,9 +2086,13 @@ fn start_log() {
 
 fn main() {
     update::hook();
+    gate::wait_for_parent();
+    if !gate::first_dock() {
+        gate::show_running_dock();
+        return;
+    }
     start_log();
     crash::watch();
-    gate::wait_for_parent();
     if let Err(e) = run() {
         note!("fatal: {e:?}");
     }

@@ -2,6 +2,11 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first.
 
+## A second Marbles ran beside the first and could never sign in
+
+On the first install in Windows Sandbox, two copies of the dock ran at once. The second could not bind the inbox port, logged `inbox off` and drew its own sign-in marble on top of the first; its "Sign in with email" failed with "Marbles is already running" and turned yellow, so sign-in looked broken. Which start came second is not known; nothing stopped any of them, and the Start menu shortcut, the Run entry and the installer's own launch each start a full dock.
+**Rule:** one dock per inbox port (`gate::first_dock`, a `Local\Marbles.<port>` mutex taken before the log starts). A second start asks the running dock to open its card (`dock/hello`) and exits. A relaunch (`after <pid>`) waits for the mutex instead of giving up.
+
 ## A commit took another session's staged files
 
 Two sessions staged at the same time in the shared checkout. One ran `git commit`, which takes the whole index, so it pushed the other's half-staged work under its own message. The other's staged copies of shared files were built on an older `main`, so the same commit undid lines from two commits pushed in between, and they took a second session to restore.

@@ -288,6 +288,26 @@ fn a_dock_never_signed_in_raises_its_sign_in_card_by_itself() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn starting_marbles_again_shows_the_running_dock_instead_of_a_second_copy() {
+    let dock = Dock::laid_out(json!({ "lanes": [["clocks"]] }));
+    dock.wait_for("the clock marble", |s| shown(s, "clocks"));
+    dock.run(&["card", "close"]);
+    let mut again = Command::new(env!("CARGO_BIN_EXE_Marbles"))
+        .env("SMART_DOCK_PORT", PORT.as_str())
+        .env("APPDATA", app_data())
+        .spawn()
+        .expect("start Marbles a second time");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while again.try_wait().ok().flatten().is_none() {
+        assert!(Instant::now() < deadline, "the second Marbles kept running beside the first");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let state = dock.wait_for("the running dock's card", |s| s["card"]["open"] == true);
+    assert_eq!(state["source"], "clocks");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_make_it_yours_marble_offers_a_prompt_for_the_user_s_own_ai() {
     let dock = Dock::laid_out(json!({ "lanes": [["welcome"]] }));
     let state = dock.wait_for("the Make it yours marble", |s| shown(s, "welcome"));

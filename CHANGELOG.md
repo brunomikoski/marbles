@@ -97,6 +97,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Fixed
 
 - Starting Marbles while it already runs no longer starts a second copy that can't sign in or show anything. The running Marbles opens its card instead, so clicking Marbles in the Start menu again always shows where it is.
+- Starting Marbles while it already runs no longer starts a second copy that can't sign in or show anything. The running Marbles opens its card instead, so clicking Marbles in the Start menu again always shows where it is.
 - Right-clicking a marble you just pointed at no longer opens its card behind the menu. Pressing the right button cancels the card that was about to rise, and no card rises while the menu or settings are open.
 - `marbles-cli shot` now saves what the screen shows, so the AI that builds your marble sees its motion too: a blinking caret, a sweeping bar, a glow. Before, it showed the card as it was when the card was last drawn. `marbles-cli shot <file.png> <frames> <ms>` takes several pictures, ms apart, to check an animation.
 - A taskbar with no marbles on it now shows the first one you add. Before, when Marbles started with nothing to show (say, your only marble belongs to an app that is closed), a marble picked under Show never appeared.
