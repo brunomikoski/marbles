@@ -34,7 +34,7 @@ if ($List) {
         throw "Give an email address, for example: ./invite.ps1 name@gmail.com"
     }
     if ($Remove) {
-        $sql = "delete from devices where email = '$address'; delete from codes where email = '$address'; delete from invites where email = '$address'; delete from waitlist where email = '$address';"
+        $sql = "delete from devices where email = '$address'; delete from sessions where email = '$address'; delete from codes where email = '$address'; delete from invites where email = '$address'; delete from waitlist where email = '$address';"
     } else {
         $bytes = [byte[]]::new(32)
         [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)

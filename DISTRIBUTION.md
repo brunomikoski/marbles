@@ -218,7 +218,7 @@ Everything Marbles runs online lives in one Cloudflare account, with one dashboa
 |---|---|
 | API: sign-in, invite check, 24-hour pass | A Worker (TypeScript) at `marbles.bar` |
 | Invites and devices | D1 (SQLite) |
-| Website, privacy policy, later the account page | The same Worker, at the same address |
+| Website, privacy policy and the account page | The same Worker, at the same address |
 | Cloud bridge sockets (`CLOUD.md`) | Durable Objects, one per account |
 | Domain and DNS | Cloudflare Registrar |
 | Admin pages, later | Cloudflare Access in front of `/admin`, free up to 50 users |
@@ -256,8 +256,8 @@ Founder admin, from the repo:
 
 - Give access: `./server/invite.ps1 name@gmail.com`, for life. Add `-Days 365` for a year. It wraps `wrangler d1 execute`. The same insert also works from the D1 console in the Cloudflare dashboard.
 - See who asked for an invite on the homepage: `./server/invite.ps1 -Waitlist`.
-- Take access away: `./server/invite.ps1 -Remove name@gmail.com`. It deletes the invite, its password and that email's devices; the dock signs out at its next check, within 6 hours.
-- A forgotten password: run `./server/invite.ps1 name@gmail.com` again and send the new link. Before the public launch, the server sends that link by email itself. The email sender exists since 2026-12-03 ("Release emails"); a "Forgot password?" link that uses it is not built.
+- Take access away: `./server/invite.ps1 -Remove name@gmail.com`. It deletes the invite, its password, that email's devices and its website sign-ins; the dock signs out at its next check, within 6 hours.
+- A forgotten password: nothing to do. "Forgot your password?" on either sign-in page emails a fresh link (built 2026-12-03, see "Release emails and the download link"). Running `./server/invite.ps1 name@gmail.com` again still prints one to send by hand.
 
 Google's rules that shape this, checked 2026-12-02:
 
@@ -299,7 +299,14 @@ Built 2026-12-03; how to run them is in `server/README.md`, "Release emails".
 - **Who:** invited people who never signed in (after 3 days) and people whose Marbles has not checked in for 14 days. At most one email in 30 days, three in a row while away, one per version, none after a stop link or once access ended. People using Marbles get no email: What's new already shows on their taskbar.
 - **Download:** the email's button and the guide's open `/download`, a redirect to the latest installer, with no sign-in. The installer is not the secret, the account is ("Security"), and every extra step before the download loses exactly the people these emails are for. Our own address means one change if the installer moves off GitHub. The PowerShell line stays on the guide for Claude Code users, since it also runs `marbles-cli setup`.
 
-Not built: an account page on marbles.bar (web sign-in with email or Google, "Forgot password?" by email, access and PCs, the download). It needs a Web OAuth client in Google Cloud next to the Desktop one.
+Account page, built 2026-12-03; how it works and its setup are in `server/README.md`, "Account page":
+
+- **Where:** `marbles.bar/account`, linked as "Sign in" from the homepage. Sign-in with the same email and password as in Marbles, sharing the 10-try lockout, or with Google. Signed in, it shows access (for life, until a date, or ended), the PCs signed in with when each was last seen and "Sign out this PC", Download Marbles, the guide and a switch for release emails.
+- **Session:** a random token in a `__Host-account` cookie (HttpOnly, Secure, SameSite=Lax, 30 days), kept in D1 only as a SHA-256, like device tokens.
+- **Forgot your password:** on both sign-in pages. The Worker emails the same one-time, 7-day set-password link as an invite, from `hello@marbles.bar`, at most once every 10 minutes per address, and answers the same whether or not the email is invited. A forgotten password no longer needs the founder.
+- **Google on the web** uses its own Web OAuth client, `GOOGLE_WEB_CLIENT_ID`, next to the Desktop one, so a token minted for the app never signs in to the site. Until that client exists the page offers email only.
+
+Pillar check for the account page: UX first, a tester fixes a forgotten password or an old PC alone, in plain words. Eye candy, the site's dark look; the email switch slides, a signed-out PC's row fades as the others close up, checked in a browser at desktop and 375 px. Expandable, no change. Blazing fast, nothing new in the dock; the page reads the account and its PCs in one D1 batch, and each change is one statement.
 
 Pillar check: UX first, the email shows the exact marble the reader will see and one button; nobody using Marbles is emailed. Eye candy, the email has the website's dark desk and glass marble, checked in a browser at 680 and 360 px wide. Expandable, no change. Blazing fast, nothing new in the dock; the Worker sends only on a release.
 

@@ -44,7 +44,7 @@ export function escape(text: string): string {
 	return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-const derive = `<script>
+export const derive = `<script>
 const form = document.querySelector("form[data-derive]");
 const button = form.querySelector("button");
 const said = document.querySelector(".error");
@@ -94,7 +94,7 @@ export function signInForm(to: Loopback, email: string, error: string): string {
 <label class="field">Password<input type="password" id="password" autocomplete="current-password" required ${focus[1]}></label>
 <button type="submit">Sign in</button>
 </form>
-<p class="muted">Forgot your password? Reply to your invite and ask for a new link. You can also go back to Marbles and pick Sign in with Google.</p>
+<p class="muted"><a href="/forgot">Forgot your password?</a> We email you a link to set a new one. You can also go back to Marbles and pick Sign in with Google.</p>
 ${derive}`,
 	);
 }
@@ -122,14 +122,15 @@ export function passwordSet(email: string): string {
 	return page(
 		"Password set",
 		`<h1>Your password is set</h1>
-<p>Go back to Marbles, pick Sign in with email, and use ${escape(email)} with this password. You can close this tab.</p>`,
+<p>Go back to Marbles, pick Sign in with email, and use ${escape(email)} with this password. You can close this tab.</p>
+<p class="muted">Or <a href="/account">open your account</a> on marbles.bar to see your PCs and download Marbles.</p>`,
 	);
 }
 
 export const linkExpired = page(
 	"Link expired",
 	`<h1>This link has expired</h1>
-<p>A password link works once, for 7 days. Reply to your invite and ask for a new one.</p>`,
+<p>A password link works once, for 7 days. <a href="/forgot">Ask for a new one</a> with your email.</p>`,
 );
 
 export const brokenSignIn = page(
@@ -186,11 +187,12 @@ export const privacy = page(
 <p>If you leave your email on our homepage, our server keeps that email and when you left it, only to invite you to the beta. It is not shared, and not used for anything else.</p>
 
 <h2>What our server keeps</h2>
-<p>You sign in with your email and a password, or with Google. Our server, which runs on Cloudflare, keeps:</p>
+<p>You sign in with your email and a password, or with Google, in Marbles or on your account page at marbles.bar. Our server, which runs on Cloudflare, keeps:</p>
 <ul>
 <li>your email address, to check that it is on the invite list;</li>
 <li>if you set a password, a scrambled form of it that cannot be turned back into your password: your browser scrambles it 600,000 times before it leaves your PC, and the server scrambles the result again;</li>
-<li>one record for each PC you sign in on: a random ID, a one-way hash of that PC's sign-in token, the PC's name, when it signed in and when it last checked in.</li>
+<li>one record for each PC you sign in on: a random ID, a one-way hash of that PC's sign-in token, the PC's name, when it signed in and when it last checked in;</li>
+<li>one record for each browser you sign in to your account page on: a one-way hash of its sign-in token and when it ends, 30 days later. The browser keeps the token in a cookie, which is the only cookie the account page sets.</li>
 </ul>
 <p>It does not keep your name, photo, your password itself or any Google token. It keeps more only when you send a crash report or feedback, below.</p>
 
@@ -204,7 +206,7 @@ export const privacy = page(
 <p>Marbles' use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
 
 <h2>Emails from Marbles</h2>
-<p>Our server notes when Marbles on any of your PCs last checked in. When a new version comes out and you haven't signed in yet, or Marbles hasn't run for two weeks, we email you what's new: at most once a month, and never again after three emails while you haven't used Marbles. Each email has a link that stops them for good. The emails are sent through Cloudflare.</p>
+<p>Our server notes when Marbles on any of your PCs last checked in. When a new version comes out and you haven't signed in yet, or Marbles hasn't run for two weeks, we email you what's new: at most once a month, and never again after three emails while you haven't used Marbles. Each email has a link that stops them for good. If you ask for a new password, we email you a link to set one, and note when, so nobody can send you more than one every 10 minutes. The emails are sent through Cloudflare.</p>
 
 <h2>Crash reports and feedback</h2>
 <p>If Marbles closes unexpectedly, it asks whether to send a report the next time it starts. The Feedback marble sends what you type in it when you pick Send. Only then, our server keeps:</p>
@@ -221,7 +223,7 @@ export const privacy = page(
 <p>Only the services that run Marbles: Cloudflare, which hosts the server and sends our emails, and Google, if you sign in with Google or connect your Google Calendar.</p>
 
 <h2>Removing your data</h2>
-<p>Signing out in Marbles deletes that PC's record. To delete everything, email <a href="mailto:${CONTACT}">${CONTACT}</a>: your place on the invite list, your invite, your password, every PC record and every report are deleted within 7 days. You can also remove Marbles' access to your Google account at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+<p>Signing out in Marbles, or "Sign out this PC" on your account page, deletes that PC's record; signing out of the account page deletes that browser's. Your account page also turns release emails off and on. To delete everything, email <a href="mailto:${CONTACT}">${CONTACT}</a>: your place on the invite list, your invite, your password, every PC and browser record and every report are deleted within 7 days. You can also remove Marbles' access to your Google account at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
 
 <h2>Changes</h2>
 <p>Changes to this policy appear on this page, with a new date at the top.</p>

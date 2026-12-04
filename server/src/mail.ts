@@ -185,14 +185,12 @@ function page(said: Words, told: News, listed: Step[], letter: Letter, title: st
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${BG}" style="background-color:${BG};background-image:linear-gradient(${BG},${BG});">
 <tr><td align="center" style="padding:32px 16px 40px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font-family:${UI};color:${INK};">
-<tr><td style="padding:0 0 28px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td style="padding:0 10px 0 0;vertical-align:middle;"><img src="${letter.origin}/mark.png" width="24" height="24" alt="" style="display:block;border:0;"></td>
-<td style="vertical-align:middle;font:700 18px/24px ${DISPLAY};color:${INK};">Marbles</td>
-</tr></table></td></tr>
+${brand(letter.origin)}
 <tr><td style="padding:0 0 14px;font:700 36px/1.05 ${DISPLAY};letter-spacing:-0.02em;color:${INK};">${escape(title)}</td></tr>
 <tr><td style="padding:0 0 24px;font:17px/1.55 ${UI};color:${INK2};">${escape(said.lede)}</td></tr>
 <tr><td style="padding:0 0 28px;">${desk(said.marble)}</td></tr>
-<tr><td style="padding:0 0 ${gap(listed)};">${button(download)}</td></tr>
+<tr><td style="padding:0 0 ${gap(listed)};">${button(download, "Download Marbles")}
+<p style="margin:10px 0 0;font:13px/1.5 ${UI};color:${INK3};">For Windows 11. It installs for you alone, with no admin rights.</p></td></tr>
 ${stepRows(listed)}
 ${newsRows(told)}
 <tr><td style="padding:28px 0 0;border-top:1px solid ${RULE};font:13px/1.6 ${UI};color:${INK3};">${escape(said.why)} We write at most once a month, only when there's a new version. <a href="${letter.stop}" style="color:${INK3};">Stop these emails</a>. Questions? Reply to this email.</td></tr>
@@ -224,9 +222,8 @@ function desk(marble: string): string {
 </table>`;
 }
 
-function button(href: string): string {
-	return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${ACC}" style="border-radius:24px;background-color:${ACC};"><a href="${href}" style="display:inline-block;padding:14px 28px;font:600 16px/20px ${UI};color:#0b111d;text-decoration:none;border-radius:24px;">Download Marbles</a></td></tr></table>
-<p style="margin:10px 0 0;font:13px/1.5 ${UI};color:${INK3};">For Windows 11. It installs for you alone, with no admin rights.</p>`;
+function button(href: string, label: string): string {
+	return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${ACC}" style="border-radius:24px;background-color:${ACC};"><a href="${href}" style="display:inline-block;padding:14px 28px;font:600 16px/20px ${UI};color:#0b111d;text-decoration:none;border-radius:24px;">${label}</a></td></tr></table>`;
 }
 
 function stepRows(listed: Step[]): string {
@@ -278,4 +275,51 @@ function text(said: Words, told: News, listed: Step[], letter: Letter, title: st
 	}
 	parts.push(`--\n${said.why} We write at most once a month, only when there's a new version.\nStop these emails: ${letter.stop}\nQuestions? Reply to this email.`);
 	return `${parts.join("\n\n")}\n`;
+}
+
+function brand(origin: string): string {
+	return `<tr><td style="padding:0 0 28px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td style="padding:0 10px 0 0;vertical-align:middle;"><img src="${origin}/mark.png" width="24" height="24" alt="" style="display:block;border:0;"></td>
+<td style="vertical-align:middle;font:700 18px/24px ${DISPLAY};color:${INK};">Marbles</td>
+</tr></table></td></tr>`;
+}
+
+export function reset(email: string, link: string, origin: string): Mail {
+	const subject = "Set a new Marbles password";
+	const lede = `Someone asked to set a new password for ${email} on marbles.bar. The link works once, for 7 days.`;
+	const why = "Didn't ask? Ignore this email: your password stays as it is.";
+	const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="supported-color-schemes" content="dark">
+<title>${subject}</title>
+</head>
+<body style="margin:0;padding:0;background-color:${BG};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${BG}" style="background-color:${BG};background-image:linear-gradient(${BG},${BG});">
+<tr><td align="center" style="padding:32px 16px 40px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font-family:${UI};color:${INK};">
+${brand(origin)}
+<tr><td style="padding:0 0 14px;font:700 36px/1.05 ${DISPLAY};letter-spacing:-0.02em;color:${INK};">Set a new password</td></tr>
+<tr><td style="padding:0 0 28px;font:17px/1.55 ${UI};color:${INK2};">${escape(lede)}</td></tr>
+<tr><td style="padding:0 0 36px;">${button(link, "Set a new password")}</td></tr>
+<tr><td style="padding:28px 0 0;border-top:1px solid ${RULE};font:13px/1.6 ${UI};color:${INK3};">${escape(why)} Questions? Reply to this email.</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>`;
+	const text = `Set a new password
+
+${lede}
+
+Set a new password: ${link}
+
+--
+${why}
+Questions? Reply to this email.
+`;
+	return { subject, html, text };
 }

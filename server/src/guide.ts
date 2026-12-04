@@ -192,6 +192,8 @@ ${command(suggest)}
 <li><b>No marbles on the taskbar.</b> Close any fullscreen app or game. If they're still missing, open Marbles from the Start menu: if it's already running, a card rises to show where it is.</li>
 <li><b>The marbles turned into small circles.</b> Every stretch of the taskbar ran out of room. Close a few apps, or pull a marble you don't need up off the taskbar.</li>
 <li><b>"isn't on the list yet" when you sign in.</b> That email wasn't invited. Pick Switch account and use the email your invite went to.</li>
+<li><b>Forgot your password.</b> Pick Forgot your password on the sign-in page, or open <a href="/forgot">marbles.bar/forgot</a>, and we email you a link to set a new one.</li>
+<li><b>An old PC still signed in.</b> <a href="/account">Your account</a> lists every PC signed in to Marbles, with when each was last seen. Pick Sign out this PC.</li>
 <li><b>The Claude marble stays empty while Claude Code works.</b> Paste the install line again: it connects Claude Code.</li>
 <li><b>Anything else.</b> Click the speech bubble on your taskbar, or right-click a marble and pick Send feedback, and tell us what happened. It sends your setup and Marbles' log with it, unless you untick the log, and never your calendar.</li>
 </ul>

@@ -13,7 +13,7 @@ export const NUDGES = 3;
 const LINK_SECONDS = 7 * DAY;
 const NOTES_LIMIT = 100_000;
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
-const FROM = { name: "Marbles", email: "hello@marbles.bar" };
+export const FROM = { name: "Marbles", email: "hello@marbles.bar" };
 
 export interface Person {
 	email: string;
@@ -162,7 +162,7 @@ async function deliver(person: Person, kind: Kind, run: Run): Promise<string | n
 	const stop = `${run.origin}/mail/off/${await mailToken(person, run.db)}`;
 	let password = "";
 	if (kind === "new" && person.password === "") {
-		password = await setupLink(person.email, run);
+		password = await setupLink(person.email, run.db, run.now, run.origin);
 	}
 	const letter = compose({ kind, releases: since(person, kind, run.history), password, stop, origin: run.origin });
 	try {
@@ -198,16 +198,16 @@ async function mailToken(person: Person, db: D1Database): Promise<string> {
 	return token;
 }
 
-async function setupLink(email: string, run: Run): Promise<string> {
+export async function setupLink(email: string, db: D1Database, now: number, origin: string): Promise<string> {
 	const token = encode(crypto.getRandomValues(new Uint8Array(32)));
-	await run.db
+	await db
 		.prepare("insert into codes (hash, kind, email, expires_at) values (?, 'setup', ?, ?)")
-		.bind(await sha256(token), email, run.now + LINK_SECONDS)
+		.bind(await sha256(token), email, now + LINK_SECONDS)
 		.run();
-	return `${run.origin}/password/${token}`;
+	return `${origin}/password/${token}`;
 }
 
-function failure(error: unknown): string {
+export function failure(error: unknown): string {
 	if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
 		return error.code;
 	}

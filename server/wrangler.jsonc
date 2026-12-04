@@ -25,6 +25,7 @@
 	],
 	"send_email": [{ "name": "EMAIL" }],
 	"vars": {
-		"GOOGLE_CLIENT_IDS": "1010951469254-rdhvpiggaosugacqbnduiu79ugjm06qk.apps.googleusercontent.com"
+		"GOOGLE_CLIENT_IDS": "1010951469254-rdhvpiggaosugacqbnduiu79ugjm06qk.apps.googleusercontent.com",
+		"GOOGLE_WEB_CLIENT_ID": ""
 	}
 }

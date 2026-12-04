@@ -6,11 +6,14 @@ export const CODE_SECONDS = 5 * 60;
 export const TRIES = 10;
 export const LOCK_SECONDS = 15 * 60;
 const LOOPBACK = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
-const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+export const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const STATE = /^[A-Za-z0-9_-]{1,64}$/;
-const EMAIL_LIMIT = 254;
-const MISMATCH = "That email and password don't match. No password yet? Open the link in your invite to set one.";
-const BROKEN_FORM = "Something went wrong on this page. Reload it and try again.";
+export const EMAIL_LIMIT = 254;
+export const MISMATCH = "That email and password don't match. Forgot it, or never set one? Pick Forgot your password below.";
+export const LOCKED = `Too many wrong passwords. Wait ${LOCK_SECONDS / 60} minutes, then try again.`;
+export const BROKEN_FORM = "Something went wrong on this page. Reload it and try again.";
+
+export type Check = "match" | "mismatch" | "locked";
 
 interface Account {
 	password: string;
@@ -42,30 +45,43 @@ export async function signInWithPassword(request: Request, db: D1Database, now: 
 	if (key === null) {
 		return html(signInForm(to, email, BROKEN_FORM), 400);
 	}
-	const account = await db.prepare("select password, failed, failed_at from invites where email = ?").bind(email).first<Account>();
-	if (!account) {
-		return html(signInForm(to, email, MISMATCH), 401);
+	const checked = await check(email, key, db, now);
+	if (checked === "locked") {
+		return html(signInForm(to, email, LOCKED), 429);
 	}
-	if (locked(account, now)) {
-		return html(signInForm(to, email, `Too many wrong passwords. Wait ${LOCK_SECONDS / 60} minutes, then try again.`), 429);
-	}
-	if (!(await matches(account.password, key))) {
-		await db
-			.prepare("update invites set failed = case when failed_at + ? < ? then 1 else failed + 1 end, failed_at = ? where email = ?")
-			.bind(LOCK_SECONDS, now, now, email)
-			.run();
+	if (checked === "mismatch") {
 		return html(signInForm(to, email, MISMATCH), 401);
 	}
 	const code = encode(crypto.getRandomValues(new Uint8Array(32)));
 	await db.batch([
 		db.prepare("delete from codes where expires_at < ?").bind(now),
-		db.prepare("update invites set failed = 0 where email = ?").bind(email),
 		db
 			.prepare("insert into codes (hash, kind, email, challenge, expires_at) values (?, 'signin', ?, ?, ?)")
 			.bind(await sha256(code), email, to.challenge, now + CODE_SECONDS),
 	]);
 	const query = new URLSearchParams({ code, state: to.state });
 	return new Response(null, { status: 303, headers: { location: `${to.redirect}/?${query}` } });
+}
+
+export async function check(email: string, key: string, db: D1Database, now: number): Promise<Check> {
+	const account = await db.prepare("select password, failed, failed_at from invites where email = ?").bind(email).first<Account>();
+	if (!account) {
+		return "mismatch";
+	}
+	if (locked(account, now)) {
+		return "locked";
+	}
+	if (!(await matches(account.password, key))) {
+		await db
+			.prepare("update invites set failed = case when failed_at + ? < ? then 1 else failed + 1 end, failed_at = ? where email = ?")
+			.bind(LOCK_SECONDS, now, now, email)
+			.run();
+		return "mismatch";
+	}
+	if (account.failed > 0) {
+		await db.prepare("update invites set failed = 0 where email = ?").bind(email).run();
+	}
+	return "match";
 }
 
 export async function redeem(code: string, verifier: unknown, db: D1Database, now: number): Promise<string | null> {
@@ -164,7 +180,7 @@ function loopback(get: (name: string) => unknown): Loopback | null {
 	return { redirect, challenge, state };
 }
 
-function matching(value: unknown, pattern: RegExp): string | null {
+export function matching(value: unknown, pattern: RegExp): string | null {
 	if (typeof value !== "string") {
 		return null;
 	}
@@ -174,7 +190,7 @@ function matching(value: unknown, pattern: RegExp): string | null {
 	return value;
 }
 
-function text(value: unknown): string {
+export function text(value: unknown): string {
 	if (typeof value !== "string") {
 		return "";
 	}

@@ -18,9 +18,9 @@ A new invite is for life, like every beta tester's. `-Days 365` gives a year fro
 
 When access ends, sign-in and the 6-hourly renewal answer 401 `access_ended`, with the day it ended. The dock signs out within 6 hours and shows that sentence; once the email has more time, the person signs in again.
 
-Inviting prints a link that sets a password for email sign-in. It works once, for 7 days; send it with the getting-started page, whose Download Marbles button gets the installer. Someone who signs in with Google can ignore it. It also prints the getting-started page, `/guide`, to send along. For a forgotten password or a lapsed link, run the same invite again: it prints a fresh link and keeps everything else.
+Inviting prints a link that sets a password for email sign-in. It works once, for 7 days; send it with the getting-started page, whose Download Marbles button gets the installer. Someone who signs in with Google can ignore it. It also prints the getting-started page, `/guide`, to send along. A forgotten password needs nothing from you: "Forgot your password?" emails a fresh link (see "Account page"). For a lapsed link, you can also run the same invite again: it prints a fresh link and keeps everything else.
 
-Removing an invite also forgets that email's PCs; each one signs out at its next check, within 6 hours. Add `-Local` to work on the local test database.
+Removing an invite also forgets that email's PCs and website sign-ins; each PC signs out at its next check, within 6 hours. Add `-Local` to work on the local test database.
 
 ## Beta waitlist
 
@@ -86,6 +86,20 @@ One-time setup, about 15 minutes:
 3. `npx wrangler d1 migrations apply marbles --remote`, then `npx wrangler deploy`.
 4. Emailing anyone but your own verified addresses needs Workers Paid: $5 a month, with 3,000 emails included and $0.35 per 1,000 after. Until then `-To` works for an address verified in Email Routing, and the workflow's sends fail with `E_RECIPIENT_PLAN_RESTRICTED` and are tried again at the next release. Without the `RELEASE_KEY` secret, the workflow skips the step.
 
+## Account page
+
+`/account` is where an invited person signs in on the website, with the same email and password as in Marbles or with Google; the homepage links it as "Sign in". Signed in, it shows their access (for life, until a date, or ended), the PCs signed in with when each was last seen and a "Sign out this PC" button, the Download Marbles button, a link to the guide, and a switch for release emails (`invites.mail_off`). Signing a PC out deletes its `devices` row, so that dock signs out at its next check, within 6 hours.
+
+The browser keeps a random token in a `__Host-account` cookie: HttpOnly, Secure, SameSite=Lax, for 30 days. D1 keeps only its SHA-256, in `sessions`, like device tokens; signing out deletes the row. Wrong passwords count toward the same 10-try lockout as the app's sign-in page.
+
+"Forgot your password?" on both sign-in pages opens `/forgot`. It emails the same one-time, 7-day set-password link as an invite, through the `EMAIL` binding, at most once every 10 minutes per address (`invites.reset_at`), and gives the same answer whether or not the email is invited. A send Cloudflare refuses is logged as `password email not sent: <code>`; until Workers Paid, only verified addresses get it, as with release emails.
+
+Google sign-in on the website uses its own OAuth client, of type Web application, so a token made for the app never opens the site. The button shows once its ID is in `GOOGLE_WEB_CLIENT_ID`; until then the page offers email only. One-time setup, about 10 minutes:
+
+1. In Google Cloud, project `marbles-app-516520`: APIs & Services, Credentials, Create credentials, OAuth client ID, Web application. Under Authorized JavaScript origins add `https://marbles.bar`, plus `http://localhost` and `http://localhost:8787` to try it with `npm run dev`. It needs no redirect URI.
+2. Paste the client ID into `GOOGLE_WEB_CLIENT_ID` in `wrangler.jsonc`.
+3. From `server/`: `npx wrangler d1 migrations apply marbles --remote`, then `npx wrangler deploy`.
+
 ## Routes
 
 | Route | Send | Answer |
@@ -95,6 +109,14 @@ One-time setup, about 15 minutes:
 | `POST /signin` | Form fields `email`, `key`, and the three above | 303 to `<redirect>/?code=…&state=…`, the code good once for 5 minutes; else the form again with the reason |
 | `GET /password/<token>` | | The set-password form, from the invite link |
 | `POST /password/<token>` | Form field `key` | "Your password is set"; 404 once used or 7 days old |
+| `GET /account` | The `__Host-account` cookie, if any | The account page when signed in, else the sign-in form (email and password, and Google once `GOOGLE_WEB_CLIENT_ID` is set) |
+| `POST /account` | Form fields `email`, `key` | 303 to `/account` with the cookie; else the form again with the reason: 401 for a wrong password, 429 while locked |
+| `POST /account/google` | Form field `credential`, Google's ID token for the Web client | 303 to `/account` with the cookie; 401 for a bad token, 403 with "isn't on the list yet" |
+| `POST /account/pc` | The cookie, form field `id` | Deletes that PC of the signed-in email; 303 to `/account` |
+| `POST /account/mail` | The cookie, form field `mail`: `on` or `off` | Sets `invites.mail_off`; 303 to `/account` |
+| `POST /account/signout` | The cookie | Deletes the session and clears the cookie; 303 to `/account` |
+| `GET /forgot` | | The "Forgot your password?" form |
+| `POST /forgot` | Form field `email` | "Check your email", the same for any email; mails a set-password link to an invited one, once per 10 minutes; 400 with the form for what isn't an email |
 | `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` or `access_ended` |
 | `DELETE /v1/session` | `Authorization: Bearer <device_token>` | 204 |
 | `POST /v1/report` | `Authorization: Bearer <device_token>`, `{"kind": "crash" or "feedback", version, message, log, dump, setup}` (dump is the minidump in base64url, setup a JSON object; feedback needs a message) | 201 `{id}`; 401 `removed`; 400 `bad_request` or `empty`; 413 `too_large` |
@@ -112,7 +134,7 @@ One-time setup, about 15 minutes:
 
 Every refusal is `{"error": "<code>", "message": "<words to show the user>"}`.
 
-Passwords never reach the server. The page runs PBKDF2-SHA256 over the password, 600,000 rounds salted with `marbles:<email>`, and sends that key; the server keeps a salted SHA-256 of the key (`invites.password`). The stretching runs in the browser because the Workers Free plan allows 10 ms of CPU a request, and 100,000 rounds alone take 15 ms on a fast PC. Ten wrong passwords in a row lock that email for 15 minutes. A wrong password, an email with no password yet and an email that is not invited all get the same answer.
+Passwords never reach the server. The page runs PBKDF2-SHA256 over the password, 600,000 rounds salted with `marbles:<email>`, and sends that key; the server keeps a salted SHA-256 of the key (`invites.password`). The stretching runs in the browser because the Workers Free plan allows 10 ms of CPU a request, and 100,000 rounds alone take 15 ms on a fast PC. Ten wrong passwords in a row, on either sign-in page, lock that email for 15 minutes. A wrong password, an email with no password yet and an email that is not invited all get the same answer.
 
 The pass is a JWT signed with Ed25519 (`alg: EdDSA`): `sub` is the email, `dev` the device id, `exp` 24 hours after `iat`. The dock checks it with the key in `pass-public-key.txt`. Device tokens are stored only as SHA-256 hashes.
 

@@ -2,11 +2,14 @@ import { desk, icon, style } from "./guide";
 import { escape } from "./pages";
 import { html } from "./respond";
 
-const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+export const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const EMAIL_LIMIT = 254;
 
 const look = `
 .hero{padding-top:clamp(64px,14vh,150px)}
+.corner{position:absolute;top:0;right:0;z-index:5;padding:18px max(5vw,16px)}
+.corner a{display:inline-flex;align-items:center;height:36px;padding:0 16px;border-radius:18px;background:var(--glass);color:var(--ink);font:600 14px var(--ui);text-decoration:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.14);transition:background .2s}
+.corner a:hover{background:#262f42}
 .desk{view-transition-name:desk}
 .join{margin-top:28px}
 .join form{display:flex;flex-wrap:wrap;gap:10px;max-width:520px}
@@ -71,6 +74,7 @@ function shell(join: string): string {
 <style>${style}${look}</style>
 </head>
 <body>
+<header class="corner"><a href="/account">Sign in</a></header>
 <section class="band hero"><div class="wrap">
 <h1>Marbles</h1>
 <p class="lede">Small glass widgets for the empty space in your Windows 11 taskbar: your next meeting, the time in other cities, prices, what's playing and the AI agents you run.</p>

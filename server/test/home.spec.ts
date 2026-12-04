@@ -27,6 +27,11 @@ describe("home page", () => {
 		expect(page).toContain("Request an invite");
 	});
 
+	it("lets invited people sign in to their account", async () => {
+		const page = await (await worker.fetch(new Request(`${ORIGIN}/`), env)).text();
+		expect(page).toContain('<a href="/account">Sign in</a>');
+	});
+
 	it("puts the email on the waitlist once, however it is typed", async () => {
 		const response = await ask({ email: " Ana@Example.com " });
 		expect(response.status).toBe(200);

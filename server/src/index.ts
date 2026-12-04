@@ -1,3 +1,4 @@
+import { accountPage, day, forgot, forgotPage, setMail, signInToAccount, signInWithGoogle, signOutOfAccount, signOutPc } from "./account";
 import { verify } from "./google";
 import { guide, icon, installScript } from "./guide";
 import { home, join } from "./home";
@@ -13,6 +14,7 @@ import { enterShowcase, showcase } from "./showcase";
 export interface Env {
 	DB: D1Database;
 	GOOGLE_CLIENT_IDS: string;
+	GOOGLE_WEB_CLIENT_ID?: string;
 	PASS_KEY: string;
 	SHOWCASE_PASSWORD?: string;
 	EMAIL: SendEmail;
@@ -61,6 +63,22 @@ export default {
 				return signInPage(url);
 			case "POST /signin":
 				return signInWithPassword(request, env.DB, now);
+			case "GET /account":
+				return accountPage(request, env.DB, env.GOOGLE_WEB_CLIENT_ID ?? "", now);
+			case "POST /account":
+				return signInToAccount(request, env.DB, env.GOOGLE_WEB_CLIENT_ID ?? "", now);
+			case "POST /account/google":
+				return signInWithGoogle(request, env.DB, env.GOOGLE_WEB_CLIENT_ID ?? "", now);
+			case "POST /account/signout":
+				return signOutOfAccount(request, env.DB);
+			case "POST /account/pc":
+				return signOutPc(request, env.DB, now);
+			case "POST /account/mail":
+				return setMail(request, env.DB, now);
+			case "GET /forgot":
+				return forgotPage();
+			case "POST /forgot":
+				return forgot(request, env.DB, env.EMAIL, now, url.origin);
 			case "GET /":
 				return html(home);
 			case "POST /":
@@ -201,8 +219,7 @@ function lapsed(until: number | null, now: number, email: string): Response | nu
 	if (until > now) {
 		return null;
 	}
-	const day = new Date(until * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-	return reply(401, "access_ended", `Your Marbles access ended on ${day}. Reply to your invite to get more time.`, { email });
+	return reply(401, "access_ended", `Your Marbles access ended on ${day(until)}. Reply to your invite to get more time.`, { email });
 }
 
 async function signOut(request: Request, env: Env): Promise<Response> {
