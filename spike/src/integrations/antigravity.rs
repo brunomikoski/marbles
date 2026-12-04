@@ -1,3 +1,6 @@
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
@@ -18,6 +21,10 @@ const APP: &str = "antigravity.exe";
 const LIMIT_REASONS: [&str; 3] = ["MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"];
 const FIVE_HOURS: u64 = 300;
 const SEVEN_DAYS: u64 = 10080;
+const HEAD_READ: usize = 8192;
+const TAIL_REACH: [u64; 2] = [64 << 10, 256 << 10];
+const ROLE_QUEUE_LIMIT: usize = 16;
+const ROOT_DEPTH_LIMIT: usize = 8;
 
 pub type Antigravity = Agents<Hooks>;
 
@@ -58,8 +65,20 @@ impl Origin {
 }
 
 #[derive(Default)]
+struct Child {
+    role: String,
+    doing: Option<String>,
+    focus: Option<String>,
+}
+
+#[derive(Default)]
 pub struct Artifacts {
     folder: String,
+    checked_parent: bool,
+    own_focus: Option<String>,
+    handing_off: bool,
+    children: BTreeMap<String, Child>,
+    pending_roles: VecDeque<String>,
 }
 
 impl Data for Artifacts {
@@ -68,7 +87,7 @@ impl Data for Artifacts {
     }
 
     fn restore(saved: &Value) -> Self {
-        Artifacts { folder: text(saved, "artifacts").to_string() }
+        Artifacts { folder: text(saved, "artifacts").to_string(), ..Default::default() }
     }
 }
 
@@ -186,14 +205,276 @@ fn steps(args: &Value) -> Option<Vec<Step>> {
     Some(titled.collect())
 }
 
+enum ParentCheck {
+    Child(String),
+    TopLevel,
+    Unknown,
+}
+
+fn find_parent(agy: &Antigravity, id: &str) -> Option<String> {
+    agy.sessions.iter().find(|(_, session)| session.data.children.contains_key(id)).map(|(key, _)| key.clone())
+}
+
+fn resolve_root(agy: &Antigravity, mut id: String) -> String {
+    for _ in 0..ROOT_DEPTH_LIMIT {
+        let Some(parent) = find_parent(agy, &id) else {
+            break;
+        };
+        id = parent;
+    }
+    id
+}
+
+fn parse_sender(text: &str, self_id: &str) -> Option<String> {
+    let mut rest = text;
+    while let Some(at) = rest.find("sender=") {
+        let after = &rest[at + "sender=".len()..];
+        let len = after.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')).count();
+        let candidate = &after[..len];
+        if safe_id(candidate) && candidate != self_id && !matches!(candidate, "system" | "user" | "coordinator") {
+            return Some(candidate.to_string());
+        }
+        rest = after;
+    }
+    None
+}
+
+fn detect_parent(event: &Value, id: &str, transcript: &str) -> ParentCheck {
+    for key in ["parentConversationId", "parentId"] {
+        let parent = text(event, key).trim();
+        if safe_id(parent) && parent != id {
+            return ParentCheck::Child(parent.to_string());
+        }
+    }
+    if transcript.is_empty() {
+        return ParentCheck::Unknown;
+    }
+    let Ok(mut file) = File::open(transcript) else {
+        return ParentCheck::Unknown;
+    };
+    let mut buffer = vec![0; HEAD_READ];
+    let Ok(read) = file.read(&mut buffer) else {
+        return ParentCheck::Unknown;
+    };
+    if read == 0 {
+        return ParentCheck::Unknown;
+    }
+    buffer.truncate(read);
+    let first_line = buffer.split(|&b| b == b'\n').next().unwrap_or(&[]);
+    if let Ok(row) = serde_json::from_slice::<Value>(first_line) {
+        if row["type"] == "USER_INPUT" {
+            return ParentCheck::TopLevel;
+        }
+        if row["source"] == "SYSTEM" && row["type"] == "SYSTEM_MESSAGE" {
+            if let Some(parent) = parse_sender(text(&row, "content"), id) {
+                return ParentCheck::Child(parent);
+            }
+        }
+        return ParentCheck::TopLevel;
+    }
+    let head = String::from_utf8_lossy(first_line);
+    if head.contains("\"type\":\"USER_INPUT\"") || head.contains("\"type\": \"USER_INPUT\"") {
+        return ParentCheck::TopLevel;
+    }
+    if head.contains("\"type\":\"SYSTEM_MESSAGE\"") || head.contains("\"type\": \"SYSTEM_MESSAGE\"") {
+        if let Some(parent) = parse_sender(&head, id) {
+            return ParentCheck::Child(parent);
+        }
+        return ParentCheck::TopLevel;
+    }
+    ParentCheck::Unknown
+}
+
+fn queue_role(session: &mut Session<Hooks>, role: String) {
+    if role.is_empty() {
+        return;
+    }
+    if session.data.pending_roles.len() >= ROLE_QUEUE_LIMIT {
+        session.data.pending_roles.pop_front();
+    }
+    session.data.pending_roles.push_back(role);
+}
+
+fn clear_agent_asking(session: &mut Session<Hooks>, agent: &str) {
+    session.asking.remove(agent);
+    if session.pending.as_ref().is_some_and(|p| p.agent == agent) {
+        session.pending = None;
+    }
+}
+
+fn child_activity(child: &Child) -> Option<&str> {
+    child.focus.as_deref().or(child.doing.as_deref())
+}
+
+fn sync_subagent_activity(session: &mut Session<Hooks>, latest: Option<&str>) {
+    if session.data.children.is_empty() {
+        session.focus = session.data.own_focus.clone();
+        return;
+    }
+    let count = session.data.children.len();
+    if count == 1 {
+        let Some((_, child)) = session.data.children.iter().next() else {
+            return;
+        };
+        let summary = match (child.role.as_str(), child_activity(child)) {
+            ("", Some(act)) => format!("Subagent \u{b7} {act}"),
+            ("", None) => "Subagent running".to_string(),
+            (role, Some(act)) => format!("{role} \u{b7} {act}"),
+            (role, None) => format!("Agent: {role}"),
+        };
+        session.focus = Some(summary);
+        return;
+    }
+    let act = latest
+        .and_then(|id| session.data.children.get(id))
+        .and_then(child_activity)
+        .or_else(|| session.data.children.values().rev().find_map(child_activity));
+    let summary = match act {
+        Some(act) => format!("{count} agents \u{b7} {act}"),
+        None => format!("{count} agents running"),
+    };
+    session.focus = Some(summary);
+}
+
+fn learn_parent_from_child(parent: &mut Session<Hooks>, event: &Value, parent_id: &str, pid: u32) {
+    let root = event["workspacePaths"]
+        .as_array()
+        .and_then(|list| list.first())
+        .and_then(Value::as_str)
+        .or_else(|| event["cwd"].as_str())
+        .unwrap_or("");
+    if !root.is_empty() {
+        parent.folder(root);
+    }
+    if parent.source.is_empty() {
+        let origin = Origin::from_transcript(text(event, "transcriptPath"));
+        if origin != Origin::Unknown {
+            parent.source = origin.tag();
+        }
+    }
+    if pid != 0 && parent.pid == 0 {
+        parent.pid = pid;
+    }
+    if parent.title.is_empty() {
+        let app_root = app_data(text(event, "transcriptPath")).or_else(|| app_data(text(event, "artifactDirectoryPath")));
+        if let Some(app_root) = app_root {
+            if let Some(title) = read_annotation_title(&app_root, parent_id) {
+                parent.title = title;
+            }
+        }
+    }
+}
+
+fn hook_child(agy: &mut Antigravity, parent_id: &str, child_id: &str, event: &Value, pid: u32, now: Instant) {
+    let name = text(event, "hookEventName");
+    let parent = agy.session(parent_id);
+    parent.data.checked_parent = true;
+    learn_parent_from_child(parent, event, parent_id, pid);
+    let call = &event["toolCall"];
+    let tool = strip_prefix(text(call, "name"));
+    let args = &call["args"];
+    if name != "Stop" && !parent.data.children.contains_key(child_id) {
+        let role = parent.data.pending_roles.pop_front().unwrap_or_default();
+        parent.data.children.insert(child_id.to_string(), Child { role, ..Default::default() });
+    }
+    match name {
+        "SessionStart" => {
+            parent.busy(now);
+            sync_subagent_activity(parent, Some(child_id));
+        }
+        "PreInvocation" => {
+            parent.busy(now);
+            clear_agent_asking(parent, child_id);
+            sync_subagent_activity(parent, Some(child_id));
+        }
+        "PreToolUse" => {
+            parent.busy(now);
+            if let Some(prompt) = asking_prompt(child_id, tool, args) {
+                parent.prompt(prompt);
+            } else if tool == "update_focus" {
+                let focus = text(args, "focus").trim();
+                if !focus.is_empty() {
+                    if let Some(child) = parent.data.children.get_mut(child_id) {
+                        child.focus = Some(focus.to_string());
+                    }
+                }
+            } else if tool == "task_boundary" {
+                if let Some(status) = boundary_status(args) {
+                    if let Some(child) = parent.data.children.get_mut(child_id) {
+                        child.focus = Some(status);
+                    }
+                }
+            } else if tool == "update_steps" {
+                if let Some(list) = steps(args) {
+                    if let Some(active) = list.into_iter().find(|s| s.mark == Mark::Active) {
+                        if let Some(child) = parent.data.children.get_mut(child_id) {
+                            child.focus = Some(active.text);
+                        }
+                    }
+                }
+            } else {
+                if let Some(role) = spawned_role(tool, args) {
+                    queue_role(parent, role);
+                }
+                if let Some(doing) = current(tool, args) {
+                    if let Some(child) = parent.data.children.get_mut(child_id) {
+                        child.doing = Some(doing);
+                    }
+                }
+            }
+            sync_subagent_activity(parent, Some(child_id));
+        }
+        "PostToolUse" => {
+            if is_asking_tool(tool, args) {
+                parent.answered(child_id, tool);
+            }
+        }
+        "PostInvocation" => clear_agent_asking(parent, child_id),
+        "Stop" => {
+            parent.data.children.remove(child_id);
+            clear_agent_asking(parent, child_id);
+            sync_subagent_activity(parent, None);
+        }
+        _ => {}
+    }
+    note!(
+        "antigravity {name} {}->{} {} {} asking={} subagents={}",
+        short(parent_id),
+        short(child_id),
+        parent.name(),
+        parent.source,
+        !parent.asking.is_empty(),
+        parent.data.children.len()
+    );
+}
+
 fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
     learn_limits(agy, event);
     let name = text(event, "hookEventName");
     let Some(id) = event["conversationId"].as_str().filter(|id| !id.is_empty()) else {
         return;
     };
+    let transcript = text(event, "transcriptPath");
+    if let Some(parent_id) = find_parent(agy, id) {
+        hook_child(agy, &parent_id, id, event, pid, now);
+        return;
+    }
+    let checked = agy.sessions.get(id).is_some_and(|session| session.data.checked_parent);
+    let parent_check = match checked {
+        true => ParentCheck::TopLevel,
+        false => detect_parent(event, id, transcript),
+    };
+    if let ParentCheck::Child(parent_raw) = parent_check {
+        agy.sessions.remove(id);
+        let root_id = resolve_root(agy, parent_raw);
+        hook_child(agy, &root_id, id, event, pid, now);
+        return;
+    }
     let fresh = !agy.sessions.contains_key(id);
     let session = agy.session(id);
+    if matches!(parent_check, ParentCheck::TopLevel) {
+        session.data.checked_parent = true;
+    }
     learn(session, event, pid);
     if fresh || session.title.is_empty() || matches!(name, "SessionStart" | "PreInvocation" | "Stop") {
         titled(session, id);
@@ -205,35 +486,66 @@ fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
         "SessionStart" => {
             session.failed = None;
             session.unasked();
+            session.data.handing_off = false;
         }
-        "PreInvocation" if session.prompted.is_none() => session.turn(now),
-        "PreInvocation" => session.nudge(),
+        "PreInvocation" => {
+            session.data.handing_off = false;
+            if session.prompted.is_none() {
+                session.turn(now);
+                session.data.own_focus = None;
+                session.data.pending_roles.clear();
+                if !session.data.children.is_empty() {
+                    sync_subagent_activity(session, None);
+                }
+            } else {
+                clear_agent_asking(session, "");
+                session.ask_over();
+                session.finished = None;
+                session.failed = None;
+            }
+        }
         "PreToolUse" => {
             session.busy(now);
-            match tool {
-                "update_steps" => {
-                    if let Some(steps) = steps(args) {
-                        session.set_plan(steps);
+            session.data.handing_off = tool == "exit_plan_mode";
+            if let Some(prompt) = asking_prompt("", tool, args) {
+                session.prompt(prompt);
+            } else {
+                match tool {
+                    "update_steps" => {
+                        if let Some(steps) = steps(args) {
+                            session.set_plan(steps);
+                            if session.focus.is_none() {
+                                session.data.own_focus = None;
+                            }
+                            if !session.data.children.is_empty() {
+                                sync_subagent_activity(session, None);
+                            }
+                        }
                     }
-                }
-                "update_focus" => {
-                    let focus = text(args, "focus").trim();
-                    if !focus.is_empty() {
-                        session.focus = Some(focus.to_string());
+                    "update_focus" => {
+                        let focus = text(args, "focus").trim();
+                        if !focus.is_empty() {
+                            session.data.own_focus = Some(focus.to_string());
+                            if session.data.children.is_empty() {
+                                session.focus = Some(focus.to_string());
+                            }
+                        }
                     }
-                }
-                "ask_question" => session.prompt(Prompt::shown("", tool, &question_prompt(args))),
-                "write_file" | "edit_file" if requests_feedback(args) => {
-                    let file = folder(text(args, "Path"));
-                    let prompt = match file.is_empty() {
-                        true => "Waiting for your feedback".to_string(),
-                        false => format!("Review {file}"),
-                    };
-                    session.prompt(Prompt::shown("", tool, &prompt));
-                }
-                _ => {
-                    if let Some(doing) = current(tool, args) {
-                        session.doing = Some(doing);
+                    "task_boundary" => {
+                        if let Some(status) = boundary_status(args) {
+                            session.data.own_focus = Some(status.clone());
+                            if session.data.children.is_empty() {
+                                session.focus = Some(status);
+                            }
+                        }
+                    }
+                    _ => {
+                        if let Some(role) = spawned_role(tool, args) {
+                            queue_role(session, role);
+                        }
+                        if let Some(doing) = current(tool, args) {
+                            session.doing = Some(doing);
+                        }
                     }
                 }
             }
@@ -242,29 +554,71 @@ fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
             if tool == "update_steps" {
                 if let Some(steps) = steps(args) {
                     session.set_plan(steps);
+                    if session.focus.is_none() {
+                        session.data.own_focus = None;
+                    }
+                    if !session.data.children.is_empty() {
+                        sync_subagent_activity(session, None);
+                    }
                 }
             }
-            if tool == "ask_question" || ((tool == "write_file" || tool == "edit_file") && requests_feedback(args)) {
+            if is_asking_tool(tool, args) {
                 session.answered("", tool);
             }
         }
-        "PostInvocation" => session.unasked(),
+        "PostInvocation" => clear_agent_asking(session, ""),
         "Stop" => {
             let reason = text(event, "terminationReason");
             let has_error = !text(event, "error").trim().is_empty();
+            let fully_idle = event["fullyIdle"].as_bool();
             if reason == "USER_CANCELED" {
+                session.data.children.clear();
+                session.data.pending_roles.clear();
+                session.data.own_focus = None;
+                session.data.handing_off = false;
                 session.stop(None);
             } else if reason == "ERROR" || has_error {
+                session.data.children.clear();
+                session.data.pending_roles.clear();
+                session.data.own_focus = None;
+                session.data.handing_off = false;
                 session.stop(Some("failed"));
             } else if LIMIT_REASONS.contains(&reason) {
+                session.data.children.clear();
+                session.data.pending_roles.clear();
+                session.data.own_focus = None;
+                session.data.handing_off = false;
                 session.stop(Some("limit reached"));
+            } else if session.data.handing_off {
+                session.data.handing_off = false;
+                clear_agent_asking(session, "");
+                session.busy(now);
+            } else if fully_idle == Some(false) || (fully_idle.is_none() && !session.data.children.is_empty()) {
+                clear_agent_asking(session, "");
+                session.busy(now);
+                if session.data.children.is_empty() {
+                    session.focus = None;
+                    session.data.own_focus = None;
+                }
             } else {
-                session.finish(now, None);
+                session.data.children.clear();
+                session.data.pending_roles.clear();
+                session.data.own_focus = None;
+                session.data.handing_off = false;
+                let said = closing_message(event, &session.transcript);
+                session.finish(now, said.as_deref());
             }
         }
         _ => {}
     }
-    note!("antigravity {name} {} {} {} asking={}", short(id), session.name(), session.source, !session.asking.is_empty());
+    note!(
+        "antigravity {name} {} {} {} asking={} waiting={}",
+        short(id),
+        session.name(),
+        session.source,
+        !session.asking.is_empty(),
+        session.question.is_some()
+    );
 }
 
 fn strip_prefix(tool: &str) -> &str {
@@ -275,17 +629,138 @@ fn requests_feedback(args: &Value) -> bool {
     args["ArtifactMetadata"]["RequestFeedback"].as_bool().unwrap_or(false)
 }
 
-fn question_prompt(args: &Value) -> String {
-    let prompt = args["questions"]
-        .as_array()
-        .and_then(|list| list.first())
-        .and_then(|first| first["question"].as_str())
-        .map(str::trim)
-        .unwrap_or("");
-    if prompt.is_empty() {
-        return "Antigravity has a question for you".to_string();
+fn target_file(args: &Value) -> String {
+    for key in ["Path", "TargetFile"] {
+        let path = text(args, key).trim();
+        if !path.is_empty() {
+            return folder(path);
+        }
     }
-    prompt.to_string()
+    String::new()
+}
+
+fn is_feedback_tool(tool: &str) -> bool {
+    matches!(tool, "write_file" | "edit_file" | "write_to_file" | "replace_file_content" | "multi_replace_file_content")
+}
+
+fn asking_prompt(agent: &str, tool: &str, args: &Value) -> Option<Prompt> {
+    match tool {
+        "ask_question" | "ask_user_question" => Some(Prompt::shown(agent, tool, &question_prompt(args))),
+        "notify_user" if args["BlockedOnUser"].as_bool() == Some(true) => {
+            let msg = text(args, "Message").trim();
+            let prompt = if msg.is_empty() { "Antigravity is waiting for you" } else { msg };
+            Some(Prompt::shown(agent, tool, prompt))
+        }
+        _ if is_feedback_tool(tool) && requests_feedback(args) => {
+            let file = target_file(args);
+            let prompt = match file.is_empty() {
+                true => "Waiting for your feedback".to_string(),
+                false => format!("Review {file}"),
+            };
+            Some(Prompt::shown(agent, tool, &prompt))
+        }
+        _ => None,
+    }
+}
+
+fn is_asking_tool(tool: &str, args: &Value) -> bool {
+    matches!(tool, "ask_question" | "ask_user_question" | "notify_user") || (is_feedback_tool(tool) && requests_feedback(args))
+}
+
+fn boundary_status(args: &Value) -> Option<String> {
+    let status = text(args, "TaskStatus").trim();
+    if !status.is_empty() {
+        return Some(status.to_string());
+    }
+    let name = text(args, "TaskName").trim();
+    if !name.is_empty() {
+        return Some(name.to_string());
+    }
+    None
+}
+
+fn spawned_role(tool: &str, args: &Value) -> Option<String> {
+    match tool {
+        "invoke_subagent" => {
+            let role = text(args, "Role").trim();
+            let role = if role.is_empty() { text(args, "TypeName").trim() } else { role };
+            (!role.is_empty()).then(|| role.to_string())
+        }
+        "swarm" if text(args, "action").trim() == "add" => {
+            let name = text(args, "name").trim();
+            (!name.is_empty()).then(|| name.to_string())
+        }
+        _ => None,
+    }
+}
+
+fn closing_message(event: &Value, transcript: &str) -> Option<String> {
+    for key in ["lastAssistantMessage", "last_assistant_message"] {
+        let msg = text(event, key).trim();
+        if !msg.is_empty() {
+            return Some(msg.to_string());
+        }
+    }
+    if transcript.is_empty() {
+        return None;
+    }
+    read_last_response(transcript)
+}
+
+fn read_last_response(path: &str) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size == 0 {
+        return None;
+    }
+    for &reach in &TAIL_REACH {
+        let len = reach.min(size);
+        let mut buffer = vec![0; len as usize];
+        file.seek(SeekFrom::Start(size - len)).ok()?;
+        file.read_exact(&mut buffer).ok()?;
+        for line in buffer.rsplit(|&b| b == b'\n') {
+            if line.iter().all(|b| b.is_ascii_whitespace()) {
+                continue;
+            }
+            let Ok(row) = serde_json::from_slice::<Value>(line) else {
+                continue;
+            };
+            if row["type"] == "USER_INPUT" {
+                return None;
+            }
+            if row["type"] == "PLANNER_RESPONSE" {
+                let content = text(&row, "content").trim();
+                let msg = if content.is_empty() { text(&row, "response").trim() } else { content };
+                return (!msg.is_empty()).then(|| msg.to_string());
+            }
+        }
+        if len == size {
+            break;
+        }
+    }
+    None
+}
+
+fn question_prompt(args: &Value) -> String {
+    let list: Vec<&str> = args["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|q| q["question"].as_str())
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .collect();
+    if list.len() > 1 {
+        return format!("{} (+{} more)", list[0], list.len() - 1);
+    }
+    if let Some(&first) = list.first() {
+        return first.to_string();
+    }
+    let single = text(args, "question").trim();
+    if !single.is_empty() {
+        return single.to_string();
+    }
+    "Antigravity has a question for you".to_string()
 }
 
 fn current(tool: &str, args: &Value) -> Option<String> {
@@ -304,10 +779,14 @@ fn current(tool: &str, args: &Value) -> Option<String> {
         "find_by_name" => verb("Finding ", pick(&["Pattern", "pattern"])),
         "list_dir" => verb("Listing ", folder(&pick(&["DirectoryPath", "Path"]))),
         "search_web" => verb("Searching for ", field("query")),
-        "invoke_subagent" => verb("Agent: ", field("Role")),
+        "invoke_subagent" => verb("Agent: ", pick(&["Role", "TypeName"])),
         "run_workflow" => verb("Workflow: ", field("Description")),
         "search_marketplace" => Some("Searching marketplace".to_string()),
-        "swarm" => Some("Coordinating swarm".to_string()),
+        "swarm" => match (field("action").as_str(), field("name")) {
+            ("add", name) if !name.is_empty() => Some(format!("Agent: {name}")),
+            _ => Some("Coordinating swarm".to_string()),
+        },
+        "exit_plan_mode" => Some("Starting execution".to_string()),
         "schedule" => Some("Scheduling task".to_string()),
         _ => None,
     }
@@ -733,5 +1212,370 @@ mod tests {
         assert_eq!(answer.recv().unwrap(), "ok");
         send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })), now + Duration::from_secs(3));
         assert_eq!(agy.open("test-conv-1", now + Duration::from_secs(4)), Action::Select(pid, "Fix Glass Rim".into()));
+    }
+
+    fn subagent_transcript(dir: &Path, parent_id: &str, padding: usize) -> String {
+        let path = dir.join(format!("sub-{}.jsonl", padding));
+        let pad = "x".repeat(padding);
+        let row = json!({
+            "step_index": 0,
+            "source": "SYSTEM",
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "content": format!("<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-04T14:00:00Z sender={parent_id} priority=HIGH content={pad}\n</SYSTEM_MESSAGE>")
+        });
+        std::fs::write(&path, format!("{row}\n")).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn subagents_fold_into_parent_and_restore_parent_focus_when_done() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        let parent_transcript = temp.path().join("parent.jsonl");
+        std::fs::write(&parent_transcript, format!("{}\n", json!({ "type": "USER_INPUT", "content": "Go" }))).unwrap();
+
+        send(
+            &mut agy,
+            hook("PreInvocation", json!({ "conversationId": "parent-1", "transcriptPath": parent_transcript.to_string_lossy() })),
+            now,
+        );
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "conversationId": "parent-1", "toolCall": { "name": "update_focus", "args": { "focus": "Reviewing integration" } } }),
+            ),
+            now,
+        );
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "conversationId": "parent-1", "toolCall": { "name": "invoke_subagent", "args": { "Role": "Card Researcher" } } }),
+            ),
+            now,
+        );
+
+        let sub_path = temp.path().join("missing-yet.jsonl");
+        send(&mut agy, hook("SessionStart", json!({ "conversationId": "child-1", "transcriptPath": sub_path.to_string_lossy() })), now);
+
+        let large_transcript = subagent_transcript(temp.path(), "parent-1", 10_000);
+        send(&mut agy, hook("PreInvocation", json!({ "conversationId": "child-1", "transcriptPath": large_transcript })), now);
+        let item = only(&agy, now);
+        assert_eq!(item.key, "parent-1");
+        assert_eq!(item.activity.as_deref(), Some("Agent: Card Researcher"));
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({
+                    "conversationId": "child-1",
+                    "toolCall": { "name": "read_file", "args": { "Path": "d:/Projects/Smart Dock/spike/src/card.rs" } }
+                }),
+            ),
+            now,
+        );
+        assert_eq!(only(&agy, now).activity.as_deref(), Some("Card Researcher \u{b7} Reading card.rs"));
+
+        send(&mut agy, hook("Stop", json!({ "conversationId": "child-1", "terminationReason": "NO_TOOL_CALL" })), now);
+        let item = only(&agy, now);
+        assert!(item.busy);
+        assert_eq!(item.status.tone, Tone::Calm);
+        assert_eq!(item.activity.as_deref(), Some("Reviewing integration"));
+    }
+
+    #[test]
+    fn multiple_subagents_show_count_and_latest_activity() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        let parent_transcript = temp.path().join("parent.jsonl");
+        std::fs::write(&parent_transcript, format!("{}\n", json!({ "type": "USER_INPUT", "content": "Go" }))).unwrap();
+
+        send(
+            &mut agy,
+            hook("PreInvocation", json!({ "conversationId": "parent-1", "transcriptPath": parent_transcript.to_string_lossy() })),
+            now,
+        );
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "conversationId": "parent-1", "toolCall": { "name": "update_focus", "args": { "focus": "Parent work" } } }),
+            ),
+            now,
+        );
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "conversationId": "parent-1", "toolCall": { "name": "swarm", "args": { "action": "add", "name": "alpha" } } }),
+            ),
+            now,
+        );
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "conversationId": "parent-1", "toolCall": { "name": "swarm", "args": { "action": "add", "name": "beta" } } }),
+            ),
+            now,
+        );
+
+        let t1 = subagent_transcript(temp.path(), "parent-1", 10);
+        let t2 = subagent_transcript(temp.path(), "parent-1", 20);
+        send(&mut agy, hook("PreInvocation", json!({ "conversationId": "c1", "transcriptPath": t1 })), now);
+        send(&mut agy, hook("PreInvocation", json!({ "conversationId": "c2", "transcriptPath": t2 })), now);
+        send(
+            &mut agy,
+            hook("PreToolUse", json!({ "conversationId": "c1", "toolCall": { "name": "read_file", "args": { "Path": "a.rs" } } })),
+            now,
+        );
+        assert_eq!(only(&agy, now).activity.as_deref(), Some("2 agents \u{b7} Reading a.rs"));
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "conversationId": "c2", "toolCall": { "name": "run_command", "args": { "toolSummary": "Running tests" } } }),
+            ),
+            now,
+        );
+        assert_eq!(only(&agy, now).activity.as_deref(), Some("2 agents \u{b7} Running tests"));
+
+        send(&mut agy, hook("Stop", json!({ "conversationId": "c1", "terminationReason": "NO_TOOL_CALL" })), now);
+        assert_eq!(only(&agy, now).activity.as_deref(), Some("beta \u{b7} Running tests"));
+
+        send(&mut agy, hook("Stop", json!({ "conversationId": "c2", "terminationReason": "NO_TOOL_CALL" })), now);
+        assert_eq!(only(&agy, now).activity.as_deref(), Some("Parent work"));
+    }
+
+    #[test]
+    fn subagent_question_turns_parent_attention_across_parent_invocations() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        let sub_t = subagent_transcript(temp.path(), "parent-1", 15);
+
+        send(&mut agy, hook("PreInvocation", json!({ "conversationId": "parent-1" })), now);
+        send(&mut agy, hook("PreInvocation", json!({ "conversationId": "child-1", "transcriptPath": sub_t })), now);
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({
+                    "conversationId": "child-1",
+                    "toolCall": { "name": "ask_question", "args": { "questions": [{ "question": "Proceed with migration?" }] } }
+                }),
+            ),
+            now,
+        );
+        let item = only(&agy, now);
+        assert_eq!(item.status.tone, Tone::Attention);
+        assert_eq!(item.ask.as_ref().map(|a| a.text.as_str()), Some("Proceed with migration?"));
+
+        send(&mut agy, hook("PostInvocation", json!({ "conversationId": "parent-1" })), now);
+        send(&mut agy, hook("PreInvocation", json!({ "conversationId": "parent-1" })), now);
+        assert_eq!(only(&agy, now).status.tone, Tone::Attention, "parent activity must not clear child's question");
+
+        send(
+            &mut agy,
+            hook("PostToolUse", json!({ "conversationId": "child-1", "toolCall": { "name": "ask_question", "args": {} } })),
+            now,
+        );
+        let item = only(&agy, now);
+        assert_eq!(item.status.tone, Tone::Calm);
+        assert!(item.ask.is_none());
+    }
+
+    #[test]
+    fn stop_with_background_tasks_or_plan_handoff_keeps_turn_busy() {
+        let mut agy = Antigravity::default();
+        let t0 = Instant::now();
+        send(&mut agy, hook("PreInvocation", json!({})), t0);
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "toolCall": { "name": "update_steps", "args": { "steps": [{ "title": "Run suite", "status": "in_progress" }] } } }),
+            ),
+            t0,
+        );
+        send(&mut agy, hook("PreToolUse", json!({ "toolCall": { "name": "update_focus", "args": { "focus": "Starting command" } } })), t0);
+        send(&mut agy, hook("PreToolUse", json!({ "toolCall": { "name": "run_command", "args": { "CommandLine": "cargo test" } } })), t0);
+        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "fullyIdle": false })), t0 + Duration::from_secs(10));
+        let item = only(&agy, t0 + Duration::from_secs(10));
+        assert!(item.busy);
+        assert_eq!(item.status.tone, Tone::Calm);
+        assert_eq!(item.activity.as_deref(), Some("1/1 \u{b7} Run suite"));
+
+        send(&mut agy, hook("PreInvocation", json!({})), t0 + Duration::from_secs(70));
+        assert_eq!(agy.sessions["test-conv-1"].plan.len(), 1);
+        send(&mut agy, hook("PreToolUse", json!({ "toolCall": { "name": "exit_plan_mode", "args": {} } })), t0 + Duration::from_secs(75));
+        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "fullyIdle": true })), t0 + Duration::from_secs(80));
+        assert!(only(&agy, t0 + Duration::from_secs(80)).busy);
+
+        send(&mut agy, hook("PreInvocation", json!({})), t0 + Duration::from_secs(85));
+        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "fullyIdle": true })), t0 + Duration::from_secs(90));
+        let done = only(&agy, t0 + Duration::from_secs(90));
+        assert!(!done.busy);
+        assert_eq!(done.status.tone, Tone::Success);
+        assert_eq!(texts(&done), ["Smart Dock", "done in 1m 30s"]);
+    }
+
+    #[test]
+    fn closing_question_is_read_from_transcript_unless_final_response_has_no_text() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        let path = temp.path().join("transcript_full.jsonl");
+        let lines = [
+            json!({ "type": "USER_INPUT", "content": "First question?" }),
+            json!({ "type": "PLANNER_RESPONSE", "content": "Old question?" }),
+            json!({ "type": "USER_INPUT", "content": "Second prompt" }),
+            json!({ "type": "PLANNER_RESPONSE", "content": "Updated both.\n\n**Should I push now?**" }),
+        ];
+        std::fs::write(&path, lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+
+        send(&mut agy, hook("PreInvocation", json!({ "transcriptPath": path.to_string_lossy() })), now);
+        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "transcriptPath": path.to_string_lossy() })), now);
+        let item = only(&agy, now);
+        assert_eq!(item.status.tone, Tone::Attention);
+        assert_eq!(texts(&item), ["Smart Dock", "waiting for you"]);
+        assert_eq!(item.ask.as_ref().map(|a| a.text.as_str()), Some("Should I push now?"));
+
+        let tool_only = [
+            json!({ "type": "USER_INPUT", "content": "Next turn" }),
+            json!({ "type": "PLANNER_RESPONSE", "content": "Earlier question?" }),
+            json!({ "type": "PLANNER_RESPONSE", "tool_calls": [{ "name": "run_command" }] }),
+        ];
+        std::fs::write(&path, tool_only.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+        send(&mut agy, hook("PreInvocation", json!({ "transcriptPath": path.to_string_lossy() })), now);
+        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "transcriptPath": path.to_string_lossy() })), now);
+        assert_eq!(only(&agy, now).status.tone, Tone::Success);
+
+        let user_end = [
+            json!({ "type": "PLANNER_RESPONSE", "content": "Stale question?" }),
+            json!({ "type": "USER_INPUT", "content": "Cancelled before model reply" }),
+        ];
+        std::fs::write(&path, user_end.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+        send(&mut agy, hook("PreInvocation", json!({ "transcriptPath": path.to_string_lossy() })), now);
+        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "transcriptPath": path.to_string_lossy() })), now);
+        assert_eq!(only(&agy, now).status.tone, Tone::Success);
+    }
+
+    #[test]
+    fn notify_user_write_to_file_feedback_multi_question_and_task_boundary_work() {
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        send(&mut agy, hook("PreInvocation", json!({})), now);
+
+        send(
+            &mut agy,
+            hook("PreToolUse", json!({ "toolCall": { "name": "task_boundary", "args": { "TaskStatus": "Checking auth" } } })),
+            now,
+        );
+        assert_eq!(only(&agy, now).activity.as_deref(), Some("Checking auth"));
+
+        send(
+            &mut agy,
+            hook("PreToolUse", json!({ "toolCall": { "name": "notify_user", "args": { "BlockedOnUser": false, "Message": "FYI" } } })),
+            now,
+        );
+        assert_eq!(only(&agy, now).status.tone, Tone::Calm);
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "toolCall": { "name": "notify_user", "args": { "BlockedOnUser": true, "Message": "Approve plan?" } } }),
+            ),
+            now,
+        );
+        let item = only(&agy, now);
+        assert_eq!(item.status.tone, Tone::Attention);
+        assert_eq!(item.ask.as_ref().map(|a| a.text.as_str()), Some("Approve plan?"));
+        send(&mut agy, hook("PostToolUse", json!({ "toolCall": { "name": "notify_user", "args": {} } })), now);
+        assert_eq!(only(&agy, now).status.tone, Tone::Calm);
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({
+                    "toolCall": {
+                        "name": "write_to_file",
+                        "args": { "TargetFile": "d:/x/plan.md", "ArtifactMetadata": { "RequestFeedback": true } }
+                    }
+                }),
+            ),
+            now,
+        );
+        let item = only(&agy, now);
+        assert_eq!(item.status.tone, Tone::Attention);
+        assert_eq!(item.ask.as_ref().map(|a| a.text.as_str()), Some("Review plan.md"));
+        send(
+            &mut agy,
+            hook(
+                "PostToolUse",
+                json!({
+                    "toolCall": {
+                        "name": "write_to_file",
+                        "args": { "TargetFile": "d:/x/plan.md", "ArtifactMetadata": { "RequestFeedback": true } }
+                    }
+                }),
+            ),
+            now,
+        );
+        assert_eq!(only(&agy, now).status.tone, Tone::Calm);
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({
+                    "toolCall": {
+                        "name": "ask_question",
+                        "args": { "questions": [{ "question": "First?" }, { "question": "Second?" }] }
+                    }
+                }),
+            ),
+            now,
+        );
+        assert_eq!(only(&agy, now).ask.as_ref().map(|a| a.text.as_str()), Some("First? (+1 more)"));
+    }
+
+    mod prop {
+        use proptest::prelude::*;
+
+        use super::parse_sender;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+
+            #[test]
+            fn parse_sender_accepts_only_valid_non_self_parent_ids(
+                id in "[a-zA-Z0-9_-]{1,24}",
+                self_id in "[a-zA-Z0-9_-]{1,24}",
+                prefix in "[a-zA-Z0-9 :\\n\\[\\]]{0,32}",
+                suffix in " .*",
+            ) {
+                let text = format!("{prefix}sender={id}{suffix}");
+                let parsed = parse_sender(&text, &self_id);
+                let reserved = matches!(id.as_str(), "system" | "user" | "coordinator");
+                prop_assert_ne!(parsed.as_deref(), Some(self_id.as_str()));
+                prop_assert!(!matches!(parsed.as_deref(), Some("system" | "user" | "coordinator")));
+                if !prefix.contains("sender=") {
+                    if id == self_id || reserved {
+                        prop_assert!(parsed.is_none());
+                    } else {
+                        prop_assert_eq!(parsed.as_deref(), Some(id.as_str()));
+                    }
+                }
+            }
+        }
     }
 }

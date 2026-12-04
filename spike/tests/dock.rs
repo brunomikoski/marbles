@@ -1650,6 +1650,114 @@ fn antigravity_events_drive_its_own_island() {
     assert_eq!(state["items"][0]["status"]["tone"], "Success");
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn antigravity_subagents_and_closing_questions_drive_its_island() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let parent_transcript = temp.path().join("parent_full.jsonl");
+    let sub_transcript = temp.path().join("sub_full.jsonl");
+    std::fs::write(&parent_transcript, format!("{}\n", json!({ "type": "USER_INPUT", "content": "Check everything" }))).unwrap();
+    std::fs::write(
+        &sub_transcript,
+        format!(
+            "{}\n",
+            json!({
+                "step_index": 0,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "content": "<SYSTEM_MESSAGE>\n[Message] sender=agy-parent-1 content=Read card\n</SYSTEM_MESSAGE>"
+            })
+        ),
+    )
+    .unwrap();
+
+    let dock = Dock::start();
+    assert_eq!(dock.run(&["pick", "show:antigravity"]).code, 0);
+    assert_eq!(dock.run(&["pick", "pin:antigravity"]).code, 0);
+    assert_eq!(dock.run(&["card", "open", "antigravity"]).code, 0);
+
+    dock.send(
+        "antigravity/event",
+        json!({
+            "conversationId": "agy-parent-1",
+            "title": "Antigravity Subagents",
+            "workspacePaths": ["d:\\Projects\\Personal\\Smart Dock"],
+            "transcriptPath": parent_transcript.to_string_lossy(),
+            "hookEventName": "PreInvocation"
+        }),
+    );
+    dock.send(
+        "antigravity/event",
+        json!({
+            "conversationId": "agy-parent-1",
+            "hookEventName": "PreToolUse",
+            "toolCall": { "name": "invoke_subagent", "args": { "Role": "Card Researcher" } }
+        }),
+    );
+    dock.send(
+        "antigravity/event",
+        json!({
+            "conversationId": "agy-child-1",
+            "workspacePaths": ["d:\\Projects\\Personal\\Smart Dock"],
+            "transcriptPath": sub_transcript.to_string_lossy(),
+            "hookEventName": "PreInvocation"
+        }),
+    );
+    dock.send(
+        "antigravity/event",
+        json!({
+            "conversationId": "agy-child-1",
+            "hookEventName": "PreToolUse",
+            "toolCall": { "name": "read_file", "args": { "Path": "d:/Projects/Personal/Smart Dock/spike/src/card.rs" } }
+        }),
+    );
+
+    let state = dock.state();
+    assert_eq!(state["items"].as_array().map(Vec::len), Some(1), "subagent folds into parent: {state}");
+    assert_eq!(state["items"][0]["name"], "Antigravity Subagents");
+    assert_eq!(state["items"][0]["activity"], "Card Researcher \u{b7} Reading card.rs");
+
+    dock.send(
+        "antigravity/event",
+        json!({
+            "conversationId": "agy-parent-1",
+            "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": false
+        }),
+    );
+    assert_eq!(dock.state()["items"][0]["busy"], true, "parent stays busy while background work runs");
+
+    dock.send(
+        "antigravity/event",
+        json!({
+            "conversationId": "agy-child-1",
+            "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL"
+        }),
+    );
+    assert_eq!(dock.state()["items"][0]["busy"], true, "child Stop does not finish parent");
+
+    let lines = [
+        json!({ "type": "USER_INPUT", "content": "Check everything" }),
+        json!({ "type": "PLANNER_RESPONSE", "content": "All set.\n\n**Ship this fix?**" }),
+    ];
+    std::fs::write(&parent_transcript, lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    dock.send(
+        "antigravity/event",
+        json!({
+            "conversationId": "agy-parent-1",
+            "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": true
+        }),
+    );
+    let state = dock.wait_for("closing question to turn amber", |s| s["items"][0]["status"]["tone"] == "Attention");
+    assert_eq!(state["items"][0]["status"]["texts"], json!(["Antigravity Subagents", "waiting for you"]));
+    assert_eq!(state["items"][0]["ask"]["text"], "Ship this fix?");
+}
+
 const INBOX: &str = "127.0.0.1:47821/claude/";
 
 struct RealRun {

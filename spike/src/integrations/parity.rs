@@ -18,6 +18,7 @@ enum Move {
     Run,
     Plan,
     Ask,
+    SubAsk,
     Hold,
     Permit,
     Finish,
@@ -121,6 +122,16 @@ fn a_question_needs_you<S: Script>() -> Option<()> {
     let mut run = Run::<S>::new();
     run.go(Move::Begin)?;
     run.go(Move::Ask)?;
+    let item = run.shown();
+    assert_eq!(item.status.tone, Tone::Attention, "{}", S::T::TITLE);
+    assert_eq!(item.ask.map(|ask| ask.text).as_deref(), Some(QUESTION), "{}", S::T::TITLE);
+    Some(())
+}
+
+fn a_subagents_question_needs_you<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::SubAsk)?;
     let item = run.shown();
     assert_eq!(item.status.tone, Tone::Attention, "{}", S::T::TITLE);
     assert_eq!(item.ask.map(|ask| ask.text).as_deref(), Some(QUESTION), "{}", S::T::TITLE);
@@ -263,11 +274,12 @@ fn connects_without_powershell<S: Script>() -> Option<()> {
 }
 
 fn gaps<S: Script>() -> Vec<&'static str> {
-    let scenarios: [(&str, Scenario); 16] = [
+    let scenarios: [(&str, Scenario); 17] = [
         ("works then finishes", works_then_finishes::<S>),
         ("shows the running command", shows_the_running_command::<S>),
         ("follows the plan", follows_the_plan::<S>),
         ("a question needs you", a_question_needs_you::<S>),
+        ("a subagent's question needs you", a_subagents_question_needs_you::<S>),
         ("a question is answered from the island", a_question_is_answered_from_the_island::<S>),
         ("a permission is answered from the island", a_permission_is_answered_from_the_island::<S>),
         ("a closing question waits for you", a_closing_question_waits_for_you::<S>),
@@ -330,6 +342,9 @@ impl Script for ClaudeScript {
             Move::Run => Self::event("PreToolUse", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build" } })),
             Move::Plan => Self::event("PostToolUse", json!({ "tool_name": "mcp__ccd_turn__update_plan", "tool_input": { "items": plan } })),
             Move::Ask => Self::event("PreToolUse", json!({ "tool_name": "AskUserQuestion", "tool_input": Self::question() })),
+            Move::SubAsk => {
+                Self::event("PreToolUse", json!({ "agent_id": "sub-1", "tool_name": "AskUserQuestion", "tool_input": Self::question() }))
+            }
             Move::Hold => Self::ask(json!({ "tool_name": "AskUserQuestion", "tool_input": Self::question() })),
             Move::Permit => Self::ask(json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build" } })),
             Move::Finish => Self::event("Stop", json!({ "last_assistant_message": "All done." })),
@@ -358,7 +373,9 @@ impl AntigravityScript {
         body["hookEventName"] = json!(name);
         body["conversationId"] = json!(Self::KEY);
         body["workspacePaths"] = json!(["D:\\Projects\\Personal\\match-defense"]);
-        body["transcriptPath"] = json!(format!("C:/Users/test/.gemini/antigravity/brain/{}/transcript.jsonl", Self::KEY));
+        if body["transcriptPath"].is_null() {
+            body["transcriptPath"] = json!(format!("C:/Users/test/.gemini/antigravity/brain/{}/transcript.jsonl", Self::KEY));
+        }
         vec![(format!("event?pid={}", std::process::id()), body)]
     }
 
@@ -371,7 +388,7 @@ impl Script for AntigravityScript {
     type T = antigravity::Hooks;
     const KEY: &'static str = "parity-antigravity";
 
-    fn play(step: &Move, _: &std::path::Path) -> Option<Vec<(String, Value)>> {
+    fn play(step: &Move, dir: &std::path::Path) -> Option<Vec<(String, Value)>> {
         let steps = json!([
             { "title": "Read the code", "status": "done" },
             { "title": "Write the fix", "status": "in_progress" },
@@ -382,8 +399,36 @@ impl Script for AntigravityScript {
             Move::Run => Self::tool("run_command", json!({ "CommandLine": "cargo build" })),
             Move::Plan => Self::tool("update_steps", json!({ "steps": steps })),
             Move::Ask => Self::tool("default_api:ask_question", json!({ "questions": [{ "question": QUESTION }] })),
-            Move::Hold | Move::Permit | Move::Close => return None,
+            Move::SubAsk => {
+                let path = dir.join("antigravity-sub.jsonl");
+                let first = json!({
+                    "step_index": 0,
+                    "source": "SYSTEM",
+                    "type": "SYSTEM_MESSAGE",
+                    "status": "DONE",
+                    "content": format!("<SYSTEM_MESSAGE>\n[Message] sender={} content=Check</SYSTEM_MESSAGE>", Self::KEY),
+                });
+                std::fs::write(&path, format!("{first}\n")).ok()?;
+                vec![(
+                    format!("event?pid={}", std::process::id()),
+                    json!({
+                        "hookEventName": "PreToolUse",
+                        "conversationId": "parity-sub-1",
+                        "workspacePaths": ["D:\\Projects\\Personal\\match-defense"],
+                        "transcriptPath": path.to_string_lossy(),
+                        "toolCall": { "name": "default_api:ask_question", "args": { "questions": [{ "question": QUESTION }] } }
+                    }),
+                )]
+            }
+            Move::Hold | Move::Permit => return None,
             Move::Finish => Self::event("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })),
+            Move::Close => {
+                let path = dir.join("antigravity-close.jsonl");
+                let prompt = json!({ "type": "USER_INPUT", "content": "Fix both." });
+                let reply = json!({ "type": "PLANNER_RESPONSE", "content": "Both fixes work.\n\n**Commit both fixes?**" });
+                std::fs::write(&path, format!("{prompt}\n{reply}\n")).ok()?;
+                Self::event("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "transcriptPath": path.to_string_lossy() }))
+            }
             Move::Fail => Self::event("Stop", json!({ "terminationReason": "ERROR", "error": "boom" })),
             Move::Cancel => Self::event("Stop", json!({ "terminationReason": "USER_CANCELED" })),
             Move::Title => Self::event("PreInvocation", json!({ "title": TITLE })),
@@ -420,7 +465,7 @@ impl Script for CodexScript {
                 let item = json!({ "type": "CommandExecution", "parsed_cmd": [{ "type": "unknown", "cmd": "cargo build" }], "status": "completed" });
                 Self::event("item", json!({ "msg": item }))
             }
-            Move::Plan | Move::Ask | Move::Hold | Move::Permit | Move::Fail => return None,
+            Move::Plan | Move::Ask | Move::SubAsk | Move::Hold | Move::Permit | Move::Fail => return None,
             Move::Finish => Self::event("task_complete", json!({ "msg": { "last_agent_message": "All done." } })),
             Move::Close => {
                 Self::event("task_complete", json!({ "msg": { "last_agent_message": "Both fixes work.\n\n**Commit both fixes?**" } }))
@@ -444,10 +489,7 @@ fn claude_code_is_the_reference() {
 
 #[test]
 fn antigravity_matches_claude_code_but_for_its_gaps() {
-    assert_eq!(
-        gaps::<AntigravityScript>(),
-        ["a question is answered from the island", "a permission is answered from the island", "a closing question waits for you"]
-    );
+    assert_eq!(gaps::<AntigravityScript>(), ["a question is answered from the island", "a permission is answered from the island"]);
 }
 
 #[test]
@@ -457,6 +499,7 @@ fn codex_matches_claude_code_but_for_its_gaps() {
         [
             "follows the plan",
             "a question needs you",
+            "a subagent's question needs you",
             "a question is answered from the island",
             "a permission is answered from the island",
             "a failure shows red"
