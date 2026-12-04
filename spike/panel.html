@@ -41,6 +41,7 @@ h1{margin:0;font:600 18px/24px var(--display)}
 .port[hidden]{display:none}
 .port input{width:70px;height:28px;padding:0 8px;border:0;border-radius:8px;background:var(--card);text-align:center}
 .lead{margin:0 0 18px;color:var(--ink-2);max-width:900px}
+#lab{margin-bottom:16px}
 .lead b{color:var(--ink);font-weight:600}
 kbd{display:inline-block;padding:0 6px;border-radius:5px;background:var(--fill-2);font:600 11.5px/18px var(--ui);color:var(--ink)}
 code{font:12px var(--mono);color:var(--ink)}
@@ -120,7 +121,13 @@ section.box{background:var(--card);border-radius:16px;padding:16px}
   <div class="conn" id="conn"><i></i><span id="conn-text">Checking the island app…</span></div>
   <label class="port">Port <input id="port" inputmode="numeric" aria-label="Inbox port"></label>
 </header>
-<p class="lead">Drives the real island through its inbox. Open it from the running island at <code>http://127.0.0.1:47821/panel</code>. <b>Claude Code</b> sends fake hook events to the real Claude source. <b>Bubbles</b> and <b>Custom status</b> go to the Simulator source: right-click the island and pick <kbd>Simulator</kbd> to see them. The spike has one island, so one source shows at a time.</p>
+<p class="lead">Drives the running dock through its inbox at <code>http://127.0.0.1:47821/panel</code>. The dock reads this page from the source folder, so it only opens on a PC that has the code. <b>Test marble</b> pushes a marble of its own. <b>Claude Code</b> sends fake hook events to the real Claude marble. <b>Bubbles</b> and <b>Custom status</b> go to the Simulator marble: <kbd>Show on dock</kbd> puts it on the taskbar. While Windows Focus or Do not disturb is on, cards do not rise by themselves: point at the marble to open its card.</p>
+
+<section class="box" id="lab">
+  <h2>Test marble <span class="tag">PUSHED ISLAND</span><span class="grow"></span><button class="chip ghost" id="lab-clear">Remove</button></h2>
+  <p class="sub">Posts to <code>island/lab</code>, the route a package or script uses. It stays until you remove it or the dock restarts. For the yellow card with answer buttons, use Claude Code, Ask question.</p>
+  <div class="chips" id="lab-states"></div>
+</section>
 
 <div class="grid">
   <section class="box" id="claude">
@@ -146,7 +153,7 @@ section.box{background:var(--card);border-radius:16px;padding:16px}
   </section>
 
   <section class="box" id="bubbles">
-    <h2>Bubbles <span class="tag">SIMULATOR</span><span class="grow"></span><button class="chip ghost" id="sim-clear">Clear</button></h2>
+    <h2>Bubbles <span class="tag">SIMULATOR</span><span class="grow"></span><button class="chip ghost" id="sim-show">Show on dock</button><button class="chip ghost" id="sim-clear">Clear</button></h2>
     <p class="sub">One click sends a whole bubble state. Glyphs other than the spark and the check draw as the spark until the dock gets them.</p>
     <div id="presets"></div>
   </section>
@@ -443,6 +450,44 @@ $('#sim-clear').addEventListener('click', () => {
   press(null);
   $('#json').textContent = '';
   send('sim/clear', '', 'back to the plain Simulator status');
+});
+
+$('#sim-show').addEventListener('click', async () => {
+  const {ok, reply} = await post('dock/state', '');
+  if (!ok) return;
+  let shown = false;
+  try { shown = JSON.parse(reply).islands.some(island => island.ids.includes('sim')); } catch {}
+  if (shown) return log('dock/pick', 'the Simulator is already on the dock', 'ok');
+  const picked = await post('dock/pick?id=show:sim', '');
+  if (picked.ok) log('dock/pick', 'sent · Simulator on the dock', 'ok');
+});
+
+/* Test marble: a pushed island */
+const spark = ['glyph', 'spark'];
+const LAB = {kind: 'own', title: 'Test marble', accent: '#8AB4FF', parts: [spark, title('Test marble')]};
+const LAB_TILES = [{key: 'runs', label: 'Runs today', value: '12', note: 'last at 14:02'}, {key: 'average', label: 'Average', value: '4m 10s', note: 'per run'}];
+const labRow = (key, name, tone, parts, extra = {}) => ({key, name, tone, parts, ...extra});
+const asking = (key, name) => labRow(key, name, 'attention', [spark, title(name), detail('needs you'), beacon]);
+const LAB_STATES = [
+  ['Calm', '', () => ({...LAB, tiles: LAB_TILES})],
+  ['Working', 'busy', () => ({...LAB, items: [labRow('build', 'Nightly build', 'calm', [['progress', .4], title('Nightly build'), detail('40%')], {activity: '2/5 · Linking the release exe'})]})],
+  ['Needs you', 'attention', () => ({...LAB, items: [asking('build', 'Nightly build')]})],
+  ['Two need you', 'attention', () => ({...LAB, items: [asking('build', 'Nightly build'), asking('deploy', 'Deploy to staging')]})],
+  ['Done', 'success', () => ({...LAB, items: [labRow('build', 'Nightly build', 'success', [['glyph', 'check'], title('Nightly build'), detail('done in 4m')])]})],
+  ['Failed', 'alert', () => ({...LAB, items: [labRow('build', 'Nightly build', 'alert', [spark, title('Nightly build'), detail('failed')])]})],
+  ['Tile needs you', 'attention', () => ({...LAB, tone: 'attention', parts: [spark, title('Test marble'), detail('check'), beacon], tiles: [{...LAB_TILES[0], tone: 'attention'}, {key: 'disk', label: 'Disk', value: '96%', note: 'almost full', tone: 'alert'}]})],
+  ['Heads-up', '', () => ({...LAB, tiles: LAB_TILES, notice: {key: 'standup-' + Date.now().toString(36), name: 'Standup', chip: 'in 2 min', text: 'Google Meet · 4 people'}})],
+];
+for (const [label, tone, body] of LAB_STATES) {
+  const b = chip(label, tone, () => {
+    $$('#lab-states .chip').forEach(x => x.setAttribute('aria-pressed', x === b));
+    send('island/lab', body(), `Test marble: ${label}`);
+  });
+  $('#lab-states').append(b);
+}
+$('#lab-clear').addEventListener('click', () => {
+  $$('#lab-states .chip').forEach(x => x.setAttribute('aria-pressed', 'false'));
+  send('island/lab/clear', '', 'Test marble removed');
 });
 
 /* Custom status builder */

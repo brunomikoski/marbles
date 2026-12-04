@@ -13,6 +13,7 @@ Run these from `spike/`.
 - Format before every commit: `cargo fmt`. CI fails on `cargo fmt --check`; `spike/rustfmt.toml` sets 140 columns.
 - Full check before a release, on a Windows desktop: `cargo test --release -- --include-ignored`. It starts its own test docks on the first free port from 47831 to 47850, so the real dock and another session's test run can keep running. It also runs the real Claude Code CLI (one Haiku turn, with the hooks from `~/.claude/settings.json` moved to the test port), the Codex app's own CLI (one `codex exec` turn) and Antigravity's own CLI (one `agy -p` turn, with the `marbles` hook from `~/.gemini/config/hooks.json` moved to the test port), so all three must be installed, signed in and, for Claude Code and Antigravity, connected; each check spends one short turn of that tool's usage and leaves its session in a `marbles-claude-check`, `marbles-codex-check` or `marbles-antigravity-check` folder.
 - Drive a running dock: `./target/release/marbles-cli.exe help`. Commands: `state`, `send`, `card open|close`, `press`, `move`, `pointer`, `shot`, `quit`.
+- Fake any marble state by hand: open `http://127.0.0.1:47821/panel` while the dock runs (`spike/panel.html`: a test marble, Claude Code hook steps, the Simulator).
 
 The sign-in server (Cloudflare Worker) is in `server/`. From there: `npm test`, `npm run check`, `./invite.ps1 name@gmail.com` to invite someone, and `./mail.ps1 X.Y.Z` to preview a version's release emails. Deploy steps are in `server/README.md`.
 
