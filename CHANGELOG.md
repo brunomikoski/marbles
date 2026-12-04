@@ -4,6 +4,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
 ### Added
 
 - First start, without a setup wizard. On a PC that has never signed in, the "Sign in to Marbles" card rises by itself a second after Marbles starts (not in Do Not Disturb or Focus). After you sign in, your first marbles grow in: the AI tools found on your PC, your calendar, what's playing, Feedback and "Make it yours". Make it yours copies a prompt for Claude Code, Codex or Antigravity: your AI asks what you check every day and builds only the marbles you pick. It leaves once you've looked at it. `marbles-cli state` now says `"quiet": true` while Do Not Disturb, Focus or presentation mode is on.
