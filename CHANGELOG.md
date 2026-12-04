@@ -11,6 +11,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Changed
 
 - Plainer words in settings and menus. "Keep on the dock when closed" is now "Keep when the app closes" and "Keep on the dock between updates" is "Keep between updates". The world clock and Markets say "Show all in turn" instead of "Alternate on bubble", Browse has "AI agents" and "Yours" tabs, and finding apps reports "Added 2 marbles" instead of "Added 2 detected app(s) to your dock". The old Smart Dock name is gone from the last places it showed.
+- Browse has a Media tab, so Now playing no longer shows only under All. The Developer tab is gone so the tabs fit on one row; Demo and Sim are still under All.
 
 ### Fixed
 

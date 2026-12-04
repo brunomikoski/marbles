@@ -1598,7 +1598,7 @@ impl SettingsSheet {
         let inner_w = width - PAD * 2.0;
         let mut y = 12.0;
 
-        let categories = ["", "AI agents", "Productivity", "Finance", "Yours", "Developer"];
+        let categories = ["", "AI agents", "Productivity", "Finance", "Media", "Yours"];
         let mut gx = PAD;
         let mut gy = y;
         for category in categories {
