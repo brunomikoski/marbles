@@ -1996,6 +1996,7 @@ impl Shell {
 
     pub fn conceal(&self) -> Result<()> {
         self.root_visible.set(Some(false));
+        self.has_geometry.set(false);
         self.root.SetIsVisible(false)
     }
 

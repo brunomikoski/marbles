@@ -4,7 +4,7 @@ Mistakes this project has already made once, each with the rule that keeps it fr
 
 ## Hide the glass through Shell, never its root
 
-`Shell::paint` remembers whether its root is visible and sets it only on a change. `Stage::hide` once set the root invisible directly, so after a fullscreen game the marbles came back as empty windows. Use `Shell::conceal`.
+`Shell::paint` shows its root only while it rebuilds the geometry, which it does only when the shapes change, and it remembers whether the root is visible. `Stage::hide` once set the root invisible directly, so after a fullscreen game the marbles came back as empty windows, and still did after a quick alt-tab once the cache was fixed, since nothing had changed shape. `Shell::conceal` marks both stale.
 
 ## Laying out can rebuild the lanes
 
