@@ -33,6 +33,7 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 | Start open, Windows Sandbox (`shell.wsb`), windows owned by the taskbar | marbles stay drawn above the taskbar while Start is open; real clicks open the card in 0.03 s and the menu takes Down and Escape, without taking focus from the app in front | 2026-12-05 |
 | Explorer frozen, Windows Sandbox (`shell.wsb`) | the dock answers nothing and a click waits until Explorer goes on, then the card opens within 0.1 s; the same with the old unowned windows | 2026-12-05 |
 | Explorer restarted from Task Manager, real dock, two taskbars | marbles gone within 1 ms of the taskbar closing, back 0.6 s after Windows announced the new one (2.7 s in all) | 2026-12-05 |
+| Start open, real dock on the founder's PC, two taskbars, windows owned by the taskbar | the founder saw the marbles stay on the taskbar while Start was open | 2026-12-05 |
 
 ## Gotchas
 
@@ -65,7 +66,6 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - Drag, merge, hold-split, pull-off and the Now playing sliders with the real mouse. `marbles-cli pointer` and `slide` skip `WM_LBUTTONDOWN` and capture.
 - A real Desktop Bash permission answered Allow, Always allow and Deny from the card.
 - Idle cost with islands on two taskbars.
-- Start open on the founder's PC (build 26300) with the windows owned by the taskbar.
 - Connecting and disconnecting a real Remote Desktop client. Remote Desktop is off on the founder's PC, and the Sandbox session never disconnects.
 - A real update over an installed build.
 - Real calls; apps that always hold a mic (OBS, Voicemeeter) would read as a call that never ends.
