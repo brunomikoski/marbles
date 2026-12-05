@@ -35,6 +35,8 @@ const MARKUP: [char; 5] = ['*', '_', '>', '#', '-'];
 pub(crate) const WAITING: &str = "waiting for you";
 const COPY_HINT: &str = "Copies your answer and opens the session to paste it.";
 const PASTE_HINT: &str = "Opens the session and sends your answer.";
+const NEXT: &str = "Next";
+const SEND: &str = "Send";
 pub(crate) const CONNECT: &str = "connect";
 
 pub trait Data: Default {
@@ -166,6 +168,20 @@ pub struct Choice {
     pub says: String,
 }
 
+pub struct Question {
+    pub text: String,
+    pub options: Vec<String>,
+    pub multi: bool,
+}
+
+#[derive(PartialEq)]
+enum Pick {
+    Missed,
+    More,
+    Done,
+}
+
+#[derive(Default)]
 pub struct Prompt {
     pub agent: String,
     pub tool: String,
@@ -175,30 +191,75 @@ pub struct Prompt {
     pub input: Value,
     pub extra: Value,
     pub reply: Option<Reply>,
+    pub questions: Vec<Question>,
+    pub answers: Vec<Vec<String>>,
+    pub picked: Vec<usize>,
 }
 
 impl Prompt {
     pub fn shown(agent: &str, tool: &str, text: &str) -> Prompt {
-        Prompt {
-            agent: agent.to_string(),
-            tool: tool.to_string(),
-            text: text.to_string(),
-            code: None,
-            options: Vec::new(),
-            input: Value::Null,
-            extra: Value::Null,
-            reply: None,
-        }
+        Prompt { agent: agent.to_string(), tool: tool.to_string(), text: text.to_string(), ..Prompt::default() }
     }
 
     fn ask(&self) -> Ask {
         let held = self.reply.is_some();
+        if let Some(question) = self.questions.get(self.answers.len()).filter(|_| held) {
+            return self.question(question);
+        }
         let code = self.code.as_deref().map(|code| cut(code, ASK_LIMIT)).filter(|code| !code.is_empty());
         let options = match held {
             true => self.options.clone(),
             false => Vec::new(),
         };
-        Ask { text: cut(&self.text, ASK_LIMIT), code, options, held, hint: None }
+        Ask { text: cut(&self.text, ASK_LIMIT), code, options, held, ..Ask::default() }
+    }
+
+    fn question(&self, question: &Question) -> Ask {
+        let count = self.questions.len();
+        let at = self.answers.len() + 1;
+        let confirm = match (question.multi, at == count) {
+            (false, _) => None,
+            (true, false) => Some(NEXT.to_string()),
+            (true, true) => Some(SEND.to_string()),
+        };
+        Ask {
+            text: cut(&question.text, ASK_LIMIT),
+            options: question.options.clone(),
+            held: true,
+            step: (count > 1).then_some((at, count)),
+            confirm,
+            picked: self.picked.clone(),
+            ..Ask::default()
+        }
+    }
+
+    fn pick(&mut self, index: usize) -> Pick {
+        let Some(question) = self.questions.get(self.answers.len()) else {
+            return Pick::Done;
+        };
+        let count = question.options.len();
+        if question.multi && index < count {
+            match self.picked.iter().position(|&picked| picked == index) {
+                Some(at) => {
+                    self.picked.remove(at);
+                }
+                None => self.picked.push(index),
+            }
+            return Pick::More;
+        }
+        let labels = match question.multi {
+            true if index == count => {
+                question.options.iter().enumerate().filter(|(i, _)| self.picked.contains(i)).map(|(_, label)| label.clone()).collect()
+            }
+            false if index < count => vec![question.options[index].clone()],
+            _ => return Pick::Missed,
+        };
+        self.picked.clear();
+        self.answers.push(labels);
+        match self.answers.len() == self.questions.len() {
+            true => Pick::Done,
+            false => Pick::More,
+        }
     }
 }
 
@@ -567,7 +628,7 @@ impl<T: Tool> Session<T> {
             false => COPY_HINT,
         };
         let hint = (!options.is_empty()).then(|| hint.to_string());
-        Some(Ask { text: cut(question, ASK_LIMIT), code: None, options, held: false, hint })
+        Some(Ask { text: cut(question, ASK_LIMIT), options, hint, ..Ask::default() })
     }
 
     fn reply(&self, key: &str, index: usize) -> Action {
@@ -804,7 +865,7 @@ impl<T: Tool> Agents<T> {
             source: "",
             name: String::new(),
             activity: None,
-            ask: Some(Ask { text, code: None, options: vec![button], held: false, hint: None }),
+            ask: Some(Ask { text, options: vec![button], ..Ask::default() }),
         })
     }
 
@@ -994,6 +1055,11 @@ impl<T: Tool> Integration for Agents<T> {
         let Some(mut pending) = session.pending.take() else {
             return (Action::None, None);
         };
+        if pending.reply.is_some() && pending.pick(index) != Pick::Done {
+            note!("{} picked {} {} #{index}", T::ID, short(key), pending.tool);
+            session.pending = Some(pending);
+            return (Action::None, None);
+        }
         let Some((decision, outcome)) = T::decide(&pending, index) else {
             session.pending = Some(pending);
             return (Action::None, None);

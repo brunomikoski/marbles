@@ -447,7 +447,7 @@ impl Calendar {
             place => format!("{started} on {place}"),
         };
         let parts = vec![Part::Glyph(Glyph::Calendar, INK), Part::Title(event.name.clone()), Part::Detail("join now".into()), Part::Beacon];
-        let ask = Ask { text, code: None, options: vec!["Join".into(), "Dismiss".into()], held: true, hint: None };
+        let ask = Ask { text, options: vec!["Join".into(), "Dismiss".into()], held: true, ..Ask::default() };
         Some(Item {
             key: format!("meet-{}", event.start),
             status: Status::new(Tone::Attention, parts),

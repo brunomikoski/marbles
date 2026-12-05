@@ -11,7 +11,7 @@ use crate::draw::Rgba;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::integrations::agent::{
-    folder, running, short, text, Agents, Choice, Data, Mark, Prompt, Session, Step, Tool, Window, BACKGROUND, ROUTINE,
+    folder, running, short, text, Agents, Choice, Data, Mark, Prompt, Question, Session, Step, Tool, Window, BACKGROUND, ROUTINE,
 };
 use crate::setup::{self, Saved, Setup};
 use crate::status::{Action, Outcome};
@@ -117,16 +117,16 @@ enum Response {
     Allow,
     Always,
     Deny,
-    Pick(String),
+    Answered,
 }
 
 impl Response {
-    fn label(&self) -> String {
+    fn label(&self) -> &'static str {
         match self {
-            Response::Allow => "Allow once".into(),
-            Response::Always => "Always allow".into(),
-            Response::Deny => "Deny".into(),
-            Response::Pick(label) => label.clone(),
+            Response::Allow => "Allow once",
+            Response::Always => "Always allow",
+            Response::Deny => "Deny",
+            Response::Answered => "Send",
         }
     }
 }
@@ -175,7 +175,10 @@ impl Tool for Hooks {
 
     fn decide(prompt: &Prompt, index: usize) -> Option<(Value, Outcome)> {
         prompt.reply.as_ref()?;
-        let response = responses(&prompt.tool, &prompt.input, &prompt.extra).into_iter().nth(index)?;
+        let response = match prompt.tool.as_str() {
+            QUESTION_TOOL => Response::Answered,
+            tool => responses(tool, &prompt.extra).into_iter().nth(index)?,
+        };
         Some((decision(prompt, &response), outcome(prompt, &response)))
     }
 
@@ -449,46 +452,55 @@ fn status_line(claude: &mut Claude, input: &Value, meta: &Meta) -> String {
     line.join(" \u{b7} ")
 }
 
-fn question(input: &Value) -> &Value {
-    &input["questions"][0]
+fn questions(input: &Value) -> Vec<Question> {
+    let asked = input["questions"].as_array().into_iter().flatten();
+    asked
+        .map(|q| Question {
+            text: text(q, "question").to_string(),
+            options: q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str()).map(str::to_string).collect(),
+            multi: q["multiSelect"].as_bool().unwrap_or(false),
+        })
+        .collect()
 }
 
 fn prompt(agent: &str, tool: &str, input: &Value, suggestions: Value, reply: Option<Reply>) -> Prompt {
-    let (text, code) = match tool {
-        QUESTION_TOOL => (question(input)["question"].as_str().unwrap_or("").to_string(), String::new()),
-        tool => describe(tool, input),
-    };
-    let options = responses(tool, input, &suggestions).iter().map(Response::label).collect();
+    if tool == QUESTION_TOOL {
+        let questions = questions(input);
+        let text = questions.first().map(|q| q.text.clone()).unwrap_or_default();
+        return Prompt {
+            agent: agent.to_string(),
+            tool: tool.to_string(),
+            text,
+            input: input.clone(),
+            reply,
+            questions,
+            ..Prompt::default()
+        };
+    }
+    let (text, code) = describe(tool, input);
     Prompt {
         agent: agent.to_string(),
         tool: tool.to_string(),
         text,
         code: Some(code).filter(|code| !code.is_empty()),
-        options,
+        options: responses(tool, &suggestions).iter().map(|r| r.label().to_string()).collect(),
         input: input.clone(),
         extra: suggestions,
         reply,
+        ..Prompt::default()
     }
 }
 
-fn responses(tool: &str, input: &Value, suggestions: &Value) -> Vec<Response> {
-    if tool != QUESTION_TOOL {
-        let mut list = vec![Response::Allow];
-        if suggestions.as_array().is_some_and(|s| !s.is_empty()) {
-            list.push(Response::Always);
-        }
-        list.push(Response::Deny);
-        return list;
-    }
-    let single = input["questions"].as_array().is_some_and(|q| q.len() == 1);
-    let multi = question(input)["multiSelect"].as_bool().unwrap_or(false);
-    if !single || multi {
+fn responses(tool: &str, suggestions: &Value) -> Vec<Response> {
+    if tool == QUESTION_TOOL {
         return Vec::new();
     }
-    let Some(options) = question(input)["options"].as_array() else {
-        return Vec::new();
-    };
-    options.iter().filter_map(|o| o["label"].as_str()).map(|label| Response::Pick(label.to_string())).collect()
+    let mut list = vec![Response::Allow];
+    if suggestions.as_array().is_some_and(|s| !s.is_empty()) {
+        list.push(Response::Always);
+    }
+    list.push(Response::Deny);
+    list
 }
 
 fn decision(prompt: &Prompt, response: &Response) -> Value {
@@ -496,10 +508,9 @@ fn decision(prompt: &Prompt, response: &Response) -> Value {
         Response::Allow => json!({ "behavior": "allow" }),
         Response::Always => json!({ "behavior": "allow", "updatedPermissions": prompt.extra }),
         Response::Deny => json!({ "behavior": "deny", "message": "Denied from Marbles on the taskbar." }),
-        Response::Pick(label) => {
-            let mut answers = Map::new();
-            let asked = question(&prompt.input)["question"].as_str().unwrap_or("").to_string();
-            answers.insert(asked, Value::String(label.clone()));
+        Response::Answered => {
+            let answers: Map<String, Value> =
+                prompt.questions.iter().zip(&prompt.answers).map(|(q, picks)| (q.text.clone(), Value::String(picks.join(", ")))).collect();
             let mut input = prompt.input.clone();
             input["answers"] = Value::Object(answers);
             json!({ "behavior": "allow", "updatedInput": input })
@@ -514,7 +525,15 @@ fn outcome(prompt: &Prompt, response: &Response) -> Outcome {
         Response::Allow => Outcome::new(true, "Allowed", &doing),
         Response::Always => Outcome::new(true, "Always allowed", &doing),
         Response::Deny => Outcome::new(false, "Denied", "Claude will try another way"),
-        Response::Pick(label) => Outcome::new(true, label, "Sent to Claude"),
+        Response::Answered => Outcome::new(true, &answered(&prompt.answers), "Sent to Claude"),
+    }
+}
+
+fn answered(answers: &[Vec<String>]) -> String {
+    match answers {
+        [one] if one.is_empty() => "Nothing picked".into(),
+        [one] => one.join(", "),
+        many => format!("{} answers", many.len()),
     }
 }
 
@@ -981,6 +1000,23 @@ mod tests {
         assert_eq!(decision["behavior"], "allow");
         assert_eq!(decision["updatedInput"]["answers"]["Ship tonight?"], "Wait");
         assert_eq!(only(&claude).status.tone, Tone::Calm);
+    }
+
+    #[test]
+    fn several_questions_go_back_together_with_multi_select_picks_joined_by_commas() {
+        let mut claude = Claude::default();
+        let platforms = json!({ "question": "Which platforms?", "multiSelect": true,
+            "options": [{ "label": "Windows" }, { "label": "Mac" }, { "label": "Linux" }] });
+        let mut body = question();
+        body["tool_input"]["questions"].as_array_mut().unwrap().push(platforms);
+        let answer = send(&mut claude, &format!("ask?{DESKTOP}"), body);
+        for index in [1, 2, 0, 3] {
+            claude.answer("s1", index, Instant::now());
+        }
+        let reply: Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
+        let input = &reply["hookSpecificOutput"]["decision"]["updatedInput"];
+        assert_eq!(input["answers"], json!({ "Ship tonight?": "Wait", "Which platforms?": "Windows, Linux" }));
+        assert_eq!(input["questions"].as_array().map(Vec::len), Some(2), "the questions go back as Claude asked them");
     }
 
     #[test]

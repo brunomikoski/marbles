@@ -650,7 +650,7 @@ mod tests {
 
     fn asking(key: &str, held: bool) -> Item {
         let mut item = row(key, crate::status::Tone::Attention);
-        item.ask = Some(Ask { text: "Run it?".into(), code: None, options: vec!["Yes".into()], held, hint: None });
+        item.ask = Some(Ask { text: "Run it?".into(), options: vec!["Yes".into()], held, ..Ask::default() });
         item
     }
 

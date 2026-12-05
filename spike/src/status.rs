@@ -94,13 +94,16 @@ pub struct Command {
     pub label: String,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Ask {
     pub text: String,
     pub code: Option<String>,
     pub options: Vec<String>,
     pub held: bool,
     pub hint: Option<String>,
+    pub step: Option<(usize, usize)>,
+    pub confirm: Option<String>,
+    pub picked: Vec<usize>,
 }
 
 #[derive(Clone, PartialEq, Debug)]

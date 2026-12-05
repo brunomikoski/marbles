@@ -179,5 +179,5 @@ fn ask(value: &Value) -> Option<Ask> {
     let options =
         value["options"].as_array().map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     let code = value["code"].as_str().map(str::to_string);
-    Some(Ask { text, code, options, held: false, hint: None })
+    Some(Ask { text, code, options, ..Ask::default() })
 }

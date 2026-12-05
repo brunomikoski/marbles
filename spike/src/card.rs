@@ -297,6 +297,7 @@ struct Button {
     height: f32,
     hit: Hit,
     primary: bool,
+    on: bool,
     held: bool,
     brush: CompositionColorBrush,
     visual: ShapeVisual,
@@ -1432,6 +1433,7 @@ impl Card {
                 height: size,
                 hit: Hit::Press(key(action)),
                 primary,
+                on: false,
                 held: false,
                 brush,
                 visual,
@@ -1657,6 +1659,12 @@ impl Card {
         let room = right - left;
         let gap = (ASK_GAP * s).round();
         let mut y = top;
+        if let Some((at, of)) = ask.step {
+            let step = draw::Item::Small(format!("Question {at} of {of}"), self.palette.ink2);
+            let line = self.painter.line(&[step], self.painter.line_height())?;
+            self.put(sheet, &line, left, y)?;
+            y += line.height + (SUB_GAP * s).round();
+        }
         if !ask.text.is_empty() {
             let ink = match ask.code {
                 Some(_) => self.palette.ink2,
@@ -1682,23 +1690,37 @@ impl Card {
         let spacing = (BUTTON_GAP * s).round();
         y += ((ACTIONS_GAP - ASK_GAP) * s).round();
         let mut x = right;
+        let mut plates: Vec<(&str, usize, Option<bool>)> = Vec::new();
+        if let Some(confirm) = &ask.confirm {
+            plates.push((confirm, ask.options.len(), None));
+        }
         for (index, label) in ask.options.iter().enumerate() {
-            let primary = index == 0;
+            plates.push((label, index, ask.confirm.as_ref().map(|_| ask.picked.contains(&index))));
+        }
+        for (place, &(label, index, toggle)) in plates.iter().enumerate() {
+            let primary = place == 0 && toggle.is_none();
+            let on = toggle == Some(true);
             let (ink, edge) = match primary {
                 true => (self.palette.primary_ink, None),
                 false => (self.palette.ink, Some(self.palette.hair)),
             };
-            let text = draw::Item::Text { text: clip(label, LABEL_LIMIT), bold: true, color: ink };
-            let line = self.painter.line(&[text], line_h)?;
-            let w = (line.width + (BUTTON_PAD * s).round() * 2.0).min(room).ceil();
+            let text = || draw::Item::Text { text: clip(label, LABEL_LIMIT), bold: true, color: ink };
+            let line = match on {
+                true => self.painter.line(&[draw::Item::Check(ink), text()], line_h)?,
+                false => self.painter.line(&[text()], line_h)?,
+            };
+            let span = match toggle {
+                Some(false) => self.painter.measure(&[draw::Item::Check(ink), text()])?,
+                _ => line.width,
+            };
+            let w = (span + (BUTTON_PAD * s).round() * 2.0).min(room).ceil();
             if x < right && x - w < left {
                 x = right;
                 y += height + spacing;
             }
             x -= w;
             let size = Vector2::new(w, height);
-            let (visual, brush) =
-                self.plate(sheet, Vector2::new(x, y), size, height / 2.0, fill(self.palette.light, primary, false), edge)?;
+            let (visual, brush) = self.plate(sheet, Vector2::new(x, y), size, height / 2.0, fill(self.palette.light, primary, on), edge)?;
             self.put(&visual.cast()?, &line, ((w - line.width) / 2.0).round(), ((height - line.height) / 2.0).round())?;
             buttons.push(Button {
                 left: x,
@@ -1707,6 +1729,7 @@ impl Card {
                 height,
                 hit: Hit::Answer(key.to_string(), index),
                 primary,
+                on,
                 held: ask.held,
                 brush,
                 visual,
@@ -1775,7 +1798,7 @@ impl Card {
         let button = point.and_then(|(x, y)| self.button_at(x, y));
         if button != self.hot_button {
             if let Some(old) = self.hot_button.and_then(|i| self.buttons.get(i)) {
-                self.tint(&old.brush, fill(self.palette.light, old.primary, false))?;
+                self.tint(&old.brush, fill(self.palette.light, old.primary, old.on))?;
             }
             if let Some(new) = button.and_then(|i| self.buttons.get(i)) {
                 self.tint(&new.brush, fill(self.palette.light, new.primary, true))?;
@@ -2278,7 +2301,7 @@ impl Card {
         )?;
         if writing {
             let hit = Hit::Submit(compose.key.clone());
-            buttons.push(Button { left: x, top: y, width: w, height, hit, primary: true, held: false, brush, visual });
+            buttons.push(Button { left: x, top: y, width: w, height, hit, primary: true, on: false, held: false, brush, visual });
         }
         if let Some(note) = &planned.note {
             self.put(sheet, note, pad, y + ((row_h - note.height) / 2.0).round())?;

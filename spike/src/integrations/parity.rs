@@ -9,6 +9,7 @@ use crate::integrations::{antigravity, claude, codex};
 use crate::status::{Action, Integration, Item, Part, Section, Tone};
 
 const QUESTION: &str = "Ship tonight?";
+const PLATFORMS: &str = "Which platforms?";
 const TITLE: &str = "Tower balance pass";
 const RESETS: u64 = 4102444800;
 const PORT: u16 = 47821;
@@ -20,6 +21,7 @@ enum Move {
     Ask,
     SubAsk,
     Hold,
+    HoldSeveral,
     Permit,
     Finish,
     Rest,
@@ -151,6 +153,35 @@ fn a_question_is_answered_from_the_island<S: Script>() -> Option<()> {
     assert_eq!(outcome.map(|o| o.title).as_deref(), Some("Wait"), "{}", S::T::TITLE);
     let sent = run.held.take().and_then(|answer| answer.recv().ok()).unwrap_or_default();
     assert!(sent.contains("Wait"), "{}: the pick reaches the tool: {sent}", S::T::TITLE);
+    assert_ne!(run.shown().status.tone, Tone::Attention, "{}", S::T::TITLE);
+    Some(())
+}
+
+fn several_questions_and_a_multi_select_are_answered_from_the_island<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::HoldSeveral)?;
+    let ask = run.shown().ask.unwrap_or_else(|| panic!("{}: the first question shows", S::T::TITLE));
+    assert_eq!((ask.text.as_str(), ask.step), (QUESTION, Some((1, 2))), "{}", S::T::TITLE);
+    assert_eq!(ask.options, ["Ship it", "Wait"], "{}", S::T::TITLE);
+    assert_eq!(run.island.answer(S::KEY, 0, run.now), (Action::None, None), "{}: one answer is not all of them", S::T::TITLE);
+    let held = run.held.take()?;
+    assert!(held.try_recv().is_err(), "{}: the tool waits for every answer", S::T::TITLE);
+    let ask = run.shown().ask.unwrap_or_else(|| panic!("{}: the second question shows", S::T::TITLE));
+    assert_eq!((ask.text.as_str(), ask.step), (PLATFORMS, Some((2, 2))), "{}", S::T::TITLE);
+    assert_eq!(ask.options, ["Windows", "Mac", "Linux"], "{}", S::T::TITLE);
+    assert!(ask.confirm.is_some(), "{}: a multi-select confirms its picks", S::T::TITLE);
+    for index in [0, 1, 2, 1] {
+        assert_eq!(run.island.answer(S::KEY, index, run.now), (Action::None, None), "{}: a toggle sends nothing", S::T::TITLE);
+    }
+    assert_eq!(run.shown().ask.map(|ask| ask.picked), Some(vec![0, 2]), "{}", S::T::TITLE);
+    let (_, outcome) = run.island.answer(S::KEY, 3, run.now);
+    assert!(outcome.is_some_and(|o| o.good), "{}", S::T::TITLE);
+    let sent = held.recv().unwrap_or_default();
+    let answers = sent.rsplit("answers").next().unwrap_or_default();
+    for (label, picked) in [("Ship it", true), ("Windows", true), ("Linux", true), ("Mac", false), ("Wait", false)] {
+        assert_eq!(answers.contains(label), picked, "{}: {label} in {sent}", S::T::TITLE);
+    }
     assert_ne!(run.shown().status.tone, Tone::Attention, "{}", S::T::TITLE);
     Some(())
 }
@@ -311,7 +342,7 @@ fn connects_without_powershell<S: Script>() -> Option<()> {
 }
 
 fn gaps<S: Script>() -> Vec<&'static str> {
-    let scenarios: [(&str, Scenario); 20] = [
+    let scenarios: [(&str, Scenario); 21] = [
         ("works then finishes", works_then_finishes::<S>),
         ("background work keeps it busy until it ends", background_work_keeps_it_busy_until_it_ends::<S>),
         ("background work never heard from again lets it rest", background_work_never_heard_from_again_lets_it_rest::<S>),
@@ -320,6 +351,10 @@ fn gaps<S: Script>() -> Vec<&'static str> {
         ("a question needs you", a_question_needs_you::<S>),
         ("a subagent's question needs you", a_subagents_question_needs_you::<S>),
         ("a question is answered from the island", a_question_is_answered_from_the_island::<S>),
+        (
+            "several questions and a multi-select are answered from the island",
+            several_questions_and_a_multi_select_are_answered_from_the_island::<S>,
+        ),
         ("a permission is answered from the island", a_permission_is_answered_from_the_island::<S>),
         ("a closing question waits for you", a_closing_question_waits_for_you::<S>),
         ("a failure shows red", a_failure_shows_red::<S>),
@@ -365,6 +400,13 @@ impl ClaudeScript {
     fn question() -> Value {
         json!({ "questions": [{ "question": QUESTION, "multiSelect": false, "options": [{ "label": "Ship it" }, { "label": "Wait" }] }] })
     }
+
+    fn questions() -> Value {
+        let platforms = json!({ "question": PLATFORMS, "multiSelect": true, "options": [{ "label": "Windows" }, { "label": "Mac" }, { "label": "Linux" }] });
+        let mut asked = Self::question();
+        asked["questions"].as_array_mut().into_iter().for_each(|list| list.push(platforms.clone()));
+        asked
+    }
 }
 
 impl Script for ClaudeScript {
@@ -386,6 +428,7 @@ impl Script for ClaudeScript {
                 Self::event("PreToolUse", json!({ "agent_id": "sub-1", "tool_name": "AskUserQuestion", "tool_input": Self::question() }))
             }
             Move::Hold => Self::ask(json!({ "tool_name": "AskUserQuestion", "tool_input": Self::question() })),
+            Move::HoldSeveral => Self::ask(json!({ "tool_name": "AskUserQuestion", "tool_input": Self::questions() })),
             Move::Permit => Self::ask(json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build" } })),
             Move::Finish => Self::event("Stop", json!({ "last_assistant_message": "All done." })),
             Move::Close => Self::event("Stop", json!({ "last_assistant_message": "Both fixes work.\n\n**Commit both fixes?**" })),
@@ -478,7 +521,7 @@ impl Script for AntigravityScript {
                     }),
                 )]
             }
-            Move::Hold | Move::Permit => return None,
+            Move::Hold | Move::HoldSeveral | Move::Permit => return None,
             Move::Finish => Self::event("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })),
             Move::Rest => Self::event("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "fullyIdle": false })),
             Move::Settle => Self::event("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "fullyIdle": true })),
@@ -525,7 +568,15 @@ impl Script for CodexScript {
                 let item = json!({ "type": "CommandExecution", "parsed_cmd": [{ "type": "unknown", "cmd": "cargo build" }], "status": "completed" });
                 Self::event("item", json!({ "msg": item }))
             }
-            Move::Plan | Move::Ask | Move::SubAsk | Move::Hold | Move::Permit | Move::Fail | Move::Rest | Move::Settle => return None,
+            Move::Plan
+            | Move::Ask
+            | Move::SubAsk
+            | Move::Hold
+            | Move::HoldSeveral
+            | Move::Permit
+            | Move::Fail
+            | Move::Rest
+            | Move::Settle => return None,
             Move::Finish => Self::event("task_complete", json!({ "msg": { "last_agent_message": "All done." } })),
             Move::Close => {
                 Self::event("task_complete", json!({ "msg": { "last_agent_message": "Both fixes work.\n\n**Commit both fixes?**" } }))
@@ -549,7 +600,14 @@ fn claude_code_is_the_reference() {
 
 #[test]
 fn antigravity_matches_claude_code_but_for_its_gaps() {
-    assert_eq!(gaps::<AntigravityScript>(), ["a question is answered from the island", "a permission is answered from the island"]);
+    assert_eq!(
+        gaps::<AntigravityScript>(),
+        [
+            "a question is answered from the island",
+            "several questions and a multi-select are answered from the island",
+            "a permission is answered from the island"
+        ]
+    );
 }
 
 #[test]
@@ -563,6 +621,7 @@ fn codex_matches_claude_code_but_for_its_gaps() {
             "a question needs you",
             "a subagent's question needs you",
             "a question is answered from the island",
+            "several questions and a multi-select are answered from the island",
             "a permission is answered from the island",
             "a failure shows red",
             "a resting click brings the session forward"

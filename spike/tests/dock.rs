@@ -410,6 +410,42 @@ fn a_desktop_question_is_answered_from_the_cli() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn several_questions_and_a_multi_select_are_answered_from_the_card() {
+    let dock = Dock::start();
+    let platforms = json!({ "question": "Which platforms?", "multiSelect": true,
+        "options": [{ "label": "Windows" }, { "label": "Mac" }, { "label": "Linux" }] });
+    let question = hook(
+        "PermissionRequest",
+        json!({ "tool_name": "AskUserQuestion", "tool_input": { "questions": [{ "question": "Ship tonight?",
+            "multiSelect": false, "options": [{ "label": "Ship it" }, { "label": "Wait" }] }, platforms] } }),
+    );
+    let held = thread::spawn(move || dock_send_blocking(question));
+    let state = dock.wait_for("the first question", |s| s["items"][0]["ask"]["step"] == json!([1, 2]));
+    assert_eq!(state["items"][0]["ask"]["options"], json!(["Ship it", "Wait"]));
+    assert_eq!(state["card"]["question"], "claude|e2e", "the card rises as the question");
+    let next: Value = serde_json::from_str(&dock.run(&["press", "e2e", "0"]).out).unwrap();
+    assert_eq!(next["card"]["open"], true, "the card stays for the next question");
+    let ask = &next["items"][0]["ask"];
+    assert_eq!((&ask["text"], &ask["step"]), (&json!("Which platforms?"), &json!([2, 2])));
+    assert!(ask["confirm"].is_string(), "a multi-select has a button that sends the picks: {ask}");
+    dock.run(&["press", "e2e", "0"]);
+    let picked: Value = serde_json::from_str(&dock.run(&["press", "e2e", "2"]).out).unwrap();
+    assert_eq!(picked["items"][0]["ask"]["picked"], json!([0, 2]), "each press toggles one platform");
+    assert_eq!(picked["card"]["open"], true, "toggling keeps the card up");
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-multi-select-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", &file.to_string_lossy()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    assert_eq!(&std::fs::read(&file).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+    let _ = std::fs::remove_file(&file);
+    let sent: Value = serde_json::from_str(&dock.run(&["press", "e2e", "3"]).out).unwrap();
+    assert!(sent["card"]["result"].is_string(), "the card confirms the answers: {sent}");
+    let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
+    let answers = &reply["hookSpecificOutput"]["decision"]["updatedInput"]["answers"];
+    assert_eq!(answers, &json!({ "Ship tonight?": "Ship it", "Which platforms?": "Windows, Linux" }));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_desktop_permission_shows_its_command_and_can_be_denied() {
     let dock = Dock::start();
     let permission = hook("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build --release" } }));

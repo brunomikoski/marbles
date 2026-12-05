@@ -58,7 +58,6 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 ## Known gaps
 
 - Cloud routines fire no hooks on this PC.
-- AskUserQuestion with several questions or a multi-select shows no buttons.
 - A prompt held past 590 s times out the hook; the card shows it until Claude moves on.
 - The CLI's TaskCreate and TaskUpdate are not followed for activity.
 - The calendar is parsed on the UI thread once per fetch.

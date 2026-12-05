@@ -358,7 +358,7 @@ fn item(i: &Item) -> Value {
         "source": i.source,
         "name": i.name,
         "activity": i.activity,
-        "ask": i.ask.as_ref().map(|a| json!({ "text": a.text, "code": a.code, "options": a.options })),
+        "ask": i.ask.as_ref().map(|a| json!({ "text": a.text, "code": a.code, "options": a.options, "step": a.step, "confirm": a.confirm, "picked": a.picked })),
     })
 }
 
