@@ -109,6 +109,22 @@ From the command line, `marbles-cli settings <island>` prints an island's fields
 
 One account keeps the user's connections and island setups. Each PC picks a profile ("Home laptop", "Work laptop"); profiles share the connections but can differ in which islands and widgets show. Signing in on a new PC brings everything back without setting it up again.
 
+## Any AI agent (planned, not built)
+
+AI coding tools change too often for us to support each one. Instead, the user's own AI connects a new one: "Create a Marbles integration for OpenCode" ends with a marble that looks, moves and answers like the Claude marble, with no core change. Claude Code, Codex and Antigravity stay ours, the reference, pinned by `parity.rs`; connected agents get no tests from us.
+
+1. **A public agent route.** `POST /agent/event` feeds the same core as our three (`agent.rs`): `tool`, `session`, `state` (working, waiting, done, failed), `title`, `step`, `question` with `options`, `usage` (window, percent, resets). A waiting event can hold the request open for the answer, as the Claude permission hook does. Validated like pushed islands (`custom.rs`); a refused event says why. `tool` names the marble, with an optional `icon` and `app` for the click-to-open.
+2. **A recipe in `GUIDELINES.md`, "Connect an AI agent".** The user's AI reads the tool's docs, finds what it exposes and writes the adapter: a hook config, a plugin, or a watcher run by `refresh`. It backs up any file it changes, as Connect Antigravity does.
+3. **What a tool gets depends on what it exposes:**
+   - Hooks that can block: answer buttons on the card.
+   - Lifecycle hooks only: working, done, waiting with the question; a click opens the app.
+   - Logs or a status line only: working, done and usage.
+   - A usage file or endpoint: limits when idle.
+4. **Stopped reporting.** The marble keeps when it last heard from the tool. With the tool's process running and nothing heard past a limit, it says "OpenCode stopped reporting" and offers "Fix it", which copies a prompt for the user's AI to check the adapter against the tool's current version. A connected agent never breaks quietly, and the user's AI does the upkeep.
+5. **Homepage and guide.** "Your AI can connect any other agent" next to the three we build, with the levels above, never a promise of answering for every tool.
+
+First proof: connect OpenCode only through the recipe, in a fresh session that has not seen this plan, and note where it got stuck. Estimate: route and validation half a day, recipe with a test pinning it half a day, stopped reporting 2 to 3 hours.
+
 ## Built-in islands and ideas
 
 | Idea | Kind | Compact | Tones |
