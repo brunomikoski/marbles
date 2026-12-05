@@ -16,6 +16,7 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 |---|---|---|
 | Idle CPU, no sessions | 2 to 4 ms per 30 s, under 0.001% of 16 CPUs (`QueryProcessCycleTime`) | 2026-12-01 |
 | Hidden by a fullscreen app, one working session | no timer fired in 31 s, about 0.1 ms CPU per 30 s | 2026-12-01 |
+| Rest and economy mode with Dota 2 (borderless, 3840 x 2160), real dock | hidden while Dota is in front, also when the dock starts mid-game; back and faded within 0.1 s of each alt-tab, including a 0.8 s in-and-out | 2026-12-04 |
 | Memory, island alone, WARP text | 7.5 to 8.6 MB private | 2026-12-01 |
 | Memory, real dock, segment heap | 17.2 MB private bytes and 11.8 MB private working set 3 min after start; 18.0 and 16.6 MB at 10 min; 20.7 MB private bytes at 13 min, Claude sessions working | 2026-12-04 |
 | CPU, two sessions taking turns | 0.20 to 0.47 s per 30 s | 2026-12-04 |
@@ -51,7 +52,7 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - A monitor joining or leaving; idle cost with islands on two taskbars.
 - A real update over an installed build.
 - Real calls; apps that always hold a mic (OBS, Voicemeeter) would read as a call that never ends.
-- Rest with a real game; a refresher's 2-minute stop and CPU cap under load.
+- A refresher's 2-minute stop and CPU cap under load.
 - Whether an open Antigravity App reads a changed `hooks.json` before it restarts.
 
 ## Known gaps
