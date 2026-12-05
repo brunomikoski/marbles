@@ -4,7 +4,7 @@
 
 ## Run it
 
-- `Marbles.exe demo` starts on the demo states, `show=<source>` with that source added, `owned` with the taskbar as the window's owner (the other z-order strategy).
+- `Marbles.exe demo` starts on the demo states, `show=<source>` with that source added.
 - `fake-claude.sh <step>` posts fake Claude Code hooks to the real dock (usage on its second line).
 - Windows Sandbox tries taskbar layouts without touching the PC: build, then `Start-Process spike\sandbox\island.wsb` and keep its window visible. `run.ps1` walks each layout, saves shots to `sandbox\out\` and shuts the Sandbox down; `sheet.ps1 -Dir spike\sandbox\out -Out spike\sandbox\out\sheet.png` joins them. Sandbox reports quiet time, so nothing pulses there.
 - `shell.wsb` runs `shell.ps1` on the debug build (`cargo build` first): a test dock through three Explorer restarts, Win+D and back, and Start open and closed. Each restart also checks that the marbles leave while there is no taskbar. Each check needs the island placed on the taskbar, its window above the taskbar and its pixels on the screen; PASS and FAIL lines, shots and the dock's log land in `sandbox\out\shell\`. The Sandbox runs Windows 11 build 26100, not the host's, and is a Remote Desktop session.
@@ -24,12 +24,14 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 | Exe size | about 2.9 MB release, static C runtime | 2026-12-04 |
 | Mixed display scale, 125% and 100% screens side by side | a marble is 40 px tall on the 125% taskbar and 32 px on the 100% one, its card 0.8 times as wide, and both are their first size again when moved back (`a_marble_and_its_card_take_the_scale_of_the_screen_they_are_on`) | 2026-12-04 |
 | Explorer restart, Windows Sandbox (`shell.wsb`), three in a row | marbles back on the new taskbar, above it and drawn, 1.8 to 2.3 s after its window appears (Windows announces it about 1 s after creating it), and still there 8 s later | 2026-12-04 |
-| Win+D and Start, Windows Sandbox (`shell.wsb`) | marbles stay drawn above the taskbar through Show desktop and back; while Start is open the taskbar covers them, and they rise above it within 0.3 s of Start closing | 2026-12-04 |
+| Win+D, Windows Sandbox (`shell.wsb`) | marbles stay drawn above the taskbar through Show desktop and back | 2026-12-04 |
 | Remote Desktop session (Windows Sandbox, `SM_REMOTESESSION` 1) | marbles on the taskbar 1.1 s after start; `marbles-cli state` answers in 0.7 s at start and under 0.21 s through every restart | 2026-12-04 |
 | Waking from sleep and getting back online, with Windows' messages posted by the test | a fetch that failed goes out again within 0.1 s of each (`a_failed_fetch_is_tried_again_when_the_pc_wakes_or_gets_back_online`) | 2026-12-04 |
 | A real sleep and wake, real dock | Windows' wake message came while the PC was still locked; every fetch went out 0.1 to 0.8 s after the founder signed back in | 2026-12-05 |
 | Explorer restart while the taskbar is gone, Windows Sandbox (`shell.wsb`), three in a row | marbles leave 0.03 to 0.04 s after Explorer is killed (the taskbar's destroy event) and come back 0.4 s after Windows announces the new taskbar, drawn | 2026-12-05 |
 | The main screen turned off and on, real dock, two taskbars | marbles on the other screen with their text 1.6 s after Windows reported the change, back home when the screen came on; no frame failed. Before the 2026-12-05 shell fix they lost their text | 2026-12-05 |
+| Start open, Windows Sandbox (`shell.wsb`), windows owned by the taskbar | marbles stay drawn above the taskbar while Start is open; real clicks open the card in 0.03 s and the menu takes Down and Escape, without taking focus from the app in front | 2026-12-05 |
+| Explorer frozen, Windows Sandbox (`shell.wsb`) | the dock answers nothing and a click waits until Explorer goes on, then the card opens within 0.1 s; the same with the old unowned windows | 2026-12-05 |
 | Explorer restarted from Task Manager, real dock, two taskbars | marbles gone within 1 ms of the taskbar closing, back 0.6 s after Windows announced the new one (2.7 s in all) | 2026-12-05 |
 
 ## Gotchas
@@ -42,6 +44,7 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - Now playing (`media.rs`, `pick`): Windows' current session counts only while it plays; otherwise take the one the watcher last saw stop. The current session can sit on a tab paused long ago, and Spotify refreshes its timeline while paused, so neither shows which pause is newest.
 - `claude://code/continue?session=local_<id>` is undocumented (found in Claude Desktop's link handler), accepts only `local_` ids and reads only `session` and `source`, so a closing-question pick is pasted by `paste.rs`. `claude-cli://open` has no resume form. A pick from `marbles-cli press` has no click behind it, so Claude does not come forward and nothing is pasted.
 - While Explorer restarts, the dock logs `Invalid window handle` for the dead taskbar until Windows announces the new one with `TaskbarCreated` (about 1.5 s), and the shell may report the dock itself as a fullscreen app for a moment. Both are harmless; judge a restart by what follows the new taskbar.
+- Opening Start lifts the taskbar above every topmost window. The dock's windows are owned by their taskbar so they rise with it (`Rail::open`). Windows then shares the dock's input with the taskbar's thread (`shell.ps1` checks it), and every Explorer restart gives the dock new windows (`relayout`).
 - PowerShell passes `$null` to a .NET string parameter as an empty string: give `FindWindow` `[NullString]::Value` for "any title".
 - Antigravity's `PreToolUse` hook must answer `{"decision":"ask"}` (`setup.rs`): `{}` denies the tool, and `allow` would approve every tool unasked.
 
@@ -62,6 +65,7 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - Drag, merge, hold-split, pull-off and the Now playing sliders with the real mouse. `marbles-cli pointer` and `slide` skip `WM_LBUTTONDOWN` and capture.
 - A real Desktop Bash permission answered Allow, Always allow and Deny from the card.
 - Idle cost with islands on two taskbars.
+- Start open on the founder's PC (build 26300) with the windows owned by the taskbar.
 - Connecting and disconnecting a real Remote Desktop client. Remote Desktop is off on the founder's PC, and the Sandbox session never disconnects.
 - A real update over an installed build.
 - Real calls; apps that always hold a mic (OBS, Voicemeeter) would read as a call that never ends.
@@ -74,4 +78,3 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - A prompt held past 590 s times out the hook; the card shows it until Claude moves on.
 - The CLI's TaskCreate and TaskUpdate are not followed for activity.
 - The calendar is parsed on the UI thread once per fetch.
-- While Start is open the taskbar covers the marbles, even though their windows stay above the taskbar's in the z-order; they rise again within 0.3 s of Start closing (Sandbox, build 26100; the founder sees the same on 26300). A scratch build whose drawing windows the taskbar owns stayed drawn over the taskbar with Start open (Sandbox, 2026-12-05), but owned windows die with the taskbar when Explorer restarts.

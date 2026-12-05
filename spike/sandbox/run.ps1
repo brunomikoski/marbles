@@ -74,7 +74,7 @@ function Run-Case([string]$name, [int]$location, [int]$align, [int]$size, [bool]
     $p = Start-Process C:\run\Marbles.exe -PassThru
     Start-Sleep -Seconds 4
     Save-Screen $name
-    $island = [Win]::FindWindow('IslandSpike', 'Island')
+    $island = [Win]::FindWindow('IslandSpikeRail', 'Island')
     if ($cycle -and $island -ne [IntPtr]::Zero) {
         [Win]::PostMessage($island, 0x0202, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
         Start-Sleep -Milliseconds 1500

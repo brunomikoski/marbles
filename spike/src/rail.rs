@@ -44,9 +44,11 @@ pub(crate) struct Rail {
 }
 
 impl Rail {
-    pub fn new(comp: &Compositor, shared: &Shared, bar: Taskbar, hwnd: HWND) -> Result<Rail> {
+    // Owned by the taskbar, both windows rise with it when Start lifts it over every topmost window, and die with it.
+    pub fn open(comp: &Compositor, shared: &Shared, bar: Taskbar) -> Result<Rail> {
+        let hwnd = crate::create_window(w!("IslandSpikeRail"), Some(crate::rail_proc), Some(bar.hwnd), WS_EX_NOACTIVATE)?;
         let style = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
-        let stage_hwnd = crate::create_window(w!("IslandSpikeStage"), Some(crate::stage_proc), None, style)?;
+        let stage_hwnd = crate::create_window(w!("IslandSpikeStage"), Some(crate::stage_proc), Some(bar.hwnd), style)?;
         unsafe { SetLayeredWindowAttributes(stage_hwnd, COLORREF(0), 255, LWA_ALPHA)? };
         let (target, root) = crate::host(comp, stage_hwnd)?;
         let rect = bar.rect()?;
@@ -68,11 +70,6 @@ impl Rail {
             shown: false,
             fullscreen: false,
         })
-    }
-
-    pub fn open(comp: &Compositor, shared: &Shared, bar: Taskbar) -> Result<Rail> {
-        let hwnd = crate::create_window(w!("IslandSpikeRail"), Some(crate::rail_proc), None, WS_EX_NOACTIVATE)?;
-        Rail::new(comp, shared, bar, hwnd)
     }
 
     fn close(self) {
@@ -300,19 +297,26 @@ impl App {
     pub(crate) fn relayout(&mut self) -> Result<()> {
         let mut bars = Taskbar::all()?;
         let first = bars.remove(0);
-        if first.hwnd != self.rails[0].bar.hwnd {
+        let homes: Vec<String> = self.lanes.iter().map(|lane| self.rails[lane.rail].bar.id.clone()).collect();
+        let mut rebuilt = Vec::new();
+        if first.hwnd == self.rails[0].bar.hwnd {
+            rebuilt.push(self.rails[0].adopt(&self.comp, first)?);
+        } else {
             for hook in self.hooks {
                 unsafe {
                     let _ = UnhookWinEvent(hook);
                 }
             }
             self.hooks = crate::hook_bar(&first);
+            let id = first.id.clone();
+            let gone = std::mem::replace(&mut self.rails[0], Rail::open(&self.comp, &self.shared, first)?);
+            note!("the taskbar on {} has a new window: the dock opens new windows on {id}", gone.bar.id);
+            gone.close();
+            rebuilt.push(true);
         }
-        let homes: Vec<String> = self.lanes.iter().map(|lane| self.rails[lane.rail].bar.id.clone()).collect();
-        let mut rebuilt = vec![self.rails[0].adopt(&self.comp, first)?];
         let mut old: Vec<Option<Rail>> = self.rails.drain(1..).map(Some).collect();
         for bar in bars {
-            let found = old.iter_mut().find(|slot| slot.as_ref().is_some_and(|rail| rail.bar.id == bar.id));
+            let found = old.iter_mut().find(|slot| slot.as_ref().is_some_and(|rail| rail.bar.hwnd == bar.hwnd));
             if let Some(mut rail) = found.and_then(Option::take) {
                 rebuilt.push(rail.adopt(&self.comp, bar)?);
                 self.rails.push(rail);

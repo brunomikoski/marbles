@@ -14,6 +14,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 - Marbles catch up when your PC wakes from sleep: they fetch right away, and anything that failed while the network was down is tried again the moment you are back online, instead of waiting up to 30 minutes.
 - Turning a screen off, changing a screen's display scale or switching between light and dark mode no longer leaves the marbles as empty bubbles with no text.
 - While Windows Explorer restarts, the marbles step away until the new taskbar is back, instead of floating where the taskbar was.
+- Marbles stay on the taskbar while the Start menu is open, instead of disappearing under it.
 
 ## [0.1.0-dev.3] - 2026-12-04
 

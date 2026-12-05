@@ -76,7 +76,7 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ShellExecuteW, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, APPBARDATA, NIM_ADD,
+    SHAppBarMessage, ShellExecuteW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, APPBARDATA, NIM_ADD,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowRect,
@@ -1690,9 +1690,6 @@ unsafe extern "system" fn rail_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if let Some(done) = island_input(hwnd, msg, wparam, lparam) {
-        return done;
-    }
     match msg {
         TRAY_MSG => {
             let event = lparam.0 as u32;
@@ -1766,19 +1763,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DESTROY => {
             tray::hide(hwnd);
-            appbar(hwnd, ABM_REMOVE);
+            with_app(|app| {
+                for rail in &app.rails {
+                    appbar(rail.hwnd, ABM_REMOVE);
+                }
+                Ok(())
+            });
             PostQuitMessage(0);
             return LRESULT(0);
         }
         _ => {}
     }
     if msg == TASKBAR_CREATED.with(Cell::get) {
-        note!("explorer restarted: re-register and relayout");
+        note!("explorer restarted: tray icon back and relayout");
         with_app(|app| {
-            for rail in &app.rails {
-                appbar(rail.hwnd, ABM_REMOVE);
-                appbar(rail.hwnd, ABM_NEW);
-            }
             tray::show(hwnd, NIM_ADD, &app.rails[0].bar);
             Ok(())
         });
@@ -2010,8 +2008,7 @@ fn run() -> Result<()> {
     let shared = Shared::new(&comp)?;
     let scanner = Scanner::new()?;
 
-    let owned = std::env::args().any(|a| a == "owned");
-    let hwnd = create_window(w!("IslandSpike"), Some(wndproc), owned.then_some(bars[0].hwnd), WS_EX_NOACTIVATE)?;
+    let hwnd = create_window(w!("IslandSpike"), Some(wndproc), None, WS_EX_NOACTIVATE)?;
     let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None, WS_EX_NOACTIVATE)?;
 
     let signed = account::load();
@@ -2104,7 +2101,7 @@ fn run() -> Result<()> {
     for bar in bars {
         let id = bar.id.clone();
         if rails.is_empty() {
-            rails.push(Rail::new(&comp, &shared, bar, hwnd)?);
+            rails.push(Rail::open(&comp, &shared, bar)?);
             continue;
         }
         match Rail::open(&comp, &shared, bar) {
@@ -2124,7 +2121,7 @@ fn run() -> Result<()> {
     let popup = Popup::new(&comp, &shared, menu_host, painter.clone(), scale, theme)?;
     let sheet = SettingsSheet::new(&comp, &shared, sheet_host, painter.clone(), scale, theme)?;
     let card = Card::new(&comp, &shared, card_hwnd, painter, scale, theme.light)?;
-    note!("window owned={owned} taskbars={} build {} ms", rails.len(), started.elapsed().as_millis());
+    note!("taskbars={} build {} ms", rails.len(), started.elapsed().as_millis());
 
     tray::show(hwnd, NIM_ADD, &rails[0].bar);
     unsafe {

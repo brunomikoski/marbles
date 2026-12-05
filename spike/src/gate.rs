@@ -163,9 +163,6 @@ impl App {
         if !said.is_empty() {
             command.arg(SAID).arg(&said);
         }
-        if std::env::args().any(|arg| arg == "owned") {
-            command.arg("owned");
-        }
         if let Err(e) = command.spawn() {
             note!("restart failed: {e}");
             self.restarting = None;

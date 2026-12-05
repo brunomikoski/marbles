@@ -2802,7 +2802,7 @@ fn under(window: HWND, bar: HWND) -> bool {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_island_comes_back_when_the_taskbar_slips_between_its_windows() {
+fn the_taskbar_cannot_slip_between_the_island_s_windows() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
     let bar = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.expect("the taskbar");
@@ -2817,16 +2817,12 @@ fn the_island_comes_back_when_the_taskbar_slips_between_its_windows() {
         assert!(Instant::now() < deadline, "the island never showed on the taskbar");
         thread::sleep(Duration::from_millis(50));
     };
-    let rail = top_window(pid, w!("IslandSpike"), &on).expect("the window that takes the pointer");
+    let rail = top_window(pid, w!("IslandSpikeRail"), &on).expect("the window that takes the pointer");
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
     unsafe { SetWindowPos(stage, Some(rail), 0, 0, 0, 0, flags) }.unwrap();
     unsafe { SetWindowPos(bar, Some(rail), 0, 0, 0, 0, flags) }.unwrap();
-    assert!(under(stage, bar) && !under(rail, bar), "the taskbar sits between the two windows, as a tray click leaves it");
-    let deadline = Instant::now() + Duration::from_secs(7);
-    while under(stage, bar) {
-        assert!(Instant::now() < deadline, "the island stayed under the taskbar");
-        thread::sleep(Duration::from_millis(50));
-    }
+    assert!(!under(stage, bar), "the taskbar owns the window that draws the island, so it cannot rise above it");
+    assert!(!under(rail, bar), "nor above the window that takes the pointer");
 }
 
 #[test]

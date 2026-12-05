@@ -22,6 +22,19 @@ public static class Win {
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
     public static string Class(IntPtr h) { var s = new System.Text.StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+    [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize, flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
+    [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+    [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
+    public static IntPtr Focus(IntPtr window) {
+        uint pid;
+        uint thread = GetWindowThreadProcessId(window, out pid);
+        var info = new GUITHREADINFO(); info.cbSize = Marshal.SizeOf(info);
+        GetGUIThreadInfo(thread, ref info);
+        return info.hwndFocus;
+    }
     public static bool Under(IntPtr window, IntPtr bar) {
         IntPtr current = window;
         for (int i = 0; i < 10000; i++) {
@@ -113,7 +126,7 @@ function Get-State {
     return $state
 }
 
-function Test-Dock([string]$name, [int]$seconds = 10, [switch]$Covered) {
+function Test-Dock([string]$name, [int]$seconds = 10) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $why = 'not checked'
     $slowest = 0
@@ -132,8 +145,7 @@ function Test-Dock([string]$name, [int]$seconds = 10, [switch]$Covered) {
             elseif ($stage -eq [IntPtr]::Zero) { $why = 'no visible window draws the island on the taskbar' }
             elseif ([Win]::Under($stage, $bar.Hwnd)) { $why = 'the island is under the taskbar' }
             elseif ($state.resting -and $state.resting -ne 'economy') { $why = "the dock rests: $($state.resting)" }
-            elseif ($Covered -and (Test-Drawn $island.rect)) { $why = 'the island shows over Start' }
-            elseif (-not $Covered -and -not (Test-Drawn $island.rect)) { $why = 'the island is not on the screen: something covers it' }
+            elseif (-not (Test-Drawn $island.rect)) { $why = 'the island is not on the screen: something covers it' }
         }
         if ($why -eq '') { break }
         Start-Sleep -Milliseconds 100
@@ -155,6 +167,101 @@ function Press([byte[]]$keys) {
     foreach ($k in $keys) { [Win]::keybd_event($k, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30 }
     [array]::Reverse($keys)
     foreach ($k in $keys) { [Win]::keybd_event($k, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30 }
+}
+
+function Click([int]$x, [int]$y, [switch]$Right) {
+    [Win]::SetCursorPos($x, $y) | Out-Null
+    Start-Sleep -Milliseconds 200
+    $down = 0x2
+    $up = 0x4
+    if ($Right) { $down = 0x8; $up = 0x10 }
+    [Win]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [Win]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
+}
+
+function Wait-For([scriptblock]$test, [int]$seconds = 3) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.Elapsed.TotalSeconds -lt $seconds) {
+        $state = Get-State
+        if ($state -and (& $test $state)) { return $watch.Elapsed.TotalSeconds }
+        Start-Sleep -Milliseconds 50
+    }
+    return $null
+}
+
+function Test-Input([string]$name) {
+    $island = (Get-State).islands | Where-Object { $_.rect } | Select-Object -First 1
+    $x = [int](($island.rect[0] + $island.rect[2]) / 2)
+    $y = [int](($island.rect[1] + $island.rect[3]) / 2)
+    $front = [Win]::GetForegroundWindow()
+    Click $x $y
+    $opened = Wait-For { param($s) $s.card.open }
+    $kept = [Win]::GetForegroundWindow() -eq $front
+    & $cli card close | Out-Null
+    Start-Sleep -Milliseconds 500
+    Click $x $y -Right
+    $menu = Wait-For { param($s) $s.menu.open }
+    $before = (Get-State).menu.panels[0].hot
+    Press @(0x28)
+    $moved = Wait-For { param($s) $s.menu.panels[0].hot -ne $before }
+    Press @(0x1B)
+    $closed = Wait-For { param($s) -not $s.menu.open }
+    $why = @()
+    if ($null -eq $opened) { $why += 'a click did not open the card' }
+    if (-not $kept) { $why += 'the click took focus from the app in front' }
+    if ($null -eq $menu) { $why += 'a right-click did not open the menu' }
+    if ($null -eq $moved) { $why += 'the Down key did not reach the menu' }
+    if ($null -eq $closed) { $why += 'Escape did not close the menu' }
+    $verdict = 'PASS'
+    if ($why.Count -gt 0) { $verdict = 'FAIL' }
+    $line = "{0} {1}: card {2} s, menu {3} s, Down {4} s, Escape {5} s {6}" -f $verdict, $name, $opened, $menu, $moved, $closed, ($why -join '; ')
+    $line
+    $script:results += $line
+}
+
+function Ask-Dock([int]$ms = 1500) {
+    $file = Join-Path $run 'ask.json'
+    Remove-Item $file -ErrorAction SilentlyContinue
+    $p = Start-Process $cli -ArgumentList 'state' -NoNewWindow -PassThru -RedirectStandardOutput $file
+    if (-not $p.WaitForExit($ms)) {
+        $p.Kill()
+        return $null
+    }
+    return (Get-Content $file -Raw | ConvertFrom-Json)
+}
+
+function Wait-Card([int]$seconds) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.Elapsed.TotalSeconds -lt $seconds) {
+        $state = Ask-Dock
+        if ($state -and $state.card.open) { return '{0:N1} s' -f $watch.Elapsed.TotalSeconds }
+        Start-Sleep -Milliseconds 100
+    }
+    return 'never'
+}
+
+function Test-Frozen([string]$name) {
+    $explorer = Get-Process explorer | Select-Object -First 1
+    $island = (Get-State).islands | Where-Object { $_.rect } | Select-Object -First 1
+    $x = [int](($island.rect[0] + $island.rect[2]) / 2)
+    $y = [int](($island.rect[1] + $island.rect[3]) / 2)
+    [Win]::NtSuspendProcess($explorer.Handle) | Out-Null
+    try {
+        Start-Sleep -Milliseconds 500
+        $answered = $null -ne (Ask-Dock)
+        Click $x $y
+        $opened = Wait-Card 3
+    }
+    finally {
+        [Win]::NtResumeProcess($explorer.Handle) | Out-Null
+    }
+    $late = Wait-Card 5
+    $back = $null -ne (Ask-Dock 3000)
+    & $cli card close | Out-Null
+    $line = "     {0}: with Explorer frozen the dock answered: {1}, a click opened the card: {2}; once Explorer went on, the card: {3}, the dock answers: {4}" -f $name, $answered, $opened, $late, $back
+    $line
+    $script:results += $line
 }
 
 function Restart-Explorer([string]$name) {
@@ -209,10 +316,21 @@ Stop-Process -Id $window.Id -Force -ErrorAction SilentlyContinue
 
 Press @(0x5B)
 Start-Sleep -Milliseconds 1500
-Test-Dock 'start-open' -Covered
+Test-Dock 'start-open'
 Press @(0x1B)
 Start-Sleep -Milliseconds 1500
 Test-Dock 'start-closed'
+
+Test-Input 'clicks-and-keys'
+Test-Frozen 'explorer-frozen'
+
+Press @(0x5B, 0x54)
+Start-Sleep -Milliseconds 800
+$bar = Get-Bar
+$taskbarFocus = [Win]::Focus($bar.Hwnd)
+$dockFocus = [Win]::Focus((Find-Stage $dock.Id $bar.Rect))
+"input shared with the taskbar: {0} (taskbar thread focus {1}, dock thread sees {2})" -f ($taskbarFocus -ne [IntPtr]::Zero -and $dockFocus -eq $taskbarFocus), $taskbarFocus, $dockFocus
+Press @(0x1B)
 
 "dock still running: {0}" -f (-not $dock.HasExited)
 "== results"
