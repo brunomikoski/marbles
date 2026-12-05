@@ -123,6 +123,8 @@ h3{margin:0 0 8px;font:600 20px/1.3 var(--disp)}
 .figs div{color:var(--ink2);font-size:15px;line-height:1.4}
 .figs b{display:block;margin-bottom:8px;color:var(--ink);font:600 clamp(36px,4vw,52px)/1 var(--disp);letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fine{margin-top:24px;color:var(--ink3);font-size:13px;max-width:80ch}
+.sure{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px clamp(24px,3vw,40px);padding-top:24px;border-top:1px solid var(--rule)}
+.sure p{margin:0;color:var(--ink2);font-size:15px}
 
 .faq{margin-top:32px;max-width:800px;border-top:1px solid var(--rule)}
 .faq details{border-bottom:1px solid var(--rule)}
@@ -138,8 +140,8 @@ footer{padding:32px max(5vw,20px) 48px;border-top:1px solid var(--rule);font-siz
 footer .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--ink3)}
 footer a{color:var(--ink2);text-decoration:none}
 footer a:hover{color:var(--ink)}
-@media(max-width:860px){.split,.split.flip,.head2,.pair,.buildgrid{grid-template-columns:minmax(0,1fr)}.split.flip .txt{order:0}.figs{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:480px){.leaves li{grid-template-columns:minmax(0,1fr);gap:2px}}
+@media(max-width:860px){.split,.split.flip,.head2,.pair,.buildgrid{grid-template-columns:minmax(0,1fr)}.split.flip .txt{order:0}.figs,.sure{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.leaves li{grid-template-columns:minmax(0,1fr);gap:2px}.sure{grid-template-columns:minmax(0,1fr)}}
 
 .desk:empty{min-height:220px}
 .desk{position:relative;overflow:hidden;border-radius:14px;background:#0d1626;box-shadow:0 0 0 1px var(--rule),0 24px 48px -24px rgba(0,0,0,.7);user-select:none;-webkit-user-select:none}
@@ -266,7 +268,7 @@ footer a:hover{color:var(--ink)}
       <h2>Claude asks. You answer from the taskbar</h2>
       <p>When Claude Code needs a yes, its marble turns yellow and the question rises out of it. Allow the command, pick an answer or take one of Claude's next steps, then get back to what you were doing.</p>
       <p>A notification slides away after a few seconds. The marble stays yellow until you answer, and it never pulls focus from the window you're typing in.</p>
-      <ul class="facts"><li><b>Claude Code, Codex and Antigravity</b> each get a marble: what they're working on, when they finish and how much of your usage limit is left</li><li><b>Several sessions:</b> each gets a row in the card, and the one waiting on you comes first</li><li><b>Codex and Antigravity</b> turn yellow when they wait for you, with the question in the card</li></ul>
+      <ul class="facts"><li><b>Claude Code, Codex and Antigravity</b> each get a marble: what they're working on, when they finish and how much of your usage limit is left</li><li><b>Several sessions:</b> each gets a row in the card, and the one waiting on you comes first</li><li><b>Codex and Antigravity</b> turn yellow when they wait for you, with the question in the card</li><li><b>One click back:</b> click a resting marble to bring up the terminal or window of your last session</li></ul>
       <p class="try">The buttons in the demo work. Try one.</p>
     </div>
     <div class="desk" id="s-claude" aria-label="Claude asks for permission from its marble on the taskbar"></div>
@@ -340,14 +342,30 @@ footer a:hover{color:var(--ink)}
   <div class="wrap">
     <div class="head2">
       <h2>Drag it, snap it, merge it</h2>
-      <p>Slide a marble along the taskbar and the others make room. Drop one on another and they become one. Press and hold to pull it back out, or pull it up off the taskbar to put it away. Marbles never cover an app icon: when space runs out, they shrink to small circles.</p>
+      <p>Slide a marble along the taskbar and the others make room. Drop one on another and they become one. Press and hold to pull it back out, or pull it up off the taskbar to put it away. Marbles never cover an app icon.</p>
     </div>
     <p class="cap" id="arr-cap" aria-live="polite"></p>
     <div class="desk" id="s-arrange" aria-label="Marbles being dragged, merged and pulled apart on the taskbar. You can drag them too."></div>
   </div>
 </section>
 
-<section class="band alt" id="light">
+<section class="band alt" id="steady">
+  <div class="wrap">
+    <div class="head2">
+      <h2>It stays where you put it</h2>
+      <p>Marbles is its own small app that sits beside the taskbar. It never patches Windows or loads code into the taskbar itself.</p>
+    </div>
+    <div class="sure">
+      <div><h3>Never on your app icons</h3><p>When apps fill the taskbar, the calmest marble moves to free space, even on another screen. The one waiting on you keeps its words.</p></div>
+      <div><h3>On every monitor</h3><p>Every screen's taskbar can hold marbles. Drag one to another screen and its card opens there.</p></div>
+      <div><h3>Back when you alt-tab</h3><p>Hidden in front of a fullscreen game, back within a tenth of a second when you alt-tab out.</p></div>
+      <div><h3>Never gone quietly</h3><p>If Marbles ever crashes, it says so the next time it starts and offers to send what happened.</p></div>
+    </div>
+    <p class="fine">Alt-tab timing measured with Dota 2 on the founder's PC on 4 December 2026.</p>
+  </div>
+</section>
+
+<section class="band" id="light">
   <div class="wrap">
     <h2>Light enough to forget it's running</h2>
     <p class="lede">Marbles is written in Rust and drawn by the Windows compositor, with no browser engine inside. It waits for Windows to say something changed instead of checking on a timer. While a game or a video is fullscreen, or the PC is locked, it rests: nothing drawn, nothing fetched.</p>
@@ -361,20 +379,21 @@ footer a:hover{color:var(--ink)}
   </div>
 </section>
 
-<section class="band" id="faq">
+<section class="band alt" id="faq">
   <div class="wrap">
     <h2>Questions</h2>
     <div class="faq">
       <details><summary>Why pay for this when I could build it with my AI?</summary><p>You could build the first 80% in a weekend. The last 20% is where the time goes: never covering a taskbar button on any monitor or display scale, resting while you play, answering Claude without stealing focus, and every change moving like it belongs in Windows. That 20% is what Marbles is.</p></details>
       <details><summary>Which AI tools does it work with?</summary><p>Claude Code, Codex and Antigravity have their own marbles, and any of them can build new marbles for you. So can any script that can run a command. A chat on claude.ai or chatgpt.com can't reach your PC, so it can't.</p></details>
-      <details><summary>Will it cover my taskbar buttons?</summary><p>Never. Marbles uses only the empty part of the taskbar beside your app icons, on every monitor. As apps open and the space shrinks, the marbles get smaller, and they hide while a fullscreen app is up.</p></details>
+      <details><summary>Do I need an account?</summary><p>Yes. You sign in once with your email or Google, and Marbles checks your access every 6 hours. It sends marbles.bar only your account and your PC's name. Everything else that leaves your PC is listed under <a href="#yours">What leaves your PC</a>.</p></details>
+      <details><summary>Will it cover my taskbar buttons?</summary><p>Never. Marbles uses only the empty part of the taskbar beside your app icons, on every monitor. When apps open and the space runs out, the calmest marble moves to free space, even on another screen, and marbles shrink to small circles only when nothing has room. They hide while a fullscreen app is up.</p></details>
       <details><summary>What happens in Do Not Disturb?</summary><p>In Do Not Disturb, Focus or presentation mode, nothing rises, pulses or makes a sound by itself. The colours still show, so you can look when you're ready.</p></details>
       <details><summary>Why does Windows warn me when I install it?</summary><p>Marbles isn't signed with a certificate yet during the beta, so Windows says "Windows protected your PC". Click More info, then Run anyway. Marbles needs Windows 11.</p></details>
     </div>
   </div>
 </section>
 
-<section class="band alt">
+<section class="band">
   <div class="wrap end">
     <div><h2>Try it on your taskbar</h2><p>Marbles is in private beta, for Windows 11.</p></div>
     <a class="go" href="#join">Request an invite</a>
