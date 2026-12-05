@@ -2,6 +2,10 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first. Keep each to the rule and a line of why, and delete it once a test guards it.
 
+## A scripted pointer loses to the real cursor on its screen
+
+`marbles-cli pointer` feeds the dock a fake point, but the real cursor still sends moves to any dock window under it, and `SetCapture` makes Windows send one at once. A shot of a scrollbar drag showed the thumb where the real cursor was while `state` said otherwise. Before judging a scripted drag in a shot, put the popup on a screen the real cursor is not on (`marbles-cli move <island> <x> <bar>`), and give `pointer up` its point.
+
 ## Take what you keep out of a shell before you replace it
 
 Composition closed the card layer that `Stage::rebuild` left inside the old `Shell` when that shell was released. After any rebuild (a screen turned off, a scale or theme change) every frame then failed with `RO_E_CLOSED`, the marbles showed no text, and the dock redrew every frame without end. Empty the old shell's content first, as `popup.rs` and `sheet.rs` already do.
