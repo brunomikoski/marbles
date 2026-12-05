@@ -27,9 +27,10 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 | Win+D and Start, Windows Sandbox (`shell.wsb`) | marbles stay drawn above the taskbar through Show desktop and back; while Start is open the taskbar covers them, and they rise above it within 0.3 s of Start closing | 2026-12-04 |
 | Remote Desktop session (Windows Sandbox, `SM_REMOTESESSION` 1) | marbles on the taskbar 1.1 s after start; `marbles-cli state` answers in 0.7 s at start and under 0.21 s through every restart | 2026-12-04 |
 | Waking from sleep and getting back online, with Windows' messages posted by the test | a fetch that failed goes out again within 0.1 s of each (`a_failed_fetch_is_tried_again_when_the_pc_wakes_or_gets_back_online`) | 2026-12-04 |
-| Sleep and wake, real dock built before the fetch catch-up | marbles back on the taskbar and drawn after waking, by the founder's eye | 2026-12-05 |
+| A real sleep and wake, real dock | Windows' wake message came while the PC was still locked; every fetch went out 0.1 to 0.8 s after the founder signed back in | 2026-12-05 |
 | Explorer restart while the taskbar is gone, Windows Sandbox (`shell.wsb`), three in a row | marbles leave 0.03 to 0.04 s after Explorer is killed (the taskbar's destroy event) and come back 0.4 s after Windows announces the new taskbar, drawn | 2026-12-05 |
-| A taskbar rebuilt for a new scale, or the main taskbar moved to the other screen, simulated in a scratch build on the founder's PC | marbles keep their text and no frame fails; before the fix every frame failed with `RO_E_CLOSED` and the marbles were empty bubbles, as the founder saw when a screen was turned off | 2026-12-05 |
+| The main screen turned off and on, real dock, two taskbars | marbles on the other screen with their text 1.6 s after Windows reported the change, back home when the screen came on; no frame failed. Before the 2026-12-05 shell fix they lost their text | 2026-12-05 |
+| Explorer restarted from Task Manager, real dock, two taskbars | marbles gone within 1 ms of the taskbar closing, back 0.6 s after Windows announced the new one (2.7 s in all) | 2026-12-05 |
 
 ## Gotchas
 
@@ -60,10 +61,7 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - Left and right taskbars on the real PC; arranging on side and auto-hide taskbars; does hovering keep an auto-hide bar up?
 - Drag, merge, hold-split, pull-off and the Now playing sliders with the real mouse. `marbles-cli pointer` and `slide` skip `WM_LBUTTONDOWN` and capture.
 - A real Desktop Bash permission answered Allow, Always allow and Deny from the card.
-- A screen turned off and on again on a build with the 2026-12-05 shell fix. The founder's run that day moved the marbles to the other screen with no text; the fix is proven only in a simulated rebuild. Idle cost with islands on two taskbars.
-- Fetches catching up after a real sleep. The founder's sleep on 2026-12-05 ran a dock built before the catch-up; the dock test posts Windows' wake and network messages itself.
-- Explorer restarting with two taskbars on a build with the 2026-12-05 fixes. In the founder's run that day the marbles floated where the taskbar had been, on a dock already broken by the screen test; the Sandbox has one screen.
-- Start on build 26300. Opening Start on the founder's desktop takes their keyboard focus, so it ran only in the Sandbox (26100).
+- Idle cost with islands on two taskbars.
 - Connecting and disconnecting a real Remote Desktop client. Remote Desktop is off on the founder's PC, and the Sandbox session never disconnects.
 - A real update over an installed build.
 - Real calls; apps that always hold a mic (OBS, Voicemeeter) would read as a call that never ends.
@@ -76,4 +74,4 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - A prompt held past 590 s times out the hook; the card shows it until Claude moves on.
 - The CLI's TaskCreate and TaskUpdate are not followed for activity.
 - The calendar is parsed on the UI thread once per fetch.
-- While Start is open the taskbar covers the marbles, even though their windows stay above the taskbar's in the z-order; they rise again within 0.3 s of Start closing (Sandbox, build 26100).
+- While Start is open the taskbar covers the marbles, even though their windows stay above the taskbar's in the z-order; they rise again within 0.3 s of Start closing (Sandbox, build 26100; the founder sees the same on 26300). A scratch build whose drawing windows the taskbar owns stayed drawn over the taskbar with Start open (Sandbox, 2026-12-05), but owned windows die with the taskbar when Explorer restarts.
