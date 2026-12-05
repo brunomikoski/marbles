@@ -4,6 +4,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.3] - 2026-12-04
+
 ### Added
 
 - Economy mode. Alt-tab out of a game and your marbles come back, faded, instead of staying hidden until the game closes. They hold off on fetching and refresh scripts while the game still runs, and their card says so: "Updates are paused while Dota 2 runs." Right-click any marble and pick "Refresh now" to update them once. Close the game and they brighten and catch up. In front of the game they still hide. `marbles-cli state` says `"resting": "economy"`.
