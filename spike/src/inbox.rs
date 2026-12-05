@@ -12,7 +12,7 @@ const WORKERS: usize = 2;
 const STACK_SIZE: usize = 128 * 1024;
 const BODY_LIMIT: usize = 32 << 20;
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
-const HOLD_LIMIT: Duration = Duration::from_secs(600);
+pub(crate) const HOLD_LIMIT: Duration = Duration::from_secs(600);
 const LOOPBACK: [&str; 2] = ["127.0.0.1", "localhost"];
 
 pub struct Reply(SyncSender<String>);

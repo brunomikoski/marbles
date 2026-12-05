@@ -307,6 +307,30 @@ impl Window {
     }
 }
 
+pub struct Face {
+    pub id: String,
+    pub title: String,
+    pub logo: Arc<Icon>,
+    pub ink: Rgba,
+    pub apps: Vec<String>,
+}
+
+impl Face {
+    pub fn of<T: Tool>() -> Face {
+        Face {
+            id: T::ID.to_string(),
+            title: T::TITLE.to_string(),
+            logo: T::logo(),
+            ink: T::INK,
+            apps: T::APPS.iter().map(|app| app.to_string()).collect(),
+        }
+    }
+
+    pub fn mark(&self) -> Part {
+        Part::Glyph(Glyph::Icon(self.logo.clone()), self.ink)
+    }
+}
+
 pub struct Session<T: Tool> {
     pub project: String,
     pub title: String,
@@ -397,21 +421,25 @@ impl<T: Tool> Session<T> {
         Some(finished).filter(|f| now < f.at + stays)
     }
 
-    fn icon(&self, ink: Rgba) -> Part {
+    fn icon(&self, face: &Face, ink: Rgba) -> Part {
         match self.routine() {
             true => Part::Glyph(Glyph::Icon(ROUTINE_ICON.clone()), ink),
-            false => logo::<T>(),
+            false => face.mark(),
         }
     }
 
     pub fn name(&self) -> String {
+        self.named(T::TITLE)
+    }
+
+    fn named(&self, fallback: &str) -> String {
         if !self.title.is_empty() {
             return self.title.clone();
         }
         if !self.project.is_empty() {
             return self.project.clone();
         }
-        T::TITLE.to_string()
+        fallback.to_string()
     }
 
     pub fn turn(&mut self, now: Instant) {
@@ -574,13 +602,14 @@ impl<T: Tool> Session<T> {
         self.doing.clone()
     }
 
-    fn status(&self, now: Instant, routines: Option<Duration>, show_step: bool) -> Option<Status> {
-        let title = Part::Title(self.name());
+    fn status(&self, face: &Face, now: Instant, routines: Option<Duration>, show_step: bool) -> Option<Status> {
+        let title = Part::Title(self.named(&face.title));
+        let icon = self.icon(face, face.ink);
         if !self.asking.is_empty() {
-            return Some(Status::new(Tone::Attention, vec![self.icon(T::INK), title, Part::Detail("needs you".into()), Part::Beacon]));
+            return Some(Status::new(Tone::Attention, vec![icon, title, Part::Detail("needs you".into()), Part::Beacon]));
         }
         if let Some(reason) = &self.failed {
-            return Some(Status::new(Tone::Alert, vec![self.icon(T::INK), title, Part::Detail(reason.clone())]));
+            return Some(Status::new(Tone::Alert, vec![icon, title, Part::Detail(reason.clone())]));
         }
         if let Some(at) = self.prompted.filter(|_| self.working()) {
             let step = match show_step {
@@ -588,21 +617,21 @@ impl<T: Tool> Session<T> {
                 false => None,
             };
             let detail = step.unwrap_or_else(|| working(now - at));
-            return Some(Status::new(Tone::Calm, vec![self.icon(T::INK), title, Part::Detail(detail)]));
+            return Some(Status::new(Tone::Calm, vec![icon, title, Part::Detail(detail)]));
         }
         if self.question.is_some() {
-            return Some(Status::new(Tone::Attention, vec![self.icon(T::INK), title, Part::Detail(WAITING.into()), Part::Beacon]));
+            return Some(Status::new(Tone::Attention, vec![icon, title, Part::Detail(WAITING.into()), Part::Beacon]));
         }
         let behind = self.behind(now).count();
         if behind > 0 {
-            return Some(Status::new(Tone::Calm, vec![self.icon(T::INK), title, Part::Detail(in_background(behind))]));
+            return Some(Status::new(Tone::Calm, vec![icon, title, Part::Detail(in_background(behind))]));
         }
         let finished = self.kept(now, routines)?;
         let tone = if now < finished.at + LIT { Tone::Success } else { Tone::Calm };
         if self.routine() {
             let at = clock::epoch().saturating_sub(now.saturating_duration_since(finished.at).as_secs());
             let detail = format!("ran {}", clock::local_time(at));
-            return Some(Status::new(tone, vec![self.icon(GREEN), title, Part::Detail(detail)]));
+            return Some(Status::new(tone, vec![self.icon(face, GREEN), title, Part::Detail(detail)]));
         }
         let detail = match finished.took {
             Some(took) => format!("done in {}", span(took)),
@@ -710,6 +739,7 @@ impl<T: Tool> Session<T> {
 }
 
 pub struct Agents<T: Tool> {
+    pub face: Face,
     pub sessions: BTreeMap<String, Session<T>>,
     pub windows: Vec<Window>,
     limits_at: String,
@@ -726,6 +756,7 @@ pub struct Agents<T: Tool> {
 impl<T: Tool> Default for Agents<T> {
     fn default() -> Self {
         Agents {
+            face: Face::of::<T>(),
             sessions: BTreeMap::new(),
             windows: Vec::new(),
             limits_at: String::new(),
@@ -827,7 +858,7 @@ impl<T: Tool> Agents<T> {
         if !session.shown() {
             return None;
         }
-        session.status(now, self.routines, self.show_step)
+        session.status(&self.face, now, self.routines, self.show_step)
     }
 
     pub fn reach(&mut self, dir: PathBuf, port: u16) {
@@ -853,14 +884,17 @@ impl<T: Tool> Agents<T> {
             Link::Heard => return None,
             Link::Missing => (
                 "Not connected yet".to_string(),
-                format!("To show your {} sessions here, Marbles adds a few lines to its settings. It backs them up first.", T::TITLE),
-                format!("Connect {}", T::TITLE),
+                format!(
+                    "To show your {} sessions here, Marbles adds a few lines to its settings. It backs them up first.",
+                    self.face.title
+                ),
+                format!("Connect {}", self.face.title),
             ),
             Link::Failed(why) => ("Couldn't connect".to_string(), why.clone(), "Try again".to_string()),
         };
         Some(Item {
             key: CONNECT.into(),
-            status: Status::new(Tone::Calm, vec![logo::<T>(), Part::Title(title)]),
+            status: Status::new(Tone::Calm, vec![self.face.mark(), Part::Title(title)]),
             busy: false,
             source: "",
             name: String::new(),
@@ -880,7 +914,7 @@ impl<T: Tool> Agents<T> {
             Ok(note) => {
                 note!("{} connected from its card", T::ID);
                 self.link = Link::Heard;
-                (Action::None, Some(Outcome::new(true, &format!("{} connected", T::TITLE), &note)))
+                (Action::None, Some(Outcome::new(true, &format!("{} connected", self.face.title), &note)))
             }
             Err(why) => {
                 note!("{} could not connect: {why}", T::ID);
@@ -892,12 +926,12 @@ impl<T: Tool> Agents<T> {
 }
 
 impl<T: Tool> Integration for Agents<T> {
-    fn id(&self) -> &'static str {
-        T::ID
+    fn id(&self) -> &str {
+        &self.face.id
     }
 
-    fn title(&self) -> &'static str {
-        T::TITLE
+    fn title(&self) -> &str {
+        &self.face.title
     }
 
     fn summary(&self) -> &str {
@@ -940,7 +974,7 @@ impl<T: Tool> Integration for Agents<T> {
                 status,
                 busy: session.occupied(now),
                 source: session.source,
-                name: session.name(),
+                name: session.named(&self.face.title),
                 activity: session.activity(now),
                 ask: session.ask(id),
             });
@@ -950,20 +984,20 @@ impl<T: Tool> Integration for Agents<T> {
 
     fn idle(&self, _: Instant) -> Status {
         if self.link != Link::Heard {
-            return Status::new(Tone::Calm, vec![logo::<T>(), Part::Title("Connect".into())]);
+            return Status::new(Tone::Calm, vec![self.face.mark(), Part::Title("Connect".into())]);
         }
         if !self.idle_limits {
-            return Status::new(Tone::Calm, vec![logo::<T>()]);
+            return Status::new(Tone::Calm, vec![self.face.mark()]);
         }
         if self.stale(clock::epoch()) {
-            return Status::new(Tone::Calm, vec![logo::<T>()]);
+            return Status::new(Tone::Calm, vec![self.face.mark()]);
         }
         let Some(w) = self.live_windows().next() else {
-            return Status::new(Tone::Calm, vec![logo::<T>()]);
+            return Status::new(Tone::Calm, vec![self.face.mark()]);
         };
         Status::new(
             Tone::Calm,
-            vec![logo::<T>(), Part::Detail(w.short()), Part::Title(format!("{:.0}%", w.used)), Part::Usage(w.used / 100.0)],
+            vec![self.face.mark(), Part::Detail(w.short()), Part::Title(format!("{:.0}%", w.used)), Part::Usage(w.used / 100.0)],
         )
     }
 
@@ -991,7 +1025,7 @@ impl<T: Tool> Integration for Agents<T> {
     }
 
     fn apps(&self) -> Vec<&str> {
-        T::APPS.to_vec()
+        self.face.apps.iter().map(String::as_str).collect()
     }
 
     fn front(&self) -> Option<u32> {
@@ -1006,7 +1040,7 @@ impl<T: Tool> Integration for Agents<T> {
         if let Some(session) = last {
             return Some(session.pid);
         }
-        T::APPS.iter().find_map(|app| process::app_window(app))
+        self.face.apps.iter().find_map(|app| process::app_window(app))
     }
 
     fn open(&mut self, key: &str, _: Instant) -> Action {
@@ -1171,14 +1205,10 @@ impl<T: Tool> Integration for Agents<T> {
                 self.routines =
                     ROUTINE_STAYS.iter().find(|(value, _, _)| *value == picked).and_then(|(_, _, secs)| secs.map(Duration::from_secs));
             }
-            _ => return Err(format!("{} has no setting \"{key}\"", T::TITLE)),
+            _ => return Err(format!("{} has no setting \"{key}\"", self.face.title)),
         }
         Ok(())
     }
-}
-
-fn logo<T: Tool>() -> Part {
-    Part::Glyph(Glyph::Icon(T::logo()), T::INK)
 }
 
 fn source<T: Tool>(tag: &str) -> &'static str {

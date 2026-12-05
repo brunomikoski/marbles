@@ -50,7 +50,8 @@ usage:
   marbles-cli send <route> [body]    post to the dock's inbox and print the reply
                                      body: JSON text, @file, or stdin when left out
                                      route: island/<id> for your own island (GUIDELINES.md,
-                                     \"Build an island\"), island/<id>/clear, sim/state, ...
+                                     \"Build an island\"), island/<id>/clear, agent/event for
+                                     an AI agent (\"Connect an AI agent\"), sim/state, ...
   marbles-cli card open|close        open or close the card
   marbles-cli card open <island>     open the card of the island named, handing over from the
                                      card that is open
@@ -447,6 +448,7 @@ mod tests {
             "Keep it up to date",
             "Packages",
             "Rules the dock enforces",
+            "Connect an AI agent",
         ] {
             assert!(SKILL.contains(&format!("\"{section}\"")), "the skill no longer points to \"{section}\"");
             let heading = GUIDE.lines().any(|line| line.trim_start_matches('#').trim() == section && line.starts_with('#'));

@@ -6,6 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- Connect any other AI agent, such as OpenCode, Aider or Gemini CLI. Ask your own AI to "connect OpenCode to Marbles": it reads how Marbles works, writes a small adapter for that tool, and the tool gets its own marble that works like Claude's: working, the current step, done, and questions you answer from the taskbar when the tool can wait for an answer. If the tool keeps running but stops reporting, say after an update changed its hooks, its marble says "Stopped reporting", and "Fix it" copies a prompt for your AI to repair the connection.
 - Answer every Claude Code question from the taskbar, not just one at a time. When Claude asks several questions at once, the card shows them in turn, "Question 1 of 3" and so on, and moves to the next as you pick. A question that takes more than one answer gets toggle buttons that show a tick when picked, plus a Next or Send button. Claude gets all your answers together, just as if you had answered in Claude Code.
 
 ### Fixed

@@ -107,6 +107,7 @@ use integrations::calendar::Calendar;
 use integrations::claude::Claude;
 use integrations::clocks::Clocks;
 use integrations::codex::Codex;
+use integrations::connected;
 use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
 use integrations::feedback::Feedback;
@@ -197,7 +198,7 @@ fn data_path(kind: &str) -> Option<PathBuf> {
     update::home().map(|dir| dir.join(name))
 }
 
-fn restore(sources: &mut [Box<dyn Integration>]) {
+fn restore(sources: &mut Vec<Box<dyn Integration>>) {
     let Some(path) = data_path(STATE_FILE) else {
         return;
     };
@@ -208,6 +209,7 @@ fn restore(sources: &mut [Box<dyn Integration>]) {
         note!("state file unreadable, starting empty");
         return;
     };
+    connected::revive(sources, &state);
     let now = Instant::now();
     for source in sources.iter_mut() {
         let saved = &state[source.id()];
@@ -624,7 +626,7 @@ impl App {
         let mut other = false;
         let before: Vec<String> = self.sources.iter().map(|source| source.id().to_string()).collect();
         for Letter { route, path, body, reply } in letters {
-            if self.gated && (route == "island" || route == "settings" || route == catalog::ROUTE) {
+            if self.gated && (route == "island" || route == connected::ROUTE || route == "settings" || route == catalog::ROUTE) {
                 reply.send(serde_json::json!({ "error": "Sign in to Marbles first." }).to_string());
                 continue;
             }
@@ -633,6 +635,11 @@ impl App {
             }
             if route == "island" {
                 custom::deliver(&mut self.sources, &path, &body, reply, now);
+                pushed = true;
+                continue;
+            }
+            if route == connected::ROUTE {
+                connected::deliver(&mut self.sources, &path, &body, reply, now);
                 pushed = true;
                 continue;
             }

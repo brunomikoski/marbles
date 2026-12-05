@@ -313,5 +313,101 @@ The dock refuses a post that breaks one of these and says which:
 - Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes, and a `success` item also leaves when a card that showed it closes; an activity with nothing left leaves the dock.
 - Layout: every island the user shows sits beside the others in the taskbar gap, in the order they were added. A pushed activity or own island joins the row by itself when it arrives and leaves with it; a pushed widget waits until the user picks it under "Show". When the row is wider than the gap, every island drops to its first part.
 - Merges: every island, pushed ones too, appears under "Merge with", so the user can merge yours with the world clock or with Claude Code. Your `fields` show behind the island's gear, an island with `app` also gets "Keep when the app closes" there, and one with `show_for` "Keep between updates".
-- Prompts with answer buttons are not open to pushed islands yet; an attention row opens its link instead.
+- Prompts with answer buttons are not open to pushed islands; an attention row opens its link instead. An AI agent gets them through its own route: see "Connect an AI agent".
 - The player section is not open to pushed islands either: the dock never calls your program back, so it could not hand you a press. A player of your own needs nothing from the dock: any app that talks to Windows' media controls already shows in Now playing.
+
+## Connect an AI agent
+
+For an AI client asked to "connect OpenCode to Marbles", or Aider, Gemini CLI or any other AI agent. Marbles builds Claude Code, Codex and Antigravity itself. You connect the rest: read the tool's docs, find what it tells the outside world, and write a small adapter that posts its events to the dock. The tool's marble then works like the Claude Code marble: working, the current step, done, questions with answer buttons, usage. Nothing changes in the dock.
+
+### What the tool gets
+
+What the marble can do depends on what the tool exposes. Look for the richest of these in the tool's docs:
+
+| The tool has | The marble shows |
+|---|---|
+| Hooks that can wait for an answer | All of the below, plus answer buttons on the card. The tool waits for the user's click. |
+| Lifecycle hooks or plugin events | Working, the current step and plan, done, a closing question, failed, and "needs you" when it asks. |
+| Logs or a status line only | Working, done and usage, from a watcher that reads them. |
+| A usage file or endpoint | Its limits as meters on the card, and on the resting marble. |
+
+Tell the user which level the tool reached and what it leaves out. Never promise answer buttons the tool can't give.
+
+### Agent route
+
+- `POST http://127.0.0.1:47821/agent/event` with one JSON object per event. The reply is `ok`, or `{"error": "..."}` with status 400 and the reason.
+- The first event of a `tool` adds its marble, `agent/<tool>`: lower case, a `-` between words, so `"OpenCode"` is `agent/opencode`. At most 8 connected agents.
+- A connected agent comes back after the dock restarts, with its sessions.
+
+| Field | What it is |
+|---|---|
+| `tool` | Required. The agent's name as the user knows it, up to 32 characters: `"OpenCode"`. |
+| `session` | The tool's own id for the conversation, up to 128 characters. Every field below needs it, except `usage`, `app`, `icon` and `accent`. |
+| `state` | `working`, `waiting`, `done`, `failed` or `cancelled`. See "What each state does". |
+| `title` | The conversation's name. Without it the row shows the folder of `cwd`. |
+| `cwd` | The folder the agent works in. |
+| `step` | What it does now, in plain words: `"Running npm test"`. Shown while it works, on the card, and on the marble when "Show the current step" is on. |
+| `plan` | Its to-do list, up to 20 steps of `{"text": "Write the fix", "status": "working"}`, each `pending`, `working` or `done`. The card shows `2/3 · Write the fix`. |
+| `message` | With `done`: the agent's last reply. When its last line ends in `?`, that line becomes the closing question and the marble waits for the user. |
+| `question` | With `waiting`: what the agent asks. Optionally `code` (a command it wants to run) and `options` (up to 4 button labels). |
+| `questions` | With `waiting`, in place of `question`: up to 4 `{"question", "options", "multi"}`, asked one after the other. `"multi": true` lets the user pick several. |
+| `hold` | With `waiting` and `options` or `questions`: `true` keeps the request open until the user clicks. See "Answers". |
+| `agent` | The id of a subagent that asks, so its question and the main agent's don't clear each other. |
+| `error` | With `failed`: a short reason, shown in red. |
+| `background` | Jobs still running after the turn ended: up to 8 `{"id", "label"}`. Send the whole list each time; a job left out has ended. While one runs, `done` keeps the marble busy, "in background". |
+| `usage` | Its limits: up to 4 `{"window": 300, "percent": 62, "resets": 1798761600}`, with `window` in minutes (`300` is 5 hours, `10080` a week) and `resets` in Unix seconds. |
+| `pid` | The tool's process id. The row leaves when that process ends, and a click brings its window forward. |
+| `open` | An `https://` link a click on the row opens, in place of `pid`. |
+| `app` | The tool's program, as for islands: `"opencode.exe"`. The marble shows only while it runs, and Marbles can tell when it stops reporting. |
+| `icon`, `accent` | The tool's logo as SVG path text, and its colour, as for islands (see "Your own icon"). |
+
+```json
+{"tool": "OpenCode", "session": "ses_42", "state": "working", "cwd": "D:\\work\\shop", "step": "Running npm test", "app": "opencode.exe"}
+```
+
+```json
+{"tool": "OpenCode", "session": "ses_42", "state": "waiting", "question": "Run this command?", "code": "npm publish", "options": ["Allow", "Deny"], "hold": true}
+```
+
+```json
+{"tool": "OpenCode", "session": "ses_42", "state": "done", "message": "The tests pass.\n\nShall I publish it?"}
+```
+
+```json
+{"tool": "OpenCode", "usage": [{"window": 300, "percent": 62, "resets": 1798761600}]}
+```
+
+### What each state does
+
+- `working`: the first after a `done` starts a new turn and its timer, and the ones after keep it going. A `working` from the agent that was asking means the user answered in the tool, so its question leaves the card.
+- `waiting`: the marble turns yellow, "needs you". Without a question, a click opens the tool.
+- `done`: green for 8 s, then "done in 4m 12s" for 30 minutes or until the user has seen it.
+- `failed`: red, with `error`, until the next turn.
+- `cancelled`: the row leaves quietly.
+
+### Answers
+
+With `hold`, the dock answers your request only once the user clicks, or after 10 minutes. Set the tool's own hook timeout to at least 600 seconds.
+
+- For `options`: `{"answer": "Allow", "index": 0}`.
+- For `questions`: `{"answer": "Ship it", "answers": [{"question": "Ship tonight?", "picked": ["Ship it"]}, {"question": "Which platforms?", "picked": ["Windows", "Linux"]}]}`. `answer` is the first pick of the first question.
+- An empty reply means the user answered in the tool, or nobody answered: let the tool ask in its own way.
+
+Turn the answer into what the tool's hook expects, and print exactly that.
+
+### Write the adapter
+
+1. Read the tool's current docs for hooks, plugins, events, logs and usage files. Pick the richest level from "What the tool gets".
+2. Write the adapter beside the tool's own config: a hook entry that runs a script, a plugin, or a watcher script the dock runs through a package's `refresh`. On Windows, Windows PowerShell 5.1 is always there; `Invoke-RestMethod` posts the event.
+3. Back up every file of the tool's that you change, as `<file>.bak-marbles`, and tell the user where it is.
+4. Fail quietly: post with a short timeout (5 s, or 600 s with `hold`), and when the post fails, exit 0 and change nothing, so the tool works as before while Marbles is closed.
+5. Run one real turn of the tool. `marbles-cli state` lists `agent/<tool>`, and each level you claimed shows. Then tell the user what the marble shows, what it leaves out, and where the adapter lives.
+
+```powershell
+$event = @{ tool = 'OpenCode'; session = $id; state = 'working'; step = 'Running npm test'; app = 'opencode.exe' } | ConvertTo-Json -Compress
+try { Invoke-RestMethod http://127.0.0.1:47821/agent/event -Method Post -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($event)) -TimeoutSec 5 } catch { exit 0 }
+```
+
+### Stopped reporting
+
+A tool's hooks change between versions. When the tool's `app` runs and nothing has reached its marble for 2 hours, the marble says "Stopped reporting", and its card offers "Fix it", which copies a prompt for the user's AI. If that prompt reaches you: check the adapter against the tool's current docs and version, fix it, and run one real turn to confirm.

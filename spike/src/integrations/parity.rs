@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::inbox;
 use crate::integrations::agent::{Agents, Tool, BACKGROUND, CONNECT, WAITING};
-use crate::integrations::{antigravity, claude, codex};
+use crate::integrations::{antigravity, claude, codex, connected};
 use crate::status::{Action, Integration, Item, Part, Section, Tone};
 
 const QUESTION: &str = "Ship tonight?";
@@ -593,6 +593,68 @@ impl Script for CodexScript {
     }
 }
 
+struct RouteScript;
+
+impl RouteScript {
+    fn event(extra: Value) -> Vec<(String, Value)> {
+        let mut body = extra;
+        body["tool"] = json!("Claude Code");
+        body["session"] = json!(Self::KEY);
+        body["cwd"] = json!("D:\\Projects\\Personal\\match-defense");
+        body["pid"] = json!(std::process::id());
+        vec![(connected::EVENT.to_string(), body)]
+    }
+
+    fn question() -> Value {
+        json!({ "question": QUESTION, "options": ["Ship it", "Wait"] })
+    }
+}
+
+impl Script for RouteScript {
+    type T = connected::Route;
+    const KEY: &'static str = "parity-route";
+
+    fn play(step: &Move, _: &std::path::Path) -> Option<Vec<(String, Value)>> {
+        let plan = json!([
+            { "text": "Read the code", "status": "done" },
+            { "text": "Write the fix", "status": "working" },
+            { "text": "Test it", "status": "pending" }
+        ]);
+        let tests = json!([{ "id": "b1", "label": "Run the tests" }]);
+        let platforms = json!({ "question": PLATFORMS, "options": ["Windows", "Mac", "Linux"], "multi": true });
+        let played = match step {
+            Move::Begin => Self::event(json!({ "state": "working" })),
+            Move::Run => Self::event(json!({ "state": "working", "step": "Running cargo build" })),
+            Move::Plan => Self::event(json!({ "state": "working", "plan": plan })),
+            Move::Ask => Self::event(json!({ "state": "waiting", "question": QUESTION })),
+            Move::SubAsk => Self::event(json!({ "state": "waiting", "agent": "sub-1", "question": QUESTION })),
+            Move::Hold => {
+                let mut held = Self::question();
+                held["state"] = json!("waiting");
+                held["hold"] = json!(true);
+                Self::event(held)
+            }
+            Move::HoldSeveral => Self::event(json!({ "state": "waiting", "questions": [Self::question(), platforms], "hold": true })),
+            Move::Permit => Self::event(
+                json!({ "state": "waiting", "question": "Run this command?", "code": "cargo build", "options": ["Allow", "Deny"], "hold": true }),
+            ),
+            Move::Finish => Self::event(json!({ "state": "done", "message": "All done." })),
+            Move::Close => Self::event(json!({ "state": "done", "message": "Both fixes work.\n\n**Commit both fixes?**" })),
+            Move::Rest => Self::event(json!({ "state": "done", "message": "The tests run in the background.", "background": tests })),
+            Move::Settle => Self::event(json!({ "state": "done", "message": "All tests pass.", "background": [] })),
+            Move::Fail => Self::event(json!({ "state": "failed", "error": "server error" })),
+            Move::Cancel => Self::event(json!({ "state": "cancelled" })),
+            Move::Title => Self::event(json!({ "state": "working", "title": TITLE })),
+            Move::Limits(five, week) => {
+                let usage =
+                    json!([{ "window": 300, "percent": five, "resets": RESETS }, { "window": 10080, "percent": week, "resets": RESETS }]);
+                vec![(connected::EVENT.to_string(), json!({ "tool": "Claude Code", "usage": usage }))]
+            }
+        };
+        Some(played)
+    }
+}
+
 #[test]
 fn claude_code_is_the_reference() {
     assert_eq!(gaps::<ClaudeScript>(), ["a cancel clears quietly"]);
@@ -627,4 +689,9 @@ fn codex_matches_claude_code_but_for_its_gaps() {
             "a resting click brings the session forward"
         ]
     );
+}
+
+#[test]
+fn an_agent_connected_through_the_route_matches_claude_code_but_for_connecting() {
+    assert_eq!(gaps::<RouteScript>(), ["connects without PowerShell"]);
 }

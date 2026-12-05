@@ -109,21 +109,18 @@ From the command line, `marbles-cli settings <island>` prints an island's fields
 
 One account keeps the user's connections and island setups. Each PC picks a profile ("Home laptop", "Work laptop"); profiles share the connections but can differ in which islands and widgets show. Signing in on a new PC brings everything back without setting it up again.
 
-## Any AI agent (planned, not built)
+## Any AI agent
 
-AI coding tools change too often for us to support each one. Instead, the user's own AI connects a new one: "Create a Marbles integration for OpenCode" ends with a marble that looks, moves and answers like the Claude marble, with no core change. Claude Code, Codex and Antigravity stay ours, the reference, pinned by `parity.rs`; connected agents get no tests from us.
+AI coding tools change too often for us to support each one, so the user's own AI connects the rest: "connect OpenCode to Marbles" ends with a marble that looks, moves and answers like the Claude marble, with no core change. Claude Code, Codex and Antigravity stay ours, the reference, pinned by `parity.rs`; connected agents get no tests from us beyond the route's.
 
-1. **A public agent route.** `POST /agent/event` feeds the same core as our three (`agent.rs`): `tool`, `session`, `state` (working, waiting, done, failed), `title`, `step`, `question` with `options`, `usage` (window, percent, resets). A waiting event can hold the request open for the answer, as the Claude permission hook does. Validated like pushed islands (`custom.rs`); a refused event says why. `tool` names the marble, with an optional `icon` and `app` for the click-to-open.
-2. **A recipe in `GUIDELINES.md`, "Connect an AI agent".** The user's AI reads the tool's docs, finds what it exposes and writes the adapter: a hook config, a plugin, or a watcher run by `refresh`. It backs up any file it changes, as Connect Antigravity does.
-3. **What a tool gets depends on what it exposes:**
-   - Hooks that can block: answer buttons on the card.
-   - Lifecycle hooks only: working, done, waiting with the question; a click opens the app.
-   - Logs or a status line only: working, done and usage.
-   - A usage file or endpoint: limits when idle.
-4. **Stopped reporting.** The marble keeps when it last heard from the tool. With the tool's process running and nothing heard past a limit, it says "OpenCode stopped reporting" and offers "Fix it", which copies a prompt for the user's AI to check the adapter against the tool's current version. A connected agent never breaks quietly, and the user's AI does the upkeep.
-5. **Homepage and guide.** "Your AI can connect any other agent" next to the three we build, with the levels above, never a promise of answering for every tool.
+- **Route.** `POST /agent/event` (`connected.rs`) feeds the same core as our three (`agent.rs`). The core's name, logo, colour and app live in a `Face`, not in `Tool` constants, so each tool's `Agents<Route>` wears the `tool`, `icon`, `accent` and `app` its events bring. Each tool is its own marble, `agent/<slug>`, at most 8, revived from `state.json` at start. Events are checked with the pushed islands' validators (`custom.rs`); a refused event says why and adds no marble. The contract is `GUIDELINES.md`'s "Connect an AI agent", pinned by tests.
+- **Parity.** `parity.rs` plays every Claude Code scenario through the route. All pass but "connects without PowerShell", which is the user's AI's job. Two real-CLI tests in `dock.rs` run Claude Code through a reference adapter, `spike/tests/agents/claude.ps1`: one turn from working to done, and a Bash call held on the card and allowed from it. Headless `claude -p` never fires `PermissionRequest`, so the held test holds `PreToolUse`.
+- **What a tool gets** depends on what it exposes: answer buttons with hooks that can wait; working, step, done and "needs you" with lifecycle hooks; working, done and usage from logs; limits from a usage file. The recipe tells the user's AI to say which level it reached.
+- **Answers.** `hold` keeps the request open until a click, up to the inbox's 10 minutes. The reply is `{"answer", "index"}`, or `{"answer", "answers"}` for several questions. A `working` from the agent that asked drops the held request with an empty reply: the user answered in the tool.
+- **Stopped reporting.** The marble keeps when it last heard from the tool. With the tool's `app` running and nothing heard for 2 hours, it says "Stopped reporting" and its card offers "Fix it", which copies a prompt for the user's AI to check the adapter against the tool's current version. The process list is read only once the marble has been quiet that long, and then at most once a minute. A tool without `app` never says it. With no heartbeat in the contract, a tool left open and unused for 2 hours says it too: the price of catching hooks an update broke.
+- **Homepage and guide.** One line each: your AI can connect another agent; working and done for most tools, answer buttons only when the tool can wait for an answer.
 
-First proof: connect OpenCode only through the recipe, in a fresh session that has not seen this plan, and note where it got stuck. Estimate: route and validation half a day, recipe with a test pinning it half a day, stopped reporting 2 to 3 hours.
+Still to prove: connect OpenCode only through the recipe, in a fresh session that has not seen this work, and note where it got stuck.
 
 ## Built-in islands and ideas
 

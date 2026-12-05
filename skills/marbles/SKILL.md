@@ -1,6 +1,6 @@
 ---
 name: marbles
-description: Put things on the Windows taskbar with Marbles, the glass widget bar in the taskbar's empty space. Use when the user asks to add, change, remove or fix a marble; to show a price, an exchange rate, a number, headlines, a countdown or a job's progress on the taskbar; asks which marbles would suit them; asks how Marbles works; or mentions Marbles, Smart Dock or marbles-cli. Also in Portuguese ("colocar na barra de tarefas", "criar uma marble", "mostrar a cotação", "que marbles eu poderia ter", "como funciona o Marbles").
+description: Put things on the Windows taskbar with Marbles, the glass widget bar in the taskbar's empty space. Use when the user asks to add, change, remove or fix a marble; to show a price, an exchange rate, a number, headlines, a countdown or a job's progress on the taskbar; asks which marbles would suit them; asks to connect another AI agent (OpenCode, Aider, Gemini CLI) to the taskbar; asks how Marbles works; or mentions Marbles, Smart Dock or marbles-cli. Also in Portuguese ("colocar na barra de tarefas", "criar uma marble", "mostrar a cotação", "que marbles eu poderia ter", "como funciona o Marbles").
 ---
 
 # Marbles
@@ -35,6 +35,7 @@ Take the first one that fits.
 2. **The data comes from the web and changes by itself** (a commodity price, a rate Markets lacks, headlines, a web dashboard): a package kept fresh by a refresher on this PC. See "Build a data marble" below.
 3. **The data comes from a job on this PC** (a render, an export, a script the user runs): the job writes the package as its last step. For a task with a start and an end, post an `activity` island while it runs instead, with `marbles-cli send island/<id> '<json>'`: it joins the taskbar by itself and leaves when it is done. The guide's "Keep it up to date" says how.
 4. **The data lives only in the cloud** (a claude.ai routine, a web service): it cannot reach this PC. Something on this PC fetches it and writes the package, as in road 2.
+5. **Another AI agent** (OpenCode, Aider, Gemini CLI, any AI coding tool besides the three above): connect it so its marble works like the Claude Code one. Read the guide's "Connect an AI agent" in full and follow it; it replaces the island roads above.
 
 Then pick the kind. A `widget` is always calm, so data that can need the user (a site that is down, a failed build) is an `own` island instead: it may turn yellow (`attention`) or red (`alert`), joins the taskbar by itself with no Show tick, and puts its card rows in `items`, `tiles` or `agenda`. The guide's "Kinds of island" and "One example per kind" have both. On an own island, a tile can carry `"tone": "alert"` (something is down or failed) or `"attention"` (the user must act), so the card marks the tile that needs the user; send `"calm"` or leave it out for the rest. A widget's tiles never take a tone, and the dock refuses one.
 

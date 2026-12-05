@@ -782,7 +782,7 @@ fn headline(status: &Status) -> Option<&str> {
     })
 }
 
-fn known(map: &Map<String, Value>, fields: &[&str], place: &str) -> Result<(), String> {
+pub(crate) fn known(map: &Map<String, Value>, fields: &[&str], place: &str) -> Result<(), String> {
     let Some(field) = map.keys().find(|key| !fields.contains(&key.as_str())) else {
         return Ok(());
     };
@@ -808,7 +808,7 @@ fn title(value: Option<&Value>) -> Result<String, String> {
     }
 }
 
-fn app(value: Option<&Value>) -> Result<Option<String>, String> {
+pub(crate) fn app(value: Option<&Value>) -> Result<Option<String>, String> {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -826,7 +826,7 @@ fn app(value: Option<&Value>) -> Result<Option<String>, String> {
     Ok(Some(name))
 }
 
-fn accent(value: Option<&Value>) -> Result<Rgba, String> {
+pub(crate) fn accent(value: Option<&Value>) -> Result<Rgba, String> {
     let Some(value) = value else {
         return Ok(WHITE);
     };
@@ -843,7 +843,7 @@ fn accent(value: Option<&Value>) -> Result<Rgba, String> {
     Ok(Rgba(channel(16), channel(8), channel(0), 1.0))
 }
 
-fn icon(value: Option<&Value>) -> Result<Option<Arc<Icon>>, String> {
+pub(crate) fn icon(value: Option<&Value>) -> Result<Option<Arc<Icon>>, String> {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -1070,7 +1070,7 @@ fn action(map: &Map<String, Value>, place: &str) -> Result<Action, String> {
     }
 }
 
-fn link(value: &Value) -> Result<String, String> {
+pub(crate) fn link(value: &Value) -> Result<String, String> {
     let rule = "open takes a web link that starts with https:// or http://; the dock never opens a file or a program";
     let Some(text) = value.as_str() else {
         return Err(rule.into());
@@ -1942,7 +1942,7 @@ mod tests {
     #[test]
     fn the_guide_examples_pass_the_rules() {
         let guide = include_str!("../../../GUIDELINES.md");
-        let section = guide.split("## Build an island").nth(1).unwrap();
+        let section = guide.split("## Build an island").nth(1).unwrap().split("## Connect an AI agent").next().unwrap();
         let blocks: Vec<&str> = section.split("```json").skip(1).filter_map(|block| block.split("```").next()).collect();
         assert_eq!(blocks.len(), 7);
         for block in blocks {

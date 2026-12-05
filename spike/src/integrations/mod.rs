@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod claude;
 pub mod clocks;
 pub mod codex;
+pub mod connected;
 pub mod custom;
 pub mod demo;
 pub mod feedback;

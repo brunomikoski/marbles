@@ -2185,16 +2185,7 @@ fn a_real_claude_code_run_goes_from_working_to_done() {
     std::fs::write(check.folder.join("note.txt"), "marbles").unwrap();
     let settings = check.folder.join("hooks.json");
     std::fs::write(&settings, json!({ "hooks": hooks }).to_string()).unwrap();
-    let mut claude = Command::new(on_path("claude"));
-    for (key, _) in std::env::vars_os() {
-        let key_text = key.to_string_lossy();
-        if key_text.starts_with("CLAUDE") || key_text.starts_with("ANTHROPIC") {
-            claude.env_remove(key);
-        }
-    }
-    claude
-        .args(["-p", "Read note.txt and reply with its contents only.", "--model", "haiku", "--setting-sources", "project", "--settings"])
-        .arg(&settings);
+    let claude = real_claude("Read note.txt and reply with its contents only.", &settings);
     let row = check.run(&dock, claude, "ran ");
     assert_eq!(row["source"], "Routine", "a headless run is unattended");
 }
@@ -2250,6 +2241,83 @@ fn a_real_antigravity_run_goes_from_working_to_done() {
     assert_eq!(row["status"]["tone"], "Success");
     let said = std::fs::read_to_string(check.folder.join("output.txt")).unwrap();
     assert!(said.contains("violet harbor 4127"), "the hook's PreToolUse answer kept the file from being read: {said}");
+}
+
+fn real_claude(prompt: &str, settings: &std::path::Path) -> Command {
+    let mut claude = Command::new(on_path("claude"));
+    for (key, _) in std::env::vars_os() {
+        let key_text = key.to_string_lossy();
+        if key_text.starts_with("CLAUDE") || key_text.starts_with("ANTHROPIC") {
+            claude.env_remove(key);
+        }
+    }
+    claude.args(["-p", prompt, "--model", "haiku", "--setting-sources", "project", "--settings"]).arg(settings);
+    claude
+}
+
+const ROUTE_CLAUDE: &str = "agent/claude-code";
+
+fn route_hooks(folder: &std::path::Path, ask_before: &str) -> std::path::PathBuf {
+    let adapter = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("agents").join("claude.ps1");
+    let adapter = adapter.to_string_lossy().replace('\\', "/");
+    let mut command = format!("powershell -NoProfile -ExecutionPolicy Bypass -File \"{adapter}\" -Port {PORT}");
+    if !ask_before.is_empty() {
+        command.push_str(&format!(" -AskBefore {ask_before}"));
+    }
+    let group = json!([{ "hooks": [{ "type": "command", "command": command }] }]);
+    let events = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "StopFailure"];
+    let hooks: serde_json::Map<String, Value> = events.iter().map(|event| (event.to_string(), group.clone())).collect();
+    let settings = folder.join("hooks.json");
+    std::fs::write(&settings, json!({ "hooks": hooks }).to_string()).unwrap();
+    settings
+}
+
+fn connect_route(dock: &Dock) {
+    assert_eq!(dock.send("agent/event", json!({ "tool": "Claude Code", "app": "claude.exe" })).code, 0);
+    assert_eq!(dock.run(&["pick", &format!("pin:{ROUTE_CLAUDE}")]).code, 0);
+    assert_eq!(dock.run(&["card", "open", ROUTE_CLAUDE]).code, 0);
+    assert_eq!(dock.run(&["card", "close"]).code, 0, "a shut card keeps the agent in focus without seeing the finished row away");
+}
+
+#[test]
+#[ignore = "runs the real Claude Code CLI on this desktop; run with --include-ignored"]
+fn a_real_claude_code_run_through_the_agent_route_goes_from_working_to_done() {
+    let dock = Dock::start();
+    connect_route(&dock);
+    let check = RealRun::new("claude-route");
+    std::fs::write(check.folder.join("note.txt"), "marbles").unwrap();
+    let settings = route_hooks(&check.folder, "");
+    let row = check.run(&dock, real_claude("Read note.txt and reply with its contents only.", &settings), "done");
+    assert_eq!(row["status"]["tone"], "Success");
+}
+
+#[test]
+#[ignore = "runs the real Claude Code CLI on this desktop; run with --include-ignored"]
+fn a_real_claude_code_tool_call_held_through_the_agent_route_is_allowed_from_the_card() {
+    let dock = Dock::start();
+    connect_route(&dock);
+    let check = RealRun::new("claude-route-ask");
+    let settings = route_hooks(&check.folder, "Bash");
+    let log = check.folder.join("output.txt");
+    let out = std::fs::File::create(&log).unwrap();
+    let mut claude = real_claude("Run the shell command `echo violet-harbor-4127` with Bash, then reply with its output only.", &settings);
+    let mut child = claude.current_dir(&check.folder).stdin(Stdio::null()).stdout(out.try_clone().unwrap()).stderr(out).spawn().unwrap();
+    let asked = |s: &Value| check.row(s)["ask"]["code"].as_str().is_some_and(|code| code.contains("violet-harbor-4127"));
+    let state = dock.within("the permission on the card", Duration::from_secs(90), asked);
+    let row = check.row(&state);
+    assert_eq!(row["status"]["tone"], "Attention");
+    assert_eq!(row["ask"]["options"], json!(["Allow", "Deny"]));
+    let key = row["key"].as_str().expect("the row has a key").to_string();
+    let answered: Value = serde_json::from_str(&dock.run(&["press", &key, "0"]).out).unwrap();
+    assert_eq!(answered["card"]["result"], "Allow");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the run took over 2 minutes");
+        thread::sleep(Duration::from_millis(100));
+    }
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(said.contains("violet-harbor-4127"), "the allowed command ran: {said}");
+    dock.within("the row to show the run finished", Duration::from_secs(15), |s| check.row(s)["status"]["tone"] == "Success");
 }
 
 fn numbers(value: &Value) -> Vec<i64> {
