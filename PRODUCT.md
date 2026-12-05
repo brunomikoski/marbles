@@ -27,7 +27,7 @@ Marbles (`Marbles.exe`, `marbles-cli`, marbles.bar) puts the empty taskbar to wo
 2. Shaped by your own agent: ask your AI client for a marble. No widget store.
 3. Your tools, your subscriptions, your machine: no API key, no extra plan, no tokens spent to watch.
 4. Light enough to forget: native Rust, no browser engine.
-5. The last 20%: answers "why pay when I could build it?" in the FAQ, never as a headline.
+5. The last 20%: answers "why download this when I could vibe-code my own?" in the FAQ, never as a headline.
 
 Claims:
 
