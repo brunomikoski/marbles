@@ -9,6 +9,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 - Connect any other AI agent, such as OpenCode, Aider or Gemini CLI. Ask your own AI to "connect OpenCode to Marbles": it reads how Marbles works, writes a small adapter for that tool, and the tool gets its own marble that works like Claude's: working, the current step, done, and questions you answer from the taskbar when the tool can wait for an answer. If the tool keeps running but stops reporting, say after an update changed its hooks, its marble says "Stopped reporting", and "Fix it" copies a prompt for your AI to repair the connection.
 - Answer every Claude Code question from the taskbar, not just one at a time. When Claude asks several questions at once, the card shows them in turn, "Question 1 of 3" and so on, and moves to the next as you pick. A question that takes more than one answer gets toggle buttons that show a tick when picked, plus a Next or Send button. Claude gets all your answers together, just as if you had answered in Claude Code.
 
+### Changed
+
+- Marbles stay where you put them when the taskbar fills up. The calmest ones shrink to circles in place, and the one that needs you keeps its words. Before, the calmest jumped to another free part of the taskbar, or to another screen, to keep its text, so marbles changed places as apps opened. A marble now moves only when even circles don't fit, and leaves for another screen only when its own taskbar has no room for it at all.
+
 ### Fixed
 
 - Marbles catch up when your PC wakes from sleep: they fetch right away, and anything that failed while the network was down is tried again the moment you are back online, instead of waiting up to 30 minutes.

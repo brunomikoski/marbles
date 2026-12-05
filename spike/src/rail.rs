@@ -399,16 +399,12 @@ impl App {
         Ok(Want { place, new, roomy, full, need, least: rail.capsule, rank: status.rank() })
     }
 
-    fn squeezed(&self, at: usize, status: &Status) -> Result<bool> {
+    fn homeless(&self, at: usize) -> bool {
         let lane = &self.lanes[at];
         if self.rails[lane.rail].fullscreen {
-            return Ok(false);
+            return false;
         }
-        let Some(seat) = lane.seat else {
-            return Ok(true);
-        };
-        let (_, full) = self.widths(at, status)?;
-        Ok(seat.length + 0.5 < full)
+        lane.seat.is_none()
     }
 
     fn fits_home(&self, at: usize, statuses: &[Status]) -> Result<bool> {
@@ -427,7 +423,7 @@ impl App {
             wants.push(self.want(other, home, &statuses[other], length)?);
         }
         let seats = spot::settle(&rail.open_spans(), &wants, morph::SPACE * rail.bar.scale);
-        Ok(seats.iter().zip(&wants).all(|(seat, want)| seat.is_some_and(|seat| seat.length + 0.5 >= want.full)))
+        Ok(seats.iter().all(Option::is_some))
     }
 
     fn haven(&self, at: usize, statuses: &[Status]) -> Result<Option<Spot>> {
@@ -474,18 +470,13 @@ impl App {
             self.lanes[at].visit = None;
             return Ok(true);
         }
-        let mut squeezed = Vec::new();
-        for (at, status) in statuses.iter().enumerate() {
-            if self.squeezed(at, status)? {
-                squeezed.push(at);
-            }
-        }
-        squeezed.sort_by_key(|&at| Reverse(statuses[at].rank()));
-        for at in squeezed {
+        let mut homeless: Vec<usize> = (0..statuses.len()).filter(|&at| self.homeless(at)).collect();
+        homeless.sort_by_key(|&at| Reverse(statuses[at].rank()));
+        for at in homeless {
             let Some(spot) = self.haven(at, statuses)? else {
                 continue;
             };
-            note!("{} has no room for its text on its taskbar, so it visits {}", self.lanes[at].key(), spot.bar);
+            note!("{} has no room on its taskbar, even round, so it visits {}", self.lanes[at].key(), spot.bar);
             self.lanes[at].visit = Some(spot);
             return Ok(true);
         }

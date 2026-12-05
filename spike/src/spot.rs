@@ -141,42 +141,14 @@ impl Rows<'_> {
         fits(self.free[k], &starts, &ends, |at| self.size(at), self.space)
     }
 
-    fn room(&self, at: usize, from: usize, to: usize) -> bool {
-        let mut homes = self.homes.clone();
-        homes[at] = Some((to, to < from));
-        let starts = group(&homes, &self.order, to, false);
-        let ends = group(&homes, &self.order, to, true);
-        if starts.iter().chain(&ends).any(|&other| self.round[other]) {
-            return false;
-        }
-        fits(self.free[to], &starts, &ends, |other| self.wants[other].need, self.space)
-    }
-
-    fn haven(&self, at: usize, from: usize) -> Option<usize> {
-        let mut near: Vec<usize> = (0..self.free.len()).filter(|&to| to != from).collect();
-        near.sort_by(|a, b| apart(self.free, from, *a).total_cmp(&apart(self.free, from, *b)));
-        near.into_iter().find(|&to| self.room(at, from, to))
-    }
-
     fn make_room(&mut self) {
-        'crowded: while let Some(k) = (0..self.free.len()).find(|&k| !self.fits(k)) {
+        for k in 0..self.free.len() {
             let (starts, ends) = self.members(k);
-            let queue = folding(self.wants, &starts, &ends);
-            for &at in &queue {
+            for at in folding(self.wants, &starts, &ends) {
                 if self.fits(k) {
-                    continue 'crowded;
-                }
-                if let Some(to) = self.haven(at, k) {
-                    self.homes[at] = Some((to, to < k));
-                    for &other in &queue {
-                        self.round[other] = false;
-                    }
-                    continue 'crowded;
+                    break;
                 }
                 self.round[at] = true;
-            }
-            if !self.fits(k) {
-                return;
             }
         }
     }
@@ -217,9 +189,8 @@ fn refuge(free: &[(f32, f32)], from: usize, tried: &[usize]) -> Home {
 // tray. One just arriving goes there only while every island in that stretch keeps its usual size; otherwise it
 // takes the outer side of the group at the tray end of the nearest stretch where all keep theirs. When even round
 // islands overflow a stretch, the innermost moves to the nearest stretch it has not tried. When a stretch has no
-// room for every island's text, its calmest island (the innermost among equals) moves to the nearest stretch that
-// has room for its text and has nobody round, or else goes round, until the rest fit. One that moves away gives
-// back the text of those that went round before it. Room is judged on `need`,
+// room for every island's text, its islands go round where they are, the calmest first and the innermost among
+// equals, until the rest fit, so a crowded taskbar never moves an island for its text. Room is judged on `need`,
 // the widest an island's text has been while it is busy, so a changing step text does not send others back and
 // forth. A stretch where nobody went round shows its islands roomy when they all fit.
 pub fn settle(free: &[(f32, f32)], wants: &[Want], space: f32) -> Vec<Option<Seat>> {
@@ -433,12 +404,16 @@ mod tests {
     }
 
     #[test]
-    fn a_tight_row_sends_its_innermost_where_it_keeps_its_text() {
+    fn a_tight_row_goes_round_where_it_is() {
         let free = [(100.0, 400.0), (900.0, 1040.0)];
         let seats = settle(&free, &[loose(120.0), loose(80.0)], SPACE);
-        assert_eq!(at(&seats), [(280.0, 120.0), (960.0, 80.0)], "it moves to the end facing its stretch");
+        assert_eq!(at(&seats), [(908.0, 40.0), (960.0, 80.0)], "the innermost goes round by the tray though the other stretch has room");
         let seats = settle(&free, &[loose(120.0), loose(80.0), loose(90.0)], SPACE);
-        assert_eq!(at(&seats), [(188.0, 120.0), (320.0, 80.0), (950.0, 90.0)]);
+        assert_eq!(
+            at(&seats),
+            [(280.0, 120.0), (948.0, 40.0), (1000.0, 40.0)],
+            "only when even round ones overflow does the innermost move"
+        );
     }
 
     #[test]
@@ -449,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn a_crowded_stretch_sends_its_calmest_island_where_it_keeps_its_text() {
+    fn a_crowded_stretch_rounds_its_calmest_island_where_it_is() {
         let wants = [
             placed(100.0, false, 380.0),
             placed(500.0, false, 350.0),
@@ -458,29 +433,13 @@ mod tests {
             placed(3400.0, true, 300.0),
             placed(3480.0, true, 56.0),
         ];
-        let seats = settle(&[(0.0, 1300.0), (2500.0, 3500.0)], &wants, SPACE);
-        assert_eq!(
-            at(&seats),
-            [(0.0, 380.0), (392.0, 350.0), (2500.0, 370.0), (3062.0, 370.0), (1000.0, 300.0), (3444.0, 56.0)],
-            "the calm one leaves for the stretch before and the working ones keep their place and text"
-        );
-        let seats = settle(&[(0.0, 800.0), (2500.0, 3500.0)], &wants, SPACE);
-        assert_eq!(
-            at(&seats),
-            [(0.0, 380.0), (392.0, 350.0), (2500.0, 370.0), (3010.0, 370.0), (3392.0, 40.0), (3444.0, 56.0)],
-            "with no room for it anywhere, it goes round instead"
-        );
-    }
-
-    #[test]
-    fn an_island_that_went_round_gets_its_text_back_when_a_busier_one_moves_away() {
-        let wants = [loose(210.0), working(loose(180.0)), working(loose(170.0))];
-        let seats = settle(&[(0.0, 200.0), (300.0, 700.0)], &wants, SPACE);
-        assert_eq!(
-            at(&seats),
-            [(308.0, 210.0), (20.0, 180.0), (530.0, 170.0)],
-            "the calm one has nowhere to go, the working one moves, and that leaves room for the calm one's text"
-        );
+        for free in [[(0.0, 1300.0), (2500.0, 3500.0)], [(0.0, 800.0), (2500.0, 3500.0)]] {
+            assert_eq!(
+                at(&settle(&free, &wants, SPACE)),
+                [(0.0, 380.0), (392.0, 350.0), (2500.0, 370.0), (3010.0, 370.0), (3392.0, 40.0), (3444.0, 56.0)],
+                "the calm one goes round in its place, with room for its text in the stretch before ({free:?}) or not"
+            );
+        }
     }
 
     #[test]
