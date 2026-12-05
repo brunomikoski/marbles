@@ -214,6 +214,23 @@ impl Refreshers {
         self.running.is_some()
     }
 
+    pub fn woke(&mut self, now: Instant) {
+        for plan in self.plans.values_mut() {
+            plan.failures = 0;
+            plan.next = now;
+        }
+    }
+
+    pub fn back_online(&mut self, now: Instant) -> bool {
+        let mut retried = false;
+        for plan in self.plans.values_mut().filter(|plan| plan.failures > 0) {
+            plan.failures = 0;
+            plan.next = now;
+            retried = true;
+        }
+        retried
+    }
+
     pub fn wait(&self, on_dock: &[String], now: Instant) -> Option<Duration> {
         if self.running.is_some() {
             return None;
@@ -622,6 +639,25 @@ mod tests {
         refreshers.learn(Vec::new(), now);
         assert!(refreshers.fields(ID).is_none(), "a deleted package takes its refresher with it");
         assert_eq!(refreshers.hint(ID), None);
+    }
+
+    #[test]
+    fn a_failed_script_runs_again_when_the_pc_wakes_or_gets_back_online() {
+        let now = Instant::now();
+        let mut refreshers = refreshers();
+        refreshers.learn(declared(SCRIPT, Duration::ZERO), now);
+        refreshers.keep(ID, now).unwrap();
+        refreshers.due(&on_dock(), now);
+        report(&refreshers, Err("offline".into()));
+        refreshers.landed(now);
+        assert_eq!(refreshers.wait(&on_dock(), now), Some(minutes(120)));
+        assert!(refreshers.back_online(now));
+        assert_eq!(refreshers.due(&on_dock(), now), Some((ID.to_string(), PathBuf::from(SCRIPT))));
+        report(&refreshers, Ok(()));
+        refreshers.landed(now);
+        assert!(!refreshers.back_online(now), "a script that worked waits for its next turn");
+        refreshers.woke(now);
+        assert_eq!(refreshers.due(&on_dock(), now), Some((ID.to_string(), PathBuf::from(SCRIPT))), "waking runs it at once");
     }
 
     #[test]

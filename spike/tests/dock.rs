@@ -4,16 +4,17 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::windows::fs::OpenOptionsExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SetWindowPos, GW_HWNDPREV,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    FindWindowExW, FindWindowW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SetWindowPos,
+    GW_HWNDPREV, PBT_APMRESUMEAUTOMATIC, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_APP, WM_POWERBROADCAST,
 };
 
 const PORTS: std::ops::RangeInclusive<u16> = 47831..=47850;
@@ -22,6 +23,7 @@ const LINGER: Duration = Duration::from_secs(30);
 const DESKTOP: &str = "claude/event?entry=claude-desktop&host=local_test&attended=1&pid=";
 const ASK: &str = "claude/ask?entry=claude-desktop&host=local_test&attended=1&pid=";
 const CLI_ASK: &str = "claude/ask?entry=cli&host=&attended=1&pid=";
+const ONLINE_MSG: u32 = WM_APP + 9;
 
 static ONE_DOCK: Mutex<()> = Mutex::new(());
 static PORT: Port = Port(OnceLock::new());
@@ -1099,6 +1101,73 @@ fn serve_calendar(events: &[(&str, u64, &str)]) -> String {
         }
     });
     format!("http://127.0.0.1:{port}/day.ics")
+}
+
+fn serve_failing() -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port for the failing stand-in");
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = asked.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                continue;
+            };
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request);
+            counter.fetch_add(1, Ordering::SeqCst);
+            let _ = stream.write_all(
+                b"HTTP/1.1 503 Service Unavailable
+Content-Length: 0
+Connection: close
+
+",
+            );
+        }
+    });
+    (format!("http://127.0.0.1:{port}/day.ics"), asked)
+}
+
+fn main_window(pid: u32) -> HWND {
+    let mut after = None;
+    loop {
+        let hwnd = unsafe { FindWindowExW(None, after, w!("IslandSpike"), PCWSTR::null()) }.expect("the dock's own window");
+        after = Some(hwnd);
+        let mut owner = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+        if owner == pid {
+            return hwnd;
+        }
+    }
+}
+
+fn asked_again(asked: &AtomicUsize, before: usize, what: &str) -> usize {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while asked.load(Ordering::SeqCst) <= before {
+        assert!(Instant::now() < deadline, "no fetch within 5 s of {what}");
+        thread::sleep(Duration::from_millis(50));
+    }
+    thread::sleep(Duration::from_millis(500));
+    asked.load(Ordering::SeqCst)
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_failed_fetch_is_tried_again_when_the_pc_wakes_or_gets_back_online() {
+    let dock = Dock::start();
+    let (link, asked) = serve_failing();
+    let run = dock.run(&["settings", "calendar", &json!({ "links": [link] }).to_string()]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.run(&["pick", "show:calendar"]);
+    let failed = asked_again(&asked, 0, "the calendar showing");
+    let window = main_window(dock.island.id());
+    unsafe { PostMessageW(Some(window), ONLINE_MSG, WPARAM(0), LPARAM(0)) }.unwrap();
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(asked.load(Ordering::SeqCst), failed, "losing the network fetches nothing");
+    unsafe { PostMessageW(Some(window), ONLINE_MSG, WPARAM(1), LPARAM(0)) }.unwrap();
+    let failed = asked_again(&asked, failed, "the PC getting back online");
+    unsafe { PostMessageW(Some(window), WM_POWERBROADCAST, WPARAM(PBT_APMRESUMEAUTOMATIC as usize), LPARAM(0)) }.unwrap();
+    asked_again(&asked, failed, "the PC waking from sleep");
 }
 
 #[test]
@@ -2381,6 +2450,44 @@ fn an_island_moves_to_another_screen_s_taskbar_and_opens_its_card_there() {
     assert_eq!(run.code, 0, "{}", run.err);
     let state = dock.wait_for("the island back in the row", |s| s["bars"][1]["shown"] == false);
     assert_eq!(island(&state, "calendar")["bar"], bars[0]["id"]);
+}
+
+fn calendar_card_width(dock: &Dock) -> f64 {
+    assert_eq!(dock.run(&["card", "open", "calendar"]).code, 0);
+    let state = dock.wait_for("the calendar card", |s| s["card"]["open"] == true && s["card"]["rect"].is_array());
+    let card = numbers(&state["card"]["rect"]);
+    dock.run(&["card", "close"]);
+    dock.wait_for("the calendar card closed", |s| s["card"]["open"] == false);
+    (card[2] - card[0]) as f64
+}
+
+fn calendar_height(state: &Value) -> f64 {
+    let rect = rect_of(state, "calendar");
+    (rect[3] - rect[1]) as f64
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_marble_and_its_card_take_the_scale_of_the_screen_they_are_on() {
+    let dock = Dock::start();
+    let state = with_calendar(&dock);
+    let bars = state["bars"].as_array().cloned().unwrap_or_default();
+    if bars.len() < 2 || bars[0]["scale"] == bars[1]["scale"] {
+        eprintln!("skipped: needs two taskbars on screens at different scales");
+        return;
+    }
+    let ratio = bars[1]["scale"].as_f64().unwrap() / bars[0]["scale"].as_f64().unwrap();
+    let first = (calendar_height(&state), calendar_card_width(&dock));
+    let run = dock.run(&["move", "calendar", "60", "1"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the calendar on the second taskbar", |s| island(s, "calendar")["bar"] == bars[1]["id"]);
+    let second = (calendar_height(&state), calendar_card_width(&dock));
+    assert!((second.0 - first.0 * ratio).abs() <= 1.0, "the marble is {} px tall at {ratio} times {} px", second.0, first.0);
+    assert!((second.1 - first.1 * ratio).abs() <= 2.0, "the card is {} px wide at {ratio} times {} px", second.1, first.1);
+    let run = dock.run(&["move", "calendar", "auto"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state = dock.wait_for("the calendar back on the first taskbar", |s| island(s, "calendar")["bar"] == bars[0]["id"]);
+    assert_eq!((calendar_height(&state), calendar_card_width(&dock)), first, "back home, it is its first size again");
 }
 
 #[test]

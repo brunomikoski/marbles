@@ -5,16 +5,21 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::NetworkManagement::IpHelper::{CancelMibChangeNotify2, NotifyNetworkConnectivityHintChange};
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
     WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
     WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_DECOMPRESSION, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetTimer};
+use windows::Win32::Networking::WinSock::{
+    NetworkConnectivityLevelHintConstrainedInternetAccess, NetworkConnectivityLevelHintInternetAccess, NL_NETWORK_CONNECTIVITY_HINT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetTimer, WM_APP};
 
 use crate::{App, FETCH_TIMER};
 
+pub const ONLINE_MSG: u32 = WM_APP + 9;
 const FLOOR: Duration = Duration::from_secs(60);
 const CEILING: Duration = Duration::from_secs(30 * 60);
 const BODY_LIMIT: usize = 32 << 20;
@@ -90,6 +95,51 @@ impl Schedule {
     pub fn wait(&self, now: Instant) -> Option<Duration> {
         self.plans.values().filter(|plan| plan.wanted && !plan.flying).map(|plan| plan.next.saturating_duration_since(now)).min()
     }
+
+    pub fn woke(&mut self, now: Instant) {
+        for plan in self.plans.values_mut() {
+            plan.failures = 0;
+            plan.next = now;
+        }
+    }
+
+    pub fn back_online(&mut self, now: Instant) -> bool {
+        let mut retried = false;
+        for plan in self.plans.values_mut().filter(|plan| plan.failures > 0) {
+            plan.failures = 0;
+            plan.next = now;
+            retried = true;
+        }
+        retried
+    }
+}
+
+struct Online(HANDLE);
+
+impl Online {
+    fn watch(hwnd: HWND) -> Option<Online> {
+        let mut handle = HANDLE::default();
+        let context = hwnd.0 as *const c_void;
+        if let Err(e) = unsafe { NotifyNetworkConnectivityHintChange(Some(connectivity), Some(context), false, &mut handle) }.ok() {
+            note!("fetch: network changes not followed: {e}");
+            return None;
+        }
+        Some(Online(handle))
+    }
+}
+
+impl Drop for Online {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CancelMibChangeNotify2(self.0);
+        }
+    }
+}
+
+unsafe extern "system" fn connectivity(context: *const c_void, hint: NL_NETWORK_CONNECTIVITY_HINT) {
+    let level = hint.ConnectivityLevel;
+    let online = level == NetworkConnectivityLevelHintInternetAccess || level == NetworkConnectivityLevelHintConstrainedInternetAccess;
+    let _ = PostMessageW(Some(HWND(context as _)), ONLINE_MSG, WPARAM(online as usize), LPARAM(0));
 }
 
 pub struct Fetcher {
@@ -98,12 +148,13 @@ pub struct Fetcher {
     receiver: Receiver<Got>,
     window: isize,
     message: u32,
+    _online: Option<Online>,
 }
 
 impl Fetcher {
     pub fn new(hwnd: HWND, message: u32) -> Self {
         let (sender, receiver) = mpsc::channel();
-        Self { schedule: Schedule::default(), sender, receiver, window: hwnd.0 as isize, message }
+        Self { schedule: Schedule::default(), sender, receiver, window: hwnd.0 as isize, message, _online: Online::watch(hwnd) }
     }
 
     pub fn start(&self, url: String) {
@@ -137,6 +188,25 @@ impl App {
         };
         let delay = after.as_millis().min(TIMER_LIMIT) as u32 + TIMER_SLACK;
         unsafe { SetTimer(Some(self.hwnd), FETCH_TIMER, delay, None) };
+    }
+
+    pub(crate) fn woke(&mut self) -> windows::core::Result<()> {
+        note!("woke from sleep: fetching and running scripts now");
+        let now = Instant::now();
+        self.fetcher.schedule.woke(now);
+        self.refreshers.woke(now);
+        self.refresh()
+    }
+
+    pub(crate) fn back_online(&mut self) -> windows::core::Result<()> {
+        let now = Instant::now();
+        let fetches = self.fetcher.schedule.back_online(now);
+        let scripts = self.refreshers.back_online(now);
+        if !fetches && !scripts {
+            return Ok(());
+        }
+        note!("back online: trying again what failed");
+        self.refresh()
     }
 
     pub(crate) fn landed(&mut self) -> windows::core::Result<()> {
@@ -358,6 +428,36 @@ mod tests {
         assert_eq!(schedule.wait(now), Some(Duration::from_secs(300)));
         let later = now + Duration::from_secs(30);
         assert!(schedule.due(&[fetch("https://a", 60)], later).is_empty());
+    }
+
+    #[test]
+    fn waking_from_sleep_makes_every_fetch_due_at_once() {
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        schedule.due(&[fetch("https://a", 600), fetch("https://b", 600)], now);
+        schedule.landed("https://a", true, now);
+        schedule.landed("https://b", false, now);
+        let woke = now + Duration::from_secs(5);
+        schedule.woke(woke);
+        let mut due = schedule.due(&[fetch("https://a", 600), fetch("https://b", 600)], woke);
+        due.sort();
+        assert_eq!(due, ["https://a", "https://b"]);
+        schedule.landed("https://b", false, woke);
+        assert_eq!(schedule.wait(woke), Some(Duration::from_secs(1200)), "what failed before the sleep starts its backoff over");
+    }
+
+    #[test]
+    fn getting_back_online_retries_only_what_failed() {
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        schedule.due(&[fetch("https://a", 600), fetch("https://b", 600)], now);
+        schedule.landed("https://a", true, now);
+        schedule.landed("https://b", false, now);
+        let online = now + Duration::from_secs(5);
+        assert!(schedule.back_online(online));
+        assert_eq!(schedule.due(&[fetch("https://a", 600), fetch("https://b", 600)], online), ["https://b"]);
+        schedule.landed("https://b", true, online);
+        assert!(!schedule.back_online(online), "nothing failed, so nothing is fetched again");
     }
 
     #[test]

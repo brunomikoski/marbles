@@ -8,6 +8,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 - Answer every Claude Code question from the taskbar, not just one at a time. When Claude asks several questions at once, the card shows them in turn, "Question 1 of 3" and so on, and moves to the next as you pick. A question that takes more than one answer gets toggle buttons that show a tick when picked, plus a Next or Send button. Claude gets all your answers together, just as if you had answered in Claude Code.
 
+### Fixed
+
+- Marbles catch up when your PC wakes from sleep: they fetch right away, and anything that failed while the network was down is tried again the moment you are back online, instead of waiting up to 30 minutes.
+
 ## [0.1.0-dev.3] - 2026-12-04
 
 ### Added
