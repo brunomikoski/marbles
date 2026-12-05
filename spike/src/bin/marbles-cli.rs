@@ -84,9 +84,11 @@ usage:
                                      the row. bar: a taskbar's number or the end of its name,
                                      from `marbles-cli state` (bars). Marbles size themselves.
   marbles-cli pointer down|move <x> <y>
-  marbles-cli pointer up|hold        press, drag and release the pointer at a screen point, or
+  marbles-cli pointer up [<x> <y>]
+  marbles-cli pointer hold           press, drag and release the pointer at a screen point, or
                                      hold it still: drags, merges, splits and pulls a marble off
-                                     the dock as a mouse would
+                                     the dock as a mouse would. While the settings popup is open
+                                     it points there instead: press, drag its scrollbar, release
   marbles-cli shot <file.png> [frames] [ms]
                                      save the island, the open card and the open menu as a PNG,
                                      as the screen shows them, motion included; with frames,
@@ -138,6 +140,7 @@ fn main() -> ExitCode {
         ["move", island, x] => post(&format!("dock/move?island={island}&x={x}"), b""),
         ["move", island, x, bar] => post(&format!("dock/move?island={island}&x={x}&bar={bar}"), b""),
         ["pointer", action @ ("down" | "move"), x, y] => post(&format!("dock/pointer?do={action}&x={x}&y={y}"), b""),
+        ["pointer", "up", x, y] => post(&format!("dock/pointer?do=up&x={x}&y={y}"), b""),
         ["pointer", action @ ("up" | "hold")] => post(&format!("dock/pointer?do={action}"), b""),
         ["send", route] => stdin().and_then(|body| post(route, &body)),
         ["send", route, body] => load(body).and_then(|body| post(route, &body)),

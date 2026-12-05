@@ -13,7 +13,7 @@ use crate::menu::Answer;
 use crate::spot::{Seat, Spot};
 use crate::status::{Item, Part, Section, Status};
 use crate::update;
-use crate::App;
+use crate::{App, CLOSE_MS};
 
 impl App {
     pub(crate) fn control(&mut self, path: &str, body: &[u8]) -> Result<bool> {
@@ -135,6 +135,9 @@ impl App {
     fn pointer(&mut self, query: &str) -> Result<std::result::Result<(), String>> {
         let number = |name: &str| param(query, name).and_then(|text| text.parse::<i32>().ok()).unwrap_or_default();
         let point = POINT { x: number("x"), y: number("y") };
+        if self.sheet.is_open() {
+            return self.point_sheet(query, point);
+        }
         match param(query, "do").as_deref() {
             Some("down") => {
                 let Some(rail) = self.rail_under(point) else {
@@ -149,6 +152,27 @@ impl App {
             Some("up") => self.release(true)?,
             Some("hold") => self.hold()?,
             _ => return Ok(Err("pointer takes down, move, up or hold".into())),
+        }
+        Ok(Ok(()))
+    }
+
+    fn point_sheet(&mut self, query: &str, at: POINT) -> Result<std::result::Result<(), String>> {
+        let (x, y) = self.sheet.local(at);
+        match param(query, "do").as_deref() {
+            Some("down") => {
+                if self.sheet.press(x, y, true)? {
+                    self.linger(CLOSE_MS);
+                }
+            }
+            Some("move") => self.sheet.hover(x, y)?,
+            Some("up") => {
+                let (x, y) = match param(query, "x") {
+                    Some(_) => (x, y),
+                    None => self.sheet.last_pointer(),
+                };
+                self.sheet_click(x, y)?;
+            }
+            _ => return Ok(Err("while the settings popup is open, pointer takes down, move or up".into())),
         }
         Ok(Ok(()))
     }

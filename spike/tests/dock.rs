@@ -707,6 +707,56 @@ fn widgets_show_tiles_alone_and_stacked_in_one_merged_card() {
     dock.run(&["settings", "close"]);
 }
 
+fn scroll_of(state: &Value) -> f64 {
+    state["settings"]["scroll"]["y"].as_f64().unwrap_or(-1.0)
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_settings_scrollbar_drags_and_pages_with_the_pointer() {
+    let dock = Dock::start();
+    let opened: Value = serde_json::from_str(&dock.run(&["settings", "open", "browse"]).out).unwrap();
+    let scroll = opened["settings"]["scroll"].clone();
+    assert!(scroll.is_object(), "Browse is long enough to scroll: {opened}");
+    let (max, view) = (scroll["max"].as_f64().unwrap(), scroll["view"].as_f64().unwrap());
+    let thumb = numbers(&scroll["thumb"]);
+    let track = numbers(&scroll["track"]);
+    assert!(thumb[2] - thumb[0] >= 12, "the bar takes the pointer wider than it draws: {scroll}");
+    let (x, y) = ((thumb[0] + thumb[2]) / 2, (thumb[1] + thumb[3]) / 2);
+
+    pointer(&dock, "down", Some((x, y)));
+    let held = pointer(&dock, "move", Some((x, y + 60)));
+    assert_eq!(held["settings"]["scroll"]["held"], true, "{held}");
+    let followed = numbers(&held["settings"]["scroll"]["thumb"]);
+    assert!((followed[1] - thumb[1] - 60).abs() <= 1, "the thumb follows the pointer: {thumb:?} to {followed:?}");
+    assert!(scroll_of(&held) > 0.0, "{held}");
+    assert_eq!(scroll_of(&pointer(&dock, "move", Some((x, y + 2000)))), max, "dragged past the end, it stops at the end");
+    assert_eq!(scroll_of(&pointer(&dock, "move", Some((x, y - 2000)))), 0.0, "dragged past the start, it stops at the start");
+    pointer(&dock, "move", Some((x, y + 60)));
+    let released = pointer(&dock, "up", Some((x, y + 60)));
+    assert_eq!(released["settings"]["scroll"]["held"], false, "{released}");
+    let kept = scroll_of(&released);
+    assert_eq!(scroll_of(&pointer(&dock, "move", Some((x, y + 200)))), kept, "once let go, the pointer no longer drags");
+    assert_eq!(scroll_of(&pointer(&dock, "move", Some((x, y - 2000)))), kept);
+
+    let now = numbers(&released["settings"]["scroll"]["thumb"]);
+    pointer(&dock, "down", Some((x, (now[1] + now[3]) / 2)));
+    pointer(&dock, "move", Some((x, y - 2000)));
+    assert_eq!(scroll_of(&pointer(&dock, "up", Some((x, y - 2000)))), 0.0);
+    let paged = pointer(&dock, "down", Some((x, track[3] - 2)));
+    pointer(&dock, "up", Some((x, track[3] - 2)));
+    assert_eq!(scroll_of(&paged), view.min(max), "a press below the thumb turns one page down: {paged}");
+    let back = pointer(&dock, "down", Some((x, track[1] + 2)));
+    pointer(&dock, "up", Some((x, track[1] + 2)));
+    assert_eq!(scroll_of(&back), 0.0, "a press above it turns a page back: {back}");
+
+    let rect = numbers(&opened["settings"]["rect"]);
+    let general = (rect[0] + (rect[2] - rect[0]) * 5 / 6, rect[1] + (thumb[1] - rect[1]) * 2 / 3);
+    pointer(&dock, "down", Some(general));
+    let tab = pointer(&dock, "up", Some(general));
+    assert_eq!(tab["settings"]["target"], "general", "a press on a tab still opens it: {tab}");
+}
+
 fn shown(state: &Value, id: &str) -> bool {
     state["visible"].as_array().is_some_and(|lanes| lanes.iter().any(|lane| lane.as_array().is_some_and(|ids| ids.contains(&json!(id)))))
 }

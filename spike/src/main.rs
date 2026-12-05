@@ -1889,7 +1889,7 @@ unsafe extern "system" fn sheet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             let (x, y) = point_of(lparam);
             with_app(|app| {
-                if app.sheet.press(x, y) {
+                if app.sheet.press(x, y, msg == WM_LBUTTONDOWN)? {
                     app.linger(CLOSE_MS);
                 }
                 Ok(())
@@ -1899,6 +1899,13 @@ unsafe extern "system" fn sheet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
         WM_LBUTTONUP => {
             let (x, y) = point_of(lparam);
             with_app(|app| app.sheet_click(x, y));
+            return LRESULT(0);
+        }
+        WM_CAPTURECHANGED => {
+            with_app(|app| {
+                app.sheet.let_go();
+                Ok(())
+            });
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {

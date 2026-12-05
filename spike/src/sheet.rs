@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use windows::core::{Interface, Result};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_BACK, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_BACK, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_SHOWWINDOW, SW_HIDE,
 };
@@ -56,6 +56,12 @@ const SHARP: f32 = 0.985;
 const LONGEST_FRAME: f32 = 0.034;
 const FLAT: Frame = Frame { edge: Edge::Bottom, depth: 0.0 };
 const SEARCH_THRESHOLD: usize = 6;
+const BAR_THIN: f32 = 3.0;
+const BAR_WIDE: f32 = 6.0;
+const BAR_EDGE: f32 = 3.0;
+const BAR_REACH: f32 = 12.0;
+const BAR_PAD: f32 = 6.0;
+const BAR_SHORTEST: f32 = 24.0;
 
 const INK3: Rgba = Rgba(0.922, 0.922, 0.961, 0.48);
 const LIGHT_INK3: Rgba = Rgba(0.059, 0.078, 0.110, 0.44);
@@ -283,6 +289,11 @@ pub struct SettingsSheet {
     body_h: f32,
     content_h: f32,
     scroll_y: f32,
+    drawn: Spring,
+    bar: Spring,
+    held: Option<f32>,
+    over_bar: bool,
+    pointer: Vector2,
     rect: Rect,
     anchor: Vector2,
     region: RECT,
@@ -325,6 +336,11 @@ impl SettingsSheet {
             body_h: 0.0,
             content_h: 0.0,
             scroll_y: 0.0,
+            drawn: Spring::new(0.0, 0.36, 1.0),
+            bar: Spring::new(BAR_THIN, 0.3, 1.0),
+            held: None,
+            over_bar: false,
+            pointer: Vector2::new(0.0, 0.0),
             rect: Rect { x: 0.0, y: 0.0, w: ISLAND_WIDTH, h: 120.0 },
             anchor: Vector2::new(0.0, 0.0),
             region: RECT::default(),
@@ -443,6 +459,8 @@ impl SettingsSheet {
             self.h = Spring::new(SEED.Y, 0.48, 0.8);
             self.h.to(rect.h, 0.48, 0.8);
             self.fade = Spring::new(0.0, 0.28, 1.0);
+            self.over_bar = false;
+            self.bar.snap(BAR_THIN);
             self.show_at = Some(self.clock + SHOW_AFTER_MS * TEMPO / 1000.0);
             self.shrink_at = None;
             self.want = true;
@@ -501,6 +519,7 @@ impl SettingsSheet {
         if !self.want {
             return;
         }
+        self.let_go();
         self.want = false;
         self.show_at = None;
         if let Some(ui) = &self.ui {
@@ -533,7 +552,14 @@ impl SettingsSheet {
     }
 
     pub fn busy(&self) -> bool {
-        self.dirty || self.show_at.is_some() || self.shrink_at.is_some() || self.w.moving() || self.h.moving() || self.fade.moving()
+        self.dirty
+            || self.show_at.is_some()
+            || self.shrink_at.is_some()
+            || self.w.moving()
+            || self.h.moving()
+            || self.fade.moving()
+            || self.bar.moving()
+            || self.drawn.moving()
     }
 
     pub fn tick(&mut self) -> Result<()> {
@@ -554,14 +580,20 @@ impl SettingsSheet {
             self.w.to(0.0, 0.30, 0.92);
             self.h.to(0.0, 0.30, 0.92);
         }
+        let sliding = self.bar.moving() || self.drawn.moving();
         self.w.step(dt);
         self.h.step(dt);
         self.fade.step(dt);
+        self.bar.step(dt);
+        self.drawn.step(dt);
         if !self.want && !self.busy() {
             self.hide();
             self.view = None;
             self.clear_body()?;
             return Ok(());
+        }
+        if sliding {
+            self.apply_scroll()?;
         }
         self.draw()
     }
@@ -570,11 +602,17 @@ impl SettingsSheet {
         if !self.want {
             return Ok(());
         }
+        self.pointer = Vector2::new(x, y);
         let p = Vector2::new(x / self.scale, y / self.scale);
         let inside = self.rect.contains(p);
         if let Some(ui) = &self.ui {
             ui.shell.hover(inside.then_some(Vector2::new(x, y)))?;
         }
+        if let Some(grip) = self.held {
+            return self.drag(p.Y - self.rect.y - self.body_top - grip);
+        }
+        self.over_bar = self.on_bar(p);
+        self.widen();
         let hit = self.hit_index(x, y);
         if hit == self.hot {
             return Ok(());
@@ -583,20 +621,65 @@ impl SettingsSheet {
         self.update_hover()
     }
 
-    pub fn press(&mut self, x: f32, y: f32) -> bool {
+    pub fn press(&mut self, x: f32, y: f32, left: bool) -> Result<bool> {
         if !self.want {
-            return false;
+            return Ok(false);
         }
+        self.pointer = Vector2::new(x, y);
         let p = Vector2::new(x / self.scale, y / self.scale);
-        if self.rect.contains(p) {
-            return false;
+        if !self.rect.contains(p) {
+            self.close(true);
+            return Ok(true);
         }
-        self.close(true);
-        true
+        if !left || !self.on_bar(p) {
+            return Ok(false);
+        }
+        let Some(thumb) = thumb(self.body_h, self.content_h, self.drawn.x) else {
+            return Ok(false);
+        };
+        let at = p.Y - self.rect.y - self.body_top;
+        if thumb.holds(at) {
+            self.held = Some(at - thumb.top);
+            self.scroll_y = self.drawn.x;
+            if let Some(ui) = &self.ui {
+                unsafe { SetCapture(ui.hwnd) };
+            }
+            self.widen();
+            self.apply_scroll()?;
+            return Ok(false);
+        }
+        self.scroll_y = thumb.page(self.scroll_y, at);
+        self.drawn.to(self.scroll_y, 0.36, 1.0);
+        self.wake();
+        self.hot = None;
+        self.update_hover()?;
+        Ok(false)
+    }
+
+    pub fn let_go(&mut self) {
+        if self.held.take().is_none() {
+            return;
+        }
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        self.widen();
+    }
+
+    pub fn local(&self, at: POINT) -> (f32, f32) {
+        ((at.x - self.region.left) as f32, (at.y - self.region.top) as f32)
+    }
+
+    pub fn last_pointer(&self) -> (f32, f32) {
+        (self.pointer.X, self.pointer.Y)
     }
 
     pub fn click(&mut self, x: f32, y: f32) -> SheetAction {
         if !self.want {
+            return SheetAction::None;
+        }
+        if self.held.is_some() {
+            self.let_go();
             return SheetAction::None;
         }
         let Some(index) = self.hit_index(x, y) else {
@@ -756,6 +839,19 @@ impl SettingsSheet {
             Some(View::App { tab }) => ("app", tab.name().to_string()),
             None => ("", String::new()),
         };
+        let scroll = thumb(self.body_h, self.content_h, self.scroll_y).map(|thumb| {
+            let left = r.left + at(self.rect.x + self.rect.w - BAR_REACH);
+            let right = r.left + at(self.rect.x + self.rect.w);
+            let top = self.rect.y + self.body_top;
+            json!({
+                "y": self.scroll_y,
+                "max": thumb.max,
+                "view": self.body_h,
+                "held": self.held.is_some(),
+                "thumb": [left, r.top + at(top + thumb.top), right, r.top + at(top + thumb.top + thumb.h)],
+                "track": [left, r.top + at(top), right, r.top + at(top + self.body_h)],
+            })
+        });
         json!({
             "open": true,
             "mode": mode,
@@ -763,10 +859,12 @@ impl SettingsSheet {
             "rect": rect,
             "search": self.search,
             "notice": self.notice,
+            "scroll": scroll,
         })
     }
 
     fn reset(&mut self) -> Result<()> {
+        self.let_go();
         self.want = false;
         self.show_at = None;
         self.shrink_at = None;
@@ -909,25 +1007,53 @@ impl SettingsSheet {
         self.shared.motion.fade(&active.cast()?, 1.0, 90, 0)
     }
 
-    fn apply_scroll(&self) -> Result<()> {
+    fn on_bar(&self, p: Vector2) -> bool {
+        if self.content_h <= self.body_h {
+            return false;
+        }
+        let reach = Rect { x: self.rect.x + self.rect.w - BAR_REACH, y: self.rect.y + self.body_top, w: BAR_REACH, h: self.body_h };
+        reach.contains(p)
+    }
+
+    fn widen(&mut self) {
+        let to = if self.held.is_some() || self.over_bar { BAR_WIDE } else { BAR_THIN };
+        if self.bar.target() == to {
+            return;
+        }
+        self.bar.to(to, 0.3, 1.0);
+        self.wake();
+    }
+
+    fn drag(&mut self, top: f32) -> Result<()> {
+        let Some(thumb) = thumb(self.body_h, self.content_h, self.scroll_y) else {
+            return Ok(());
+        };
+        let next = thumb.scroll_for(top);
+        if next == self.scroll_y {
+            return Ok(());
+        }
+        self.scroll_y = next;
+        self.apply_scroll()
+    }
+
+    fn apply_scroll(&mut self) -> Result<()> {
+        if self.drawn.target() != self.scroll_y {
+            self.drawn.snap(self.scroll_y);
+        }
         let Some(ui) = &self.ui else {
             return Ok(());
         };
         let s = self.scale;
-        ui.body.SetOffset(Vector3::new(0.0, (-self.scroll_y * s).round(), 0.0))?;
-        let max_scroll = (self.content_h - self.body_h).max(0.0);
-        if max_scroll <= 0.0 {
+        ui.body.SetOffset(Vector3::new(0.0, (-self.drawn.x * s).round(), 0.0))?;
+        let Some(thumb) = thumb(self.body_h, self.content_h, self.drawn.x) else {
             ui.scrollbar.SetOpacity(0.0)?;
             return Ok(());
-        }
-        let track_h = (self.body_h - 12.0).max(20.0);
-        let thumb_h = ((self.body_h / self.content_h) * track_h).clamp(24.0, track_h);
-        let thumb_y = 6.0 + (self.scroll_y / max_scroll) * (track_h - thumb_h);
-        let span = Vector2::new((3.0 * s).round().max(2.0), (thumb_h * s).round());
+        };
+        let span = Vector2::new((self.bar.x * s).round().max(2.0), (thumb.h * s).round());
         ui.scrollbar_geo.SetSize(span)?;
         ui.scrollbar_geo.SetCornerRadius(Vector2::new(span.X / 2.0, span.X / 2.0))?;
         ui.scrollbar.SetSize(span)?;
-        ui.scrollbar.SetOffset(Vector3::new(((self.rect.w - 6.0) * s).round(), (thumb_y * s).round(), 0.0))?;
+        ui.scrollbar.SetOffset(Vector3::new(((self.rect.w - BAR_EDGE) * s).round() - span.X, (thumb.top * s).round(), 0.0))?;
         ui.scrollbar.SetOpacity(1.0)
     }
 
@@ -1856,6 +1982,43 @@ fn make_hover(comp: &Compositor, color: Color) -> Result<(ShapeVisual, Compositi
     Ok((visual, geo, brush))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Thumb {
+    top: f32,
+    h: f32,
+    travel: f32,
+    view: f32,
+    max: f32,
+}
+
+impl Thumb {
+    fn holds(&self, at: f32) -> bool {
+        at >= self.top && at < self.top + self.h
+    }
+
+    fn scroll_for(&self, top: f32) -> f32 {
+        ((top - BAR_PAD) / self.travel * self.max).clamp(0.0, self.max)
+    }
+
+    fn page(&self, scroll: f32, at: f32) -> f32 {
+        if at < self.top {
+            return (scroll - self.view).max(0.0);
+        }
+        (scroll + self.view).min(self.max)
+    }
+}
+
+fn thumb(view: f32, content: f32, scroll: f32) -> Option<Thumb> {
+    let max = content - view;
+    if max <= 0.0 {
+        return None;
+    }
+    let track = (view - BAR_PAD * 2.0).max(20.0);
+    let h = ((view / content) * track).clamp(BAR_SHORTEST, track);
+    let travel = track - h;
+    Some(Thumb { top: BAR_PAD + scroll / max * travel, h, travel, view, max })
+}
+
 fn status_tag(entry: &CatalogEntry) -> &'static str {
     if entry.running {
         return "\u{b7} Running";
@@ -1924,5 +2087,57 @@ mod tests {
         assert_eq!(status_tag(&CatalogEntry { detected: true, running: true, ..base.clone() }), "\u{b7} Running");
         assert_eq!(status_tag(&CatalogEntry { origin: Origin::Package, ..base.clone() }), "\u{b7} Package");
         assert_eq!(status_tag(&CatalogEntry { origin: Origin::Custom, ..base }), "\u{b7} Custom");
+    }
+
+    #[test]
+    fn the_docs_state_the_scrollbar_sizes() {
+        let dock = include_str!("../../DOCK.md");
+        for phrase in [
+            format!("A popup taller than {MAX_BODY_H} px scrolls"),
+            format!(
+                "a {BAR_THIN} px bar at the right edge that takes the pointer {BAR_REACH} px wide and widens to {BAR_WIDE} px under it"
+            ),
+        ] {
+            assert!(dock.contains(&phrase), "DOCK.md no longer says \"{phrase}\": make it match the code");
+        }
+    }
+
+    #[test]
+    fn a_body_that_fits_has_no_scrollbar() {
+        assert_eq!(thumb(300.0, 300.0, 0.0), None);
+        assert_eq!(thumb(300.0, 120.0, 0.0), None);
+    }
+
+    #[test]
+    fn a_press_on_the_track_turns_one_page_toward_it_and_stops_at_the_ends() {
+        let bar = thumb(MAX_BODY_H, 1000.0, 200.0).unwrap();
+        assert_eq!(bar.page(200.0, bar.top + bar.h + 1.0), 570.0, "below the thumb, never past the end");
+        assert_eq!(bar.page(200.0, bar.top - 1.0), 0.0, "above the thumb, never before the start");
+        let top = thumb(MAX_BODY_H, 2000.0, 0.0).unwrap();
+        assert_eq!(top.page(0.0, MAX_BODY_H - 1.0), MAX_BODY_H);
+    }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(256))]
+
+            #[test]
+            fn a_dragged_thumb_stays_under_the_pointer_and_inside_its_track(
+                content in (MAX_BODY_H + 1.0)..6000.0f32,
+                pointer in -2000.0..2000.0f32,
+            ) {
+                let start = thumb(MAX_BODY_H, content, 0.0).unwrap();
+                let scroll = start.scroll_for(pointer);
+                prop_assert!((0.0..=start.max).contains(&scroll));
+                let moved = thumb(MAX_BODY_H, content, scroll).unwrap();
+                let reach = BAR_PAD..=BAR_PAD + start.travel;
+                prop_assert!((moved.top - pointer.clamp(*reach.start(), *reach.end())).abs() < 0.01, "{moved:?} for {pointer}");
+                prop_assert!(moved.top + moved.h <= MAX_BODY_H - BAR_PAD + 0.01);
+                prop_assert!(moved.h >= BAR_SHORTEST);
+            }
+        }
     }
 }
