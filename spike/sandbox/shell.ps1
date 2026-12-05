@@ -159,16 +159,26 @@ function Press([byte[]]$keys) {
 
 function Restart-Explorer([string]$name) {
     $old = [Win]::FindWindow('Shell_TrayWnd', [NullString]::Value)
+    $was = (Get-Bar).Rect
     Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
     $watch = [Diagnostics.Stopwatch]::StartNew()
+    $hidden = $null
     while ($true) {
         $h = [Win]::FindWindow('Shell_TrayWnd', [NullString]::Value)
         if ($h -ne [IntPtr]::Zero -and $h -ne $old) { break }
+        if ($null -eq $hidden -and (Find-Stage $dock.Id $was) -eq [IntPtr]::Zero) {
+            $hidden = $watch.Elapsed.TotalSeconds
+            Save-Screen "$name-gap"
+        }
         if ($watch.Elapsed.TotalSeconds -gt 10 -and -not (Get-Process explorer -ErrorAction SilentlyContinue)) { "  Windows did not restart Explorer: starting it"; Start-Process explorer }
         if ($watch.Elapsed.TotalSeconds -gt 30) { "  no new taskbar within 30 s"; break }
         Start-Sleep -Milliseconds 20
     }
     "  new taskbar window {0} {1:N1} s after Explorer was killed" -f $h, $watch.Elapsed.TotalSeconds
+    $line = "FAIL $name-gap: the marbles stayed on the screen with no taskbar under them"
+    if ($null -ne $hidden) { $line = "PASS {0}-gap: the marbles went {1:N2} s after Explorer was killed, {2:N1} s before the new taskbar" -f $name, $hidden, ($watch.Elapsed.TotalSeconds - $hidden) }
+    $line
+    $script:results += $line
     $script:lost = [int]::MaxValue
     Test-Dock $name
     Start-Sleep -Seconds 8

@@ -105,6 +105,8 @@ impl Stage {
     }
 
     pub fn rebuild(&mut self, scale: f32, stem: f32, theme: Theme) -> Result<()> {
+        // Composition closes the card layer if the old shell still holds it when the shell goes.
+        self.shell.content.Children()?.RemoveAll()?;
         self.root.Children()?.RemoveAll()?;
         self.shell = Shell::new(&self.comp, &self.shared, scale, theme)?;
         self.root.Children()?.InsertAtTop(&self.shell.root)?;

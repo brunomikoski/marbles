@@ -7,7 +7,7 @@
 - `Marbles.exe demo` starts on the demo states, `show=<source>` with that source added, `owned` with the taskbar as the window's owner (the other z-order strategy).
 - `fake-claude.sh <step>` posts fake Claude Code hooks to the real dock (usage on its second line).
 - Windows Sandbox tries taskbar layouts without touching the PC: build, then `Start-Process spike\sandbox\island.wsb` and keep its window visible. `run.ps1` walks each layout, saves shots to `sandbox\out\` and shuts the Sandbox down; `sheet.ps1 -Dir spike\sandbox\out -Out spike\sandbox\out\sheet.png` joins them. Sandbox reports quiet time, so nothing pulses there.
-- `shell.wsb` runs `shell.ps1` on the debug build (`cargo build` first): a test dock through three Explorer restarts, Win+D and back, and Start open and closed. Each check needs the island placed on the taskbar, its window above the taskbar and its pixels on the screen; PASS and FAIL lines, shots and the dock's log land in `sandbox\out\shell\`. The Sandbox runs Windows 11 build 26100, not the host's, and is a Remote Desktop session.
+- `shell.wsb` runs `shell.ps1` on the debug build (`cargo build` first): a test dock through three Explorer restarts, Win+D and back, and Start open and closed. Each restart also checks that the marbles leave while there is no taskbar. Each check needs the island placed on the taskbar, its window above the taskbar and its pixels on the screen; PASS and FAIL lines, shots and the dock's log land in `sandbox\out\shell\`. The Sandbox runs Windows 11 build 26100, not the host's, and is a Remote Desktop session.
 
 ## Measured
 
@@ -27,6 +27,9 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 | Win+D and Start, Windows Sandbox (`shell.wsb`) | marbles stay drawn above the taskbar through Show desktop and back; while Start is open the taskbar covers them, and they rise above it within 0.3 s of Start closing | 2026-12-04 |
 | Remote Desktop session (Windows Sandbox, `SM_REMOTESESSION` 1) | marbles on the taskbar 1.1 s after start; `marbles-cli state` answers in 0.7 s at start and under 0.21 s through every restart | 2026-12-04 |
 | Waking from sleep and getting back online, with Windows' messages posted by the test | a fetch that failed goes out again within 0.1 s of each (`a_failed_fetch_is_tried_again_when_the_pc_wakes_or_gets_back_online`) | 2026-12-04 |
+| Sleep and wake, real dock built before the fetch catch-up | marbles back on the taskbar and drawn after waking, by the founder's eye | 2026-12-05 |
+| Explorer restart while the taskbar is gone, Windows Sandbox (`shell.wsb`), three in a row | marbles leave 0.03 to 0.04 s after Explorer is killed (the taskbar's destroy event) and come back 0.4 s after Windows announces the new taskbar, drawn | 2026-12-05 |
+| A taskbar rebuilt for a new scale, or the main taskbar moved to the other screen, simulated in a scratch build on the founder's PC | marbles keep their text and no frame fails; before the fix every frame failed with `RO_E_CLOSED` and the marbles were empty bubbles, as the founder saw when a screen was turned off | 2026-12-05 |
 
 ## Gotchas
 
@@ -57,9 +60,9 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - Left and right taskbars on the real PC; arranging on side and auto-hide taskbars; does hovering keep an auto-hide bar up?
 - Drag, merge, hold-split, pull-off and the Now playing sliders with the real mouse. `marbles-cli pointer` and `slide` skip `WM_LBUTTONDOWN` and capture.
 - A real Desktop Bash permission answered Allow, Always allow and Deny from the card.
-- A monitor joining or leaving; idle cost with islands on two taskbars. Both screens here are fixed, and switching one off moves the founder's windows, so it waits for the founder's OK.
-- A real sleep and wake on the founder's PC: redraw, and fetches catching up once the network is back. The dock test posts Windows' wake and network messages itself.
-- Explorer restarting with two taskbars on the founder's PC. The Sandbox has one screen, and killing Explorer here closes the founder's folder windows.
+- A screen turned off and on again on a build with the 2026-12-05 shell fix. The founder's run that day moved the marbles to the other screen with no text; the fix is proven only in a simulated rebuild. Idle cost with islands on two taskbars.
+- Fetches catching up after a real sleep. The founder's sleep on 2026-12-05 ran a dock built before the catch-up; the dock test posts Windows' wake and network messages itself.
+- Explorer restarting with two taskbars on a build with the 2026-12-05 fixes. In the founder's run that day the marbles floated where the taskbar had been, on a dock already broken by the screen test; the Sandbox has one screen.
 - Start on build 26300. Opening Start on the founder's desktop takes their keyboard focus, so it ran only in the Sandbox (26100).
 - Connecting and disconnecting a real Remote Desktop client. Remote Desktop is off on the founder's PC, and the Sandbox session never disconnects.
 - A real update over an installed build.

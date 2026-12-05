@@ -697,6 +697,16 @@ impl App {
         Ok(())
     }
 
+    pub(crate) fn bar_closed(&mut self, hwnd: HWND) -> Result<()> {
+        let Some(r) = self.rails.iter().position(|rail| rail.bar.hwnd == hwnd) else {
+            return Ok(());
+        };
+        note!("the taskbar on {} closed", self.rails[r].bar.id);
+        let monitor = self.rails[r].bar.monitor;
+        self.hide(r, &monitor)?;
+        self.rails[r].stage.hide()
+    }
+
     pub(crate) fn nudge(&mut self) -> Result<()> {
         self.check_top(TOP_SOON_MS);
         let now = Instant::now();

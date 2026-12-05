@@ -81,12 +81,12 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowRect,
     GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW, PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SetTimer, TranslateMessage, ASFW_ANY, CHILDID_SELF, EVENT_OBJECT_FOCUS, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
-    IDC_ARROW, MA_NOACTIVATE, MSG, OBJID_WINDOW, PBT_APMRESUMEAUTOMATIC, PM_REMOVE, SW_SHOWNORMAL, WA_INACTIVE, WINDOW_EX_STYLE,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_POWERBROADCAST, WM_QUIT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    SetTimer, TranslateMessage, ASFW_ANY, CHILDID_SELF, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_LOCATIONCHANGE,
+    EVENT_SYSTEM_FOREGROUND, IDC_ARROW, MA_NOACTIVATE, MSG, OBJID_WINDOW, PBT_APMRESUMEAUTOMATIC, PM_REMOVE, SW_SHOWNORMAL, WA_INACTIVE,
+    WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CONTEXTMENU, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WNDPROC,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, ContainerVisual};
@@ -321,7 +321,7 @@ struct App {
     seen: POINT,
     handing: Option<Handoff>,
     inbox: Option<Receiver<Letter>>,
-    hooks: [HWINEVENTHOOK; 2],
+    hooks: [HWINEVENTHOOK; 3],
     paused: bool,
     drops: u32,
     nudged: Option<Instant>,
@@ -1548,8 +1548,8 @@ fn open_log() {
     }
 }
 
-fn hook_bar(bar: &Taskbar) -> [HWINEVENTHOOK; 2] {
-    [EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_FOCUS]
+fn hook_bar(bar: &Taskbar) -> [HWINEVENTHOOK; 3] {
+    [EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_FOCUS, EVENT_OBJECT_DESTROY]
         .map(|event| unsafe { SetWinEventHook(event, event, None, Some(on_event), bar.pid(), 0, WINEVENT_OUTOFCONTEXT) })
 }
 
@@ -1598,6 +1598,10 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
         return;
     }
     if object != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 {
+        return;
+    }
+    if event == EVENT_OBJECT_DESTROY {
+        with_app(|app| app.bar_closed(hwnd));
         return;
     }
     with_app(|app| {

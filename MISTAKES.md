@@ -2,6 +2,10 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first. Keep each to the rule and a line of why, and delete it once a test guards it.
 
+## Take what you keep out of a shell before you replace it
+
+Composition closed the card layer that `Stage::rebuild` left inside the old `Shell` when that shell was released. After any rebuild (a screen turned off, a scale or theme change) every frame then failed with `RO_E_CLOSED`, the marbles showed no text, and the dock redrew every frame without end. Empty the old shell's content first, as `popup.rs` and `sheet.rs` already do.
+
 ## Hide the glass through Shell, never its root
 
 `Shell::paint` shows its root only while it rebuilds the geometry, which it does only when the shapes change, and it remembers whether the root is visible. `Stage::hide` once set the root invisible directly, so after a fullscreen game the marbles came back as empty windows, and still did after a quick alt-tab once the cache was fixed, since nothing had changed shape. `Shell::conceal` marks both stale.
