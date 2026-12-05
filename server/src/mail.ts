@@ -1,3 +1,4 @@
+import { installLine } from "./guide";
 import { escape } from "./pages";
 
 export const RELEASES = "https://github.com/brunomikoski/marbles-releases/releases";
@@ -148,7 +149,7 @@ function words(letter: Letter): Words {
 	return {
 		subject: `What's new in Marbles ${version}`,
 		title: `Marbles ${version} is out`,
-		lede: `Marbles hasn't run on your PC for a while. It updates itself when it starts: open it from the Start menu and ${version} arrives on its own. Removed it? Download it again.`,
+		lede: `Marbles hasn't run on your PC for a while. It updates itself when it starts: open it from the Start menu and ${version} arrives on its own. Removed it? Install it again with the line below.`,
 		why: "You get this because you're invited to the Marbles beta and Marbles hasn't run on your PC lately.",
 		marble: `<span style="color:${DONE};font-weight:700;">&#10003;</span>&nbsp;&nbsp;<b style="font-weight:600;">Updated to ${escape(version)}</b>&nbsp;&nbsp;<span style="color:#bcc0c8;">What's new</span>`,
 	};
@@ -177,11 +178,6 @@ function steps(letter: Letter): Step[] {
 	const guide = `${letter.origin}/guide`;
 	const listed = [
 		{
-			lead: "Run the download",
-			rest: `, Marbles-win-Setup.exe. If Windows says "Windows protected your PC", click More info, then Run anyway: Marbles isn't signed with a certificate yet during the beta.`,
-			text: `Run the download, Marbles-win-Setup.exe. If Windows says "Windows protected your PC", click More info, then Run anyway.`,
-		},
-		{
 			lead: "Click Sign in to Marbles",
 			rest: ` on your taskbar and pick Google or email.${password}`,
 			text: `Click Sign in to Marbles on your taskbar and pick Google or email.${passwordText}`,
@@ -207,15 +203,14 @@ export function compose(letter: Letter): Mail {
 	const said = words(letter);
 	const told = news(letter.releases, letter.kind);
 	const listed = steps(letter);
-	const download = `${letter.origin}/download`;
 	return {
 		subject: said.subject,
-		html: page(said, told, listed, letter, said.title, download),
-		text: text(said, told, listed, letter, said.title, download),
+		html: page(said, told, listed, letter, said.title),
+		text: text(said, told, listed, letter, said.title),
 	};
 }
 
-function page(said: Words, told: News, listed: Step[], letter: Letter, title: string, download: string): string {
+function page(said: Words, told: News, listed: Step[], letter: Letter, title: string): string {
 	let preheader = plain(told.lines[0] ?? said.lede);
 	if (letter.kind === "invite") {
 		preheader = said.lede;
@@ -238,8 +233,7 @@ ${brand(letter.origin)}
 <tr><td style="padding:0 0 14px;font:600 36px/1.05 ${DISPLAY};letter-spacing:-0.02em;color:${INK};">${escape(title)}</td></tr>
 <tr><td style="padding:0 0 24px;font:17px/1.55 ${UI};color:${INK2};">${escape(said.lede)}</td></tr>
 <tr><td style="padding:0 0 28px;">${desk(said.marble)}</td></tr>
-<tr><td style="padding:0 0 ${gap(listed)};">${button(download, "Download Marbles")}
-<p style="margin:10px 0 0;font:13px/1.5 ${UI};color:${INK3};">For Windows 11. It installs for you alone, with no admin rights.</p></td></tr>
+<tr><td style="padding:0 0 ${gap(listed)};">${install(letter.origin)}</td></tr>
 ${stepRows(listed)}
 ${newsRows(told)}
 <tr><td style="padding:28px 0 0;border-top:1px solid ${RULE};font:13px/1.6 ${UI};color:${INK3};">${escape(said.why)} We write at most once a month, only when there's a new version. <a href="${letter.stop}" style="color:${INK3};">Stop these emails</a>. Questions? Reply to this email.</td></tr>
@@ -269,6 +263,17 @@ function desk(marble: string): string {
 </tr></table>
 </td></tr>
 </table>`;
+}
+
+const OPEN = "Press the Windows key, type PowerShell and press Enter. Paste this line and press Enter:";
+const FINE = "For Windows 11. It installs for you alone, with no admin rights, and connects Claude Code if you use it.";
+
+function install(origin: string): string {
+	const script = `${origin}/install.ps1`;
+	const line = installLine(origin).replace(script, `<a href="${script}" style="color:${INK};text-decoration:none;">${script}</a>`);
+	return `<p style="margin:0 0 12px;font:16px/1.55 ${UI};color:${INK2};"><b style="font-weight:600;color:${INK};">Install with one line.</b> ${OPEN}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#1c1c1e" style="border-radius:12px;background-color:#1c1c1e;border:1px solid ${RULE};padding:14px 16px;font:15px/1.5 ${MONO};color:${INK};">${line}</td></tr></table>
+<p style="margin:10px 0 0;font:13px/1.5 ${UI};color:${INK3};">${FINE} <a href="${script}" style="color:${INK3};">Read what it runs</a>.</p>`;
 }
 
 function button(href: string, label: string): string {
@@ -310,8 +315,12 @@ ${more}
 </td></tr>`;
 }
 
-function text(said: Words, told: News, listed: Step[], letter: Letter, title: string, download: string): string {
-	const parts = [title, said.lede, `Download Marbles: ${download}`];
+function text(said: Words, told: News, listed: Step[], letter: Letter, title: string): string {
+	const parts = [title, said.lede, `Install Marbles. ${OPEN}
+
+${installLine(letter.origin)}
+
+${FINE} Read what it runs: ${letter.origin}/install.ps1`];
 	if (listed.length > 0) {
 		parts.push(listed.map((step, index) => `${index + 1}. ${step.text}`).join("\n"));
 	}

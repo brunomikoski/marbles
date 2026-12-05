@@ -19,10 +19,10 @@ describe("getting started", () => {
 		}
 	});
 
-	it("puts the download first, on our own address", async () => {
+	it("puts the install line first and the download after it, on our own address", async () => {
 		const page = await (await get("/guide")).text();
-		expect(page).toContain('<a class="get" href="/download">Download Marbles</a>');
-		expect(page.indexOf('href="/download"')).toBeLessThan(page.indexOf("install.ps1"));
+		expect(page).toContain('<a href="/download">Download the installer</a>');
+		expect(page.indexOf(`<pre>irm ${ORIGIN}/install.ps1 | iex</pre>`)).toBeLessThan(page.indexOf('href="/download"'));
 	});
 
 	it("installs with one line from the address it was opened at", async () => {
@@ -43,6 +43,7 @@ describe("getting started", () => {
 		expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
 		expect(script).toContain("releases/latest/download/Marbles-win-Setup.exe");
 		expect(script).toContain("& $cli setup");
+		expect(script.indexOf("VerifiedAndReputablePolicyState")).toBeLessThan(script.indexOf("Invoke-WebRequest"));
 		expect(script).toContain(`Getting started: ${ORIGIN}/guide`);
 		expect(script).not.toContain("{{origin}}");
 		expect(/^[\x09\x0a\x0d\x20-\x7e]*$/.test(script)).toBe(true);

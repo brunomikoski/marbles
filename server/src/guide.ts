@@ -111,8 +111,12 @@ function command(text: string): string {
 	return `<div class="cmd"><pre>${text}</pre><button type="button">Copy</button></div>`;
 }
 
+export function installLine(origin: string): string {
+	return `irm ${origin}/install.ps1 | iex`;
+}
+
 export function guide(origin: string): string {
-	const line = `irm ${origin}/install.ps1 | iex`;
+	const line = installLine(origin);
 	const prompt = `Install Marbles on this PC: run "${line}" in Windows PowerShell, then tell me what it printed.`;
 	const suggest = "Suggest a few marbles for my taskbar that I'd use every day. Ask me what I check often first, and build only the ones I pick. Marbles is the widget bar in my Windows taskbar: run %LOCALAPPDATA%\\Marbles\\current\\marbles-cli.exe guide and read it before you build anything.";
 	return `<!doctype html>
@@ -136,17 +140,16 @@ ${desk}
 <section class="band alt" id="install"><div class="wrap">
 <h2>Install</h2>
 <p class="say">You need Windows 11, the email your invite went to, and some free room on the taskbar beside your app icons. Marbles never covers them.</p>
-<a class="get" href="/download">Download Marbles</a>
+<p class="say">Press the Windows key, type PowerShell and press Enter. Paste this line and press Enter: it installs Marbles, and connects Claude Code if you use it. It's safe to run again, and you can <a href="/install.ps1">read what it runs</a>.</p>
+${command(line)}
 <ol class="steps">
-<li>Run <b>Marbles-win-Setup.exe</b>. If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>. Marbles isn't signed with a certificate yet during the beta.</li>
-<li>A second later the <b>Sign in to Marbles</b> card rises from your taskbar. Pick <b>Sign in with Google</b> and allow calendar access to see your meetings, or <b>Sign in with email</b> and use the password you set from your invite's link. In Do Not Disturb or Focus the card waits: click the Sign in to Marbles marble.</li>
+<li>When it's done, the <b>Sign in to Marbles</b> card rises from your taskbar. Pick <b>Sign in with Google</b> and allow calendar access to see your meetings, or <b>Sign in with email</b> and use the password you set from your invite's link. In Do Not Disturb or Focus the card waits: click the Sign in to Marbles marble.</li>
 <li>Your first marbles grow in: the AI tools found on your PC, your calendar, what's playing, Feedback and <b>Make it yours</b>. Add World clock and Markets from the right-click menu, Show.</li>
 </ol>
+<p class="say">Rather download it? <a href="/download">Download the installer</a> and run <b>Marbles-win-Setup.exe</b>. If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>: Marbles isn't signed with a certificate yet during the beta.</p>
 <h3>Use Claude Code?</h3>
-<p class="say">Once Marbles runs, the Claude marble on your taskbar says <b>Connect</b>. Hover it and pick <b>Connect Claude Code</b>: Marbles saves a backup of Claude's settings, then connects Claude Code and teaches Claude how to build marbles. Your sessions show on the marble from then on.</p>
-<p class="say">Rather use PowerShell? This line installs Marbles and connects Claude Code in one go: press the Windows key, type PowerShell, press Enter and paste it. It's safe to run again.</p>
-${command(line)}
-<p class="say">Or paste this into Claude Code, or the Code tab of the Claude Desktop app:</p>
+<p class="say">Installed from the download? The Claude marble on your taskbar says <b>Connect</b>. Hover it and pick <b>Connect Claude Code</b>: Marbles saves a backup of Claude's settings, then connects Claude Code and teaches Claude how to build marbles. Your sessions show on the marble from then on.</p>
+<p class="say">Claude Code can also install Marbles for you. Paste this into Claude Code, or the Code tab of the Claude Desktop app:</p>
 ${command(prompt)}
 <p class="note">Marbles starts with Windows from then on and updates itself in the background. To stop it starting with Windows, open Marbles Settings, General.</p>
 </div></section>

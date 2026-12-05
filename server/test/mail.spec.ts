@@ -121,13 +121,14 @@ describe("who gets a release email", () => {
 describe("the email", () => {
 	const base = { releases: [{ version: "0.3.0", notes: NOTES }], password: "", stop: `${ORIGIN}/mail/off/x`, origin: ORIGIN };
 
-	it("walks a new tester through download, sign-in and the password link", () => {
+	it("walks a new tester through the install line, sign-in and the password link", () => {
 		const mail = compose({ ...base, kind: "new", password: `${ORIGIN}/password/abc` });
 		expect(mail.subject).toContain("0.3.0");
-		expect(mail.html).toContain(`href="${ORIGIN}/download"`);
+		expect(mail.html).toContain(`irm <a href="${ORIGIN}/install.ps1"`);
+		expect(mail.html).not.toContain(`${ORIGIN}/download`);
 		expect(mail.html).toContain(`href="${ORIGIN}/password/abc"`);
 		expect(mail.html).toContain("Sign in to Marbles");
-		expect(mail.text).toContain(`Download Marbles: ${ORIGIN}/download`);
+		expect(mail.text).toContain(`irm ${ORIGIN}/install.ps1 | iex`);
 		expect(mail.text).toContain(`${ORIGIN}/password/abc`);
 	});
 
@@ -135,7 +136,7 @@ describe("the email", () => {
 		const mail = compose({ ...base, kind: "back" });
 		expect(mail.html).toContain("Updated to 0.3.0");
 		expect(mail.html).not.toContain("/password/");
-		expect(mail.text).not.toContain("1. ");
+		expect(mail.text).not.toMatch(/^1\. /m);
 	});
 
 	it("lists at most six changes and links the rest", () => {
@@ -160,7 +161,8 @@ describe("the email", () => {
 		for (const body of [mail.html, mail.text]) {
 			expect(body).toContain("develop alpha");
 			expect(body).toContain(`${ORIGIN}/password/abc`);
-			expect(body).toContain(`${ORIGIN}/download`);
+			expect(body).toContain(`${ORIGIN}/install.ps1`);
+			expect(body).not.toContain(`${ORIGIN}/download`);
 			expect(body).toContain("Send feedback");
 			expect(body).toContain("What's in this build");
 		}
