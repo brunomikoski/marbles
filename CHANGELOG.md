@@ -16,7 +16,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Fixed
 
 - Marbles catch up when your PC wakes from sleep: they fetch right away, and anything that failed while the network was down is tried again the moment you are back online, instead of waiting up to 30 minutes.
-- Turning a screen off, changing a screen's display scale or switching between light and dark mode no longer leaves the marbles as empty bubbles with no text.
+- Turning a screen off, making the taskbar smaller or larger, changing a screen's display scale or switching between light and dark mode no longer leaves the marbles as empty bubbles with no text.
 - While Windows Explorer restarts, the marbles step away until the new taskbar is back, instead of floating where the taskbar was.
 - Marbles stay on the taskbar while the Start menu is open, instead of disappearing under it.
 - The scrollbar in Settings works with the mouse and touchpad, not only the scroll wheel. Drag it and the list follows, even if the pointer leaves the panel. Click above or below it to move one page. It widens under the pointer so it is easy to hit.

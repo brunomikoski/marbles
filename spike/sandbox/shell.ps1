@@ -292,6 +292,155 @@ function Restart-Explorer([string]$name) {
     Test-Dock "$name-settled"
 }
 
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$ae = [Windows.Automation.AutomationElement]
+$tree = [Windows.Automation.TreeScope]
+
+function Get-Pref([string]$value) { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name $value -ErrorAction SilentlyContinue).$value }
+
+function Get-Thickness {
+    $b = Get-Bar
+    if (-not $b) { return 0 }
+    return $b.Rect.Bottom - $b.Rect.Top
+}
+
+function Wait-Thickness([int]$from, [int]$seconds = 6) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.Elapsed.TotalSeconds -lt $seconds) {
+        if ((Get-Thickness) -ne $from) { return '{0:N2} s' -f $watch.Elapsed.TotalSeconds }
+        Start-Sleep -Milliseconds 50
+    }
+    return 'no change'
+}
+
+function Get-Free {
+    $state = Get-State
+    if (-not $state) { return 'no dock' }
+    return (@($state.bars[0].free) | ForEach-Object { '[' + ($_ -join ',') + ']' }) -join ' '
+}
+
+function Get-Capsule([int]$thick, [double]$scale) {
+    $full = [Math]::Round(32 * $scale, [MidpointRounding]::AwayFromZero)
+    return [Math]::Min($full, $thick - [Math]::Round(8 * $scale, [MidpointRounding]::AwayFromZero))
+}
+
+function Get-Marks($rect) {
+    $width = $rect[2] - $rect[0]
+    $height = $rect[3] - $rect[1]
+    $bmp = New-Object System.Drawing.Bitmap $width, $height
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($rect[0], $rect[1], 0, 0, $bmp.Size)
+    $g.Dispose()
+    $values = New-Object System.Collections.Generic.List[double]
+    for ($x = [int]($width * 0.15); $x -lt [int]($width * 0.85); $x += 2) {
+        for ($y = [int]($height * 0.3); $y -lt [int]($height * 0.7); $y += 2) { $values.Add($bmp.GetPixel($x, $y).GetBrightness()) }
+    }
+    $bmp.Dispose()
+    $sorted = @($values | Sort-Object)
+    $median = $sorted[[int]($sorted.Count / 2)]
+    return @($values | Where-Object { [Math]::Abs($_ - $median) -gt 0.3 }).Count
+}
+
+function Test-Fit([string]$name) {
+    $state = Get-State
+    $bar = Get-Bar
+    $why = @()
+    $seen = @()
+    if (-not $state -or -not $bar) { $why += 'no dock or no taskbar' }
+    else {
+        $thick = $bar.Rect.Bottom - $bar.Rect.Top
+        $want = Get-Capsule $thick $state.bars[0].scale
+        $built = @(Get-Content (Join-Path $run "marbles.$port.log") -ErrorAction SilentlyContinue | Select-String 'capsule=(\d+) px' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
+        $capsule = $script:capsule
+        if ($built.Count -gt 0) { $capsule = $built[-1] }
+        if ($capsule -ne $want) { $why += "the marbles are $capsule px for a $thick px taskbar, not $want px" }
+        foreach ($island in @($state.islands | Where-Object { $_.rect })) {
+            $ids = $island.ids -join '+'
+            if ($island.rect[1] -ne $bar.Rect.Top -or $island.rect[3] -ne $bar.Rect.Bottom) { $why += "$ids spans $($island.rect[1])..$($island.rect[3]), the taskbar $($bar.Rect.Top)..$($bar.Rect.Bottom)" }
+            $marks = Get-Marks $island.rect
+            $seen += "$ids $marks"
+            if ($marks -lt 8) { $why += "$ids is drawn empty" }
+        }
+    }
+    $verdict = 'PASS'
+    if ($why.Count -gt 0) { $verdict = 'FAIL' }
+    $line = "{0} {1}-fit: taskbar {2} px, marbles {3} px, marks inside: {4} {5}" -f $verdict, $name, $thick, $capsule, ($seen -join ', '), ($why -join '; ')
+    $line
+    $script:results += $line
+}
+
+function Get-Combo($settings, [string]$label) {
+    $condition = New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::ComboBox)
+    return @($settings.FindAll($tree::Descendants, $condition)) | Where-Object { $_.Current.Name -like "*$label*" } | Select-Object -First 1
+}
+
+function Open-TaskbarSettings {
+    Start-Process 'ms-settings:taskbar'
+    $condition = New-Object Windows.Automation.PropertyCondition($ae::NameProperty, 'Settings')
+    for ($i = 0; $i -lt 120; $i++) {
+        $window = $ae::RootElement.FindFirst($tree::Children, $condition)
+        if ($window -and (Get-Combo $window 'smaller')) { return $window }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Host '  Settings never showed the smaller-icons setting'
+    return $null
+}
+
+function Get-Items($settings, $combo) {
+    $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Start-Sleep -Milliseconds 700
+    $kind = New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
+    $items = @($combo.FindAll($tree::Descendants, $kind))
+    if ($items.Count -eq 0) { $items = @($settings.FindAll($tree::Descendants, $kind)) }
+    return $items
+}
+
+function Close-Combo($combo) {
+    try { $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() } catch {}
+    Start-Sleep -Milliseconds 300
+}
+
+function Get-Options($settings, [string]$label) {
+    $combo = Get-Combo $settings $label
+    if (-not $combo) { return @() }
+    $names = @(Get-Items $settings $combo | ForEach-Object { $_.Current.Name })
+    Close-Combo $combo
+    return $names
+}
+
+function Select-Option($settings, [string]$label, [string]$option) {
+    $combo = Get-Combo $settings $label
+    if (-not $combo) { return $false }
+    $item = Get-Items $settings $combo | Where-Object { $_.Current.Name -eq $option } | Select-Object -First 1
+    if ($item) { $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+    Close-Combo $combo
+    return $null -ne $item
+}
+
+function Set-Option($settings, [string]$label, [string]$option) {
+    $from = Get-Thickness
+    if (-not (Select-Option $settings $label $option)) { "  no '$option' in '$label'"; return }
+    $moved = Wait-Thickness $from
+    Start-Sleep -Seconds 2
+    $name = (($label + '-' + $option) -replace '[^A-Za-z-]', '').ToLower()
+    "  {0}: '{1}', IconSizePreference={2}, TaskbarSize={3}, taskbar {4} -> {5} px ({6}), free {7}" -f $label, $option, (Get-Pref 'IconSizePreference'), (Get-Pref 'TaskbarSize'), $from, (Get-Thickness), $moved, (Get-Free)
+    Test-Dock $name
+    Test-Fit $name
+}
+
+function Fill-Taskbar([string]$name) {
+    $windows = @(1..40 | ForEach-Object { Start-Process cmd -ArgumentList "/k title Window $_" -PassThru; Start-Sleep -Milliseconds 300 })
+    Start-Sleep -Seconds 3
+    "  {0}: {1} windows open, taskbar {2} px, free {3}" -f $name, $windows.Count, (Get-Thickness), (Get-Free)
+    Test-Dock $name
+    Test-Fit $name
+    $windows | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 3
+    "  {0}-emptied: taskbar {1} px, free {2}" -f $name, (Get-Thickness), (Get-Free)
+    Test-Dock "$name-emptied"
+    Test-Fit "$name-emptied"
+}
+
 "build {0}, screen {1}x{2}, remote session {3}, session {4}" -f [Environment]::OSVersion.Version, $screen.Width, $screen.Height, [Win]::GetSystemMetrics(0x1000), $env:SESSIONNAME
 Wait-Taskbar
 New-Item -ItemType Directory -Force $run, $env:APPDATA | Out-Null
@@ -331,6 +480,23 @@ $taskbarFocus = [Win]::Focus($bar.Hwnd)
 $dockFocus = [Win]::Focus((Find-Stage $dock.Id $bar.Rect))
 "input shared with the taskbar: {0} (taskbar thread focus {1}, dock thread sees {2})" -f ($taskbarFocus -ne [IntPtr]::Zero -and $dockFocus -eq $taskbarFocus), $taskbarFocus, $dockFocus
 Press @(0x1B)
+
+$script:capsule = Get-Capsule (Get-Thickness) (Get-State).bars[0].scale
+$settings = Open-TaskbarSettings
+if ($settings) {
+    $labels = @((Get-Combo $settings 'smaller').Current.Name, 'Taskbar size')
+    foreach ($label in $labels) {
+        $options = @(Get-Options $settings $label)
+        "  '{0}' offers: {1}" -f $label, ($options -join ' | ')
+        if ($options.Count -eq 0) { continue }
+        foreach ($option in ($options + $options[0])) { Set-Option $settings $label $option }
+    }
+    $full = @(Get-Options $settings $labels[0]) | Where-Object { $_ -like '*full*' } | Select-Object -First 1
+    if ($full -and (Select-Option $settings 'Combine taskbar buttons and hide labels' 'Never')) {
+        Set-Option $settings $labels[0] $full
+        Fill-Taskbar 'icons-filled'
+    }
+}
 
 "dock still running: {0}" -f (-not $dock.HasExited)
 "== results"
