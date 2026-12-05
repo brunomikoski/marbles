@@ -19,7 +19,7 @@ use crate::card::clip;
 use crate::presence::{self, Exit};
 use crate::refresh::REFRESH_TIMER;
 use crate::status::{Note, Section};
-use crate::{process, quiet, App, FETCH_TIMER, TOP_FALLBACK_MS, TOP_TIMER, WAKE_TIMER};
+use crate::{process, quiet, App, FETCH_TIMER, TOP_RISE_MS, TOP_TIMER, WAKE_TIMER};
 
 pub const SENSE_TIMER: usize = 32;
 pub const GAME_MSG: u32 = WM_APP + 8;
@@ -314,7 +314,7 @@ impl App {
             self.stop(timer);
         }
         if why.seen() {
-            self.check_top(TOP_FALLBACK_MS);
+            self.check_top(TOP_RISE_MS);
         } else {
             self.stop(TOP_TIMER);
         }
@@ -323,7 +323,7 @@ impl App {
     }
 
     fn wake_up(&mut self) -> Result<()> {
-        self.check_top(TOP_FALLBACK_MS);
+        self.check_top(TOP_RISE_MS);
         if std::mem::take(&mut self.pass_due) {
             self.renew_pass()?;
         }

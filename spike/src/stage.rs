@@ -196,7 +196,7 @@ impl Stage {
             return Ok(());
         }
         self.shown = false;
-        self.shell.root.SetIsVisible(false)?;
+        self.shell.conceal()?;
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }

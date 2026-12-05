@@ -17,6 +17,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Marbles come back after a fullscreen game or video. They could return as invisible, empty spots on the taskbar until Marbles restarted, and sat under the taskbar for up to 5 seconds before rising above it.
 - Marbles started while a game is already fullscreen no longer draws over the game. Before, it hid only once Windows said a fullscreen app had opened, which it says only when that changes.
 - A develop build now shows What's new after it updates to the next develop build, such as 0.1.0-dev.1 to 0.1.0-dev.2. Before, two develop builds of the same version counted as equal, so the marble never appeared.
 

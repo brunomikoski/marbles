@@ -2,6 +2,10 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first. Keep each to the rule and a line of why, and delete it once a test guards it.
 
+## Hide the glass through Shell, never its root
+
+`Shell::paint` remembers whether its root is visible and sets it only on a change. `Stage::hide` once set the root invisible directly, so after a fullscreen game the marbles came back as empty windows. Use `Shell::conceal`.
+
 ## Laying out can rebuild the lanes
 
 Laying out can hide a taskbar's dock, which closes the card, refreshes and may rebuild `lanes`. A lane-indexed list read before the layout then points past the end: the dock crashed in `travel` on an index out of bounds. Read `statuses()` and any other lane-indexed list again after anything that lays out.

@@ -1994,6 +1994,11 @@ impl Shell {
         Ok(())
     }
 
+    pub fn conceal(&self) -> Result<()> {
+        self.root_visible.set(Some(false));
+        self.root.SetIsVisible(false)
+    }
+
     pub fn paint(&self, shapes: &[Shape], bar: f32, sheen: Option<(f32, f32)>, tints: &[Tinted], frame: Frame, scale: f32) -> Result<()> {
         let mut tracer = self.tracer.borrow_mut();
         let traced_changed = tracer.trace_pieces(shapes, scale);
