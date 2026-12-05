@@ -51,7 +51,25 @@ const BURST_REACH: f32 = 30.0;
 const BURST_DOT: f32 = 4.5;
 const POP_END: f32 = BURST_AT + BURST_TIME;
 
-pub type Tinted = (f32, f32, (Rgba, f32), Option<f32>);
+pub struct Tinted {
+    cx: f32,
+    hw: f32,
+    top: f32,
+    bottom: f32,
+    ink: (Rgba, f32),
+    neck: Option<f32>,
+}
+
+impl Tinted {
+    fn rows(&self, bar: f32) -> (f32, f32) {
+        let top = self.top - K / 2.0;
+        let bottom = self.bottom + K / 2.0;
+        if self.neck.is_none() {
+            return (top, bottom);
+        }
+        (top.min(bar + TINT_TOP), bottom)
+    }
+}
 const TINT_TOP: f32 = -4.0;
 const TINT_FULL: f32 = 7.5;
 const TINT_RAMP: [(f32, f32); 7] = [(0.0, 0.0), (0.18, 0.06), (0.36, 0.25), (0.52, 0.52), (0.68, 0.78), (0.85, 0.95), (1.0, 1.0)];
@@ -631,7 +649,8 @@ impl Morph {
             let (ink, amount) = segment.tint.tinted();
             let on = (1.0 - segment.hang.x / self.float_height()).clamp(0.0, 1.0) * segment.ink();
             let neck = (self.head.on && segment.key == self.focus).then(|| self.neck(cx, width).0);
-            out.push((cx, width / 2.0, (ink, amount * on), neck));
+            let (cy, _, half) = self.capsule(segment);
+            out.push(Tinted { cx, hw: width / 2.0, top: cy - half, bottom: cy + half, ink: (ink, amount * on), neck });
         }
     }
 
@@ -902,9 +921,24 @@ impl Morph {
         out
     }
 
+    fn capsule(&self, segment: &Segment) -> (f32, f32, f32) {
+        let width = segment.width.x.max(0.0);
+        let mut swell = segment.lift.x * LIFT;
+        if segment.key == self.focus {
+            swell += self.bulge.x;
+        }
+        if segment.key == self.hint {
+            swell += self.pull.x * PULL;
+        }
+        let size = segment.size();
+        let half = ((self.stem / 2.0).min(width / 2.0) + swell * 0.75) * size;
+        let long = (width / 2.0 + swell * 1.5) * size;
+        let hw = long + (half - long) * segment.round();
+        (self.bar_mid - self.height(segment), hw, half)
+    }
+
     pub fn shapes_into(&self, out: &mut Vec<Shape>) {
         out.clear();
-        let g = self.bulge.x;
         let mut focus = None;
         for (at, segment) in self.segments.iter().enumerate() {
             let width = segment.width.x.max(0.0);
@@ -914,18 +948,7 @@ impl Morph {
             let cx = segment.x.x;
             let kin = segment.kin.as_ref().and_then(|kin| self.segments.iter().position(|other| other.key == *kin));
             let group = kin.unwrap_or(at) as u32;
-            let mut swell = segment.lift.x * LIFT;
-            if segment.key == self.focus {
-                swell += g;
-            }
-            if segment.key == self.hint {
-                swell += self.pull.x * PULL;
-            }
-            let size = segment.size();
-            let half = ((self.stem / 2.0).min(width / 2.0) + swell * 0.75) * size;
-            let long = (width / 2.0 + swell * 1.5) * size;
-            let hw = long + (half - long) * segment.round();
-            let cy = self.bar_mid - self.height(segment);
+            let (cy, hw, half) = self.capsule(segment);
             out.push(Shape { cx, cy, hw, hh: half, r: half, group, k: K });
             if let Some(pop) = &segment.pop {
                 burst(out, cx, cy, pop.t, at);
@@ -2125,24 +2148,24 @@ impl Shell {
                 }
             }
         }
-        let top = shapes.iter().map(|s| s.cy - s.hh).fold(f32::MAX, f32::min);
-        let bottom = shapes.iter().map(|s| s.cy + s.hh).fold(f32::MIN, f32::max);
         let mut washes = self.washes.borrow_mut();
         while washes.len() < tints.len() {
             washes.push(Wash::new(&self.comp, &self.wash)?);
         }
         for (at, wash) in washes.iter_mut().enumerate() {
-            let Some(&(tx, half, (ink, amount), neck)) = tints.get(at) else {
+            let Some(tint) = tints.get(at) else {
                 wash.hide()?;
                 continue;
             };
+            let Tinted { cx: tx, hw: half, ink: (ink, amount), neck, .. } = *tint;
             if amount <= 0.0 {
                 wash.hide()?;
                 continue;
             }
             let reach = half + K / 2.0;
-            let a = window(tx - reach, top - K);
-            let b = window(tx + reach, bottom + K);
+            let (top, bottom) = tint.rows(bar);
+            let a = window(tx - reach, top);
+            let b = window(tx + reach, bottom);
             let corner = Vector2::new(a.X.min(b.X).floor(), a.Y.min(b.Y).floor());
             let extent = Vector2::new(a.X.max(b.X).ceil() - corner.X, a.Y.max(b.Y).ceil() - corner.Y);
             if !wash.visible {
@@ -2528,7 +2551,7 @@ mod tests {
         let mut morph = morph();
         let amber = Rgba(1.0, 0.75, 0.5, 1.0);
         let green = Rgba(0.25, 0.75, 0.5, 1.0);
-        let tinted = |morph: &Morph| morph.tints()[0].2;
+        let tinted = |morph: &Morph| morph.tints()[0].ink;
         morph.tint("a", Some((amber, 0.9)));
         assert_eq!(tinted(&morph).0, amber);
         settle(&mut morph);
@@ -2810,14 +2833,29 @@ mod tests {
         let mut morph = morph();
         morph.fit(&row(&[("a", 108.0, 120.0), ("b", 260.0, 80.0)]));
         settle(&mut morph);
-        assert!(morph.tints().iter().all(|tint| tint.3.is_none()), "no card, no climb");
+        assert!(morph.tints().iter().all(|tint| tint.neck.is_none()), "no card, no climb");
         morph.focus("a");
         morph.rise(CARD);
         settle(&mut morph);
         let neck = morph.shapes().iter().find(|shape| shape.k == NECK_BLEND).map(|shape| shape.cx);
         assert!(neck.is_some(), "the open card grows a neck");
-        let climbs: Vec<Option<f32>> = morph.tints().iter().map(|tint| tint.3).collect();
+        let climbs: Vec<Option<f32>> = morph.tints().iter().map(|tint| tint.neck).collect();
         assert_eq!(climbs, vec![neck, None]);
+    }
+
+    #[test]
+    fn an_island_beside_the_open_card_keeps_its_tint_off_the_card() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 108.0, 120.0), ("b", 220.0, 80.0)]));
+        morph.tint("b", Some((Rgba(1.0, 0.82, 0.35, 1.0), 1.0)));
+        morph.focus("a");
+        morph.rise(CARD);
+        settle(&mut morph);
+        let card = morph.head_centre();
+        assert!(card.X - morph.head.w.x / 2.0 < 180.0, "the card reaches over b's left end");
+        assert!(card.X + morph.head.w.x / 2.0 > 260.0, "the card reaches over b's right end");
+        let (top, _) = morph.tints()[1].rows(morph.bar_top());
+        assert!(top > morph.head.b.x, "b's tint climbs to {top}, into the card that ends at {}", morph.head.b.x);
     }
 
     fn crossings(points: &[Vector2], x: f32) -> Vec<f32> {
