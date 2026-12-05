@@ -3,12 +3,17 @@ use std::path::Path;
 const KEY: &str = "GOOGLE_DESKTOP_CLIENT_SECRET";
 const LOCAL: &str = "../.env.local";
 const MANIFEST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/Marbles.manifest");
+const RESOURCES: &str = "Marbles.rc";
+const ICON: &str = "assets/marbles.ico";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={MANIFEST}");
+    println!("cargo:rerun-if-changed={RESOURCES}");
+    println!("cargo:rerun-if-changed={ICON}");
     println!("cargo:rustc-link-arg-bin=Marbles=/MANIFEST:EMBED");
     println!("cargo:rustc-link-arg-bin=Marbles=/MANIFESTINPUT:{MANIFEST}");
+    embed_resource::compile_for(RESOURCES, ["Marbles"], embed_resource::NONE).manifest_required().unwrap();
     println!("cargo:rerun-if-env-changed={KEY}");
     if Path::new(LOCAL).exists() {
         println!("cargo:rerun-if-changed={LOCAL}");

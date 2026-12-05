@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- Marbles has its own icon, a dark marble, in the Start menu, in Windows search and on the installer, instead of the blank window Windows showed before.
+
 ## [0.1.0-dev.4] - 2026-12-05
 
 ### Added
