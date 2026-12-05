@@ -326,7 +326,7 @@ What the marble can do depends on what the tool exposes. Look for the richest of
 
 | The tool has | The marble shows |
 |---|---|
-| Hooks that can wait for an answer | All of the below, plus answer buttons on the card. The tool waits for the user's click. |
+| Hooks that can wait for an answer, or a plugin that can answer the tool's prompts | All of the below, plus answer buttons on the card. The tool waits for the user's click. |
 | Lifecycle hooks or plugin events | Working, the current step and plan, done, a closing question, failed, and "needs you" when it asks. |
 | Logs or a status line only | Working, done and usage, from a watcher that reads them. |
 | A usage file or endpoint | Its limits as meters on the card, and on the resting marble. |
@@ -335,9 +335,10 @@ Tell the user which level the tool reached and what it leaves out. Never promise
 
 ### Agent route
 
-- `POST http://127.0.0.1:47821/agent/event` with one JSON object per event. The reply is `ok`, or `{"error": "..."}` with status 400 and the reason.
+- `POST http://127.0.0.1:47821/agent/event` with one JSON object per event. The reply is `ok`, or `{"error": "..."}` with status 400 and the reason. An empty reply means the user's Marbles is older than this route and drops the event: tell the user to update Marbles.
 - The first event of a `tool` adds its marble, `agent/<tool>`: lower case, a `-` between words, so `"OpenCode"` is `agent/opencode`. At most 8 connected agents.
 - A connected agent comes back after the dock restarts, with its sessions.
+- The dock cuts `title` at 80 characters, `step`, a plan step and a job's label at 120, `error` at 60 and a button label at 40. It keeps `message`, `question` and `code` whole, and the card shows what fits. Send the full text.
 
 | Field | What it is |
 |---|---|
@@ -350,19 +351,19 @@ Tell the user which level the tool reached and what it leaves out. Never promise
 | `plan` | Its to-do list, up to 20 steps of `{"text": "Write the fix", "status": "working"}`, each `pending`, `working` or `done`. The card shows `2/3 · Write the fix`. |
 | `message` | With `done`: the agent's last reply. When its last line ends in `?`, that line becomes the closing question and the marble waits for the user. |
 | `question` | With `waiting`: what the agent asks. Optionally `code` (a command it wants to run) and `options` (up to 4 button labels). |
-| `questions` | With `waiting`, in place of `question`: up to 4 `{"question", "options", "multi"}`, asked one after the other. `"multi": true` lets the user pick several. |
+| `questions` | With `waiting`, in place of `question`: up to 4 `{"question", "options", "multi"}`, each with up to 4 options, asked one after the other. `"multi": true` lets the user pick several. |
 | `hold` | With `waiting` and `options` or `questions`: `true` keeps the request open until the user clicks. See "Answers". |
 | `agent` | The id of a subagent that asks, so its question and the main agent's don't clear each other. |
 | `error` | With `failed`: a short reason, shown in red. |
 | `background` | Jobs still running after the turn ended: up to 8 `{"id", "label"}`. Send the whole list each time; a job left out has ended. While one runs, `done` keeps the marble busy, "in background". |
-| `usage` | Its limits: up to 4 `{"window": 300, "percent": 62, "resets": 1798761600}`, with `window` in minutes (`300` is 5 hours, `10080` a week) and `resets` in Unix seconds. |
-| `pid` | The tool's process id. The row leaves when that process ends, and a click brings its window forward. |
+| `usage` | Its limits: up to 4 `{"window": 300, "percent": 62, "resets": 1798761600}`, with `window` in minutes (`300` is 5 hours, `10080` a week) and `resets` in Unix seconds. A tool that reports only tokens or cost sends no `usage`. |
+| `pid` | The tool's process id. The row leaves when that process ends, and a click brings its window forward. Leave it out when that process has no window, such as a background server. |
 | `open` | An `https://` link a click on the row opens, in place of `pid`. |
-| `app` | The tool's program, as for islands: `"opencode.exe"`. The marble shows only while it runs, and Marbles can tell when it stops reporting. |
+| `app` | The program the user keeps open while working with the tool, as for islands. The marble shows only while it runs, and Marbles can tell when it stops reporting. Leave it out when the tool's program exits after each turn or leaves a background server running: the marble then stays on the taskbar and never says it stopped reporting. |
 | `icon`, `accent` | The tool's logo as SVG path text, and its colour, as for islands (see "Your own icon"). |
 
 ```json
-{"tool": "OpenCode", "session": "ses_42", "state": "working", "cwd": "D:\\work\\shop", "step": "Running npm test", "app": "opencode.exe"}
+{"tool": "OpenCode", "session": "ses_42", "state": "working", "cwd": "D:\\work\\shop", "step": "Running npm test"}
 ```
 
 ```json
@@ -383,7 +384,7 @@ Tell the user which level the tool reached and what it leaves out. Never promise
 - `waiting`: the marble turns yellow, "needs you". Without a question, a click opens the tool.
 - `done`: green for 8 s, then "done in 4m 12s" for 30 minutes or until the user has seen it.
 - `failed`: red, with `error`, until the next turn.
-- `cancelled`: the row leaves quietly.
+- `cancelled`: the user stopped the turn, or the tool dropped it. The row leaves quietly.
 
 ### Answers
 
@@ -393,7 +394,9 @@ With `hold`, the dock answers your request only once the user clicks, or after 1
 - For `questions`: `{"answer": "Ship it", "answers": [{"question": "Ship tonight?", "picked": ["Ship it"]}, {"question": "Which platforms?", "picked": ["Windows", "Linux"]}]}`. `answer` is the first pick of the first question.
 - An empty reply means the user answered in the tool, or nobody answered: let the tool ask in its own way.
 
-Turn the answer into what the tool's hook expects, and print exactly that.
+A question the buttons can't answer, such as one that wants typed text, goes as `question` without `options` or `hold`: the card shows it, and the user answers in the tool. Send a form the same way when any of its questions wants typed text.
+
+Hand the answer back the way the tool takes it: print exactly what its hook expects, or pass it to the reply call its plugin gets.
 
 ### Write the adapter
 
@@ -401,10 +404,10 @@ Turn the answer into what the tool's hook expects, and print exactly that.
 2. Write the adapter beside the tool's own config: a hook entry that runs a script, a plugin, or a watcher script the dock runs through a package's `refresh`. On Windows, Windows PowerShell 5.1 is always there; `Invoke-RestMethod` posts the event.
 3. Back up every file of the tool's that you change, as `<file>.bak-marbles`, and tell the user where it is.
 4. Fail quietly: post with a short timeout (5 s, or 600 s with `hold`), and when the post fails, exit 0 and change nothing, so the tool works as before while Marbles is closed.
-5. Run one real turn of the tool. `marbles-cli state` lists `agent/<tool>`, and each level you claimed shows. Then tell the user what the marble shows, what it leaves out, and where the adapter lives.
+5. Post one event by hand: the reply must be `ok`. Then run one real turn of the tool. When its scripted mode answers its own prompts (many refuse every permission there), run the turn through the tool's window or its API, so the buttons can show. `marbles-cli state` lists `agent/<tool>`, and each level you claimed shows. Then tell the user what the marble shows, what it leaves out, and where the adapter lives.
 
 ```powershell
-$event = @{ tool = 'OpenCode'; session = $id; state = 'working'; step = 'Running npm test'; app = 'opencode.exe' } | ConvertTo-Json -Compress
+$event = @{ tool = 'OpenCode'; session = $id; state = 'working'; step = 'Running npm test' } | ConvertTo-Json -Compress
 try { Invoke-RestMethod http://127.0.0.1:47821/agent/event -Method Post -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($event)) -TimeoutSec 5 } catch { exit 0 }
 ```
 
