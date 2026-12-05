@@ -4,6 +4,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.4] - 2026-12-05
+
 ### Added
 
 - Connect any other AI agent, such as OpenCode, Aider or Gemini CLI. Ask your own AI to "connect OpenCode to Marbles": it reads how Marbles works, writes a small adapter for that tool, and the tool gets its own marble that works like Claude's: working, the current step, done, and questions you answer from the taskbar when the tool can wait for an answer. If the tool keeps running but stops reporting, say after an update changed its hooks, its marble says "Stopped reporting", and "Fix it" copies a prompt for your AI to repair the connection.
@@ -15,10 +17,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
-- Marbles catch up when your PC wakes from sleep: they fetch right away, and anything that failed while the network was down is tried again the moment you are back online, instead of waiting up to 30 minutes.
 - Turning a screen off, making the taskbar smaller or larger, changing a screen's display scale or switching between light and dark mode no longer leaves the marbles as empty bubbles with no text.
-- While Windows Explorer restarts, the marbles step away until the new taskbar is back, instead of floating where the taskbar was.
 - Marbles stay on the taskbar while the Start menu is open, instead of disappearing under it.
+- Marbles catch up when your PC wakes from sleep: they fetch right away, and anything that failed while the network was down is tried again the moment you are back online, instead of waiting up to 30 minutes.
+- While Windows Explorer restarts, the marbles step away until the new taskbar is back, instead of floating where the taskbar was.
 - An open card no longer takes on the colour of a yellow, green or red marble underneath it. Before, the marble's colour filled a band of the card above it.
 - The scrollbar in Settings works with the mouse and touchpad, not only the scroll wheel. Drag it and the list follows, even if the pointer leaves the panel. Click above or below it to move one page. It widens under the pointer so it is easy to hit.
 
