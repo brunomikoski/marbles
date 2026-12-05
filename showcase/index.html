@@ -164,6 +164,7 @@ footer a:hover{color:var(--ink)}
 .mb{position:absolute;left:0;bottom:8px;height:32px;width:32px;border-radius:16px;background-color:var(--marble);overflow:hidden;pointer-events:auto;color:rgba(255,255,255,.95);transition:transform .55s var(--spring),width .5s var(--spring),background-color .35s,color .35s,opacity .3s,scale .3s var(--spring)}
 .mb[data-t=wait]{background-color:var(--wait);color:rgba(0,0,0,.86);--claude:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72);--trk:rgba(0,0,0,.2)}
 .mb[data-t=done]{background-color:var(--done);color:rgba(0,0,0,.86);--claude:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72);--trk:rgba(0,0,0,.2)}
+.mb[data-t=red]{background-color:var(--block);color:#fff;--claude:#fff;--lab:rgba(255,255,255,.88);--trk:rgba(255,255,255,.25)}
 .mb.gone{visibility:hidden;opacity:0;pointer-events:none}
 .mb.lift{z-index:3;transition:transform .07s linear,width .5s var(--spring),background-color .35s,opacity .3s,scale .3s var(--spring)}
 .mb.drop{scale:1.12}
@@ -237,6 +238,23 @@ footer a:hover{color:var(--ink)}
 .tl .pb{flex:1;width:auto}
 .ctl{display:flex;justify-content:center;gap:26px;margin-top:10px}
 .ctl svg{width:18px;height:18px;display:block}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.tile{position:relative;display:flex;flex-direction:column;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.07);transition:transform .15s var(--out),background-color .15s}
+.tile small{font-size:11px;line-height:14px;color:rgba(235,235,245,.74);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile b{font:600 16px/22px var(--disp);white-space:nowrap}
+.tile.bad{background:rgba(209,42,54,.34);cursor:pointer}
+.tile.bad:hover{background:rgba(209,42,54,.46)}
+.tile.bad::after{content:"";position:absolute;right:9px;top:9px;width:7px;height:7px;border-radius:50%;background:var(--red)}
+.rws{display:flex;flex-direction:column;margin:8px -8px 0}
+.rw{display:grid;grid-template-columns:8px auto minmax(0,1fr);align-items:center;gap:0 8px;padding:6px 8px;border-radius:10px;transition:transform .15s var(--out),background-color .15s}
+.rw[data-act]{cursor:pointer}
+.rw[data-act]:hover{background:rgba(255,255,255,.08)}
+.rw b{font-weight:600}
+.rw .muted{justify-self:end}
+.rw .sub{grid-column:2/-1;font-size:12px;line-height:16px;color:rgba(235,235,245,.74);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:8px;height:8px;border-radius:50%;background:rgba(235,235,245,.35)}
+.dot.wait{background:var(--wait)}
+.rw.press,.tile.press{transform:scale(.96)}
 @media(prefers-reduced-motion:reduce){.mb,.cd,.nk,.v,.v.on,.in,.in.on,.roll .d span,.go,.faq summary::after{transition-duration:.01s!important;transition-delay:0s!important}.pulse{animation:none}}
 </style>
 </head>
@@ -259,7 +277,7 @@ footer a:hover{color:var(--ink)}
 <p class="note">We keep only your email, only to invite you. <a href="/privacy">Privacy policy</a></p>
 </div>
   </div>
-  <div class="desk" id="s-hero" role="img" aria-label="A Windows 11 desktop with Marbles in the taskbar: a London clock with the next meeting, a Bitcoin price, a music marble and a Claude marble that asks for permission"></div>
+  <div class="desk" id="s-hero" role="img" aria-label="A Windows 11 desktop with Marbles in the taskbar: a London clock with the next meeting, a Bitcoin price, a music marble and Claude. In turn, Claude asks for permission, a sales report opens on hover and leaves, a customer waits on a support reply, and a server goes down"></div>
 </section>
 
 <section class="band" id="agents">
@@ -705,13 +723,38 @@ const V={
 };
 const rollIn=(m,t)=>{const r=$('.v.on .roll',m.el);if(r)roll(r,t);};
 
-const HERO={o:{w:1280,h:300,fill:1,apps:['claude','web','files','term'],run:['claude','web'],pal:PAL.hero},
-  setup(sc){
-    clear(sc);
-    const day=mk(sc,V.day(),{prio:2}),btc=mk(sc,V.btc('$52,874 ▼'),{prio:3}),c=mk(sc,V.idle(62),{prio:0}),mu=mk(sc,G.note,{round:1,prio:1});
-    sc.r={c,btc};sc.groups=[{s:0,end:'L',list:[day,btc]},{s:1,end:'R',list:[mu,c]}];seat(sc,1);
-  },
-  async run(sc,w){
+const tint=(g,c)=>g.replace('class="g"',`class="g" style="color:${c}"`);
+const own=d=>`<svg class="g" viewBox="0 0 16 16"><path fill="currentColor" fill-rule="evenodd" d="${d}"/></svg>`;
+const BUBBLE='M3.2 2.2h9.6a2 2 0 0 1 2 2v5.6a2 2 0 0 1-2 2H8l-3.6 2.6v-2.6H3.2a2 2 0 0 1-2-2V4.2a2 2 0 0 1 2-2zM5.4 6.2a.8.8 0 1 0 0 1.6a.8.8 0 1 0 0-1.6zM8 6.2a.8.8 0 1 0 0 1.6a.8.8 0 1 0 0-1.6zM10.6 6.2a.8.8 0 1 0 0 1.6a.8.8 0 1 0 0-1.6z';
+const RACK='M3 1.8h10a1.6 1.6 0 0 1 1.6 1.6v1.8A1.6 1.6 0 0 1 13 6.8H3a1.6 1.6 0 0 1-1.6-1.6V3.4A1.6 1.6 0 0 1 3 1.8zM3 9.2h10a1.6 1.6 0 0 1 1.6 1.6v1.8a1.6 1.6 0 0 1-1.6 1.6H3a1.6 1.6 0 0 1-1.6-1.6v-1.8A1.6 1.6 0 0 1 3 9.2zM4.6 3.5a.8.8 0 1 0 0 1.6a.8.8 0 1 0 0-1.6zM4.6 10.9a.8.8 0 1 0 0 1.6a.8.8 0 1 0 0-1.6zM7.4 3.8h5v1h-5zM7.4 11.2h5v1h-5z';
+const HUE={sales:'#5ac8fa',help:'#bf9cff',up:'#7fb3ff'};
+const tile=(label,value,note,bad)=>`<div class="tile${bad?' bad':''}"${bad?' data-act="tile"':''}><small>${label}</small><b>${value}</b><small>${note}</small></div>`;
+const HV={
+  sales:v=>`${tint(G.chart,HUE.sales)}<span class="lab">Sales</span><b class="roll">${v}</b>`,
+  ticket:()=>`${own(BUBBLE)}<b>Ana</b><span class="lab">is waiting</span>${PULSE}`,
+  replied:()=>`${tint(own(BUBBLE),HUE.help)}<b>0</b><span class="lab">waiting</span>`,
+  down:()=>`${own(RACK)}<b>api-eu</b><span class="lab">down</span>`,
+  up:()=>`${tint(own(RACK),HUE.up)}<b>api-eu</b><span class="lab">back up</span>`,
+};
+const HC={
+  sales:`<div class="row">${tint(G.chart,HUE.sales)}<span class="title">Shop sales</span></div><div class="tiles">${tile('Today','$4,612','▲ 21.6% vs Tue')}${tile('Orders','69','12 since 9:00')}${tile('Top seller','Desk Mat','27 sold')}</div>`,
+  ticket:`<div class="row">${tint(own(BUBBLE),HUE.help)}<span class="title">Support</span></div><div class="rws"><div class="rw" data-act="ticket"><i class="dot wait"></i><b>Ana Ribeiro</b><span class="muted">waiting 12m</span><span class="sub">#4821 · My refund hasn’t arrived yet</span></div><div class="rw"><i class="dot"></i><b>Leo Park</b><span class="muted">answered</span><span class="sub">#4819 · Thanks, that fixed it</span></div></div>`,
+  server:`<div class="row">${tint(own(RACK),HUE.up)}<span class="title">Servers</span></div><div class="tiles">${tile('api-eu','Down','502s for 3 min',1)}${tile('web','Up','99.98%')}${tile('database','Up','12 ms')}</div>`,
+};
+function arrive(sc,html,t){
+  const st=sc.L.st,{c}=sc.r,at=g=>Math.min(g.s,st.length-1);
+  const free=g=>{const[a,b]=st[at(g)];return b-a-sc.groups.filter(h=>at(h)===at(g)).flatMap(h=>h.list).reduce((u,o)=>u+(o===c?32:o.w)+12,0);};
+  const g=free(sc.groups[1])>=free(sc.groups[0])?sc.groups[1]:sc.groups[0];
+  if(at(g)===at(sc.groups[1]))view(sc,c,cl(),{round:1});
+  const m=mk(sc,html,{prio:-1});m.el.dataset.t=t||'';g.list.push(m);grow(sc,m);return m;
+}
+async function depart(sc,w,m){
+  shrink(sc,m);await w(350);
+  if(sc.r.c.round)view(sc,sc.r.c,V.idle(62));
+}
+const point=async(sc,w,m)=>{curFrom(sc,{x:m.x+m.w/2,y:sc.H-24});await w(1000);};
+const BEAT={
+  async claude(sc,w){
     const{c,btc}=sc.r;
     await w(1500);view(sc,c,V.work('3m'));
     await w(2200);rollIn(btc,'$52,911 ▲');
@@ -723,6 +766,52 @@ const HERO={o:{w:1280,h:300,fill:1,apps:['claude','web','files','term'],run:['cl
     await w(2800);view(sc,c,V.done('4m 12s'),{tint:''});
     await w(2200);view(sc,c,V.idle(64));rollIn(btc,'$52,874 ▼');
     await w(2600);
+  },
+  async sales(sc,w){
+    await w(900);const m=arrive(sc,HV.sales('$4,486'));
+    await w(2200);rollIn(m,'$4,612');bump(m);
+    await w(1400);await point(sc,w,m);rise(sc,m,HC.sales,360,132);
+    await w(3400);hideCur(sc);sink(sc);
+    await w(1400);await depart(sc,w,m);
+    await w(1800);
+  },
+  async ticket(sc,w){
+    await w(900);const m=arrive(sc,HV.ticket(),'wait');
+    await w(900);sc.pending='open';rise(sc,m,HC.ticket,340,156);
+    await w(2400);await clickAct(sc,w,'ticket');
+    await w(1800);view(sc,m,HV.replied(),{tint:''});icon(sc,'web','run');
+    await w(2200);await depart(sc,w,m);
+    await w(1800);
+  },
+  async server(sc,w){
+    await w(900);const m=arrive(sc,HV.down(),'red');
+    await w(2000);await point(sc,w,m);sc.pending='open';rise(sc,m,HC.server,360,132);
+    await w(1800);await clickAct(sc,w,'tile');
+    await w(2800);view(sc,m,HV.up(),{tint:''});icon(sc,'web','run');
+    await w(2400);await depart(sc,w,m);
+    await w(1800);
+  },
+};
+const HERO={o:{w:1280,h:300,fill:1,apps:['claude','web','files','term'],run:['claude','web'],pal:PAL.hero},
+  setup(sc){
+    clear(sc);
+    const day=mk(sc,V.day(),{prio:2}),btc=mk(sc,V.btc('$52,874 ▼'),{prio:3}),c=mk(sc,V.idle(62),{prio:0}),mu=mk(sc,G.note,{round:1,prio:1});
+    sc.r={c,btc};sc.groups=[{s:0,end:'L',list:[day,btc]},{s:1,end:'R',list:[mu,c]}];seat(sc,1);
+  },
+  async run(sc,w){
+    if(!sc.bag||!sc.bag.length){
+      const b=Object.keys(BEAT);
+      for(let i=b.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]];}
+      if(!sc.last)b.unshift(...b.splice(b.indexOf('claude'),1));
+      else if(b[0]===sc.last)b.push(b.shift());
+      sc.bag=b;
+    }
+    sc.last=sc.bag.shift();
+    await BEAT[sc.last](sc,w);
+  },
+  answered(sc,act){
+    if(!['ticket','tile'].includes(act))return;
+    icon(sc,'web','run act');setTimeout(()=>sink(sc),200);
   }};
 
 const CL={o:{w:600,h:290,apps:['claude','term','files','web'],run:['claude','term'],pal:PAL.claude},
