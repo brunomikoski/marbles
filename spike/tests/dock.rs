@@ -3094,3 +3094,79 @@ fn an_updating_package_marble_spins_while_its_refresh_script_runs() {
     let _ = std::fs::remove_file(&file);
     let _ = std::fs::remove_file(&script);
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn custom_pages_strip_meters_and_line_hero_render_and_turn() {
+    let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
+    let body = json!({
+        "kind": "widget",
+        "title": "API usage",
+        "accent": "#4F8CFF",
+        "parts": [["glyph", "chart"], ["usage", 0.42], ["title", "$42 / $100"]],
+        "pages": [
+            {
+                "title": "Overview",
+                "detail": "Today",
+                "hero": {
+                    "value": "$42.10",
+                    "note": "of $100 cap",
+                    "badge": "-8%",
+                    "style": "line",
+                    "series": [28, 32, 35, 34, 39, 42]
+                },
+                "strip": {
+                    "label": "Last 14 days",
+                    "value": "99.9%",
+                    "start": "14d ago",
+                    "end": "today",
+                    "cells": [0.2, 0.35, 0.5, 0.4, 0.8, 0.65, 0.45, 0.3, 0.55, 0.7, 0.9, 0.6, 0.4, 0.42]
+                },
+                "tiles": [
+                    { "key": "req", "label": "Requests", "value": "18.4k" },
+                    { "key": "err", "label": "Errors", "value": "0.02%" },
+                    { "key": "p50", "label": "Median", "value": "112 ms" },
+                    { "key": "p99", "label": "Tail", "value": "340 ms" }
+                ]
+            },
+            {
+                "title": "Limits",
+                "detail": "Monthly",
+                "meters": [
+                    { "label": "Budget", "used": 0.42, "value": "42%", "note": "$58 left" },
+                    { "label": "Tokens", "used": 0.65, "value": "65%" },
+                    { "label": "Burst", "used": 0.84, "value": "84%", "note": "resets 10m" }
+                ],
+                "bars": {
+                    "heading": "Top endpoints",
+                    "rows": [
+                        { "key": "chat", "label": "/v1/messages", "detail": "12.1k", "value": "$29.40", "fill": 0.70 },
+                        { "key": "embed", "label": "/v1/embeddings", "detail": "6.3k", "value": "$12.70", "fill": 0.30 }
+                    ]
+                }
+            }
+        ]
+    });
+    assert_eq!(dock.run(&["send", "island/api", &body.to_string()]).out.trim(), "ok");
+    dock.run(&["pick", "show:island/api"]);
+    dock.wait_for("the API marble on the taskbar", |s| shown(s, "island/api"));
+    dock.run(&["card", "open", "island/api"]);
+
+    let page1 = dock.wait_for("page 1 with line hero, strip and 4 tiles", |s| {
+        s["card"]["open"] == true && s["card"]["page"]["title"] == "Overview" && s["sections"].as_array().is_some_and(|a| a.len() == 3)
+    });
+    assert_eq!(page1["sections"][0]["hero"]["style"], "line", "{page1}");
+    assert_eq!(page1["sections"][1]["strip"]["cells"], 14, "{page1}");
+    assert_eq!(page1["sections"][2]["tiles"].as_array().unwrap().len(), 4, "{page1}");
+
+    assert_eq!(dock.run(&["card", "next"]).code, 0);
+    let page2 = dock.wait_for("page 2 with meters and bars", |s| {
+        s["card"]["page"]["title"] == "Limits" && s["sections"].as_array().is_some_and(|a| a.len() == 2)
+    });
+    assert_eq!(page2["sections"][1]["meters"].as_array().unwrap().len(), 3, "{page2}");
+
+    assert_eq!(dock.run(&["card", "today"]).code, 0);
+    dock.wait_for("return to page 1", |s| s["card"]["page"]["title"] == "Overview");
+    dock.run(&["card", "close"]);
+    dock.wait_for("card closed", |s| s["card"]["open"] == false);
+}

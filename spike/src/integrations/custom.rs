@@ -10,8 +10,8 @@ use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::settings::{Choice, Field, Kind as FieldKind};
 use crate::status::{
-    Action, BarList, BarRow, Glyph, Hero, Integration, Item, Note, Notice, Part, Section, Slot, Status, Tile, Tone, LINGER, MAX_SEGMENTS,
-    TEXT_LIMIT,
+    Action, BarList, BarRow, Cell, Glyph, Hero, Integration, Item, Meter, Note, Notice, Pager, Part, Section, SeriesStyle, Slot, Status,
+    Strip, Tile, Tone, LINGER, MAX_SEGMENTS, TEXT_LIMIT,
 };
 
 const PREFIX: &str = "island/";
@@ -24,7 +24,7 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 18] = [
+const ISLAND_FIELDS: [&str; 21] = [
     "kind",
     "title",
     "summary",
@@ -37,8 +37,11 @@ const ISLAND_FIELDS: [&str; 18] = [
     "hero",
     "agenda",
     "bars",
+    "strip",
     "tiles",
+    "meters",
     "notes",
+    "pages",
     "notice",
     "fields",
     "fresh_for",
@@ -46,12 +49,21 @@ const ISLAND_FIELDS: [&str; 18] = [
 ];
 const LEAST_MINUTES: f64 = 0.1;
 const MOST_MINUTES: f64 = 7.0 * 24.0 * 60.0;
-const HERO_FIELDS: [&str; 5] = ["value", "note", "badge", "series", "open"];
+const HERO_FIELDS: [&str; 6] = ["value", "note", "badge", "series", "style", "open"];
 const SERIES_MIN: usize = 2;
 const SERIES_LIMIT: usize = 16;
 const BARS_FIELDS: [&str; 2] = ["heading", "rows"];
 const BAR_ROW_FIELDS: [&str; 6] = ["key", "label", "detail", "value", "fill", "open"];
 const BAR_LIMIT: usize = 6;
+const STRIP_FIELDS: [&str; 6] = ["label", "value", "cells", "start", "end", "open"];
+const STRIP_MIN: usize = 2;
+const STRIP_LIMIT: usize = 30;
+const STRIP_EDGE_LIMIT: usize = 24;
+const METER_FIELDS: [&str; 4] = ["label", "used", "value", "note"];
+const METER_LIMIT: usize = 6;
+const PAGE_FIELDS: [&str; 9] = ["title", "detail", "hero", "agenda", "bars", "strip", "tiles", "meters", "notes"];
+const PAGE_MIN: usize = 2;
+const PAGE_LIMIT: usize = 12;
 const NOTE_FIELDS: [&str; 4] = ["key", "text", "heading", "open"];
 const NOTE_LIMIT: usize = 8;
 const AGENDA_LIMIT: usize = 32;
@@ -95,11 +107,9 @@ pub struct Custom {
     app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
-    hero: Option<(Hero, Action)>,
-    agenda: Vec<(Slot, Action)>,
-    bars: Option<BarSpec>,
-    tiles: Vec<(Tile, Action)>,
-    notes: Vec<(Note, Action)>,
+    body: CardBody,
+    pages: Vec<CardPage>,
+    page: usize,
     notice: Option<(Notice, Action)>,
     fields: Vec<Field>,
     values: Map<String, Value>,
@@ -155,6 +165,69 @@ struct Entry {
 
 type BarSpec = (BarList, Vec<(String, Action)>);
 
+#[derive(Default)]
+struct CardBody {
+    hero: Option<(Hero, Action)>,
+    agenda: Vec<(Slot, Action)>,
+    bars: Option<BarSpec>,
+    strip: Option<(Strip, Action)>,
+    tiles: Vec<(Tile, Action)>,
+    meters: Vec<Meter>,
+    notes: Vec<(Note, Action)>,
+}
+
+impl CardBody {
+    fn is_empty(&self) -> bool {
+        self.hero.is_none()
+            && self.agenda.is_empty()
+            && self.bars.is_none()
+            && self.strip.is_none()
+            && self.tiles.is_empty()
+            && self.meters.is_empty()
+            && self.notes.is_empty()
+    }
+
+    fn line_count(&self) -> usize {
+        usize::from(self.hero.is_some())
+            + self.agenda.len()
+            + self.bars.as_ref().map_or(0, |(b, _)| b.rows.len())
+            + usize::from(self.strip.is_some())
+            + self.tiles.len()
+            + self.meters.len()
+            + self.notes.len()
+    }
+
+    fn clear(&mut self) {
+        self.hero = None;
+        self.agenda.clear();
+        self.bars = None;
+        self.strip = None;
+        self.tiles.clear();
+        self.meters.clear();
+        self.notes.clear();
+    }
+
+    fn linked(&self, key: &str) -> Option<&Action> {
+        let linked = |action: &Action| !matches!(action, Action::None);
+        let hero = self.hero.as_ref().filter(|(h, action)| h.key == key && linked(action)).map(|(_, action)| action);
+        let slot = self.agenda.iter().find(|(slot, action)| slot.key == key && linked(action)).map(|(_, action)| action);
+        let bar = self
+            .bars
+            .as_ref()
+            .and_then(|(_, actions)| actions.iter().find(|(k, action)| k == key && linked(action)).map(|(_, action)| action));
+        let strip = self.strip.as_ref().filter(|(st, action)| st.key == key && linked(action)).map(|(_, action)| action);
+        let tile = self.tiles.iter().find(|(tile, action)| tile.key == key && linked(action)).map(|(_, action)| action);
+        let note = self.notes.iter().find(|(note, action)| note.key == key && linked(action)).map(|(_, action)| action);
+        hero.or(slot).or(bar).or(strip).or(tile).or(note)
+    }
+}
+
+struct CardPage {
+    title: String,
+    detail: String,
+    body: CardBody,
+}
+
 struct Spec {
     kind: Kind,
     title: String,
@@ -163,11 +236,8 @@ struct Spec {
     app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
-    hero: Option<(Hero, Action)>,
-    agenda: Vec<(Slot, Action)>,
-    bars: Option<BarSpec>,
-    tiles: Vec<(Tile, Action)>,
-    notes: Vec<(Note, Action)>,
+    body: CardBody,
+    pages: Vec<CardPage>,
     notice: Option<(Notice, Action)>,
     fields: Vec<(Field, Value)>,
     fresh: Option<Duration>,
@@ -246,11 +316,9 @@ impl Custom {
             app: None,
             resting: None,
             entries: Vec::new(),
-            hero: None,
-            agenda: Vec::new(),
-            bars: None,
-            tiles: Vec::new(),
-            notes: Vec::new(),
+            body: CardBody::default(),
+            pages: Vec::new(),
+            page: 0,
             notice: None,
             fields: Vec::new(),
             values: Map::new(),
@@ -273,11 +341,9 @@ impl Custom {
             "clear" => {
                 self.resting = None;
                 self.entries.clear();
-                self.hero = None;
-                self.agenda.clear();
-                self.bars = None;
-                self.tiles.clear();
-                self.notes.clear();
+                self.body.clear();
+                self.pages.clear();
+                self.page = 0;
                 self.notice = None;
                 self.written = None;
                 Ok("ok".into())
@@ -302,11 +368,9 @@ impl Custom {
         self.app = spec.app;
         self.resting = spec.resting;
         self.entries = entries;
-        self.hero = spec.hero;
-        self.agenda = spec.agenda;
-        self.bars = spec.bars;
-        self.tiles = spec.tiles;
-        self.notes = spec.notes;
+        self.body = spec.body;
+        self.pages = spec.pages;
+        self.page = if self.pages.is_empty() { 0 } else { self.page.min(self.pages.len() - 1) };
         self.notice = spec.notice;
         self.values = spec
             .fields
@@ -364,18 +428,14 @@ impl Custom {
         }
     }
 
+    fn active(&self) -> &CardBody {
+        self.pages.get(self.page).map_or(&self.body, |page| &page.body)
+    }
+
     fn linked(&self, key: &str) -> Action {
         let linked = |action: &Action| !matches!(action, Action::None);
-        let hero = self.hero.as_ref().filter(|(h, action)| h.key == key && linked(action)).map(|(_, action)| action);
-        let slot = self.agenda.iter().find(|(slot, action)| slot.key == key && linked(action)).map(|(_, action)| action);
-        let bar = self
-            .bars
-            .as_ref()
-            .and_then(|(_, actions)| actions.iter().find(|(k, action)| k == key && linked(action)).map(|(_, action)| action));
-        let tile = self.tiles.iter().find(|(tile, action)| tile.key == key && linked(action)).map(|(_, action)| action);
-        let note = self.notes.iter().find(|(note, action)| note.key == key && linked(action)).map(|(_, action)| action);
         let notice = self.notice.iter().find(|(notice, action)| notice.key == key && linked(action)).map(|(_, action)| action);
-        let Some(action) = hero.or(slot).or(bar).or(tile).or(note).or(notice) else {
+        let Some(action) = self.active().linked(key).or(notice) else {
             return Action::None;
         };
         note!("{} open {key}", self.id);
@@ -423,17 +483,22 @@ impl Integration for Custom {
     }
 
     fn sections(&self, now: Instant) -> Vec<Section> {
+        let body = self.active();
         let mut shown = Vec::new();
-        if let Some((hero, _)) = &self.hero {
+        if let Some((hero, _)) = &body.hero {
             shown.push(Section::Hero(Box::new(hero.clone())));
         }
         shown.push(Section::Rows(self.items(now)));
-        shown.push(Section::Agenda(self.agenda.iter().map(|(slot, _)| slot.clone()).collect()));
-        if let Some((bars, _)) = &self.bars {
+        shown.push(Section::Agenda(body.agenda.iter().map(|(slot, _)| slot.clone()).collect()));
+        if let Some((bars, _)) = &body.bars {
             shown.push(Section::Bars(bars.clone()));
         }
-        shown.push(Section::Tiles(self.tiles.iter().map(|(tile, _)| tile.clone()).collect()));
-        let mut notes: Vec<Note> = self.notes.iter().map(|(note, _)| note.clone()).collect();
+        if let Some((strip, _)) = &body.strip {
+            shown.push(Section::Strip(Box::new(strip.clone())));
+        }
+        shown.push(Section::Tiles(body.tiles.iter().map(|(tile, _)| tile.clone()).collect()));
+        shown.push(Section::Meters(body.meters.clone()));
+        let mut notes: Vec<Note> = body.notes.iter().map(|(note, _)| note.clone()).collect();
         notes.extend(self.written.iter().filter(|_| self.old(now)).map(stale));
         notes.extend(self.hint.iter().map(|text| Note { key: String::new(), text: text.clone(), heading: false }));
         shown.push(Section::Notes(notes));
@@ -442,6 +507,31 @@ impl Integration for Custom {
             return vec![Section::Rows(Vec::new())];
         }
         shown
+    }
+
+    fn pager(&self, _: Instant) -> Option<Pager> {
+        if self.pages.len() < 2 {
+            return None;
+        }
+        let current = self.pages.get(self.page)?;
+        Some(Pager {
+            title: current.title.clone(),
+            detail: current.detail.clone(),
+            back: self.page > 0,
+            forward: self.page + 1 < self.pages.len(),
+            away: self.page > 0,
+        })
+    }
+
+    fn turn(&mut self, step: i32, _: Instant) {
+        if self.pages.len() < 2 {
+            return;
+        }
+        if step == 0 {
+            self.page = 0;
+            return;
+        }
+        self.page = (self.page as i32 + step).clamp(0, (self.pages.len() - 1) as i32) as usize;
     }
 
     fn notice(&self, _: Instant) -> Option<Notice> {
@@ -620,11 +710,11 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     };
     let items = entries(map.get("items"), kind, &look)?;
     let (resting, entries) = shape(name, kind, &title, status, items)?;
-    let hero = hero(map.get("hero"), look.explicit_accent)?;
-    let agenda = agenda(map.get("agenda"))?;
-    let bars = bars(map.get("bars"), look.explicit_accent)?;
-    let tiles = tiles(map.get("tiles"), kind)?;
-    let notes = notes(map.get("notes"))?;
+    let body = card_body(map, kind, look.explicit_accent)?;
+    let pages = pages(map.get("pages"), kind, look.explicit_accent)?;
+    if !pages.is_empty() && !body.is_empty() {
+        return Err("put card sections inside each page, not beside pages".into());
+    }
     let notice = match map.get("notice") {
         Some(value) => Some(notice(value)?),
         None => None,
@@ -632,14 +722,49 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     let fields = declared(map.get("fields"))?;
     let fresh = minutes(map.get("fresh_for"), "fresh_for is how many minutes the value stays true", 90)?;
     let show = show(map.get("show_for"))?;
-    let card_lines = entries.len()
-        + usize::from(hero.is_some())
-        + agenda.len()
-        + bars.as_ref().map_or(0, |(b, _)| b.rows.len())
-        + tiles.len()
-        + notes.len();
+    let card_lines = entries.len() + body.line_count() + pages.iter().map(|p| p.body.line_count()).sum::<usize>();
     seen_needs_a_card(show, card_lines)?;
-    Ok(Spec { kind, title, summary, look, app, resting, entries, hero, agenda, bars, tiles, notes, notice, fields, fresh, show })
+    Ok(Spec { kind, title, summary, look, app, resting, entries, body, pages, notice, fields, fresh, show })
+}
+
+fn card_body(map: &Map<String, Value>, kind: Kind, accent: Option<Rgba>) -> Result<CardBody, String> {
+    Ok(CardBody {
+        hero: hero(map.get("hero"), accent)?,
+        agenda: agenda(map.get("agenda"))?,
+        bars: bars(map.get("bars"), accent)?,
+        strip: strip(map.get("strip"), kind, accent)?,
+        tiles: tiles(map.get("tiles"), kind)?,
+        meters: meters(map.get("meters"))?,
+        notes: notes(map.get("notes"))?,
+    })
+}
+
+fn pages(value: Option<&Value>, kind: Kind, accent: Option<Rgba>) -> Result<Vec<CardPage>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = value.as_array() else {
+        return Err("pages must be a list of 2 to 12 page objects with title and card sections".into());
+    };
+    if list.len() < PAGE_MIN || list.len() > PAGE_LIMIT {
+        return Err(format!("{} pages; an island holds {PAGE_MIN} to {PAGE_LIMIT} pages", list.len()));
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for (index, item) in list.iter().enumerate() {
+        let place = format!("page {}", index + 1);
+        let Some(map) = item.as_object() else {
+            return Err(format!("{place} must be an object with title and card sections"));
+        };
+        known(map, &PAGE_FIELDS, &place)?;
+        let title = words(map.get("title"), &place, "title", "Today", LABEL_LIMIT)?;
+        let detail = optional_text(map.get("detail"), &place, "detail", LABEL_LIMIT)?;
+        let body = card_body(map, kind, accent).map_err(|error| format!("{place}: {error}"))?;
+        if body.is_empty() {
+            return Err(format!("{place} needs at least one section: hero, agenda, bars, strip, tiles, meters or notes"));
+        }
+        out.push(CardPage { title, detail, body });
+    }
+    Ok(out)
 }
 
 fn minutes(value: Option<&Value>, meaning: &str, example: u32) -> Result<Option<Duration>, String> {
@@ -677,7 +802,7 @@ fn seen_needs_a_card(show: Show, lines: usize) -> Result<(), String> {
     if lines > 0 {
         return Ok(());
     }
-    Err("show_for \"seen\" keeps the marble until its card has been opened, so give the card something to show: items, tiles, agenda, hero, bars or notes"
+    Err("show_for \"seen\" keeps the marble until its card has been opened, so give the card something to show: items, tiles, agenda, hero, bars, strip, meters, notes or pages"
         .into())
 }
 
@@ -687,16 +812,29 @@ fn hero(value: Option<&Value>, accent: Option<Rgba>) -> Result<Option<(Hero, Act
     };
     let place = "the hero";
     let Some(map) = value.as_object() else {
-        return Err(format!("{place} must be an object with value, and optionally note, badge, series and open"));
+        return Err(format!("{place} must be an object with value, and optionally note, badge, series, style and open"));
     };
     known(map, &HERO_FIELDS, place)?;
     let val = words(map.get("value"), place, "value", "$4,486", DESC_LIMIT)?;
     let note = optional_text(map.get("note"), place, "note", DESC_LIMIT)?;
     let badge = optional_text(map.get("badge"), place, "badge", TEXT_LIMIT)?;
     let series = series(map.get("series"), place)?;
+    let style = match map.get("style") {
+        None => SeriesStyle::Bars,
+        Some(value) => {
+            if series.is_empty() {
+                return Err(format!("{place}: style needs series"));
+            }
+            match value.as_str() {
+                Some("bars") => SeriesStyle::Bars,
+                Some("line") => SeriesStyle::Line,
+                _ => return Err(format!("{place}: style must be \"bars\" or \"line\"")),
+            }
+        }
+    };
     let action = action(map, place)?;
     let clickable = !matches!(action, Action::None);
-    Ok(Some((Hero { key: "hero".into(), value: val, note, badge, series, accent, clickable }, action)))
+    Ok(Some((Hero { key: "hero".into(), value: val, note, badge, series, style, accent, clickable }, action)))
 }
 
 fn series(value: Option<&Value>, place: &str) -> Result<Vec<f32>, String> {
@@ -770,6 +908,90 @@ fn bar_row(index: usize, value: &Value) -> Result<(BarRow, Action), String> {
     let action = action(map, &place)?;
     let clickable = !matches!(action, Action::None);
     Ok((BarRow { key, label, detail, value: val, fill, clickable }, action))
+}
+
+fn strip(value: Option<&Value>, kind: Kind, accent: Option<Rgba>) -> Result<Option<(Strip, Action)>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let place = "strip";
+    let Some(map) = value.as_object() else {
+        return Err("strip must be an object with cells, and optionally label, value, start, end and open".into());
+    };
+    known(map, &STRIP_FIELDS, place)?;
+    let label = optional_text(map.get("label"), place, "label", LABEL_LIMIT)?;
+    let val = optional_text(map.get("value"), place, "value", LABEL_LIMIT)?;
+    let start = optional_text(map.get("start"), place, "start", STRIP_EDGE_LIMIT)?;
+    let end = optional_text(map.get("end"), place, "end", STRIP_EDGE_LIMIT)?;
+    let problem = || format!("{place}: cells must be a list of {STRIP_MIN} to {STRIP_LIMIT} values");
+    let list = map.get("cells").and_then(Value::as_array).ok_or_else(problem)?;
+    if list.len() < STRIP_MIN || list.len() > STRIP_LIMIT {
+        return Err(problem());
+    }
+    let mut cells = Vec::with_capacity(list.len());
+    for (index, item) in list.iter().enumerate() {
+        cells.push(cell(item, kind, &format!("{place} cell {}", index + 1))?);
+    }
+    let action = action(map, place)?;
+    let clickable = !matches!(action, Action::None);
+    Ok(Some((Strip { key: "strip".into(), label, value: val, cells, start, end, accent, clickable }, action)))
+}
+
+fn cell(value: &Value, kind: Kind, place: &str) -> Result<Cell, String> {
+    if let Some(number) = value.as_f64() {
+        if !number.is_finite() || !(0.0..=1.0).contains(&number) {
+            return Err(format!("{place}: cell must be a fraction from 0 to 1, or a state name"));
+        }
+        return Ok(if number == 0.0 { Cell::Empty } else { Cell::Level(number as f32) });
+    }
+    let Some(name) = value.as_str() else {
+        return Err(format!(
+            "{place}: cell must be a fraction from 0 to 1, or \"empty\", \"calm\", \"success\", \"attention\" or \"alert\""
+        ));
+    };
+    let cell = match name {
+        "empty" => Cell::Empty,
+        "calm" => Cell::Tone(Tone::Calm),
+        "success" => Cell::Tone(Tone::Success),
+        "attention" => Cell::Tone(Tone::Attention),
+        "alert" => Cell::Tone(Tone::Alert),
+        _ => return Err(format!("{place}: cell \"{name}\" must be \"empty\", \"calm\", \"success\", \"attention\" or \"alert\"")),
+    };
+    if kind == Kind::Widget {
+        return Err(format!(
+            "{place}: a widget is always calm, so its strip uses numbers from 0 to 1; use kind \"own\" for attention, alert or success cells"
+        ));
+    }
+    Ok(cell)
+}
+
+fn meters(value: Option<&Value>) -> Result<Vec<Meter>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = value.as_array() else {
+        return Err("meters must be a list of 1 to 6 objects with label, used and value".into());
+    };
+    if list.is_empty() {
+        return Err("meters needs at least one row, or leave it out".into());
+    }
+    if list.len() > METER_LIMIT {
+        return Err(format!("{} meters; an island holds at most {METER_LIMIT}", list.len()));
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for (index, item) in list.iter().enumerate() {
+        let place = format!("meter {}", index + 1);
+        let Some(map) = item.as_object() else {
+            return Err(format!("{place} must be an object with label, used and value"));
+        };
+        known(map, &METER_FIELDS, &place)?;
+        let label = words(map.get("label"), &place, "label", "Monthly budget", DESC_LIMIT)?;
+        let used = meter(map.get("used"), "used").map_err(|error| format!("{place}: {error}"))?;
+        let val = words(map.get("value"), &place, "value", "42%", DESC_LIMIT)?;
+        let note = optional_text(map.get("note"), &place, "note", DESC_LIMIT)?;
+        out.push(Meter { key: format!("meter-{}", index + 1), label, used, value: val, note });
+    }
+    Ok(out)
 }
 
 fn notes(value: Option<&Value>) -> Result<Vec<(Note, Action)>, String> {
@@ -888,7 +1110,8 @@ fn tile(index: usize, value: &Value, kind: Kind) -> Result<(Tile, Action), Strin
     let note = optional_text(map.get("note"), &place, "note", DESC_LIMIT)?;
     let tone = tile_tone(map.get("tone"), kind).map_err(|error| format!("{place}: {error}"))?;
     let action = action(map, &place)?;
-    Ok((Tile { key, label, value, note, tone }, action))
+    let clickable = !matches!(action, Action::None);
+    Ok((Tile { key, label, value, note, tone, clickable }, action))
 }
 
 fn tile_tone(value: Option<&Value>, kind: Kind) -> Result<Tone, String> {
@@ -1638,7 +1861,7 @@ mod tests {
             ),
             (
                 json!({ "kind": "own", "title": "a", "show_for": "seen", "parts": [["glyph", "spark"]] }),
-                "so give the card something to show: items, tiles, agenda, hero, bars or notes",
+                "so give the card something to show: items, tiles, agenda, hero, bars, strip, meters, notes or pages",
             ),
             (json!({ "kind": "own", "title": "a", "show_for": 0.05, "parts": [["glyph", "spark"]] }), "show_for is how many minutes"),
             (json!({ "kind": "own", "title": "a", "show_for": 10081, "parts": [["glyph", "spark"]] }), "10080 (a week)"),
@@ -1974,11 +2197,16 @@ mod tests {
         let [Section::Agenda(_), Section::Tiles(tiles)] = &sections[..] else {
             panic!("the card shows the agenda, then the tiles: {sections:?}");
         };
-        let shop =
-            Tile {
-                key: "shop".into(), label: "shop.example.com".into(), value: "1,284".into(), note: "▲ 12.5%".into(), tone: Tone::Calm
-            };
+        let shop = Tile {
+            key: "shop".into(),
+            label: "shop.example.com".into(),
+            value: "1,284".into(),
+            note: "▲ 12.5%".into(),
+            tone: Tone::Calm,
+            clickable: true,
+        };
         assert_eq!(tiles[0], shop);
+        assert!(!tiles[1].clickable);
         assert_eq!(tiles[1].note, "");
         assert_eq!(island.open("shop", now), Action::Open("https://shop.example.com/stats".into()));
         assert_eq!(island.open("blog", now), Action::None);
@@ -2133,7 +2361,7 @@ mod tests {
         let guide = include_str!("../../../GUIDELINES.md");
         let section = guide.split("## Build an island").nth(1).unwrap().split("## Connect an AI agent").next().unwrap();
         let blocks: Vec<&str> = section.split("```json").skip(1).filter_map(|block| block.split("```").next()).collect();
-        assert_eq!(blocks.len(), 8);
+        assert_eq!(blocks.len(), 10);
         for block in blocks {
             let value: Value = serde_json::from_str(block).unwrap();
             if let Err(error) = read("example", &value) {
@@ -2171,7 +2399,9 @@ mod tests {
         );
         says(
             guide,
-            &format!("Also at most {BAR_LIMIT} rows in `bars` (heading up to {LABEL_LIMIT} characters, `fill` from 0 to 1), {NOTE_LIMIT} lines in `notes`, and {SERIES_MIN} to {SERIES_LIMIT} non-negative numbers in `hero.series`"),
+            &format!(
+                "Also at most {BAR_LIMIT} rows in `bars` (heading up to {LABEL_LIMIT} characters, `fill` from 0 to 1), {METER_LIMIT} rows in `meters` (`used` from 0 to 1, `label` and `value` required, optional `note`), `strip` with {STRIP_MIN} to {STRIP_LIMIT} `cells` (`label`/`value` up to {LABEL_LIMIT} characters, `start`/`end` up to {STRIP_EDGE_LIMIT}), {NOTE_LIMIT} lines in `notes`, {SERIES_MIN} to {SERIES_LIMIT} non-negative numbers in `hero.series` (`style` `\"bars\"` or `\"line\"`, requiring `series`), and {PAGE_MIN} to {PAGE_LIMIT} `pages` (`title`/`detail` up to {LABEL_LIMIT} characters, each with at least one card section)"
+            ),
         );
         says(guide, &format!("Keys and choice values are at most {KEY_LIMIT} characters"));
         says(guide, &format!("a tile's label, value and note are at most {DESC_LIMIT} characters"));
@@ -2315,6 +2545,152 @@ mod tests {
         });
         let mut island = island(sales, now);
         assert_eq!(island.open("hero", now), Action::Open("https://shop.example.com/hero".into()));
+    }
+
+    #[test]
+    fn meters_strip_and_line_hero_parse_and_validate() {
+        let now = Instant::now();
+        let body = json!({
+            "kind": "widget",
+            "title": "API usage",
+            "accent": "#4F8CFF",
+            "show_for": "seen",
+            "parts": [["glyph", "chart"], ["usage", 0.42], ["title", "$42 / $100"]],
+            "hero": {
+                "value": "$42",
+                "note": "of $100 cap",
+                "badge": "-8%",
+                "style": "line",
+                "series": [28, 32, 35, 34, 39, 42]
+            },
+            "strip": {
+                "label": "Last 7 days",
+                "value": "99.9%",
+                "start": "7d ago",
+                "end": "today",
+                "cells": [0.0, 0.25, 0.5, 0.75, 0.9, 1.0, 0.42],
+                "open": "https://console.example.com/usage"
+            },
+            "meters": [
+                { "label": "Monthly budget", "used": 0.42, "value": "42%", "note": "$58 left" },
+                { "label": "Burst", "used": 0.85, "value": "85%" }
+            ]
+        });
+        let mut custom = island(body, now);
+        let sections = custom.sections(now);
+        assert!(matches!(&sections[0], Section::Hero(h) if h.style == SeriesStyle::Line && h.series.len() == 6));
+        assert!(matches!(&sections[1], Section::Strip(st) if st.cells.len() == 7 && st.cells[0] == Cell::Empty && st.clickable));
+        assert!(matches!(&sections[2], Section::Meters(m) if m.len() == 2 && m[1].note.is_empty()));
+        assert_eq!(custom.open("strip", now), Action::Open("https://console.example.com/usage".into()));
+
+        let own_strip = json!({
+            "kind": "own",
+            "title": "CI",
+            "parts": [["glyph", "spark"], ["title", "CI"]],
+            "strip": { "cells": ["success", "success", "attention", "alert", "empty"] }
+        });
+        let own = island(own_strip, now);
+        assert!(matches!(
+            &own.sections(now)[0],
+            Section::Strip(st) if st.cells == [Cell::Tone(Tone::Success), Cell::Tone(Tone::Success), Cell::Tone(Tone::Attention), Cell::Tone(Tone::Alert), Cell::Empty]
+        ));
+    }
+
+    #[test]
+    fn meters_strip_and_hero_style_refusals_use_plain_words() {
+        let base = |extra: Value| {
+            let mut body = json!({
+                "kind": "widget",
+                "title": "API",
+                "parts": [["glyph", "chart"], ["title", "OK"]]
+            });
+            body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            body
+        };
+        let too_many_meters: Vec<Value> = (0..7).map(|n| json!({ "label": format!("M{n}"), "used": 0.5, "value": "50%" })).collect();
+        let too_many_cells: Vec<f64> = vec![0.5; 31];
+        let cases = [
+            (base(json!({ "hero": { "value": "$10", "style": "line" } })), "style needs series"),
+            (base(json!({ "hero": { "value": "$10", "series": [1, 2], "style": "dots" } })), "style must be \"bars\" or \"line\""),
+            (base(json!({ "meters": [] })), "meters needs at least one row"),
+            (base(json!({ "meters": too_many_meters })), "at most 6"),
+            (base(json!({ "meters": [{ "label": "Cap", "used": 1.2, "value": "120%" }] })), "fraction from 0 to 1"),
+            (base(json!({ "strip": { "cells": [0.5] } })), "2 to 30 values"),
+            (base(json!({ "strip": { "cells": too_many_cells } })), "2 to 30 values"),
+            (base(json!({ "strip": { "cells": [0.5, 1.5] } })), "fraction from 0 to 1"),
+            (base(json!({ "strip": { "cells": ["success", "alert"] } })), "a widget is always calm"),
+        ];
+        for (value, words) in cases {
+            let error = refusal(value);
+            assert!(error.contains(words), "expected \"{words}\" in: {error}");
+        }
+    }
+
+    #[test]
+    fn pages_switch_route_links_and_validate() {
+        let now = Instant::now();
+        let make = |titles: &[(&str, &str)]| {
+            let pages: Vec<Value> = titles
+                .iter()
+                .map(|(title, link)| {
+                    json!({
+                        "title": title,
+                        "detail": "View",
+                        "hero": { "value": title, "open": link }
+                    })
+                })
+                .collect();
+            json!({
+                "kind": "widget",
+                "title": "Dashboard",
+                "parts": [["glyph", "chart"], ["title", "Live"]],
+                "pages": pages
+            })
+        };
+        let mut custom = island(
+            make(&[("Today", "https://example.com/today"), ("7 days", "https://example.com/7d"), ("30 days", "https://example.com/30d")]),
+            now,
+        );
+        assert_eq!(
+            custom.pager(now),
+            Some(Pager { title: "Today".into(), detail: "View".into(), back: false, forward: true, away: false })
+        );
+        assert_eq!(custom.open("hero", now), Action::Open("https://example.com/today".into()));
+
+        custom.turn(1, now);
+        assert_eq!(custom.pager(now), Some(Pager { title: "7 days".into(), detail: "View".into(), back: true, forward: true, away: true }));
+        assert_eq!(custom.open("hero", now), Action::Open("https://example.com/7d".into()));
+
+        custom.turn(5, now);
+        assert_eq!(custom.pager(now).unwrap().title, "30 days");
+
+        let shrunk = make(&[("Today", "https://example.com/today"), ("7 days", "https://example.com/7d")]);
+        custom.take("", shrunk.to_string().as_bytes(), now).unwrap();
+        assert_eq!(custom.pager(now).unwrap().title, "7 days");
+
+        custom.turn(0, now);
+        assert_eq!(custom.pager(now).unwrap().title, "Today");
+
+        let mixed = json!({
+            "kind": "widget",
+            "title": "Bad",
+            "parts": [["glyph", "chart"], ["title", "Bad"]],
+            "hero": { "value": "1" },
+            "pages": [
+                { "title": "A", "tiles": [{ "key": "x", "label": "X", "value": "1" }] },
+                { "title": "B", "tiles": [{ "key": "y", "label": "Y", "value": "2" }] }
+            ]
+        });
+        assert!(refusal(mixed).contains("inside each page, not beside pages"));
+        let one_page = make(&[("Only", "https://example.com/only")]);
+        assert!(refusal(one_page).contains("2 to 12 pages"));
+        let empty_page = json!({
+            "kind": "widget",
+            "title": "Empty",
+            "parts": [["glyph", "chart"], ["title", "Empty"]],
+            "pages": [{ "title": "A" }, { "title": "B", "notes": [{ "key": "n1", "text": "Hi" }] }]
+        });
+        assert!(refusal(empty_page).contains("needs at least one section"));
     }
 
     #[test]

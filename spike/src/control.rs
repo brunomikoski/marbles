@@ -11,7 +11,7 @@ use crate::group::Lane;
 use crate::machine;
 use crate::menu::Answer;
 use crate::spot::{Seat, Spot};
-use crate::status::{Item, Part, Section, Status};
+use crate::status::{Item, Part, Section, SeriesStyle, Status};
 use crate::update;
 use crate::{App, CLOSE_MS};
 
@@ -397,7 +397,17 @@ fn item(i: &Item) -> Value {
 fn section(s: &Section) -> Value {
     match s {
         Section::Hero(h) => json!({
-            "hero": { "key": h.key, "value": h.value, "note": h.note, "badge": h.badge, "series": h.series }
+            "hero": {
+                "key": h.key,
+                "value": h.value,
+                "note": h.note,
+                "badge": h.badge,
+                "series": h.series,
+                "style": match h.style {
+                    SeriesStyle::Bars => "bars",
+                    SeriesStyle::Line => "line",
+                },
+            }
         }),
         Section::Rows(items) => json!({ "rows": items.iter().map(|i| i.key.clone()).collect::<Vec<_>>() }),
         Section::Agenda(slots) => json!({
@@ -407,6 +417,16 @@ fn section(s: &Section) -> Value {
             "bars": {
                 "heading": b.heading,
                 "rows": b.rows.iter().map(|r| json!({ "key": r.key, "label": r.label, "detail": r.detail, "value": r.value, "fill": r.fill })).collect::<Vec<_>>(),
+            }
+        }),
+        Section::Strip(st) => json!({
+            "strip": {
+                "key": st.key,
+                "label": st.label,
+                "value": st.value,
+                "cells": st.cells.len(),
+                "start": st.start,
+                "end": st.end,
             }
         }),
         Section::Tiles(tiles) => json!({

@@ -124,6 +124,7 @@ fn preview_hero() -> Hero {
         note: "New card \u{b7} 68 orders".into(),
         badge: "+21.6%".into(),
         series: vec![36.0, 52.0, 44.0, 68.0, 58.0, 76.0, 70.0, 96.0],
+        style: crate::status::SeriesStyle::Bars,
         accent: Some(GREEN),
         clickable: false,
     }

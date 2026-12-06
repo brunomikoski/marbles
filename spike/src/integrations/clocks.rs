@@ -200,6 +200,7 @@ impl Integration for Clocks {
                     value: self.time(&there),
                     note: relative(&there, &here),
                     tone: Tone::Calm,
+                    clickable: true,
                 })
             })
             .collect();

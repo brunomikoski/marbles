@@ -1015,7 +1015,13 @@ impl<T: Tool> Integration for Agents<T> {
         let mut sections = vec![Section::Rows(rows)];
         let meters: Vec<Meter> = self
             .live_windows()
-            .map(|w| Meter { label: w.label(), used: w.used / 100.0, value: format!("{:.0}%", w.used), note: self.note(&w) })
+            .map(|w| Meter {
+                key: w.label(),
+                label: w.label(),
+                used: w.used / 100.0,
+                value: format!("{:.0}%", w.used),
+                note: self.note(&w),
+            })
             .collect();
         if !meters.is_empty() {
             sections.push(Section::Meters(meters));

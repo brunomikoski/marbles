@@ -126,10 +126,12 @@ pub struct Tile {
     pub value: String,
     pub note: String,
     pub tone: Tone,
+    pub clickable: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Meter {
+    pub key: String,
     pub label: String,
     pub used: f32,
     pub value: String,
@@ -145,6 +147,13 @@ pub struct Slot {
     pub hot: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum SeriesStyle {
+    #[default]
+    Bars,
+    Line,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Hero {
     pub key: String,
@@ -152,6 +161,26 @@ pub struct Hero {
     pub note: String,
     pub badge: String,
     pub series: Vec<f32>,
+    pub style: SeriesStyle,
+    pub accent: Option<Rgba>,
+    pub clickable: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cell {
+    Empty,
+    Level(f32),
+    Tone(Tone),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Strip {
+    pub key: String,
+    pub label: String,
+    pub value: String,
+    pub cells: Vec<Cell>,
+    pub start: String,
+    pub end: String,
     pub accent: Option<Rgba>,
     pub clickable: bool,
 }
@@ -264,6 +293,7 @@ pub enum Section {
     Rows(Vec<Item>),
     Agenda(Vec<Slot>),
     Bars(BarList),
+    Strip(Box<Strip>),
     Tiles(Vec<Tile>),
     Notes(Vec<Note>),
     Meters(Vec<Meter>),
@@ -278,6 +308,7 @@ impl Section {
             Section::Rows(items) => items.is_empty(),
             Section::Agenda(slots) => slots.is_empty(),
             Section::Bars(bars) => bars.rows.is_empty(),
+            Section::Strip(strip) => strip.cells.is_empty(),
             Section::Tiles(tiles) => tiles.is_empty(),
             Section::Notes(notes) => notes.is_empty(),
             Section::Meters(meters) => meters.is_empty(),

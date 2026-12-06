@@ -288,7 +288,7 @@ impl Integration for Markets {
                     None if self.failed => ("\u{2026}".to_string(), "offline".to_string()),
                     None => ("\u{2026}".to_string(), "loading".to_string()),
                 };
-                Tile { key: asset.id.into(), label: asset.name.into(), value, note, tone: Tone::Calm }
+                Tile { key: asset.id.into(), label: asset.name.into(), value, note, tone: Tone::Calm, clickable: true }
             })
             .collect();
         if tiles.is_empty() {

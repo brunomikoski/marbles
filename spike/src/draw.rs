@@ -7,13 +7,14 @@ use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::Win32::Foundation::{HMODULE, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
-    D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D_RECT_F, D2D_SIZE_F,
+    D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1PathGeometry1, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
-    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND, D2D1_QUADRATIC_BEZIER_SEGMENT,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1PathGeometry1, ID2D1RenderTarget, ID2D1StrokeStyle, D2D1_ARC_SEGMENT,
+    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
     D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
@@ -374,6 +375,15 @@ impl Painter {
             self.symbol_at(dc, symbol, Vector2::new((side - size) / 2.0, (side - size) / 2.0), size / 16.0, color)
         })?;
         Ok(Line { surface, width: side, height: side, slot_x: 0.0 })
+    }
+
+    pub fn sparkline(&self, values: &[f32], width: f32, height: f32, accent: Rgba, light: bool) -> Result<Line> {
+        let w = width.ceil().max(1.0);
+        let h = height.ceil().max(1.0);
+        let fractions = sparkline_fractions(values);
+        let surface =
+            self.paint(w, h, |dc| unsafe { draw_sparkline(&self.factory, dc, &self.round, &fractions, w, h, self.scale, accent, light) })?;
+        Ok(Line { surface, width: w, height: h, slot_x: 0.0 })
     }
 
     pub fn art(&self, bytes: &[u8], size: f32, radius: f32) -> Result<Line> {
@@ -902,5 +912,117 @@ impl Painter {
         sink.Close()?;
         dc.DrawGeometry(&geometry, &brush, width, &self.round);
         Ok(())
+    }
+}
+
+pub(crate) fn sparkline_fractions(values: &[f32]) -> Vec<f32> {
+    if values.len() < 2 {
+        return Vec::new();
+    }
+    let min = values.iter().copied().filter(|v| v.is_finite()).fold(f32::INFINITY, f32::min);
+    let max = values.iter().copied().filter(|v| v.is_finite()).fold(f32::NEG_INFINITY, f32::max);
+    if !min.is_finite() || !max.is_finite() {
+        return Vec::new();
+    }
+    let span = max - min;
+    if span <= 1e-6 {
+        return vec![0.5; values.len()];
+    }
+    values.iter().map(|&v| ((v - min) / span).clamp(0.0, 1.0)).collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_sparkline(
+    factory: &ID2D1Factory1,
+    dc: &ID2D1DeviceContext,
+    round: &ID2D1StrokeStyle,
+    fractions: &[f32],
+    width: f32,
+    height: f32,
+    scale: f32,
+    accent: Rgba,
+    light: bool,
+) -> Result<()> {
+    if fractions.len() < 2 {
+        return Ok(());
+    }
+    let pad_x = 4.0 * scale;
+    let top_pad = 4.0 * scale;
+    let bot_pad = 4.0 * scale;
+    let usable_w = (width - pad_x * 2.0).max(2.0);
+    let usable_h = (height - top_pad - bot_pad).max(4.0);
+    let step = usable_w / (fractions.len() - 1) as f32;
+    let points: Vec<Vector2> = fractions
+        .iter()
+        .enumerate()
+        .map(|(i, &frac)| {
+            let x = pad_x + i as f32 * step;
+            let y = top_pad + (1.0 - frac) * usable_h;
+            Vector2::new(x, y)
+        })
+        .collect();
+
+    let stroke_geo = factory.CreatePathGeometry()?;
+    let sink = stroke_geo.Open()?;
+    sink.BeginFigure(points[0], D2D1_FIGURE_BEGIN_HOLLOW);
+    for w in points.windows(2) {
+        let mid_x = (w[0].X + w[1].X) / 2.0;
+        sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: Vector2::new(mid_x, w[0].Y), point2: Vector2::new(mid_x, w[1].Y), point3: w[1] });
+    }
+    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+    sink.Close()?;
+
+    let fill_geo = factory.CreatePathGeometry()?;
+    let fill_sink = fill_geo.Open()?;
+    fill_sink.BeginFigure(Vector2::new(points[0].X, height), D2D1_FIGURE_BEGIN_FILLED);
+    fill_sink.AddLine(points[0]);
+    for w in points.windows(2) {
+        let mid_x = (w[0].X + w[1].X) / 2.0;
+        fill_sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+            point1: Vector2::new(mid_x, w[0].Y),
+            point2: Vector2::new(mid_x, w[1].Y),
+            point3: w[1],
+        });
+    }
+    fill_sink.AddLine(Vector2::new(points[points.len() - 1].X, height));
+    fill_sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+    fill_sink.Close()?;
+
+    let top_alpha = if light { 0.22 } else { 0.26 };
+    let stops = [
+        D2D1_GRADIENT_STOP { position: 0.0, color: Rgba(accent.0, accent.1, accent.2, top_alpha).d2d() },
+        D2D1_GRADIENT_STOP { position: 1.0, color: Rgba(accent.0, accent.1, accent.2, 0.0).d2d() },
+    ];
+    let collection = ID2D1RenderTarget::CreateGradientStopCollection(dc, &stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+    let grad = dc.CreateLinearGradientBrush(
+        &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2::new(0.0, 0.0), endPoint: Vector2::new(0.0, height) },
+        None,
+        &collection,
+    )?;
+    dc.FillGeometry(&fill_geo, &grad, None);
+
+    let line_brush = dc.CreateSolidColorBrush(&accent.d2d(), None)?;
+    dc.DrawGeometry(&stroke_geo, &line_brush, 1.75 * scale, round);
+
+    let last = points[points.len() - 1];
+    let ring = if light { Rgba(1.0, 1.0, 1.0, 0.96) } else { Rgba(0.14, 0.16, 0.22, 0.96) };
+    let ring_brush = dc.CreateSolidColorBrush(&ring.d2d(), None)?;
+    dc.FillEllipse(&D2D1_ELLIPSE { point: last, radiusX: 3.4 * scale, radiusY: 3.4 * scale }, &ring_brush);
+    dc.FillEllipse(&D2D1_ELLIPSE { point: last, radiusX: 2.2 * scale, radiusY: 2.2 * scale }, &line_brush);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparkline_fractions_scale_ranges_and_handle_flat_series() {
+        assert!(sparkline_fractions(&[]).is_empty());
+        assert!(sparkline_fractions(&[42.0]).is_empty());
+        assert_eq!(sparkline_fractions(&[5.0, 5.0, 5.0]), vec![0.5, 0.5, 0.5]);
+        assert_eq!(sparkline_fractions(&[10.0, 15.0, 20.0]), vec![0.0, 0.5, 1.0]);
+        let small = sparkline_fractions(&[0.001, 0.0015, 0.002]);
+        assert!((small[0] - 0.0).abs() < 1e-4 && (small[1] - 0.5).abs() < 1e-4 && (small[2] - 1.0).abs() < 1e-4);
     }
 }

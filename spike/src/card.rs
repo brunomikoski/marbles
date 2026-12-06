@@ -18,7 +18,8 @@ use crate::glass::{argb, color, ms, Motion, Shared};
 use crate::icon::Icon;
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{
-    Ask, BarList, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome, Pager, Part, Player, Section, Slot, Tile, Timeline, Tone,
+    Ask, BarList, Cell, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome, Pager, Part, Player, Section, SeriesStyle, Slot, Strip,
+    Tile, Timeline, Tone,
 };
 use crate::tally::{self, Digits};
 
@@ -74,6 +75,16 @@ const SPARK_GAP: f32 = 3.0;
 const SPARK_H: f32 = 24.0;
 const SPARK_MIN_H: f32 = 3.0;
 const SPARK_RADIUS: f32 = 2.0;
+const SPARK_LINE_H: f32 = 28.0;
+const SPARK_LINE_STEP: f32 = 8.0;
+const SPARK_LINE_MIN_W: f32 = 64.0;
+const SPARK_LINE_MAX_W: f32 = 128.0;
+const STRIP_MIN_WIDTH: f32 = 280.0;
+const STRIP_BAR_H: f32 = 18.0;
+const STRIP_GAP: f32 = 3.0;
+const STRIP_TIGHT_GAP: f32 = 2.0;
+const STRIP_RADIUS: f32 = 3.0;
+const STRIP_ROW_GAP: f32 = 6.0;
 const BAR_HEADING_GAP: f32 = 6.0;
 const BAR_ROW_GAP: f32 = 8.0;
 const BAR_TRACK_H: f32 = 4.0;
@@ -350,6 +361,18 @@ struct PlannedHero {
     note: Option<Figure>,
     badge: Option<draw::Line>,
     fractions: Vec<f32>,
+    curve: Option<draw::Line>,
+    accent: Option<Rgba>,
+    clickable: bool,
+}
+
+struct PlannedStrip {
+    key: String,
+    label: Option<draw::Line>,
+    value: Option<draw::Line>,
+    cells: Vec<Cell>,
+    start: Option<draw::Line>,
+    end: Option<draw::Line>,
     accent: Option<Rgba>,
     clickable: bool,
 }
@@ -375,6 +398,7 @@ struct PlannedTile {
     value: Figure,
     note: Option<Figure>,
     dot: Option<(Rgba, bool)>,
+    clickable: bool,
 }
 
 struct PlannedMeter {
@@ -492,6 +516,7 @@ enum Block {
     Rows(Vec<Planned>),
     Agenda(Vec<PlannedSlot>, Option<draw::Line>),
     Bars(PlannedBarList),
+    Strip(Box<PlannedStrip>),
     Tiles(Vec<PlannedTile>),
     Notes(Vec<PlannedNote>, draw::Line),
     Meters(Vec<PlannedMeter>),
@@ -943,6 +968,7 @@ impl Card {
                 Block::Rows(rows) => self.rows(&body, rows, y, width, spots, buttons)?,
                 Block::Agenda(slots, more) => self.agenda(&body, slots, more, y, width, spots)?,
                 Block::Bars(planned) => self.bars(&body, planned, y, width, spots, counters)?,
+                Block::Strip(planned) => self.strip(&body, *planned, y, width, spots)?,
                 Block::Tiles(tiles) => self.tiles(&body, tiles, y, width, spots, counters)?,
                 Block::Notes(notes, dot) => self.notes(&body, notes, &dot, y, width, spots)?,
                 Block::Meters(meters) => self.meters(&body, meters, y, width, counters)?,
@@ -1371,10 +1397,15 @@ impl Card {
             Block::Hero(hero) => {
                 let left_w = hero.value.line.width.max(hero.note.as_ref().map_or(0.0, |note| note.line.width));
                 let badge_w = hero.badge.as_ref().map_or(0.0, |badge| badge.width + (CHIP_PAD * s).round() * 2.0);
-                let n = hero.fractions.len();
-                let spark_w = match n {
-                    0 => 0.0,
-                    n => n as f32 * (SPARK_BAR_W * s).round() + n.saturating_sub(1) as f32 * (SPARK_GAP * s).round(),
+                let spark_w = match &hero.curve {
+                    Some(curve) => curve.width,
+                    None => {
+                        let n = hero.fractions.len();
+                        match n {
+                            0 => 0.0,
+                            n => n as f32 * (SPARK_BAR_W * s).round() + n.saturating_sub(1) as f32 * (SPARK_GAP * s).round(),
+                        }
+                    }
                 };
                 let right_w = badge_w.max(spark_w);
                 let gap = if right_w > 0.0 { (HERO_GAP * s).round() } else { 0.0 };
@@ -1408,8 +1439,23 @@ impl Card {
                 let detail_part = if detail_w > 0.0 { detail_w + col_gap } else { 0.0 };
                 (pad * 2.0 + (label_w + detail_part + col_gap + value_w).max(heading_w)).max((MIN_WIDTH * s).round())
             }
+            Block::Strip(strip) => {
+                let header = match (&strip.label, &strip.value) {
+                    (Some(l), Some(v)) => l.width + (BAR_COL_GAP * s).round() + v.width,
+                    (Some(l), None) => l.width,
+                    (None, Some(v)) => v.width,
+                    (None, None) => 0.0,
+                };
+                let footer = match (&strip.start, &strip.end) {
+                    (Some(a), Some(b)) => a.width + (BAR_COL_GAP * s).round() + b.width,
+                    (Some(a), None) => a.width,
+                    (None, Some(b)) => b.width,
+                    (None, None) => 0.0,
+                };
+                (pad * 2.0 + header.max(footer)).max((STRIP_MIN_WIDTH * s).round())
+            }
             Block::Tiles(tiles) => {
-                let columns = tiles.len().clamp(1, TILE_COLUMNS) as f32;
+                let columns = tile_columns(tiles.len()) as f32;
                 let note = |tile: &PlannedTile| tile.note.as_ref().map_or(0.0, |note| note.line.width);
                 let column = tiles.iter().map(|t| t.label.width.max(t.value.line.width).max(note(t))).fold(0.0, f32::max);
                 let inner = column + (TILE_PAD * s).round() * 2.0;
@@ -1418,12 +1464,15 @@ impl Card {
             Block::Notes(..) => (NOTES_WIDTH * s).round(),
             Block::Meters(meters) => {
                 let widest = |pick: fn(&PlannedMeter) -> f32| meters.iter().map(pick).fold(0.0, f32::max);
-                let gaps = (METER_GAP * s).round() * 3.0;
+                let gap = (METER_GAP * s).round();
+                let note_w = widest(|m| m.note.line.width);
+                let note_gap = if note_w > 0.0 { gap } else { 0.0 };
                 pad * 2.0
                     + widest(|m| m.label.width)
                     + widest(|m| m.value.line.width)
-                    + widest(|m| m.note.line.width)
-                    + gaps
+                    + note_w
+                    + gap * 2.0
+                    + note_gap
                     + (METER_MIN_BAR * s).round()
             }
             Block::Compose(_) => (COMPOSE_WIDTH * s).round(),
@@ -1623,7 +1672,11 @@ impl Card {
         let left_h = val_h + hero.note.as_ref().map_or(0.0, |note| note.line.height);
         let chip_h = (CHIP_H * s).round();
         let badge_h = hero.badge.as_ref().map_or(0.0, |_| chip_h);
-        let spark_h = if !hero.fractions.is_empty() { (SPARK_H * s).round() } else { 0.0 };
+        let spark_h = match &hero.curve {
+            Some(curve) => curve.height,
+            None if !hero.fractions.is_empty() => (SPARK_H * s).round(),
+            None => 0.0,
+        };
         let right_gap = if badge_h > 0.0 && spark_h > 0.0 { (BAR_TRACK_GAP * s).round() * 2.0 } else { 0.0 };
         let right_h = badge_h + right_gap + spark_h;
         let block_h = left_h.max(right_h);
@@ -1644,7 +1697,11 @@ impl Card {
             self.put(body, badge, left + chip_pad, right_y + ((chip_h - badge.height) / 2.0).round())?;
         }
 
-        if !hero.fractions.is_empty() {
+        if let Some(curve) = &hero.curve {
+            let curve_left = width - pad - curve.width;
+            let curve_top = right_y + badge_h + right_gap;
+            self.put(body, curve, curve_left, curve_top)?;
+        } else if !hero.fractions.is_empty() {
             let bar_w = (SPARK_BAR_W * s).round();
             let gap = (SPARK_GAP * s).round();
             let min_h = (SPARK_MIN_H * s).round();
@@ -1810,7 +1867,7 @@ impl Card {
         let inset = (INSET * s).round();
         let gap = (TILE_GAP * s).round();
         let tile_pad = (TILE_PAD * s).round();
-        let columns = tiles.len().clamp(1, TILE_COLUMNS);
+        let columns = tile_columns(tiles.len());
         let column = ((width - inset * 2.0 - gap * (columns as f32 - 1.0)) / columns as f32).floor();
         let small = (TILE_SMALL * s).ceil();
         let big = (TILE_BIG * s).ceil();
@@ -1839,9 +1896,79 @@ impl Card {
             if let Some(note) = tile.note {
                 self.figure(sheet, note, Vector2::new(x, y + tile_pad + small + big), counters)?;
             }
-            spots.push(Spot { left, top: y, width: column, height, hit: Some(Hit::Open(tile.key)) });
+            if tile.clickable {
+                spots.push(Spot { left, top: y, width: column, height, hit: Some(Hit::Open(tile.key)) });
+            }
         }
         Ok(y + height)
+    }
+
+    fn strip(&self, body: &ContainerVisual, strip: PlannedStrip, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let pad = (PAD * s).round();
+        let inset = (INSET * s).round();
+        let mut y = top;
+        let header_h = [strip.label.as_ref(), strip.value.as_ref()].into_iter().flatten().map(|l| l.height).fold(0.0f32, f32::max);
+        if header_h > 0.0 {
+            if let Some(label) = &strip.label {
+                self.put(body, label, pad, y + ((header_h - label.height) / 2.0).round())?;
+            }
+            if let Some(value) = &strip.value {
+                self.put(body, value, width - pad - value.width, y + ((header_h - value.height) / 2.0).round())?;
+            }
+            y += header_h + (STRIP_ROW_GAP * s).round();
+        }
+        let n = strip.cells.len();
+        if n > 0 {
+            let span = (width - pad * 2.0).max(8.0);
+            let raw_gap = if n > 16 { STRIP_TIGHT_GAP } else { STRIP_GAP };
+            let gap = (raw_gap * s).round().max(1.0);
+            let cell_w = ((span - gap * n.saturating_sub(1) as f32) / n as f32).max(2.0);
+            let cell_h = (STRIP_BAR_H * s).round();
+            let radius = (STRIP_RADIUS * s).round().min(cell_w / 2.0);
+            let (_, _, bar_fill) = accent_colors(strip.accent, &p);
+            for (i, cell) in strip.cells.iter().enumerate() {
+                let x = pad + i as f32 * (cell_w + gap);
+                let fill = match cell {
+                    Cell::Empty => p.bar_track,
+                    Cell::Level(v) if *v <= 0.0 => p.bar_track,
+                    Cell::Level(v) => {
+                        let scale = 0.24 + 0.76 * v.clamp(0.0, 1.0);
+                        let alpha = ((bar_fill.A as f32) * scale).round().clamp(1.0, 255.0) as u8;
+                        Color { A: alpha, ..bar_fill }
+                    }
+                    Cell::Tone(Tone::Calm) => bar_fill,
+                    Cell::Tone(Tone::Success) => color(GREEN),
+                    Cell::Tone(Tone::Attention) => color(p.amber),
+                    Cell::Tone(Tone::Alert) => color(LIMIT_RED),
+                };
+                self.plate(body, Vector2::new(x, y), Vector2::new(cell_w, cell_h), radius, fill, None)?;
+            }
+            y += cell_h;
+        }
+        let footer_h = [strip.start.as_ref(), strip.end.as_ref()].into_iter().flatten().map(|l| l.height).fold(0.0f32, f32::max);
+        if footer_h > 0.0 {
+            y += (BAR_TRACK_GAP * s).round();
+            if let Some(start) = &strip.start {
+                self.put(body, start, pad, y)?;
+            }
+            if let Some(end) = &strip.end {
+                self.put(body, end, width - pad - end.width, y)?;
+            }
+            y += footer_h;
+        }
+        if strip.clickable {
+            let hit_pad = (SPACE * s).round() / 2.0;
+            spots.push(Spot {
+                left: inset,
+                top: top - hit_pad,
+                width: width - inset * 2.0,
+                height: (y - top) + hit_pad * 2.0,
+                hit: Some(Hit::Open(strip.key)),
+            });
+        }
+        Ok(y)
     }
 
     fn meters(&self, sheet: &ContainerVisual, meters: Vec<PlannedMeter>, top: f32, width: f32, counters: &mut Vec<Counter>) -> Result<f32> {
@@ -1854,8 +1981,9 @@ impl Card {
         let label_w = widest(|m| m.label.width);
         let value_w = widest(|m| m.value.line.width);
         let note_w = widest(|m| m.note.line.width);
+        let note_gap = if note_w > 0.0 { gap } else { 0.0 };
         let bar_left = pad + label_w + gap;
-        let bar_w = (width - pad * 2.0 - label_w - value_w - note_w - gap * 3.0).max(bar_h * 2.0);
+        let bar_w = (width - pad * 2.0 - label_w - value_w - note_w - gap * 2.0 - note_gap).max(bar_h * 2.0);
         let mut y = top + (SPACE * s).round();
         for meter in meters {
             let middle = |line: &draw::Line| (y + (row_h - line.height) / 2.0).round();
@@ -1879,7 +2007,9 @@ impl Card {
             let value_at = Vector2::new(value_right - meter.value.line.width, middle(&meter.value.line));
             let note_at = Vector2::new(width - pad - meter.note.line.width, middle(&meter.note.line));
             self.figure(sheet, meter.value, value_at, counters)?;
-            self.figure(sheet, meter.note, note_at, counters)?;
+            if !meter.note.text.is_empty() {
+                self.figure(sheet, meter.note, note_at, counters)?;
+            }
             y += row_h;
         }
         Ok(y)
@@ -2147,6 +2277,7 @@ impl Card {
                 Section::Rows(items) => Block::Rows(self.plan_rows(items, logos, line_h, asks, &mut expanded)?),
                 Section::Agenda(slots) => self.plan_agenda(slots, line_h)?,
                 Section::Bars(bars) => Block::Bars(self.plan_bars(bars, line_h)?),
+                Section::Strip(strip) => Block::Strip(Box::new(self.plan_strip(strip)?)),
                 Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
                 Section::Notes(notes) => self.plan_notes(notes, line_h)?,
                 Section::Meters(meters) => Block::Meters(self.plan_meters(meters, line_h)?),
@@ -2176,9 +2307,51 @@ impl Card {
             true => None,
             false => Some(self.painter.line(&[chip_text(&clip(&hero.badge, crate::status::TEXT_LIMIT), badge_ink)], (CHIP_H * s).round())?),
         };
-        let max_val = hero.series.iter().copied().fold(0.0f32, f32::max);
-        let fractions = hero.series.iter().map(|&v| if max_val > 0.0 { (v / max_val).clamp(0.0, 1.0) } else { 0.0 }).collect();
-        Ok(PlannedHero { key: hero.key.clone(), value, note, badge, fractions, accent: hero.accent, clickable: hero.clickable })
+        let (fractions, curve) = match hero.style {
+            SeriesStyle::Line if hero.series.len() >= 2 => {
+                let w = ((hero.series.len() as f32 * SPARK_LINE_STEP).clamp(SPARK_LINE_MIN_W, SPARK_LINE_MAX_W) * s).round();
+                let h = (SPARK_LINE_H * s).round();
+                (Vec::new(), Some(self.painter.sparkline(&hero.series, w, h, badge_ink, p.light)?))
+            }
+            _ => {
+                let max_val = hero.series.iter().copied().fold(0.0f32, f32::max);
+                let fractions = hero.series.iter().map(|&v| if max_val > 0.0 { (v / max_val).clamp(0.0, 1.0) } else { 0.0 }).collect();
+                (fractions, None)
+            }
+        };
+        Ok(PlannedHero { key: hero.key.clone(), value, note, badge, fractions, curve, accent: hero.accent, clickable: hero.clickable })
+    }
+
+    fn plan_strip(&self, strip: &Strip) -> Result<PlannedStrip> {
+        let s = self.scale;
+        let p = self.palette;
+        let small = (TILE_SMALL * s).ceil();
+        let label = match strip.label.is_empty() {
+            true => None,
+            false => Some(self.painter.line(&[draw::Item::SmallBold(clip(&strip.label, LABEL_LIMIT), p.ink2)], small)?),
+        };
+        let value = match strip.value.is_empty() {
+            true => None,
+            false => Some(self.painter.line(&[draw::Item::SmallBold(clip(&strip.value, LABEL_LIMIT), p.ink)], small)?),
+        };
+        let start = match strip.start.is_empty() {
+            true => None,
+            false => Some(self.painter.line(&[draw::Item::Small(clip(&strip.start, LABEL_LIMIT), p.ink3)], small)?),
+        };
+        let end = match strip.end.is_empty() {
+            true => None,
+            false => Some(self.painter.line(&[draw::Item::Small(clip(&strip.end, LABEL_LIMIT), p.ink3)], small)?),
+        };
+        Ok(PlannedStrip {
+            key: strip.key.clone(),
+            label,
+            value,
+            cells: strip.cells.clone(),
+            start,
+            end,
+            accent: strip.accent,
+            clickable: strip.clickable,
+        })
     }
 
     fn plan_bars(&self, bars: &BarList, line_h: f32) -> Result<PlannedBarList> {
@@ -2350,6 +2523,7 @@ impl Card {
                 value: self.plan_figure(format!("{}|value", tile.key), clip(&tile.value, TILE_TEXT_LIMIT), Face::Big, p.ink, big)?,
                 note,
                 dot,
+                clickable: tile.clickable,
             });
         }
         Ok(planned)
@@ -2434,7 +2608,7 @@ impl Card {
         let p = self.palette;
         let mut planned = Vec::new();
         for meter in meters {
-            let key = format!("meter|{}", meter.label);
+            let key = if meter.key.is_empty() { format!("meter|{}", meter.label) } else { format!("meter|{}", meter.key) };
             let mut value = self.plan_figure(format!("{key}|value"), clip(&meter.value, TILE_TEXT_LIMIT), Face::Bold, p.ink, line_h)?;
             value.used = Some(meter.used);
             planned.push(PlannedMeter {
@@ -2923,6 +3097,17 @@ fn record_seen(spots: &[Spot], content: Option<&Content>, seen: &mut Vec<String>
                     push(&row.key);
                 }
             }
+            Section::Strip(strip) => push(&strip.key),
+            Section::Tiles(tiles) => {
+                for tile in tiles {
+                    push(&tile.key);
+                }
+            }
+            Section::Meters(meters) => {
+                for meter in meters {
+                    push(&meter.key);
+                }
+            }
             Section::Notes(notes) => {
                 for note in notes {
                     push(&note.key);
@@ -2930,6 +3115,14 @@ fn record_seen(spots: &[Spot], content: Option<&Content>, seen: &mut Vec<String>
             }
             _ => {}
         }
+    }
+}
+
+fn tile_columns(count: usize) -> usize {
+    if count == 4 {
+        2
+    } else {
+        count.clamp(1, TILE_COLUMNS)
     }
 }
 
@@ -3050,7 +3243,7 @@ mod tests {
             activity: None,
             ask: None,
         };
-        let tile = Tile { key: "t".into(), label: "a".into(), value: "b".into(), note: "c".into(), tone: Tone::Calm };
+        let tile = Tile { key: "t".into(), label: "a".into(), value: "b".into(), note: "c".into(), tone: Tone::Calm, clickable: false };
         let content = Content {
             head: Vec::new(),
             logos: Vec::new(),
@@ -3153,6 +3346,7 @@ mod tests {
                     note: String::new(),
                     badge: String::new(),
                     series: Vec::new(),
+                    style: SeriesStyle::Bars,
                     accent: None,
                     clickable: false,
                 })),
@@ -3168,6 +3362,31 @@ mod tests {
                     }],
                     accent: None,
                 }),
+                Section::Strip(Box::new(Strip {
+                    key: "sales|strip".into(),
+                    label: "14d".into(),
+                    value: "99%".into(),
+                    cells: vec![Cell::Level(0.5), Cell::Level(0.9)],
+                    start: String::new(),
+                    end: String::new(),
+                    accent: None,
+                    clickable: false,
+                })),
+                Section::Tiles(vec![Tile {
+                    key: "sales|t1".into(),
+                    label: "Orders".into(),
+                    value: "68".into(),
+                    note: String::new(),
+                    tone: Tone::Calm,
+                    clickable: false,
+                }]),
+                Section::Meters(vec![Meter {
+                    key: "sales|m1".into(),
+                    label: "Quota".into(),
+                    used: 0.5,
+                    value: "50%".into(),
+                    note: String::new(),
+                }]),
                 Section::Notes(vec![Note { key: String::new(), text: "Static".into(), heading: false }]),
             ],
             gear: false,
@@ -3178,6 +3397,16 @@ mod tests {
         };
         let mut seen = Vec::new();
         record_seen(&[], Some(&content), &mut seen);
-        assert_eq!(seen, ["sales|hero", "sales|mat"]);
+        assert_eq!(seen, ["sales|hero", "sales|mat", "sales|strip", "sales|t1", "sales|m1"]);
+    }
+
+    #[test]
+    fn four_tiles_lay_out_as_two_by_two() {
+        assert_eq!(tile_columns(1), 1);
+        assert_eq!(tile_columns(2), 2);
+        assert_eq!(tile_columns(3), 3);
+        assert_eq!(tile_columns(4), 2);
+        assert_eq!(tile_columns(5), 3);
+        assert_eq!(tile_columns(6), 3);
     }
 }

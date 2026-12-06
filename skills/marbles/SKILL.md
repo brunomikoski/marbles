@@ -43,15 +43,17 @@ Then pick the kind. A `widget` is always calm, so data that can need the user (a
 
 1. **Pick the id**: `a-z`, `0-9` and `-`, up to 32 characters (`arroba`, `ai-news`). The file `<id>.json` in `%LOCALAPPDATA%\Marbles\data\packages\` is the marble `island/<id>`.
 2. **Get the data once by hand** and show the user the value and its source before you build anything around it. Prefer the most official source. Say so when it is a web page with no API: a page can change and break the refresher.
-3. **Write the body.** The guide's "Body" lists every field and "Pick a card shape" maps asks to card blocks. A widget is always calm: up or down shows as ▲ or ▼ in the text, never as a colour (the card's `hero` badge and bars use the island's `accent`). The marble shows its parts with up to 18 characters per text; the card holds `hero` (a big KPI, optional badge and 2–16 point mini bar `series`), `bars` (up to 6 ranked rows with optional `fill` bars), `tiles` (up to 6 values), `agenda` (up to 32 timed lines) or `notes` (up to 8 clickable lines). Attach an `"open"` link to `hero` and to each row, tile, agenda line or note whenever that item has a dashboard, product or article page so clicking any item on the card takes the user straight there.
+3. **Write the body.** The guide's "Body" lists every field and "Pick a card shape" maps asks to card blocks. A widget is always calm: up or down shows as ▲ or ▼ in the text, never as a colour (the card's `hero`, `bars` and `strip` use the island's `accent`). The marble shows its parts with up to 18 characters per text; the card holds `hero` (a big KPI, optional badge and 2–16 point mini `series` with `style: "bars"` or `"line"`), `bars` (up to 6 ranked rows with optional `fill` bars), `strip` (2–30 pill cells for uptime, streaks or activity), `tiles` (up to 6 values; 4 arrange as 2×2), `meters` (up to 6 quota/budget bars turning red at 80%), `agenda` (up to 32 timed lines), `notes` (up to 8 clickable lines), or `pages` (2–12 switchable views). Attach an `"open"` link to `hero`, `strip`, and each row, tile, agenda line or note whenever that item has a dashboard, product or article page so clicking any item on the card takes the user straight there.
 
    ```json
    { "kind": "widget", "title": "Coffee price", "summary": "Coffee price from prices.example.com, once a day",
+     "accent": "#C98A4B",
      "parts": [["glyph", "chart"], ["title", "R$ 1.234,56"], ["detail", "▲ 0,8%"]],
+     "hero": { "value": "R$ 1.234,56", "note": "60 kg bag · updated 18:02", "badge": "▲ 0,8%", "style": "line",
+               "series": [1190, 1205, 1198, 1215, 1222, 1225, 1234.56], "open": "https://prices.example.com/coffee" },
      "tiles": [
-       { "key": "today", "label": "Hoje", "value": "R$ 1.234,56", "note": "▲ 0,8% vs ontem", "open": "https://prices.example.com/coffee" },
        { "key": "week", "label": "7 dias", "value": "▲ 2,1%" },
-       { "key": "month", "label": "30 dias", "value": "▼ 1,4%", "note": "atualizado 18:02" } ] }
+       { "key": "month", "label": "30 dias", "value": "▼ 1,4%" } ] }
    ```
 
    Headlines go in an agenda, one line per story: `{ "key": "s1", "when": "09:12", "name": "<headline>", "note": "<source>", "open": "<article link>" }`.
@@ -65,10 +67,31 @@ Then pick the kind. A `widget` is always calm, so data that can need the user (a
    & "$env:LOCALAPPDATA\Marbles\current\marbles-cli.exe" send package/coffee '{}'
    ```
 6. **Show it** (see "Show it" below).
-7. **Look at it**: `marbles-cli card open island/<id>`, wait a second for the card to finish rising (a shot taken sooner shows empty glass), then `marbles-cli shot <file.png>` and look at the picture, then `marbles-cli card close`.
+7. **Look at it**: `marbles-cli card open island/<id>`, wait a second for the card to finish rising (a shot taken sooner shows empty glass), then `marbles-cli shot <file.png>` and inspect the image: check for unintended `…` clipping, balanced tile rows (2, 3, 4 or 6), readable `accent` contrast, and clean hierarchy, then `marbles-cli card close`.
 8. **Keep it fresh** (below). Then tell the user in plain words what the marble shows, how often it updates, what that costs and how to remove it.
 
 For a quick one-off marble that needs no file, `marbles-cli send island/<id> '@body.json'` posts it directly (keep the quotes: in PowerShell a bare `@body` is a syntax error). It is gone when Marbles restarts.
+
+## Design a great marble
+
+Make custom marbles look indistinguishable from built-ins:
+
+- **Capsule craft (the taskbar strip):**
+  - Keep capsule text under ~12 characters so it never crowds neighboring marbles.
+  - Lead with the scannable value (`["title", "$4,486"]`, `["detail", "+21%"]`) rather than repeating the marble's name when the glyph already identifies it.
+  - Give every domain or brand marble a crisp single-colour SVG `icon` path and a harmonious `accent` hex instead of defaulting to `["glyph", "chart"]` on white.
+  - Use a `usage` or `progress` ring as the first part for budgets, quotas, and running jobs; use `divider` to pair two compact figures side by side.
+- **Pick the right card composition:**
+  - *KPI + trend + breakdown:* `hero` (`style: "line"` for continuous trends like prices or traffic; `"bars"` for discrete buckets) + `bars`.
+  - *Quotas / budgets / capacity:* `meters` (bar turns red automatically at 80%; omit `note` when self-explanatory).
+  - *Uptime / streaks / build cadence:* `strip` (numbers `0..1` on a calm `widget`; `"success"`, `"attention"`, `"alert"` cells on `own`).
+  - *Comparisons:* `tiles` in counts of 2, 3, 4 (2×2 grid) or 6 — avoid 5 (leaves an awkward gap).
+  - *Multi-period or multi-site:* `pages` (e.g. `Today` / `7 days` / `30 days`, or `Prod` / `Staging`).
+  - *Digests / schedules:* `notes` (grouped under `"heading": true`) or `agenda` (with `"hot": true` when imminent).
+- **Avoid these anti-patterns:**
+  - Do not repeat the exact same label and number verbatim across the capsule, `hero`, and the first `tile`.
+  - Do not leave `"open"` off items that have a web page: clickable items earn their hover glow, static ones stay flat.
+  - Do not colour calm data green or red; reserve `own` tones for action/blockers and show market direction with ▲ / ▼.
 
 ## Keep it fresh
 
@@ -88,7 +111,7 @@ A refresher repeats step 2 and rewrites the package. Ask the user before you set
 - When a fetch fails, write nothing: the marble keeps its last value. Put when the value was updated in a tile or agenda note, so an old value reads as old.
 - **Say how long a value stays true:** put `"fresh_for": <minutes>` in the package, a little above the refresher's interval (`90` for an hourly task, `1500` for a daily one). If the task stops (turned off, the PC slept through it, the script broke), the marble dims and its card says "Not updated since 14:00" instead of showing an old value as current. The next write brings it back. It counts from the file's own write time, also across a Marbles restart. Allowed: 0.1 to 10080 minutes.
 - **Show it only after an update:** for a value worth a glance only when it changes, put `"show_for": <minutes>` in the package (`10` for an hourly visitors check). The marble slides in when the file is written, stays that long, then slides off until the next write, keeping its place. The user can keep it with "Keep on the dock between updates" in its gear. Allowed: 0.1 to 10080 minutes.
-- **Show it until the user has seen it:** for news worth one look (a new sign-up, a new order, a new crash report), put `"show_for": "seen"` in the package and write the file only when there is something new. The marble slides in, stays until the user hovers it and its card closes, then slides off until the next write, also across a Marbles restart. Its card needs `items`, `tiles`, `agenda`, `hero`, `bars` or `notes`, or the dock refuses the file.
+- **Show it until the user has seen it:** for news worth one look (a new sign-up, a new order, a new crash report), put `"show_for": "seen"` in the package and write the file only when there is something new. The marble slides in, stays until the user hovers it and its card closes, then slides off until the next write, also across a Marbles restart. Its card needs `items`, `tiles`, `agenda`, `hero`, `bars`, `strip`, `meters`, `notes` or `pages`, or the dock refuses the file.
 
 ## Show it
 
@@ -108,7 +131,7 @@ Then check the room. A new marble joins the group by the tray when that stretch 
 
 ## Pitfalls
 
-- A widget has no `items`. Card content goes in `hero`, `bars`, `tiles`, `agenda` or `notes`.
+- A widget has no `items`. Card content goes in `hero`, `bars`, `strip`, `tiles`, `meters`, `agenda`, `notes` or `pages`. Do not mix `pages` with top-level card sections.
 - The first part is a glyph (`spark`, `star`, `check`, `clock`, `calendar`, `chart`, `music`, `mic`, or `icon` for the marble's own icon) or a meter. One title and one detail per segment. Meters run from 0 to 1, not 0 to 100.
 - Unknown fields are refused, so a typo fails at once. The guide's "Rules the dock enforces" lists every rule.
 - PowerShell: `ConvertTo-Json` needs `-Depth 6`, or deeper lists come out as text, and `@(@("glyph","chart"))` flattens to one list: write `@(,@("glyph","chart"))`, or write the JSON as a here-string. In a list the comma binds before `+`, so `@('title', $a + ' slow')` has three elements and the dock refuses it: write `@('title', "$a slow")`.

@@ -6,6 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- Custom marbles now support `meters` (quota and budget bars), `strip` (pill-bar history for uptime, streaks, or activity), `pages` (switchable card views with the header arrows or scroll wheel), smooth `"line"` sparklines on `hero`, and balanced 2×2 layouts for 4 `tiles`. Static tiles without an `open` link no longer show a hover highlight, and the Marbles AI skill now teaches widget-design craft so AI-built marbles look sharp out of the box.
 - Async marbles (Markets, Calendar, and custom marbles with a refresh script) now show a thin arc circling their capsule while an update runs, including after "Refresh now" in economy mode and "Check now" in Settings.
 
 ### Fixed

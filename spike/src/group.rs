@@ -163,11 +163,25 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
             }
             Section::Bars(bars)
         }
+        Section::Strip(mut strip) => {
+            if !strip.key.is_empty() {
+                strip.key = own(&strip.key);
+            }
+            Section::Strip(strip)
+        }
         Section::Tiles(mut tiles) => {
             for tile in &mut tiles {
                 tile.key = own(&tile.key);
             }
             Section::Tiles(tiles)
+        }
+        Section::Meters(mut meters) => {
+            for meter in &mut meters {
+                if !meter.key.is_empty() {
+                    meter.key = own(&meter.key);
+                }
+            }
+            Section::Meters(meters)
         }
         Section::Notes(mut notes) => {
             for note in notes.iter_mut().filter(|note| !note.key.is_empty()) {
@@ -186,7 +200,6 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
             }
             Section::Compose(compose)
         }
-        meters => meters,
     }
 }
 
@@ -726,7 +739,14 @@ mod tests {
         let rows = Section::Rows((0..5).map(|n| row(&n.to_string(), Calm)).collect());
         assert_eq!(keys(&tidy(rows.clone(), "x", &[], true)).len(), ROWS_EACH);
         assert_eq!(keys(&tidy(rows, "x", &[], false)).len(), 5);
-        let tile = crate::status::Tile { key: "btc".into(), label: String::new(), value: String::new(), note: String::new(), tone: Calm };
+        let tile = crate::status::Tile {
+            key: "btc".into(),
+            label: String::new(),
+            value: String::new(),
+            note: String::new(),
+            tone: Calm,
+            clickable: true,
+        };
         let Section::Tiles(tiles) = tidy(Section::Tiles(vec![tile]), "markets", &[], true) else {
             panic!("tiles stay tiles");
         };
@@ -737,6 +757,7 @@ mod tests {
             note: String::new(),
             badge: String::new(),
             series: vec![1.0, 2.0],
+            style: crate::status::SeriesStyle::Bars,
             accent: None,
             clickable: true,
         };
