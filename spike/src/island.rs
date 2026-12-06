@@ -31,6 +31,7 @@ const PALE: f32 = 0.9;
 const ARC_INSET: f32 = 3.0;
 const ARC_WEIGHT: f32 = 1.5;
 const ARC_LENGTH: f32 = 0.28;
+const ARC_OPACITY: f32 = 0.5;
 pub(crate) const ARC_TURN_MS: u32 = 1100;
 
 pub const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
@@ -368,7 +369,7 @@ impl Island {
         visual.Shapes()?.Append(&stroke)?;
         visual.SetOpacity(0.0)?;
         self.content.Children()?.InsertAtTop(&visual)?;
-        self.motion.fade(&visual.clone().cast()?, 1.0, 220, 0)?;
+        self.motion.fade(&visual.clone().cast()?, ARC_OPACITY, 220, 0)?;
         if !self.quiet {
             animate_arc(&self.comp, &geometry, arc_turn_ms(width, self.height))?;
         }

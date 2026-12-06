@@ -328,6 +328,12 @@ impl Stage {
         }
     }
 
+    pub fn rouse(&mut self, key: &str, on: bool) {
+        if self.morph.rouse(key, on) {
+            self.wake();
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.shown && (self.dirty || self.morph.moving())
     }

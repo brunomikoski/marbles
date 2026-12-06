@@ -230,6 +230,7 @@ struct Segment {
     rise: Spring,
     hang: Spring,
     out: Spring,
+    roused: Spring,
     pop: Option<Pop>,
     tint: Tint,
     gone: bool,
@@ -252,6 +253,7 @@ impl Segment {
             rise: Spring::new(0.0, 0.34, 0.74),
             hang: Spring::new(0.0, 0.12, 1.0),
             out: Spring::new(0.0, 0.3, 1.0),
+            roused: Spring::new(0.0, 0.5, 1.0),
             pop: None,
             tint: Tint::new(),
             gone: false,
@@ -260,7 +262,8 @@ impl Segment {
     }
 
     fn moving(&self) -> bool {
-        let springs = [&self.x, &self.width, &self.lift, &self.rise, &self.hang, &self.out, &self.tint.amount, &self.tint.blend];
+        let springs =
+            [&self.x, &self.width, &self.lift, &self.rise, &self.hang, &self.out, &self.roused, &self.tint.amount, &self.tint.blend];
         springs.iter().any(|spring| spring.moving()) || self.popping()
     }
 
@@ -299,6 +302,7 @@ impl Segment {
         self.rise.step(dt);
         self.hang.step(dt);
         self.out.step(dt);
+        self.roused.step(dt);
         self.tint.amount.step(dt);
         self.tint.blend.step(dt);
     }
@@ -657,8 +661,10 @@ impl Morph {
     }
 
     pub fn veil(&self, key: &str) -> f32 {
-        let awake = 1.0 + (ASLEEP_INK - 1.0) * self.asleep.x.clamp(0.0, 1.0);
-        let ink = awake * self.showing(key).map_or(1.0, |at| self.segments[at].ink());
+        let at = self.showing(key);
+        let roused = at.map_or(0.0, |at| self.segments[at].roused.x.clamp(0.0, 1.0));
+        let awake = 1.0 + (ASLEEP_INK - 1.0) * self.asleep.x.clamp(0.0, 1.0) * (1.0 - roused);
+        let ink = awake * at.map_or(1.0, |at| self.segments[at].ink());
         if key != self.held {
             return ink;
         }
@@ -836,6 +842,25 @@ impl Morph {
             return false;
         }
         self.asleep.to(to, 0.5, 1.0);
+        true
+    }
+
+    pub fn rouse(&mut self, key: &str, on: bool) -> bool {
+        let Some(at) = self.showing(key) else {
+            return false;
+        };
+        let roused = &mut self.segments[at].roused;
+        if on {
+            if roused.target() == 1.0 {
+                return false;
+            }
+            roused.snap(1.0);
+            return true;
+        }
+        if roused.target() == 0.0 {
+            return false;
+        }
+        roused.to(0.0, 0.5, 1.0);
         true
     }
 
@@ -2345,6 +2370,25 @@ mod tests {
         morph.leave(false);
         morph.fit(&row(&[("a", 200.0, 120.0)]));
         assert!(morph.segments.iter().any(|segment| !segment.gone && segment.width.target() == 120.0));
+    }
+
+    #[test]
+    fn in_economy_mode_an_updating_marble_shows_whole_at_once_and_eases_back_to_half_after() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 200.0, 120.0), ("b", 400.0, 120.0)]));
+        morph.sleep(true, false);
+        assert!((morph.veil("a") - ASLEEP_INK).abs() < 0.01);
+        assert!(morph.rouse("a", true));
+        assert_eq!(morph.veil("a"), 1.0, "no fade: the updating marble is whole on the next frame");
+        assert!((morph.veil("b") - ASLEEP_INK).abs() < 0.01, "the others stay at half");
+        assert!(!morph.rouse("a", true), "asking again changes nothing");
+        assert!(morph.rouse("a", false));
+        morph.step(STEP);
+        assert!(morph.veil("a") > ASLEEP_INK + 0.1, "it eases back rather than snapping");
+        settle(&mut morph);
+        assert!((morph.veil("a") - ASLEEP_INK).abs() < 0.01, "back at half once the update ends");
+        morph.sleep(false, false);
+        assert_eq!(morph.veil("a"), 1.0);
     }
 
     #[test]

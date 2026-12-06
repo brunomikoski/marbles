@@ -544,7 +544,8 @@ impl App {
                 let read = quiet.get_or_insert_with(Quiet::read);
                 lane.island.set_quiet(read.quiet())?;
             }
-            lane.island.set_updating(is_updating, asleep)?;
+            lane.island.set_updating(is_updating, asleep && !is_updating)?;
+            self.rails[lane.rail].stage.rouse(lane.key(), asleep && is_updating);
         }
         if changed {
             self.place(statuses)?;
