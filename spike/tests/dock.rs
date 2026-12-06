@@ -1664,7 +1664,7 @@ fn an_open_card_s_usage_counts_to_its_new_value() {
     dock.send(status, usage(12.0));
     dock.wait_for("the usage meters", |s| s["sections"][1]["meters"].is_array());
     dock.run(&["card", "open"]);
-    let key = "meter|5-hour|value";
+    let key = "meter|claude|5-hour|value";
     dock.wait_for("the 5-hour meter", |s| s["card"]["painted"][key] == "12%");
 
     dock.send(status, usage(62.0));

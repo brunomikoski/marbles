@@ -337,7 +337,8 @@ impl Painter {
         let (content, parts) = self.parts(items)?;
         let width = content.ceil();
         let mut slot_x = 0.0;
-        let surface = self.paint(width, height, |dc| unsafe {
+        // A drawing surface with no width fails to draw, and an empty line (a meter with no note) is still asked for.
+        let surface = self.paint(width.max(1.0), height, |dc| unsafe {
             let mid = height / 2.0;
             let mut x = ((width - content) / 2.0).round();
             for (item, (part_width, layout)) in items.iter().zip(&parts) {

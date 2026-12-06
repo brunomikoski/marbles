@@ -1,10 +1,11 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::windows::io::AsRawSocket;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT, HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 const PORT: u16 = 47821;
@@ -117,6 +118,7 @@ fn dispatch_pool(listener: TcpListener, post: Post) {
     }
     let _ = std::thread::Builder::new().name("inbox-accept".into()).stack_size(STACK_SIZE).spawn(move || {
         for stream in listener.incoming().flatten() {
+            private(&stream);
             if let Err(mpsc::TrySendError::Full(stream)) = tx.try_send(stream) {
                 let post = post.clone();
                 let _ = std::thread::Builder::new().name("inbox-overflow".into()).stack_size(STACK_SIZE).spawn(move || {
@@ -127,9 +129,20 @@ fn dispatch_pool(listener: TcpListener, post: Post) {
     });
 }
 
+// An accepted socket can come out inheritable, and a refresh script the dock starts while it answers would keep
+// the caller's connection open until the script exits, then reset it.
+fn private(stream: &TcpStream) {
+    let socket = HANDLE(stream.as_raw_socket() as *mut std::ffi::c_void);
+    if let Err(e) = unsafe { SetHandleInformation(socket, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) } {
+        note!("inbox: socket left inheritable: {e}");
+    }
+}
+
 fn serve(mut stream: TcpStream, post: &Post) -> std::io::Result<()> {
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
-    let mut reader = BufReader::new(stream.try_clone()?);
+    let clone = stream.try_clone()?;
+    private(&clone);
+    let mut reader = BufReader::new(clone);
     let mut request = String::new();
     reader.read_line(&mut request)?;
     let method = request.split_whitespace().next().unwrap_or("").to_string();
