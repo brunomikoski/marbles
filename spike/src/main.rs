@@ -52,6 +52,7 @@ mod taskbar;
 mod tray;
 mod typing;
 mod update;
+mod weather_art;
 mod zone;
 
 use std::cell::{Cell, RefCell};
@@ -117,6 +118,7 @@ use integrations::news::News;
 use integrations::report::Report;
 use integrations::signin::SignIn;
 use integrations::sim::Sim;
+use integrations::weather::Weather;
 use integrations::welcome::Welcome;
 use menu::Answer;
 use popup::{Key, Popup};
@@ -499,7 +501,9 @@ impl App {
             return self.place(choices.into_iter().map(|choice| choice.status).collect());
         }
         self.schedule(&shown, wake, now);
+        let mut quiet: Option<Quiet> = None;
         if self.card.open && self.outcome.is_none() {
+            self.card.quiet = self.paused || quiet.get_or_insert_with(Quiet::read).quiet();
             let held = self.card.holds();
             let size = self.card.size();
             self.card.show(self.content(now))?;
@@ -515,7 +519,6 @@ impl App {
             }
             self.count();
         }
-        let mut quiet: Option<Quiet> = None;
         let asleep = self.rest == Some(rest::Rest::Economy);
         let updating: Vec<bool> = (0..self.lanes.len()).map(|lane| self.lane_updating(lane)).collect();
         let statuses: Vec<Status> = choices.into_iter().map(|choice| choice.status).collect();
@@ -527,14 +530,19 @@ impl App {
                     note!("{} {}", lane.key(), logged(&lane.ids, status));
                 } else {
                     let read = quiet.get_or_insert_with(Quiet::read);
-                    lane.island.quiet = self.paused || read.quiet();
+                    lane.island.set_quiet(self.paused || read.quiet())?;
                     let mode = if lane.island.quiet { "quiet: colour only, no auto-rise, no pulse" } else { "normal: auto-rise and pulse" };
                     note!("{} {} {read:?} paused={} -> {mode}", lane.key(), logged(&lane.ids, status), self.paused);
                 }
             }
             if is_updating && !lane.island.spinning() {
                 let read = quiet.get_or_insert_with(Quiet::read);
-                lane.island.quiet = self.paused || read.quiet();
+                lane.island.set_quiet(self.paused || read.quiet())?;
+            } else if self.paused && !lane.island.quiet {
+                lane.island.set_quiet(true)?;
+            } else if !self.paused && lane.island.quiet {
+                let read = quiet.get_or_insert_with(Quiet::read);
+                lane.island.set_quiet(read.quiet())?;
             }
             lane.island.set_updating(is_updating, asleep)?;
         }
@@ -793,6 +801,7 @@ impl App {
         self.stop(HANDOFF_TIMER);
         self.settle_outcome();
         self.host(rail)?;
+        self.card.quiet = self.paused || Quiet::read().quiet();
         let content = self.content(Instant::now());
         let rows = content.items().len();
         self.card.show(content)?;
@@ -2088,6 +2097,7 @@ fn run() -> Result<()> {
                 Box::new(Codex::default()),
                 Box::new(Clocks::new()),
                 Box::new(Calendar::new().google(calendar)),
+                Box::new(Weather::new()),
                 Box::new(Markets::new()),
                 Box::new(Media::new(Some(remote))),
                 Box::new(Demo::new()),

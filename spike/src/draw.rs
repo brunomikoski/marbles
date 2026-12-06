@@ -10,8 +10,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1PathGeometry1, ID2D1RenderTarget, ID2D1StrokeStyle, D2D1_ARC_SEGMENT,
-    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1PathGeometry1, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
+    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
     D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
@@ -35,9 +35,11 @@ use windows::UI::Composition::{CompositionDrawingSurface, CompositionGraphicsDev
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::icon::{Icon, Point, Rule, Segment};
+use crate::status::Sky;
 
 const GAP: f32 = 7.0;
 const ICON: f32 = 16.0;
+const WEATHER_BADGE: f32 = 18.0;
 const ICON_FIT: f32 = 14.0;
 const BUTTON_GAP: f32 = 10.0;
 const LINE: f32 = 20.0;
@@ -78,6 +80,8 @@ pub enum Item {
     Clock(Rgba),
     Calendar(Rgba),
     Chart(Rgba),
+    Weather(Sky, Rgba, bool, bool),
+    WeatherSlot(Sky),
     Rule(Rgba),
     Gear(Rgba),
     Close(Rgba),
@@ -90,6 +94,7 @@ pub enum Item {
     Big(String, Rgba),
     Small(String, Rgba),
     SmallBold(String, Rgba),
+    Micro(String, Rgba),
     Slot(f32),
     Buttons(Vec<(Symbol, Rgba)>),
 }
@@ -109,6 +114,8 @@ impl Item {
             Item::Clock(color) => Item::Clock(fade(color)),
             Item::Calendar(color) => Item::Calendar(fade(color)),
             Item::Chart(color) => Item::Chart(fade(color)),
+            Item::Weather(sky, color, colored, light) => Item::Weather(sky, fade(color), colored, light),
+            Item::WeatherSlot(sky) => Item::WeatherSlot(sky),
             Item::Rule(color) => Item::Rule(fade(color)),
             Item::Gear(color) => Item::Gear(fade(color)),
             Item::Close(color) => Item::Close(fade(color)),
@@ -121,6 +128,7 @@ impl Item {
             Item::Big(text, color) => Item::Big(text, fade(color)),
             Item::Small(text, color) => Item::Small(text, fade(color)),
             Item::SmallBold(text, color) => Item::SmallBold(text, fade(color)),
+            Item::Micro(text, color) => Item::Micro(text, fade(color)),
             Item::Slot(width) => Item::Slot(width),
             Item::Buttons(buttons) => Item::Buttons(buttons.into_iter().map(|(symbol, color)| (symbol, fade(color))).collect()),
         }
@@ -148,9 +156,11 @@ pub struct Painter {
     regular: IDWriteTextFormat,
     bold: IDWriteTextFormat,
     big: IDWriteTextFormat,
+    hero_big: IDWriteTextFormat,
     heading: IDWriteTextFormat,
     small: IDWriteTextFormat,
     small_bold: IDWriteTextFormat,
+    micro: IDWriteTextFormat,
     mono: IDWriteTextFormat,
     typography: IDWriteTypography,
     round: ID2D1StrokeStyle,
@@ -193,9 +203,11 @@ impl Painter {
             let regular = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 13.0)?;
             let bold = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?;
             let big = format(w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0)?;
+            let hero_big = format(w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 36.0)?;
             let heading = format(w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 16.0)?;
             let small = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 12.0)?;
             let small_bold = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.0)?;
+            let micro = format(w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 10.5)?;
             let mono = format(w!("Cascadia Mono"), DWRITE_FONT_WEIGHT_NORMAL, 12.5)?;
             let typography = dwrite.CreateTypography()?;
             typography.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
@@ -219,9 +231,11 @@ impl Painter {
                 regular,
                 bold,
                 big,
+                hero_big,
                 heading,
                 small,
                 small_bold,
+                micro,
                 mono,
                 typography,
                 round: round.into(),
@@ -269,6 +283,11 @@ impl Painter {
                     let (layout, width, h) = self.layout(text, &self.small_bold)?;
                     (width, Some((layout, h)))
                 }
+                Item::Micro(text, _) => {
+                    let (layout, width, h) = self.layout(text, &self.micro)?;
+                    (width, Some((layout, h)))
+                }
+                Item::WeatherSlot(_) => (WEATHER_BADGE * s, None),
                 Item::Slot(w) => (w * s, None),
                 Item::Buttons(buttons) => (buttons_width(buttons.len()) * s, None),
                 Item::Rule(_) => (RULE_SPAN * s, None),
@@ -296,7 +315,7 @@ impl Painter {
         Ok(self.spans(items)?.into_iter().map(|(x, width)| x + width / 2.0).collect())
     }
 
-    fn spans(&self, items: &[Item]) -> Result<Vec<(f32, f32)>> {
+    pub fn spans(&self, items: &[Item]) -> Result<Vec<(f32, f32)>> {
         let s = self.scale;
         let (content, parts) = self.parts(items)?;
         let width = content.ceil();
@@ -332,6 +351,21 @@ impl Painter {
                     Item::Clock(c) => self.clock(dc, x, mid, *c)?,
                     Item::Calendar(c) => self.calendar(dc, x, mid, *c)?,
                     Item::Chart(c) => self.chart(dc, x, mid, *c)?,
+                    Item::Weather(sky, c, colored, light) => {
+                        let size = ICON * s;
+                        crate::weather_art::draw_glyph(
+                            &self.factory,
+                            dc,
+                            &self.round,
+                            *sky,
+                            Vector2::new(x, mid - size / 2.0),
+                            size,
+                            *c,
+                            *colored,
+                            *light,
+                        )?
+                    }
+                    Item::WeatherSlot(_) => {}
                     Item::Music(c) => {
                         let k = ICON * s / 16.0;
                         self.symbol_at(dc, Symbol::Music, Vector2::new(x, mid - 8.0 * k), k, *c)?
@@ -348,7 +382,11 @@ impl Painter {
                     Item::Plus(c) => self.plus(dc, x, mid, *c)?,
                     Item::Rule(c) => self.rule(dc, x, mid, *c)?,
                     Item::Ring { value, track, fill } => self.ring(dc, x, mid, *value, *track, *fill)?,
-                    Item::Text { color, .. } | Item::Big(_, color) | Item::Small(_, color) | Item::SmallBold(_, color) => {
+                    Item::Text { color, .. }
+                    | Item::Big(_, color)
+                    | Item::Small(_, color)
+                    | Item::SmallBold(_, color)
+                    | Item::Micro(_, color) => {
                         let (layout, h) = layout.as_ref().unwrap();
                         let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
                         dc.DrawTextLayout(Vector2::new(x, (mid - h / 2.0).round()), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
@@ -377,6 +415,36 @@ impl Painter {
         Ok(Line { surface, width: side, height: side, slot_x: 0.0 })
     }
 
+    pub fn hero_big(&self, text: &str, color: Rgba) -> Result<Line> {
+        let (layout, w, h) = self.layout(text, &self.hero_big)?;
+        let width = w.ceil().max(1.0);
+        let height = h.ceil().max(1.0);
+        let surface = self.paint(width, height, |dc| unsafe {
+            let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+            dc.DrawTextLayout(Vector2::new(0.0, 0.0), &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            Ok(())
+        })?;
+        Ok(Line { surface, width, height, slot_x: 0.0 })
+    }
+
+    pub fn weather_icon(&self, sky: Sky, size: f32, color: Rgba, colored: bool, light: bool) -> Result<Line> {
+        let side = size.ceil();
+        let pad = (side - size) / 2.0;
+        let surface = self.paint(side, side, |dc| unsafe {
+            crate::weather_art::draw_glyph(&self.factory, dc, &self.round, sky, Vector2::new(pad, pad), size, color, colored, light)
+        })?;
+        Ok(Line { surface, width: side, height: side, slot_x: 0.0 })
+    }
+
+    pub fn temp_curve(&self, temps: &[f32], width: f32, height: f32, accent: Rgba, light: bool) -> Result<Line> {
+        let w = width.ceil().max(1.0);
+        let h = height.ceil().max(1.0);
+        let surface = self.paint(w, h, |dc| unsafe {
+            crate::weather_art::draw_temp_curve(&self.factory, dc, &self.round, temps, w, h, self.scale, accent, light)
+        })?;
+        Ok(Line { surface, width: w, height: h, slot_x: 0.0 })
+    }
+
     pub fn sparkline(&self, values: &[f32], width: f32, height: f32, accent: Rgba, light: bool) -> Result<Line> {
         let w = width.ceil().max(1.0);
         let h = height.ceil().max(1.0);
@@ -384,6 +452,15 @@ impl Painter {
         let surface =
             self.paint(w, h, |dc| unsafe { draw_sparkline(&self.factory, dc, &self.round, &fractions, w, h, self.scale, accent, light) })?;
         Ok(Line { surface, width: w, height: h, slot_x: 0.0 })
+    }
+
+    pub fn custom_surface(
+        &self,
+        width: f32,
+        height: f32,
+        draw: impl FnOnce(&ID2D1Factory1, &ID2D1DeviceContext, &ID2D1StrokeStyle) -> Result<()>,
+    ) -> Result<CompositionDrawingSurface> {
+        self.paint(width.ceil().max(1.0), height.ceil().max(1.0), |dc| draw(&self.factory, dc, &self.round))
     }
 
     pub fn art(&self, bytes: &[u8], size: f32, radius: f32) -> Result<Line> {
@@ -993,7 +1070,12 @@ unsafe fn draw_sparkline(
         D2D1_GRADIENT_STOP { position: 0.0, color: Rgba(accent.0, accent.1, accent.2, top_alpha).d2d() },
         D2D1_GRADIENT_STOP { position: 1.0, color: Rgba(accent.0, accent.1, accent.2, 0.0).d2d() },
     ];
-    let collection = ID2D1RenderTarget::CreateGradientStopCollection(dc, &stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+    let collection = windows::Win32::Graphics::Direct2D::ID2D1RenderTarget::CreateGradientStopCollection(
+        dc,
+        &stops,
+        D2D1_GAMMA_2_2,
+        D2D1_EXTEND_MODE_CLAMP,
+    )?;
     let grad = dc.CreateLinearGradientBrush(
         &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2::new(0.0, 0.0), endPoint: Vector2::new(0.0, height) },
         None,

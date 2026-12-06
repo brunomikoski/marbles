@@ -16,4 +16,5 @@ mod parity;
 pub mod report;
 pub mod signin;
 pub mod sim;
+pub mod weather;
 pub mod welcome;

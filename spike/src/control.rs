@@ -409,6 +409,21 @@ fn section(s: &Section) -> Value {
                 },
             }
         }),
+        Section::Weather(w) => json!({
+            "weather": {
+                "key": w.key,
+                "sky": format!("{:?}", w.sky),
+                "animate": w.animate,
+                "location": w.location,
+                "condition": w.condition,
+                "temp": w.temp,
+                "feels_like": w.feels_like,
+                "range": w.range,
+                "metrics": w.metrics.len(),
+                "hourly": w.hourly.len(),
+                "daily": w.daily.len(),
+            }
+        }),
         Section::Rows(items) => json!({ "rows": items.iter().map(|i| i.key.clone()).collect::<Vec<_>>() }),
         Section::Agenda(slots) => json!({
             "agenda": slots.iter().map(|s| json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot })).collect::<Vec<_>>()

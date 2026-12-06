@@ -38,6 +38,21 @@ impl Tone {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sky {
+    ClearDay,
+    ClearNight,
+    PartlyCloudyDay,
+    PartlyCloudyNight,
+    Cloudy,
+    Fog,
+    Drizzle,
+    Rain,
+    Storm,
+    Snow,
+    Wind,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Glyph {
     Icon(Arc<Icon>),
@@ -49,6 +64,7 @@ pub enum Glyph {
     Chart,
     Music,
     Mic,
+    Weather(Sky, bool),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -288,8 +304,56 @@ pub struct Compose {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct WeatherMetric {
+    pub label: String,
+    pub value: String,
+    pub note: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct HourPoint {
+    pub label: String,
+    pub sky: Sky,
+    pub temp: String,
+    pub temp_c: f32,
+    pub rain_pct: Option<u8>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct DayForecast {
+    pub label: String,
+    pub sky: Sky,
+    pub low: String,
+    pub high: String,
+    pub low_c: f32,
+    pub high_c: f32,
+    pub rain_pct: Option<u8>,
+    pub today: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct WeatherCard {
+    pub key: String,
+    pub sky: Sky,
+    pub animate: bool,
+    pub location: String,
+    pub condition: String,
+    pub temp: String,
+    pub feels_like: String,
+    pub range: String,
+    pub current_c: f32,
+    pub week_min_c: f32,
+    pub week_max_c: f32,
+    pub metrics: Vec<WeatherMetric>,
+    pub hourly: Vec<HourPoint>,
+    pub daily: Vec<DayForecast>,
+    pub clickable: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub enum Section {
     Hero(Box<Hero>),
+    Weather(Box<WeatherCard>),
     Rows(Vec<Item>),
     Agenda(Vec<Slot>),
     Bars(BarList),
@@ -305,6 +369,7 @@ impl Section {
     pub fn is_empty(&self) -> bool {
         match self {
             Section::Hero(hero) => hero.value.is_empty(),
+            Section::Weather(_) => false,
             Section::Rows(items) => items.is_empty(),
             Section::Agenda(slots) => slots.is_empty(),
             Section::Bars(bars) => bars.rows.is_empty(),

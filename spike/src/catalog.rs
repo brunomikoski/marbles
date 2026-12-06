@@ -42,7 +42,7 @@ pub struct CatalogEntry {
 pub fn category_of(id: &str) -> &'static str {
     match id {
         "claude" | "antigravity" | "codex" => "AI agents",
-        "clocks" | "calendar" => "Productivity",
+        "clocks" | "calendar" | "weather" => "Productivity",
         "markets" => "Finance",
         "media" => "Media",
         "demo" | "sim" => "Developer",
@@ -53,7 +53,7 @@ pub fn category_of(id: &str) -> &'static str {
 
 pub fn origin_of(id: &str, packages: &[String]) -> Origin {
     match id {
-        "claude" | "antigravity" | "codex" | "clocks" | "calendar" | "markets" | "media" => Origin::Verified,
+        "claude" | "antigravity" | "codex" | "clocks" | "calendar" | "weather" | "markets" | "media" => Origin::Verified,
         "demo" | "sim" => Origin::Developer,
         _ if packages.iter().any(|p| p == id) => Origin::Package,
         _ => Origin::Custom,

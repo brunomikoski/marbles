@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use windows::core::{Interface, Result};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_BACK, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_BACK, VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_SHOWWINDOW, SW_HIDE,
 };
@@ -200,6 +200,7 @@ pub enum SheetAction {
     Close,
     Refresh,
     Pick(String),
+    Set(String, String, Value),
     DetectApps,
     ToggleAutoDetect,
     OpenPackagesFolder,
@@ -233,6 +234,9 @@ enum HitKind {
     BrowseCategory(String),
     ClearSearch,
     FocusSearch,
+    FocusText(String, String, String),
+    SaveText,
+    CancelText,
     DetectApps,
     ToggleAutoDetect,
     OpenPackagesFolder,
@@ -280,6 +284,7 @@ pub struct SettingsSheet {
     view: Option<View>,
     search: String,
     has_search: bool,
+    text_edit: Option<(String, String, String)>,
     group_filters: HashMap<String, String>,
     browse_category: String,
     notice: Option<String>,
@@ -327,6 +332,7 @@ impl SettingsSheet {
             view: None,
             search: String::new(),
             has_search: false,
+            text_edit: None,
             group_filters: HashMap::new(),
             browse_category: String::new(),
             notice: None,
@@ -442,6 +448,7 @@ impl SettingsSheet {
         self.region = region;
         self.point = at;
         self.search.clear();
+        self.text_edit = None;
         self.group_filters.clear();
         self.browse_category.clear();
         self.notice = None;
@@ -689,6 +696,7 @@ impl SettingsSheet {
         match self.hits[index].kind.clone() {
             HitKind::Close => SheetAction::Close,
             HitKind::Back => {
+                self.text_edit = None;
                 if let Some(View::Island { from_app: Some(tab), .. }) = self.view.clone() {
                     self.view = Some(View::App { tab });
                     self.search.clear();
@@ -698,6 +706,7 @@ impl SettingsSheet {
                 SheetAction::Close
             }
             HitKind::OpenApp(tab) => {
+                self.text_edit = None;
                 self.view = Some(View::App { tab });
                 self.search.clear();
                 self.scroll_y = 0.0;
@@ -710,6 +719,7 @@ impl SettingsSheet {
                 };
                 self.view = Some(View::Island { members: vec![id], active: 0, from_app: from });
                 self.search.clear();
+                self.text_edit = None;
                 self.group_filters.clear();
                 self.scroll_y = 0.0;
                 SheetAction::Refresh
@@ -718,6 +728,7 @@ impl SettingsSheet {
                 if let Some(View::Island { active, .. }) = self.view.as_mut() {
                     *active = index;
                     self.search.clear();
+                    self.text_edit = None;
                     self.group_filters.clear();
                     self.scroll_y = 0.0;
                     return SheetAction::Refresh;
@@ -725,11 +736,15 @@ impl SettingsSheet {
                 SheetAction::None
             }
             HitKind::Tab(tab) => {
+                self.text_edit = None;
                 self.view = Some(View::App { tab });
                 self.scroll_y = 0.0;
                 SheetAction::Refresh
             }
-            HitKind::Pick(id) => SheetAction::Pick(id),
+            HitKind::Pick(id) => {
+                self.text_edit = None;
+                SheetAction::Pick(id)
+            }
             HitKind::GroupFilter(field, group) => {
                 if group.is_empty() {
                     self.group_filters.remove(&field);
@@ -745,6 +760,7 @@ impl SettingsSheet {
                 SheetAction::Refresh
             }
             HitKind::ClearSearch => {
+                self.text_edit = None;
                 if !self.search.is_empty() {
                     self.search.clear();
                     self.scroll_y = 0.0;
@@ -752,7 +768,30 @@ impl SettingsSheet {
                 }
                 SheetAction::None
             }
-            HitKind::FocusSearch => SheetAction::None,
+            HitKind::FocusSearch => {
+                if self.text_edit.take().is_some() {
+                    return SheetAction::Refresh;
+                }
+                SheetAction::None
+            }
+            HitKind::FocusText(island, key, initial) => {
+                let already = self.text_edit.as_ref().is_some_and(|(i, k, _)| i == &island && k == &key);
+                if already {
+                    return SheetAction::None;
+                }
+                self.text_edit = Some((island, key, initial));
+                SheetAction::Refresh
+            }
+            HitKind::SaveText => {
+                let Some((island, key, draft)) = self.text_edit.take() else {
+                    return SheetAction::None;
+                };
+                SheetAction::Set(island, key, json!(draft))
+            }
+            HitKind::CancelText => {
+                self.text_edit = None;
+                SheetAction::Refresh
+            }
             HitKind::DetectApps => SheetAction::DetectApps,
             HitKind::ToggleAutoDetect => SheetAction::ToggleAutoDetect,
             HitKind::OpenPackagesFolder => SheetAction::OpenPackagesFolder,
@@ -785,6 +824,9 @@ impl SettingsSheet {
         }
         match VIRTUAL_KEY(code as u16) {
             VK_ESCAPE => {
+                if self.text_edit.take().is_some() {
+                    return SheetAction::Refresh;
+                }
                 if !self.search.is_empty() {
                     self.search.clear();
                     self.scroll_y = 0.0;
@@ -797,7 +839,20 @@ impl SettingsSheet {
                 }
                 SheetAction::Close
             }
+            VK_RETURN => {
+                let Some((island, key, draft)) = self.text_edit.take() else {
+                    return SheetAction::None;
+                };
+                SheetAction::Set(island, key, json!(draft))
+            }
             VK_BACK => {
+                if let Some((_, _, draft)) = &mut self.text_edit {
+                    if !draft.is_empty() {
+                        draft.pop();
+                        return SheetAction::Refresh;
+                    }
+                    return SheetAction::None;
+                }
                 if self.has_search && !self.search.is_empty() {
                     self.search.pop();
                     self.scroll_y = 0.0;
@@ -810,10 +865,17 @@ impl SettingsSheet {
     }
 
     pub fn char_input(&mut self, ch: char) -> SheetAction {
-        if !self.want || !self.has_search {
+        if !self.want || ch.is_control() {
             return SheetAction::None;
         }
-        if ch.is_control() || self.search.chars().count() >= 32 {
+        if let Some((_, _, draft)) = &mut self.text_edit {
+            if draft.chars().count() >= 128 {
+                return SheetAction::None;
+            }
+            draft.push(ch);
+            return SheetAction::Refresh;
+        }
+        if !self.has_search || self.search.chars().count() >= 32 {
             return SheetAction::None;
         }
         self.search.push(ch);
@@ -870,6 +932,7 @@ impl SettingsSheet {
         self.shrink_at = None;
         self.previous = None;
         self.view = None;
+        self.text_edit = None;
         self.clear_body()?;
         self.hide();
         Ok(())
@@ -1276,6 +1339,7 @@ impl SettingsSheet {
             Kind::Pick { choices, many: true } => self.draw_multi_pick(body, island_id, field, choices, value, (top, width)),
             Kind::Link { help } => self.draw_link_field(body, island_id, field, help, value, (top, width)),
             Kind::Links { names, .. } => self.draw_links_field(body, island_id, field, names, top, width),
+            Kind::Text { placeholder, secret } => self.draw_text_field(body, island_id, field, placeholder, *secret, value, (top, width)),
         }
     }
 
@@ -1429,8 +1493,84 @@ impl SettingsSheet {
             }
             return Ok(y + TABS_H);
         }
+        if choices.len() >= SEARCH_THRESHOLD {
+            self.has_search = true;
+            let box_rect = Rect { x: PAD, y, w: inner_w, h: SEARCH_H };
+            self.plate(body, box_rect, 10.0, self.palette.well, Some(self.palette.well_edge))?;
+            let (prompt, ink) = if self.search.is_empty() {
+                (format!("Search {}", field.label.to_lowercase()), self.palette.ink3)
+            } else {
+                (format!("{}|", self.search), self.palette.ink)
+            };
+            let line = self.painter.line(&[draw::Item::Search(self.palette.ink2), draw::Item::Small(prompt, ink)], line_h)?;
+            self.put(body, &line, box_rect.x + 10.0, box_rect.y + (SEARCH_H - line_h / s) / 2.0)?;
+            self.hits.push(HitBox { rect: box_rect, radius: 10.0, in_body: true, kind: HitKind::FocusSearch });
+            if !self.search.is_empty() {
+                let clear = Rect { x: box_rect.x + box_rect.w - 28.0, y: box_rect.y + 2.0, w: 26.0, h: 28.0 };
+                let x_icon = self.painter.line(&[draw::Item::Close(self.palette.ink2)], line_h)?;
+                self.put(body, &x_icon, clear.x + (clear.w - x_icon.width / s) / 2.0, clear.y + (clear.h - line_h / s) / 2.0)?;
+                self.hits.push(HitBox { rect: clear, radius: 8.0, in_body: true, kind: HitKind::ClearSearch });
+            }
+            y += SEARCH_H + 8.0;
+        }
+
+        let mut groups: Vec<&str> = Vec::new();
+        for choice in choices {
+            if !choice.group.is_empty() && !groups.contains(&choice.group.as_str()) {
+                groups.push(choice.group.as_str());
+            }
+        }
+        let active_group = self.group_filters.get(&field.key).cloned().unwrap_or_default();
+        if groups.len() > 1 {
+            let mut gx = PAD;
+            let mut gy = y;
+            let mut all_groups = vec![""];
+            all_groups.extend(groups.iter().copied());
+            for group in all_groups {
+                let title = if group.is_empty() { "All" } else { short_group(group) };
+                let active = active_group == group;
+                let ink = if active { self.palette.solid_ink } else { self.palette.ink2 };
+                let text = self.painter.line(&[draw::Item::SmallBold(title.into(), ink)], line_h)?;
+                let gw = (text.width / s + 16.0).ceil();
+                if gx > PAD && gx + gw > width - PAD {
+                    gx = PAD;
+                    gy += PILL_H + 6.0;
+                }
+                let pill = Rect { x: gx, y: gy, w: gw, h: PILL_H };
+                let bg = if active { self.palette.pill_active } else { self.palette.well };
+                self.plate(body, pill, PILL_H / 2.0, bg, if active { None } else { Some(self.palette.well_edge) })?;
+                self.put(body, &text, pill.x + 8.0, pill.y + (PILL_H - line_h / s) / 2.0)?;
+                self.hits.push(HitBox {
+                    rect: pill,
+                    radius: PILL_H / 2.0,
+                    in_body: true,
+                    kind: HitKind::GroupFilter(field.key.clone(), group.to_string()),
+                });
+                gx += gw + 6.0;
+            }
+            y = gy + PILL_H + 8.0;
+        }
+
+        let needle = self.search.trim().to_lowercase();
+        let filtered: Vec<&Choice> = choices
+            .iter()
+            .filter(|c| active_group.is_empty() || c.group == active_group)
+            .filter(|c| {
+                needle.is_empty()
+                    || c.label.to_lowercase().contains(&needle)
+                    || c.value.to_lowercase().contains(&needle)
+                    || c.group.to_lowercase().contains(&needle)
+            })
+            .collect();
+
+        if filtered.is_empty() {
+            let empty = self.painter.note("No matches found.", self.palette.ink3, inner_w * s)?;
+            self.put(body, &empty, PAD + 4.0, y + 4.0)?;
+            return Ok(y + empty.height / s + 12.0);
+        }
+
         let col_w = (inner_w - GAP) / 2.0;
-        for (idx, choice) in choices.iter().enumerate() {
+        for (idx, choice) in filtered.iter().enumerate() {
             let col = idx % 2;
             let row = idx / 2;
             let cell = Rect { x: PAD + col as f32 * (col_w + GAP), y: y + row as f32 * (CHOICE_H + 6.0), w: col_w, h: CHOICE_H };
@@ -1447,7 +1587,7 @@ impl SettingsSheet {
                 kind: HitKind::Pick(format!("set:{island_id}:{}:{}", field.key, choice.value)),
             });
         }
-        let rows = choices.len().div_ceil(2) as f32;
+        let rows = filtered.len().div_ceil(2) as f32;
         Ok(y + rows * (CHOICE_H + 6.0) - 6.0)
     }
 
@@ -1669,6 +1809,102 @@ impl SettingsSheet {
             self.put(body, &remove_label, remove_rect.x + 11.0, remove_rect.y + (BTN_H - line_h / s) / 2.0)?;
             self.hits.push(HitBox {
                 rect: remove_rect,
+                radius: BTN_H / 2.0,
+                in_body: true,
+                kind: HitKind::Pick(format!("clear:{island_id}:{}", field.key)),
+            });
+        }
+        Ok(y + BTN_H)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_field(
+        &mut self,
+        body: &ContainerVisual,
+        island_id: &str,
+        field: &Field,
+        placeholder: &str,
+        secret: bool,
+        value: &Value,
+        (top, width): (f32, f32),
+    ) -> Result<f32> {
+        let s = self.scale;
+        let line_h = self.painter.line_height();
+        let inner_w = width - PAD * 2.0;
+        let mut y = top;
+        let label = self.painter.line(&[draw::Item::Text { text: field.label.clone(), bold: true, color: self.palette.ink }], line_h)?;
+        self.put(body, &label, PAD, y)?;
+        y += line_h / s + 3.0;
+        if !field.description.is_empty() {
+            let desc = self.painter.note(&field.description, self.palette.ink2, inner_w * s)?;
+            self.put(body, &desc, PAD, y)?;
+            y += desc.height / s + 8.0;
+        } else {
+            y += 5.0;
+        }
+        let editing = self.text_edit.as_ref().and_then(|(i, k, d)| (i == island_id && k == &field.key).then_some(d.as_str()));
+        let current = value.as_str().unwrap_or("");
+        let (shown, ink) = match editing {
+            Some(draft) if secret => (format!("{}|", "\u{2022}".repeat(draft.chars().count().min(20))), self.palette.ink),
+            Some(draft) => (format!("{draft}|"), self.palette.ink),
+            None if !current.is_empty() && secret => (mask_secret(current), self.palette.ink),
+            None if !current.is_empty() => (current.to_string(), self.palette.ink),
+            None => (placeholder.to_string(), self.palette.ink3),
+        };
+        let box_rect = Rect { x: PAD, y, w: inner_w, h: SEARCH_H };
+        let edge = if editing.is_some() { self.palette.pill_active } else { self.palette.well_edge };
+        self.plate(body, box_rect, 10.0, self.palette.well, Some(edge))?;
+        let line = self.painter.line(&[draw::Item::Small(clip(&shown, 38), ink)], line_h)?;
+        self.put(body, &line, box_rect.x + 10.0, box_rect.y + (SEARCH_H - line_h / s) / 2.0)?;
+        let initial = if secret { String::new() } else { current.to_string() };
+        self.hits.push(HitBox {
+            rect: box_rect,
+            radius: 10.0,
+            in_body: true,
+            kind: HitKind::FocusText(island_id.to_string(), field.key.clone(), initial),
+        });
+        y += SEARCH_H + 8.0;
+
+        let mut bx = PAD;
+        if editing.is_some() {
+            let save_label = self.painter.line(&[draw::Item::SmallBold("Save".into(), self.palette.solid_ink)], line_h)?;
+            let save_w = (save_label.width / s + 24.0).ceil();
+            let save_rect = Rect { x: bx, y, w: save_w, h: BTN_H };
+            self.plate(body, save_rect, BTN_H / 2.0, self.palette.solid_bg, None)?;
+            self.put(body, &save_label, save_rect.x + 12.0, save_rect.y + (BTN_H - line_h / s) / 2.0)?;
+            self.hits.push(HitBox { rect: save_rect, radius: BTN_H / 2.0, in_body: true, kind: HitKind::SaveText });
+            bx += save_w + 8.0;
+
+            let cancel_label = self.painter.line(&[draw::Item::SmallBold("Cancel".into(), self.palette.ink)], line_h)?;
+            let cancel_w = (cancel_label.width / s + 22.0).ceil();
+            let cancel_rect = Rect { x: bx, y, w: cancel_w, h: BTN_H };
+            self.plate(body, cancel_rect, BTN_H / 2.0, self.palette.well, Some(self.palette.well_edge))?;
+            self.put(body, &cancel_label, cancel_rect.x + 11.0, cancel_rect.y + (BTN_H - line_h / s) / 2.0)?;
+            self.hits.push(HitBox { rect: cancel_rect, radius: BTN_H / 2.0, in_body: true, kind: HitKind::CancelText });
+            return Ok(y + BTN_H);
+        }
+
+        let paste_label = self.painter.line(&[draw::Item::SmallBold("Paste".into(), self.palette.solid_ink)], line_h)?;
+        let paste_w = (paste_label.width / s + 24.0).ceil();
+        let paste_rect = Rect { x: bx, y, w: paste_w, h: BTN_H };
+        self.plate(body, paste_rect, BTN_H / 2.0, self.palette.solid_bg, None)?;
+        self.put(body, &paste_label, paste_rect.x + 12.0, paste_rect.y + (BTN_H - line_h / s) / 2.0)?;
+        self.hits.push(HitBox {
+            rect: paste_rect,
+            radius: BTN_H / 2.0,
+            in_body: true,
+            kind: HitKind::Pick(format!("paste:{island_id}:{}", field.key)),
+        });
+        bx += paste_w + 8.0;
+
+        if !current.is_empty() {
+            let clear_label = self.painter.line(&[draw::Item::SmallBold("Clear".into(), self.palette.ink)], line_h)?;
+            let clear_w = (clear_label.width / s + 22.0).ceil();
+            let clear_rect = Rect { x: bx, y, w: clear_w, h: BTN_H };
+            self.plate(body, clear_rect, BTN_H / 2.0, self.palette.well, Some(self.palette.well_edge))?;
+            self.put(body, &clear_label, clear_rect.x + 11.0, clear_rect.y + (BTN_H - line_h / s) / 2.0)?;
+            self.hits.push(HitBox {
+                rect: clear_rect,
                 radius: BTN_H / 2.0,
                 in_body: true,
                 kind: HitKind::Pick(format!("clear:{island_id}:{}", field.key)),
@@ -2041,6 +2277,15 @@ fn short_group(group: &str) -> &str {
         "Asia and Pacific" => "Asia & Pacific",
         other => other,
     }
+}
+
+fn mask_secret(value: &str) -> String {
+    let chars: Vec<char> = value.chars().collect();
+    if chars.len() <= 4 {
+        return "\u{2022}".repeat(chars.len());
+    }
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    format!("{}{tail}", "\u{2022}".repeat((chars.len() - 4).min(10)))
 }
 
 fn place_sheet(point: Vector2, size: Vector2, room: Vector2) -> (Rect, Vector2) {

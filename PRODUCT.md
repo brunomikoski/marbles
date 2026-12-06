@@ -33,7 +33,7 @@ Claims:
 
 - Never say lightest: Pulsar is native Rust too and claims about 20 MB.
 - Never run rivals down as a group ("heavy", "for programmers", "AI slop"). The edge is point 1 across every agent, and the motion.
-- Never write "nothing leaves your machine". What leaves it: sign-in (the account and the PC's name to marbles.bar, renewed every 6 hours); calendar, straight to Google; prices from CoinGecko and AwesomeAPI; an update check on GitHub every 6 hours; feedback, only on Send, with the setup and the log unless unticked (the log names projects, sessions and tools, never prompts, code or replies).
+- Never write "nothing leaves your machine". What leaves it: sign-in (the account and the PC's name to marbles.bar, renewed every 6 hours); calendar, straight to Google; weather, straight to Open-Meteo (or your chosen OpenWeatherMap / WeatherAPI provider) and GeoJS when automatic IP location is picked; prices from CoinGecko and AwesomeAPI; an update check on GitHub every 6 hours; feedback, only on Send, with the setup and the log unless unticked (the log names projects, sessions and tools, never prompts, code or replies).
 
 ## Operating Context
 

@@ -109,6 +109,14 @@ fn field_entries(id: &str, field: &Field, value: &Value) -> Vec<Entry> {
             }
             vec![Entry::Sub(field.label.clone(), entries)]
         }
+        Kind::Text { .. } => {
+            let name = field.label.to_lowercase();
+            let mut out = vec![Entry::command(format!("paste:{id}:{}", field.key), format!("Paste {name}"), false)];
+            if value.is_string() {
+                out.push(Entry::command(format!("clear:{id}:{}", field.key), format!("Clear {name}"), false));
+            }
+            out
+        }
     }
 }
 
@@ -226,7 +234,7 @@ impl App {
             ["set", island, field, value] => self.change(island, field, Some(value)),
             ["paste", island, field] => match clipboard(self.hwnd) {
                 Some(text) => self.paste(island, field, text),
-                None => Err("Copy the link first, then pick Paste again.".into()),
+                None => Err(self.paste_prompt(island, field)),
             },
             ["drop", island, field, at] => self.drop_entry(island, field, at),
             ["clear", island, field] => self.configure(island, field, Value::Null),
@@ -547,6 +555,16 @@ impl App {
                 Ok(())
             }
             SheetAction::Refresh => self.sync_sheet(None),
+            SheetAction::Set(island, key, value) => match self.configure(&island, &key, value) {
+                Ok(()) => {
+                    self.refresh()?;
+                    self.sync_sheet(None)
+                }
+                Err(reason) => {
+                    note!("settings {island}:{key}: {reason}");
+                    self.sync_sheet(Some(reason))
+                }
+            },
             SheetAction::Pick(id) => match self.pick(&id)? {
                 Ok(()) => {
                     if id == "quit" || hands_off(&id) {
@@ -731,6 +749,17 @@ impl App {
         self.configure(island, key, next)
     }
 
+    fn paste_prompt(&self, island: &str, key: &str) -> String {
+        let is_text = self
+            .index(island)
+            .and_then(|index| self.sources[index].fields().into_iter().find(|f| f.key == key))
+            .is_some_and(|field| matches!(field.kind, Kind::Text { .. }));
+        if is_text {
+            return "Copy a value first, then pick Paste again.".into();
+        }
+        "Copy the link first, then pick Paste again.".into()
+    }
+
     fn paste(&mut self, island: &str, key: &str, text: String) -> std::result::Result<(), String> {
         let index = self.index(island).ok_or_else(|| format!("there is no island \"{island}\""))?;
         let source = &self.sources[index];
@@ -752,7 +781,10 @@ impl App {
 
     pub(crate) fn configure(&mut self, island: &str, key: &str, value: Value) -> std::result::Result<(), String> {
         let index = self.index(island).ok_or_else(|| format!("there is no island \"{island}\""))?;
+        let before = self.sources[index].fetches();
         self.sources[index].set(key, &value)?;
+        let after = self.sources[index].fetches();
+        self.fetcher.schedule.retry_added(&before, &after, Instant::now());
         note!("{island}: setting {key} changed");
         self.keep();
         Ok(())
@@ -764,6 +796,11 @@ impl App {
         }
         let index = self.index(island).ok_or_else(|| format!("there is no island \"{island}\""))?;
         let action = self.sources[index].command(key, Instant::now());
+        if island == "weather" && key == "refresh" {
+            let fetches = self.sources[index].fetches();
+            self.fetcher.schedule.retry(&fetches, Instant::now());
+            return Ok(());
+        }
         self.take_action(&action);
         Ok(())
     }
@@ -778,7 +815,7 @@ pub fn cursor() -> POINT {
 }
 
 fn hands_off(id: &str) -> bool {
-    id == "log" || id == "guide" || id.starts_with("do:")
+    id == "log" || id == "guide" || (id.starts_with("do:") && id != "do:weather:refresh")
 }
 
 pub fn copy(hwnd: HWND, text: &str) -> bool {

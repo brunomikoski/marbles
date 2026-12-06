@@ -25,7 +25,8 @@ const CEILING: Duration = Duration::from_secs(30 * 60);
 const BODY_LIMIT: usize = 32 << 20;
 const CHUNK: usize = 64 << 10;
 const TIMEOUT_MS: i32 = 15_000;
-const DECOMPRESS_ALL: u32 = 3;
+// WinHTTP's deflate decoder aborts with E_ABORT on servers such as Open-Meteo that prefer Content-Encoding: deflate, so ask only for gzip.
+const DECOMPRESS_GZIP: u32 = 1;
 const TIMER_LIMIT: u128 = 0x7FFF_FFFF;
 const TIMER_SLACK: u32 = 20;
 const GOOGLE_API: &str = "www.googleapis.com";
@@ -116,6 +117,23 @@ impl Schedule {
             retried = true;
         }
         retried
+    }
+
+    pub fn retry(&mut self, fetches: &[Fetch], now: Instant) {
+        for fetch in fetches {
+            let Some(plan) = self.plans.get_mut(&fetch.url) else {
+                continue;
+            };
+            if !plan.flying {
+                plan.failures = 0;
+                plan.next = now;
+            }
+        }
+    }
+
+    pub fn retry_added(&mut self, before: &[Fetch], after: &[Fetch], now: Instant) {
+        let added: Vec<Fetch> = after.iter().filter(|f| !before.iter().any(|b| b.url == f.url)).cloned().collect();
+        self.retry(&added, now);
     }
 }
 
@@ -219,8 +237,11 @@ impl App {
         for got in self.fetcher.arrived() {
             self.fetcher.schedule.landed(&got.url, got.body.is_some(), now);
             for source in &mut self.sources {
-                if source.fetches().iter().any(|fetch| fetch.url == got.url) {
+                let before = source.fetches();
+                if before.iter().any(|fetch| fetch.url == got.url) {
                     source.fetched(&got.url, got.body.as_deref(), now);
+                    let after = source.fetches();
+                    self.fetcher.schedule.retry_added(&before, &after, now);
                 }
             }
         }
@@ -263,7 +284,7 @@ fn session() -> Result<*mut c_void, String> {
     }
     unsafe {
         let _ = WinHttpSetTimeouts(handle, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS);
-        let _ = WinHttpSetOption(Some(handle), WINHTTP_OPTION_DECOMPRESSION, Some(&DECOMPRESS_ALL.to_ne_bytes()));
+        let _ = WinHttpSetOption(Some(handle), WINHTTP_OPTION_DECOMPRESSION, Some(&DECOMPRESS_GZIP.to_ne_bytes()));
     }
     *guard = Some(Session(handle));
     Ok(handle)
@@ -480,5 +501,35 @@ mod tests {
         assert!(schedule.flying(&wanted));
         schedule.landed("https://a", true, now);
         assert!(!schedule.flying(&wanted));
+    }
+
+    #[test]
+    fn retry_makes_waiting_fetches_due_at_once() {
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        let wanted = [fetch("https://a", 600)];
+        assert_eq!(schedule.due(&wanted, now), ["https://a"]);
+        schedule.landed("https://a", false, now);
+        let later = now + Duration::from_secs(5);
+        assert!(schedule.due(&wanted, later).is_empty());
+        schedule.retry(&wanted, later);
+        assert_eq!(schedule.due(&wanted, later), ["https://a"]);
+    }
+
+    #[test]
+    fn retry_added_rearms_previously_failed_url_when_switched_back() {
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        let a = [fetch("https://a", 600)];
+        let b = [fetch("https://b", 600)];
+        assert_eq!(schedule.due(&a, now), ["https://a"]);
+        schedule.landed("https://a", false, now);
+        assert_eq!(schedule.due(&b, now), ["https://b"]);
+        schedule.landed("https://b", true, now);
+        let later = now + Duration::from_secs(5);
+        assert!(schedule.due(&a, later).is_empty());
+        schedule.retry_added(&b, &a, later);
+        assert_eq!(schedule.due(&a, later), ["https://a"]);
+        assert!(schedule.due(&b, later).is_empty());
     }
 }

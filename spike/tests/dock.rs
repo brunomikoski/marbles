@@ -3097,6 +3097,44 @@ fn an_updating_package_marble_spins_while_its_refresh_script_runs() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn weather_marble_shows_preview_expands_card_and_configures_settings() {
+    let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
+    dock.run(&["pick", "show:weather"]);
+    dock.wait_for("the weather marble on the taskbar", |s| shown(s, "weather"));
+
+    let preview = json!({ "sky": "partly-cloudy", "temp_c": 23.0, "city": "São Paulo" });
+    assert_eq!(dock.send("weather/preview", preview).out.trim(), "ok");
+    let state =
+        dock.wait_for("the weather preview on the marble", |s| island(s, "weather")["status"]["texts"] == json!(["23°", "Partly cloudy"]));
+    assert_eq!(island(&state, "weather")["status"]["tone"], "Calm", "{state}");
+
+    dock.run(&["card", "open", "weather"]);
+    let open = dock.wait_for("the expanded weather card", |s| s["card"]["open"] == true && !s["sections"][0]["weather"].is_null());
+    let weather = &open["sections"][0]["weather"];
+    assert_eq!(weather["temp"], "23°", "{open}");
+    assert_eq!(weather["metrics"], 4, "{open}");
+    assert_eq!(weather["hourly"], 6, "{open}");
+    assert_eq!(weather["daily"], 5, "{open}");
+
+    let updated = dock.run(&["settings", "weather", r#"{"units":"imperial","marble":"city","animate":false}"#]);
+    assert_eq!(updated.code, 0, "{}", updated.err);
+    let imperial = dock
+        .wait_for("imperial units and city mode on the marble", |s| island(s, "weather")["status"]["texts"] == json!(["São Paulo", "73°"]));
+    assert_eq!(imperial["sections"][0]["weather"]["temp"], "73°", "{imperial}");
+    assert_eq!(imperial["sections"][0]["weather"]["animate"], false, "{imperial}");
+
+    let owm = dock.run(&["settings", "weather", r#"{"provider":"openweather"}"#]);
+    assert_eq!(owm.code, 0, "{}", owm.err);
+    let fields: Value = serde_json::from_str(&owm.out).unwrap();
+    assert!(fields["fields"].as_array().unwrap().iter().any(|f| f["key"] == "api_key"), "{fields}");
+    dock.wait_for("Add API key prompt when keyed provider has no key", |s| {
+        island(s, "weather")["status"]["texts"] == json!(["Add API key"])
+    });
+    dock.run(&["card", "close"]);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn custom_pages_strip_meters_and_line_hero_render_and_turn() {
     let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
     let body = json!({

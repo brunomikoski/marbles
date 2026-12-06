@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use serde_json::{json, Map, Value};
 
 use crate::status::Integration;
@@ -7,6 +9,7 @@ const FILE: &str = "settings.json";
 pub const DOCK: &str = "dock";
 const LINK_LIMIT: usize = 2048;
 const LINKS_LIMIT: usize = 8;
+const TEXT_LIMIT: usize = 256;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Field {
@@ -22,6 +25,7 @@ pub enum Kind {
     Pick { choices: Vec<Choice>, many: bool },
     Link { help: String },
     Links { help: String, names: Vec<String> },
+    Text { placeholder: String, secret: bool },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -69,6 +73,11 @@ impl Field {
                 out["help"] = json!(help);
                 out["names"] = json!(names);
             }
+            Kind::Text { placeholder, secret } => {
+                out["kind"] = json!("text");
+                out["placeholder"] = json!(placeholder);
+                out["secret"] = json!(secret);
+            }
         }
         out
     }
@@ -98,6 +107,7 @@ impl Field {
             Kind::Pick { choices, many: true } => many(&values(choices), value).map(|list| json!(list)),
             Kind::Link { .. } => link(value).map(|link| json!(link)),
             Kind::Links { .. } => links(value).map(|links| json!(links)),
+            Kind::Text { .. } => text(value).map(|text| json!(text)),
         }
     }
 
@@ -153,6 +163,21 @@ pub fn many<'a>(allowed: &[&'a str], value: &Value) -> Result<Vec<&'a str>, Stri
         }
     }
     Ok(out)
+}
+
+pub fn text(value: &Value) -> Result<Option<String>, String> {
+    let raw = match value {
+        Value::Null => return Ok(None),
+        Value::String(text) => text.trim(),
+        _ => return Err("expected text".into()),
+    };
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if raw.chars().count() > TEXT_LIMIT || raw.chars().any(char::is_control) {
+        return Err("that text is too long or invalid".into());
+    }
+    Ok(Some(raw.to_string()))
 }
 
 pub fn link(value: &Value) -> Result<Option<String>, String> {
@@ -232,11 +257,14 @@ impl App {
             let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(body) else {
                 return json!({ "error": "send a JSON object such as {\"hour24\": false}" }).to_string();
             };
+            let before = self.sources[index].fetches();
             for (key, value) in &values {
                 if let Err(e) = self.sources[index].set(key, value) {
                     return json!({ "error": format!("{key}: {e}") }).to_string();
                 }
             }
+            let after = self.sources[index].fetches();
+            self.fetcher.schedule.retry_added(&before, &after, Instant::now());
             note!("{island}: settings changed from the inbox");
             self.keep();
         }
@@ -335,5 +363,15 @@ mod tests {
         assert_eq!(field.flip(&json!(["a", "b"]), Some("a")), Some(json!(["b"])));
         let toggle = Field::new("t", "T", Kind::Toggle);
         assert_eq!(toggle.flip(&json!(true), None), Some(json!(false)));
+    }
+
+    #[test]
+    fn text_field_trims_allows_null_and_rejects_control_chars() {
+        let field = Field::new("k", "K", Kind::Text { placeholder: "City".into(), secret: false });
+        assert_eq!(field.check(&json!("  Lisbon  ")), Ok(json!("Lisbon")));
+        assert_eq!(field.check(&json!("   ")), Ok(Value::Null));
+        assert_eq!(field.check(&Value::Null), Ok(Value::Null));
+        assert!(field.check(&json!("bad\nline")).is_err());
+        assert_eq!(field.pasted(&Value::Null, "abc".into()), json!("abc"));
     }
 }

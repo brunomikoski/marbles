@@ -132,6 +132,12 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
             }
             Section::Hero(hero)
         }
+        Section::Weather(mut weather) => {
+            if !weather.key.is_empty() {
+                weather.key = own(&weather.key);
+            }
+            Section::Weather(weather)
+        }
         Section::Rows(mut items) => {
             for item in &mut items {
                 item.key = own(&item.key);

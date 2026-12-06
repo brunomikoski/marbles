@@ -16,8 +16,9 @@ use windows_numerics::{Vector2, Vector3};
 use crate::draw::{Item, Painter, Rgba};
 use crate::glass::{argb, color, ms, Blur, Motion, Shared, BLUR_AMOUNT};
 use crate::spot;
-use crate::status::{Button, Glyph, Part, Status, Tone, TEXT_LIMIT};
+use crate::status::{Button, Glyph, Part, Sky, Status, Tone, TEXT_LIMIT};
 use crate::tally::{self, Tally};
+use crate::weather_art;
 
 const LEAVE_AFTER: Duration = Duration::from_millis(400);
 const SWAP_BLUR: f32 = 5.0;
@@ -47,12 +48,22 @@ const DARK_TRACK: Rgba = Rgba(0.0, 0.0, 0.0, 0.18);
 const RED_TRACK: Rgba = Rgba(1.0, 1.0, 1.0, 0.3);
 pub const LIMIT_RED: Rgba = Rgba(1.0, 0.412, 0.380, 1.0);
 
+struct WeatherBadge {
+    sky: Sky,
+    animate: bool,
+    quiet: bool,
+    old: bool,
+    light: bool,
+    visual: ContainerVisual,
+}
+
 struct View {
     holder: LayerVisual,
     sprite: SpriteVisual,
     brush: CompositionSurfaceBrush,
     blur: Arc<Mutex<Option<CompositionEffectBrush>>>,
     dot: Option<ShapeVisual>,
+    badges: RefCell<Vec<WeatherBadge>>,
     active: Arc<AtomicBool>,
 }
 
@@ -365,6 +376,20 @@ impl Island {
         Ok(())
     }
 
+    pub fn set_quiet(&mut self, quiet: bool) -> Result<()> {
+        if self.quiet == quiet {
+            return Ok(());
+        }
+        self.quiet = quiet;
+        self.sync_arc()?;
+        if let Some(view) = &self.view {
+            if !view.badges.borrow().is_empty() {
+                self.paint(view)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn cut(&self) -> bool {
         self.count < self.status.parts.len()
     }
@@ -491,7 +516,15 @@ impl Island {
             holder.Children()?.InsertAtTop(&v)?;
             dot = Some(v);
         }
-        let view = View { holder, sprite, brush, blur: Arc::new(Mutex::new(None)), dot, active: Arc::new(AtomicBool::new(true)) };
+        let view = View {
+            holder,
+            sprite,
+            brush,
+            blur: Arc::new(Mutex::new(None)),
+            dot,
+            badges: RefCell::new(Vec::new()),
+            active: Arc::new(AtomicBool::new(true)),
+        };
         self.paint(&view)?;
         self.content.Children()?.InsertAtTop(&view.holder)?;
         Ok(view)
@@ -508,11 +541,63 @@ impl Island {
         view.brush.SetSurface(&line.surface)?;
         view.sprite.SetSize(Vector2::new(line.width, line.height))?;
         view.sprite.SetOffset(Vector3::new(room, room, 0.0))?;
+        self.paint_weather_badges(view, &list, &line, room)?;
         let Some(dot) = &view.dot else {
             return Ok(());
         };
         let r = self.dot_radius();
         dot.SetOffset(Vector3::new((room + line.slot_x).round(), room + ((line.height - r * 2.0) / 2.0).round(), 0.0))
+    }
+
+    fn paint_weather_badges(&self, view: &View, list: &[Item], line: &crate::draw::Line, room: f32) -> Result<()> {
+        let mut desired: Vec<(Sky, bool, bool, Vector3)> = Vec::new();
+        if self.painted.tone == Tone::Calm {
+            let badge_size = (18.0 * self.scale).round();
+            let spans = self.painter.spans(list)?;
+            let mut segment = 0usize;
+            for (idx, part) in self.painted.parts.iter().enumerate() {
+                if *part == Part::Divider {
+                    segment += 1;
+                    continue;
+                }
+                let Part::Glyph(Glyph::Weather(sky, animate), _) = part else {
+                    continue;
+                };
+                let Some(&(span_x, span_w)) = spans.get(idx) else {
+                    continue;
+                };
+                let bx = (room + line.width / 2.0 + span_x + (span_w - badge_size) / 2.0).round();
+                let by = (room + (line.height - badge_size) / 2.0).round();
+                let old = self.painted.is_old(segment);
+                desired.push((*sky, *animate, old, Vector3::new(bx, by, 0.0)));
+            }
+        }
+        let mut badges = view.badges.borrow_mut();
+        let same = badges.len() == desired.len()
+            && badges.iter().zip(&desired).all(|(b, (sky, anim, old, _))| {
+                b.sky == *sky && b.animate == *anim && b.quiet == self.quiet && b.old == *old && b.light == self.light
+            });
+        if same {
+            for (badge, (_, _, _, offset)) in badges.iter().zip(&desired) {
+                badge.visual.SetOffset(*offset)?;
+            }
+            return Ok(());
+        }
+        let children = view.holder.Children()?;
+        for badge in badges.drain(..) {
+            let _ = children.Remove(&badge.visual);
+        }
+        let badge_size = (18.0 * self.scale).round();
+        for (sky, animate, old, offset) in desired {
+            let visual = weather_art::build_badge(&self.comp, &self.painter, sky, badge_size, self.light, animate && !self.quiet)?;
+            visual.SetOffset(offset)?;
+            if old {
+                visual.SetOpacity(OLD_INK)?;
+            }
+            children.InsertAtTop(&visual)?;
+            badges.push(WeatherBadge { sky, animate, quiet: self.quiet, old, light: self.light, visual });
+        }
+        Ok(())
     }
 
     fn dot_radius(&self) -> f32 {
@@ -607,7 +692,12 @@ fn items(status: &Status, count: usize, light: bool) -> Vec<Item> {
     let mut segment = 0;
     let mut drawn = Vec::new();
     for part in status.parts.iter().take(count) {
-        let item = draw_part(part, calm, ink, ink2, track);
+        let mut item = draw_part(part, calm, ink, ink2, track);
+        if calm {
+            if let Part::Glyph(Glyph::Weather(sky, _), _) = part {
+                item = Item::WeatherSlot(*sky);
+            }
+        }
         if *part == Part::Divider {
             segment += 1;
             drawn.push(item);
@@ -633,6 +723,10 @@ pub fn draw_glyph(glyph: &Glyph, color: Rgba) -> Item {
         Glyph::Chart => Item::Chart(color),
         Glyph::Music => Item::Music(color),
         Glyph::Mic => Item::Mic(color),
+        Glyph::Weather(sky, _) => {
+            let light = color.0 + color.1 + color.2 < 1.2;
+            Item::Weather(*sky, color, true, light)
+        }
     }
 }
 
@@ -645,6 +739,10 @@ pub fn glyph_ink(accent: Rgba, ink: Rgba) -> Rgba {
 
 pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) -> Item {
     match part {
+        Part::Glyph(Glyph::Weather(sky, _), _) => {
+            let light = ink.0 + ink.1 + ink.2 < 1.2;
+            Item::Weather(*sky, ink, calm, light)
+        }
         Part::Glyph(glyph, accent) => draw_glyph(glyph, if calm { glyph_ink(*accent, ink) } else { ink }),
         Part::Usage(value) => {
             let fill = if calm && *value >= USAGE_WARN { LIMIT_RED } else { ink };
