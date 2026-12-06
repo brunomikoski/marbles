@@ -79,3 +79,6 @@ The Antigravity tests posted `event?pid=`, which the real hook never sends, so t
 
 Without Git Bash, Claude Code runs hooks in PowerShell, which takes about 400 ms to start. A headless run's async `Stop` hook then never posts, while `SessionEnd`, which Claude Code waits for, always does, so a routine still working at `SessionEnd` counts as finished. Test hook commands under both shells (`"shell": "powershell"` and `"bash"`).
 
+## A UI Automation call on the window thread waits for Explorer
+
+The taskbar scan asked Explorer through UI Automation on the dock's window thread, with the default 20 s transaction timeout. While Explorer was busy, here with a new console window opening, every running dock froze over the taskbar and marbles covered new buttons for 20 s. The scanner uses `CUIAutomation8` with a 1 s timeout and retries; anything slower belongs off the window thread.

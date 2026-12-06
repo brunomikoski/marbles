@@ -1,11 +1,13 @@
-use windows::core::Result;
+use windows::core::{Interface, Result};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition, TreeScope_Descendants,
+    CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationCondition, TreeScope_Descendants,
     UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_MenuItemControlTypeId, UIA_PaneControlTypeId,
     UIA_TextControlTypeId,
 };
+
+const TIMEOUT_MS: u32 = 1000;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Gap {
@@ -44,7 +46,11 @@ pub struct Scanner {
 impl Scanner {
     pub fn new() -> Result<Scanner> {
         unsafe {
-            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+            // A busy Explorer otherwise holds the dock's window thread for UI Automation's default 20 s.
+            let timed = uia.cast::<IUIAutomation2>()?;
+            timed.SetConnectionTimeout(TIMEOUT_MS)?;
+            timed.SetTransactionTimeout(TIMEOUT_MS)?;
             let cache = uia.CreateCacheRequest()?;
             cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
             cache.AddProperty(UIA_ControlTypePropertyId)?;

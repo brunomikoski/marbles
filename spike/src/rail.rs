@@ -728,7 +728,18 @@ impl App {
             if !used {
                 continue;
             }
-            match self.rails[r].read(&self.scanner, last)? {
+            let reading = match self.rails[r].read(&self.scanner, last) {
+                Ok(reading) => reading,
+                Err(error) if last => {
+                    note!("taskbar scan on {} failed, giving up until the taskbar moves again: {error}", self.rails[r].bar.id);
+                    continue;
+                }
+                Err(error) => {
+                    note!("taskbar scan on {} failed, trying again: {error}", self.rails[r].bar.id);
+                    Reading::Sliding
+                }
+            };
+            match reading {
                 Reading::Same => continue,
                 Reading::Sliding => {
                     sliding = true;

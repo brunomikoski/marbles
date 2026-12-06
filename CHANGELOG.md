@@ -9,6 +9,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 - Close Codex, the app or a `codex exec` run, and its chats leave the marble, even one waiting for your answer. Before, a Codex chat that ended with a question kept the marble yellow until Marbles restarted. A click on a Codex CLI chat brings its terminal forward instead of the Codex app.
 - A closed AI session leaves the marble the moment its app or terminal exits. Before, a finished session could stay until something else updated the marble.
 - Claude Code shows on PCs without Git, where it runs its hooks in PowerShell. Before, none of its sessions reached the marble there. Press Connect on the Claude marble once after updating so it switches to the new hooks.
+- When the taskbar's buttons shift, marbles move off them within about a second even while Explorer is slow to answer, and Marbles no longer freezes over the taskbar. Before, a busy Explorer could leave marbles covering the buttons for 20 seconds, or freeze Marbles and the taskbar until it was closed.
 
 ## [0.1.0-dev.5] - 2026-12-06
 
