@@ -90,6 +90,7 @@ pub enum Item {
     Small(String, Rgba),
     SmallBold(String, Rgba),
     Slot(f32),
+    Gap(f32),
     Buttons(Vec<(Symbol, Rgba)>),
 }
 
@@ -121,6 +122,7 @@ impl Item {
             Item::Small(text, color) => Item::Small(text, fade(color)),
             Item::SmallBold(text, color) => Item::SmallBold(text, fade(color)),
             Item::Slot(width) => Item::Slot(width),
+            Item::Gap(width) => Item::Gap(width),
             Item::Buttons(buttons) => Item::Buttons(buttons.into_iter().map(|(symbol, color)| (symbol, fade(color))).collect()),
         }
     }
@@ -256,7 +258,7 @@ impl Painter {
                     let (layout, width, h) = self.layout(text, &self.small_bold)?;
                     (width, Some((layout, h)))
                 }
-                Item::Slot(w) => (w * s, None),
+                Item::Slot(w) | Item::Gap(w) => (w * s, None),
                 Item::Buttons(buttons) => (buttons_width(buttons.len()) * s, None),
                 Item::Rule(_) => (RULE_SPAN * s, None),
                 _ => (ICON * s, None),
@@ -270,17 +272,31 @@ impl Painter {
 
     pub fn button_centres(&self, items: &[Item]) -> Result<Vec<f32>> {
         let s = self.scale;
-        let (content, parts) = self.parts(items)?;
-        let width = content.ceil();
-        let mut x = ((width - content) / 2.0).round() - width / 2.0;
         let mut centres = Vec::new();
-        for (item, (part_width, _)) in items.iter().zip(&parts) {
+        for (item, (x, _)) in items.iter().zip(self.spans(items)?) {
             if let Item::Buttons(buttons) = item {
                 centres.extend((0..buttons.len()).map(|index| x + (index as f32 * (ICON + BUTTON_GAP) + ICON / 2.0) * s));
             }
-            x += part_width + GAP * s;
         }
         Ok(centres)
+    }
+
+    pub fn gap_centres(&self, items: &[Item]) -> Result<Vec<f32>> {
+        let spans = self.spans(items)?;
+        Ok(items.iter().zip(spans).filter(|(item, _)| matches!(item, Item::Gap(_))).map(|(_, (x, width))| x + width / 2.0).collect())
+    }
+
+    fn spans(&self, items: &[Item]) -> Result<Vec<(f32, f32)>> {
+        let s = self.scale;
+        let (content, parts) = self.parts(items)?;
+        let width = content.ceil();
+        let mut x = ((width - content) / 2.0).round() - width / 2.0;
+        let mut spans = Vec::with_capacity(parts.len());
+        for (part_width, _) in &parts {
+            spans.push((x, *part_width));
+            x += part_width + GAP * s;
+        }
+        Ok(spans)
     }
 
     pub fn button_reach(&self) -> f32 {
@@ -328,6 +344,7 @@ impl Painter {
                         dc.DrawTextLayout(Vector2::new(x, (mid - h / 2.0).round()), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
                     }
                     Item::Slot(_) => slot_x = x,
+                    Item::Gap(_) => {}
                     Item::Buttons(buttons) => {
                         let k = ICON * s / 16.0;
                         for (index, (symbol, c)) in buttons.iter().enumerate() {

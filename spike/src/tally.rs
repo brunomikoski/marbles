@@ -28,6 +28,9 @@ impl Tally {
         if from.old != to.old {
             return None;
         }
+        if from.owners != to.owners {
+            return None;
+        }
         if from.parts.len() != to.parts.len() {
             return None;
         }

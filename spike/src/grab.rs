@@ -146,7 +146,7 @@ impl App {
     pub(crate) fn release(&mut self, click: bool) -> Result<()> {
         let Some(grab) = self.grab.take() else {
             if click {
-                return self.click_island();
+                return self.click_island(0);
             }
             return Ok(());
         };
@@ -179,13 +179,15 @@ impl App {
 
     fn tap(&mut self, grab: &Grab) -> Result<()> {
         let Some(at) = self.lanes.iter().position(|lane| lane.key() == grab.key) else {
-            return self.click_island();
+            return self.click_island(0);
         };
         let Some(seat) = self.lanes[at].seat else {
-            return self.click_island();
+            return self.click_island(0);
         };
-        let Some(button) = self.lanes[at].island.button(grab.hook - seat.length / 2.0)? else {
-            return self.click_island();
+        let offset = grab.hook - seat.length / 2.0;
+        let Some(button) = self.lanes[at].island.button(offset)? else {
+            let side = self.lanes[at].island.owner(offset)?;
+            return self.click_island(side);
         };
         self.stop(OPEN_TIMER);
         self.press_marble(at, &button)

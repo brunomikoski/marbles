@@ -277,11 +277,12 @@ pub struct Status {
     pub parts: Vec<Part>,
     pub old: Vec<bool>,
     pub busy: bool,
+    pub owners: Vec<usize>,
 }
 
 impl Status {
     pub fn new(tone: Tone, parts: Vec<Part>) -> Self {
-        Self { tone, parts, old: Vec::new(), busy: false }
+        Self { tone, parts, old: Vec::new(), busy: false, owners: Vec::new() }
     }
 
     pub fn rank(&self) -> u8 {
@@ -296,6 +297,10 @@ impl Status {
 
     pub fn is_old(&self, segment: usize) -> bool {
         self.old.get(segment).copied().unwrap_or(false)
+    }
+
+    pub fn owner(&self, segment: usize) -> usize {
+        self.owners.get(segment).copied().unwrap_or(0)
     }
 
     pub fn alerts(&self) -> bool {
@@ -323,6 +328,7 @@ impl Status {
     fn within(mut self, limit: usize) -> Self {
         let mut parts = Vec::new();
         let mut old = Vec::new();
+        let mut owners = Vec::new();
         for (index, segment) in self.parts.split(|part| *part == Part::Divider).take(MAX_SEGMENTS).enumerate() {
             let kept = fit(segment, self.tone, limit);
             if kept.is_empty() {
@@ -333,9 +339,11 @@ impl Status {
             }
             parts.extend(kept);
             old.push(self.is_old(index));
+            owners.push(self.owner(index));
         }
         self.parts = parts;
         self.old = trimmed(old);
+        self.owners = shared(owners);
         self
     }
 
@@ -344,7 +352,8 @@ impl Status {
         let mut old = Vec::new();
         let mut tone = Tone::Calm;
         let mut busy = false;
-        for status in statuses {
+        let mut owners = Vec::new();
+        for (owner, status) in statuses.into_iter().enumerate() {
             if status.tone.rank(false) < tone.rank(false) {
                 tone = status.tone;
             }
@@ -358,9 +367,10 @@ impl Status {
                 }
                 parts.extend_from_slice(segment);
                 old.push(status.is_old(index));
+                owners.push(owner);
             }
         }
-        Self { tone, parts, old, busy }.conform()
+        Self { tone, parts, old, busy, owners }.conform()
     }
 
     pub fn summary(&self) -> String {
@@ -378,6 +388,13 @@ impl Status {
         };
         format!("{:?}{old} [{}]", self.tone, texts.join(" · "))
     }
+}
+
+fn shared(owners: Vec<usize>) -> Vec<usize> {
+    if owners.iter().all(|&owner| owner == 0) {
+        return Vec::new();
+    }
+    owners
 }
 
 fn trimmed(mut old: Vec<bool>) -> Vec<bool> {
@@ -593,6 +610,17 @@ mod tests {
         assert_eq!(alone, fresh.conform(), "a fresh status carries no old marks");
     }
 
+    #[test]
+    fn each_segment_of_a_merged_island_remembers_its_member() {
+        let one = Status::new(Tone::Calm, vec![Part::Title("a".into())]);
+        let two = Status::new(Tone::Calm, vec![Part::Title("b".into()), Part::Divider, Part::Title("c".into())]);
+        let joined = Status::join([one.clone(), Status::new(Tone::Calm, Vec::new()), two]);
+        assert_eq!([joined.owner(0), joined.owner(1), joined.owner(2)], [0, 2, 2]);
+        let clipped = Status::join([Status::new(Tone::Calm, vec![Part::Beacon]), one.clone()]);
+        assert_eq!(clipped.owner(0), 1, "a member whose segment conform drops leaves no segment behind");
+        assert!(Status::join([one]).owners.is_empty(), "one member owns nothing to tell apart");
+    }
+
     mod props {
         use super::*;
         use proptest::prelude::*;
@@ -624,7 +652,7 @@ mod tests {
                 parts in prop::collection::vec(part(), 0..=25),
                 old in prop::collection::vec(any::<bool>(), 0..=8),
             ) {
-                let conformed = Status { tone, parts, old, busy: false }.conform();
+                let conformed = Status { tone, parts, old, busy: false, owners: Vec::new() }.conform();
                 prop_assert_eq!(conformed.clone().conform(), conformed.clone());
                 let dividers = conformed.parts.iter().filter(|p| **p == Part::Divider).count();
                 prop_assert!(dividers < MAX_SEGMENTS);

@@ -12,7 +12,7 @@ These are the rules every island follows. An island never draws its own pixels: 
 
 ## Kinds of island
 
-1. **Widget.** A value that is always true and needs no action: the time in Lisbon, a price, the euro in reais. Widgets are always calm: no tint, no pulse, no rise. The one exception is a heads-up (see "Expanded card"): a widget may raise a small calm card for something about to start, still with no tint and no pulse. The user shows a widget on its own or merges it into another island with "Merge with" in the right-click menu; a merged island shows each member's values side by side, split by a thin divider, and takes the tone of its most urgent member.
+1. **Widget.** A value that is always true and needs no action: the time in Lisbon, a price, the euro in reais. Widgets are always calm: no tint, no pulse, no rise. The one exception is a heads-up (see "Expanded card"): a widget may raise a small calm card for something about to start, still with no tint and no pulse. The user shows a widget on its own or merges it into another island with "Merge with" in the right-click menu; a merged island shows each member's values side by side, its glass pinched in a waist between members, and takes the tone of its most urgent member.
 2. **Own island.** For an integration whose source can need the user (Claude Code waits on a permission). It may tint, pulse and rise into a card. An integration gets an own island only if it has a "needs you" moment; otherwise it is a widget.
 3. **Activity island.** For a task with a start and an end (Unity compiling, a DaVinci Resolve render, a local video generation). It appears when the task starts, shows progress, shows the result, and leaves.
 
@@ -67,7 +67,7 @@ Rows come first, an agenda stands where rows would, then tiles. A section with n
 An island that belongs to an app shows only while that app runs. Claude Code belongs to Claude (`claude.exe`); a pushed island names its program with `app`. Widgets belong to no app and always show.
 
 - It also stays while it has something live: a session still working, a prompt waiting. It never leaves while it needs the user.
-- A click on it while it shows no item brings its app to the front: the window of its last session when the dock knows that session's process (an item's `focus`), otherwise the app's own window. The card opens instead when the app's window is hidden (closed to the tray), when the island still needs connecting, or when two merged members each have an app.
+- A click on it while it shows no item brings its app to the front: the window of its last session when the dock knows that session's process (an item's `focus`), otherwise the app's own window. The card opens instead when the app's window is hidden (closed to the tray) or when the island still needs connecting. On a merged island the click goes to the member under the pointer.
 - "Keep when the app closes" in its gear panel, or ticking it under Show, keeps it on the dock with its app closed. Unticking it lets it follow its app again.
 - It keeps its place in the row while hidden, so it comes back where the user put it.
 - The dock learns that an app started from Windows' foreground event and that it ended from a wait on the process. It never polls the process list.

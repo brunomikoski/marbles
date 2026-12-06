@@ -226,6 +226,7 @@ pub struct Content {
     pub asked: Option<Asked>,
     pub pager: Option<Pager>,
     pub noted: Option<Noted>,
+    pub floor: f32,
 }
 
 #[derive(Clone, PartialEq)]
@@ -256,6 +257,7 @@ impl Content {
             asked: None,
             pager: None,
             noted: None,
+            floor: 0.0,
         }
     }
 
@@ -630,11 +632,11 @@ impl Card {
         let mut counters = Vec::new();
         let size = match (&content.asked, &content.noted) {
             (Some(asked), _) => {
-                let (size, made) = self.question(&sheet, asked, &mut spots, &mut buttons)?;
+                let (size, made) = self.question(&sheet, asked, content.floor, &mut spots, &mut buttons)?;
                 chip = Some(made);
                 size
             }
-            (None, Some(noted)) => self.notice(&sheet, noted, &mut spots)?,
+            (None, Some(noted)) => self.notice(&sheet, noted, content.floor, &mut spots)?,
             (None, None) => {
                 self.list(&sheet, &content, slide, &mut spots, &mut buttons, &mut gear, &mut clock, &mut field, &mut counters)?
             }
@@ -852,7 +854,7 @@ impl Card {
         let hair = s.max(1.0).round();
         let gear_room = gear_line.as_ref().map_or(0.0, |_| (GEAR * s).round());
         let width_of = |line: &Option<draw::Line>| line.as_ref().map_or(0.0, |l| l.width);
-        let mut width = (MIN_WIDTH * s).round().max(pad * 2.0 + width_of(&head) + gutter + width_of(&tail) + gear_room);
+        let mut width = (MIN_WIDTH * s).round().max(content.floor).max(pad * 2.0 + width_of(&head) + gutter + width_of(&tail) + gear_room);
         for block in &blocks {
             width = width.max(self.natural(block));
         }
@@ -1026,7 +1028,7 @@ impl Card {
         Ok(y)
     }
 
-    fn notice(&self, sheet: &ContainerVisual, noted: &Noted, spots: &mut Vec<Spot>) -> Result<Vector2> {
+    fn notice(&self, sheet: &ContainerVisual, noted: &Noted, floor: f32, spots: &mut Vec<Spot>) -> Result<Vector2> {
         let s = self.scale;
         let pad = (QUESTION_PAD.X * s).round();
         let top = (QUESTION_PAD.Y * s).round();
@@ -1044,7 +1046,7 @@ impl Card {
         let head = self.header(&parts)?;
         let head_w = head.as_ref().map_or(0.0, |line| line.width);
         let chip_w = self.painter.measure(&[chip_text(&noted.chip, self.palette.ink)])?.ceil() + (CHIP_PAD * s).round() * 2.0;
-        let width = (NOTICE_WIDTH * s).round().max(pad * 2.0 + head_w + (GUTTER * s).round() + chip_w).ceil();
+        let width = (NOTICE_WIDTH * s).round().max(floor).max(pad * 2.0 + head_w + (GUTTER * s).round() + chip_w).ceil();
         if let Some(head) = &head {
             self.put(sheet, head, pad, (top + (chip_h - line_h) / 2.0).round())?;
         }
@@ -1072,6 +1074,7 @@ impl Card {
         &self,
         sheet: &ContainerVisual,
         asked: &Asked,
+        floor: f32,
         spots: &mut Vec<Spot>,
         buttons: &mut Vec<Button>,
     ) -> Result<(Vector2, Chip)> {
@@ -1098,7 +1101,7 @@ impl Card {
         let text = waiting(Instant::now().saturating_duration_since(asked.since));
         let chip_w = self.painter.measure(&[chip_text(&text, self.palette.amber)])?.ceil() + (CHIP_PAD * s).round() * 2.0;
         let gutter = (GUTTER * s).round();
-        let width = (QUESTION_WIDTH * s).round().max(pad * 2.0 + head.width + gutter + chip_w).ceil();
+        let width = (QUESTION_WIDTH * s).round().max(floor).max(pad * 2.0 + head.width + gutter + chip_w).ceil();
         self.put(sheet, &head, pad, (top + (chip_h - line_h) / 2.0).round())?;
         let holder = self.comp.CreateContainerVisual()?;
         sheet.Children()?.InsertAtTop(&holder)?;
@@ -2722,6 +2725,7 @@ mod tests {
             asked: None,
             pager: None,
             noted: None,
+            floor: 0.0,
         };
         let keys: Vec<String> = content.items().into_iter().map(|i| i.key).collect();
         assert_eq!(keys, ["a", "b"]);

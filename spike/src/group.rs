@@ -19,7 +19,7 @@ const FIRST: &str = "claude";
 pub struct Lane {
     pub ids: Vec<String>,
     pub island: Island,
-    pub current: Option<String>,
+    pub current: Vec<Option<String>>,
     pub rail: usize,
     pub seat: Option<Seat>,
     pub widest: f32,
@@ -291,7 +291,7 @@ impl App {
                         status,
                         rail.bar.theme.light,
                     )?;
-                    Lane { ids, island, current: None, rail: at, seat: None, widest: 0.0, visit: None }
+                    Lane { ids, island, current: Vec::new(), rail: at, seat: None, widest: 0.0, visit: None }
                 }
             };
             lanes.push(lane);
@@ -485,6 +485,7 @@ impl App {
             of,
         });
         let gear = !self.gear_for(lane).is_empty();
+        let floor = self.lanes.get(lane).and_then(|lane| lane.seat).map_or(0.0, |seat| seat.length);
         let mut noted = None;
         if alert {
             noted = members.iter().find_map(|&index| self.noted(index, now));
@@ -492,12 +493,22 @@ impl App {
         if merged {
             let titles: Vec<&str> = members.iter().map(|&index| self.sources[index].title()).collect();
             let head = vec![Part::Title(titles.join(" \u{00b7} "))];
-            return Content { head, logos: self.logos(&members, now), tail: Vec::new(), sections, gear, asked, pager: None, noted };
+            return Content { head, logos: self.logos(&members, now), tail: Vec::new(), sections, gear, asked, pager: None, noted, floor };
         }
         let source = &self.sources[first];
         let mut head = self.glyph(first, now);
         head.push(Part::Title(source.title().to_string()));
-        Content { head, logos: self.logos(&members, now), tail: source.header(now), sections, gear, asked, pager: source.pager(now), noted }
+        Content {
+            head,
+            logos: self.logos(&members, now),
+            tail: source.header(now),
+            sections,
+            gear,
+            asked,
+            pager: source.pager(now),
+            noted,
+            floor,
+        }
     }
 
     fn logos(&self, members: &[usize], now: Instant) -> Vec<Arc<Icon>> {

@@ -23,6 +23,7 @@ const SWAP_BLUR: f32 = 5.0;
 const BLUR_ROOM: f32 = 10.0;
 const USAGE_WARN: f32 = 0.8;
 const DIVIDER_WEIGHT: f32 = 0.75;
+const SEAM: f32 = 14.0;
 const OLD_INK: f32 = 0.5;
 const DEAD_BUTTON: f32 = 0.32;
 const PALE: f32 = 0.9;
@@ -146,6 +147,18 @@ impl Island {
         let reach = self.painter.button_reach();
         let found = self.buttons()?.into_iter().find(|(_, centre)| (offset - centre).abs() <= reach);
         Ok(found.map(|(button, _)| button))
+    }
+
+    pub fn seams(&self) -> Result<Vec<f32>> {
+        self.painter.gap_centres(&items(&self.face, self.face.parts.len(), self.light))
+    }
+
+    pub fn owner(&self, offset: f32) -> Result<usize> {
+        let passed = self.seams()?.into_iter().filter(|seam| *seam < offset).count();
+        let segments = self.face.parts.split(|part| *part == Part::Divider).count();
+        let mut owners: Vec<usize> = (0..segments).map(|segment| self.face.owner(segment)).collect();
+        owners.dedup();
+        Ok(owners.get(passed).or(owners.last()).copied().unwrap_or(0))
     }
 
     pub fn counting(&self) -> bool {
@@ -496,6 +509,10 @@ fn items(status: &Status, count: usize, light: bool) -> Vec<Item> {
         let item = draw_part(part, calm, ink, ink2, track);
         if *part == Part::Divider {
             segment += 1;
+            if status.owner(segment) != status.owner(segment - 1) {
+                drawn.push(Item::Gap(SEAM));
+                continue;
+            }
             drawn.push(item);
             continue;
         }
@@ -610,15 +627,24 @@ mod tests {
     #[test]
     fn an_old_segment_draws_at_half_ink_and_its_neighbours_stay_full() {
         let fresh = Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Chart, LIMIT_RED), Part::Title("a".into())]);
-        let old = Status::new(Tone::Calm, vec![Part::Title("b".into())]).aged();
-        let drawn = items(&Status::join([fresh, old]), 4, false);
+        let old = Status::new(Tone::Calm, vec![Part::Title("b".into()), Part::Divider, Part::Title("c".into())]).aged();
+        let drawn = items(&Status::join([fresh, old]), 6, false);
         let Item::Chart(glyph) = &drawn[0] else { panic!("expected the chart glyph") };
         let Item::Text { color: a, .. } = &drawn[1] else { panic!("expected the first title") };
-        let Item::Rule(rule) = &drawn[2] else { panic!("expected a divider") };
         let Item::Text { color: b, .. } = &drawn[3] else { panic!("expected the old title") };
+        let Item::Rule(rule) = &drawn[4] else { panic!("expected the old member's own divider") };
         assert_eq!((*glyph, *a), (LIMIT_RED, INK));
         assert!((rule.3 - 0.15).abs() < 1e-6, "the divider stays as it was: {}", rule.3);
         assert_eq!(*b, Rgba(INK.0, INK.1, INK.2, INK.3 * OLD_INK));
+    }
+
+    #[test]
+    fn merged_members_part_at_a_seam_and_one_member_s_segments_keep_their_divider() {
+        let clocks = Status::new(Tone::Calm, vec![Part::Title("Lisbon".into()), Part::Divider, Part::Title("Tokyo".into())]);
+        let claude = Status::new(Tone::Calm, vec![Part::Title("5h".into())]);
+        let drawn = items(&Status::join([clocks, claude]), 5, false);
+        assert!(matches!(drawn[1], Item::Rule(_)), "one member's cities keep their divider");
+        assert!(matches!(drawn[3], Item::Gap(width) if width == SEAM), "two members part at a seam");
     }
 
     #[test]

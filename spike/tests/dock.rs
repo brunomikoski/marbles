@@ -821,6 +821,45 @@ fn a_click_on_a_resting_app_island_brings_its_app_forward_instead_of_the_card() 
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_click_on_either_side_of_a_merged_island_goes_to_that_side_and_its_card_is_as_wide() {
+    let mut map = Command::new("charmap.exe").spawn().expect("start Character Map");
+    let mut about = Command::new("winver.exe").spawn().expect("start About Windows");
+    let dock = Dock::start();
+    for (id, title, app) in [("map", "Map", "charmap.exe"), ("about", "About", "winver.exe")] {
+        let body = json!({ "kind": "own", "title": title, "app": app, "tone": "calm",
+            "parts": [["glyph", "spark"], ["title", title], ["detail", "a longer note"]] });
+        let run = dock.send(&format!("island/{id}"), body);
+        assert_eq!(run.code, 0, "{}", run.err);
+    }
+    dock.wait_for("both islands on the taskbar", |s| {
+        !island(s, "island/map")["rect"].is_null() && !island(s, "island/about")["rect"].is_null()
+    });
+    let run = dock.run(&["pick", "merge:island/map:island/about"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    let state =
+        dock.wait_for("one waist between them", |s| island(s, "island/map")["seams"].as_array().is_some_and(|seams| seams.len() == 1));
+    let rect = rect_of(&state, "island/map");
+    let seam = island(&state, "island/map")["seams"][0][0].as_i64().unwrap();
+    let y = (rect[1] + rect[3]) / 2;
+    let log = std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.log"));
+    for (x, pid) in [((rect[0] + seam) / 2, map.id()), ((seam + rect[2]) / 2, about.id())] {
+        pointer(&dock, "down", Some((x, y)));
+        let state = pointer(&dock, "up", None);
+        assert_eq!(state["card"]["open"], false, "the click at {x} went to an app, not the card: {state}");
+        let raised = format!("resting click: pid {pid} raised=true");
+        assert!(std::fs::read_to_string(&log).unwrap_or_default().contains(&raised), "the click at {x} raised pid {pid}");
+    }
+    let opened: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
+    let card = numbers(&opened["card"]["rect"]);
+    let _ = map.kill();
+    let _ = about.kill();
+    let _ = map.wait();
+    let _ = about.wait();
+    assert!(card[2] - card[0] >= rect[2] - rect[0], "the card {card:?} is narrower than its marble {rect:?}");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_card_opens_closes_and_shoots() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));

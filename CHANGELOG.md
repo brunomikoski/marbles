@@ -4,8 +4,14 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Changed
+
+- Merged marbles look like marbles that touch: the glass pinches in a waist between members, with more room there than between one member's own values.
+- An open card is never narrower than the marble it rises from.
+
 ### Fixed
 
+- A click on a merged marble goes to the member under the pointer: the Antigravity half opens Antigravity and the Claude half opens Claude. Before, every click went to the first member, or opened the card.
 - Marbles has its own icon, a dark marble, in the Start menu, in Windows search and on the installer, instead of the blank window Windows showed before.
 
 ## [0.1.0-dev.4] - 2026-12-05

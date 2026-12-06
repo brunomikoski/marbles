@@ -246,7 +246,7 @@ Islands sit in the free stretches of the taskbar, 12 px apart (`SPACE` in `morph
 
 A risen head sits with its bottom edge 3 px above the taskbar's top edge (`RISE_GAP`). It centres on its capsule, then stays at least 12 px from the screen's edges (`LANE_MARGIN` in `stage.rs`).
 
-Cards (`card.rs`): a list card pads 14 px at the sides (`PAD`) under a 42 px header (`HEAD`), leaves 8 px either side of each section's hairline (`SECTION_GAP`) and 8 px at the foot (`FOOT`). Prompt and notice cards pad 18 px at the sides and 16 px at top and bottom (`QUESTION_PAD`). Widths fit the content, with floors of 280 px for a list (`MIN_WIDTH`), 360 with a prompt row (`ASK_WIDTH`), 376 for a prompt (`QUESTION_WIDTH`), 300 for a notice, 320 for the player and 360 for notes and compose. The result pill is 64 px tall and as wide as its text block + 88 (30 px glyph, 14 px gap, 22 px padding each side).
+Cards (`card.rs`): a list card pads 14 px at the sides (`PAD`) under a 42 px header (`HEAD`), leaves 8 px either side of each section's hairline (`SECTION_GAP`) and 8 px at the foot (`FOOT`). Prompt and notice cards pad 18 px at the sides and 16 px at top and bottom (`QUESTION_PAD`). Widths fit the content, with floors of 280 px for a list (`MIN_WIDTH`), 360 with a prompt row (`ASK_WIDTH`), 376 for a prompt (`QUESTION_WIDTH`), 300 for a notice, 320 for the player and 360 for notes and compose. A list, prompt or notice card is never narrower than the marble it rises from (`Content.floor`). The result pill is 64 px tall and as wide as its text block + 88 (30 px glyph, 14 px gap, 22 px padding each side).
 
 ## Elevation & Depth
 
@@ -270,7 +270,7 @@ Contrast (WCAG, tested in `shade.rs`): white text holds 7:1 or more on every dar
 
 ## Shapes
 
-Everything is a rounded rectangle in one signed-distance field (`morph.rs`), traced to one path. The capsule is a full pill. The head is a rounded rectangle with a 22 px radius (`HEAD_R`), or half its height or width when that is smaller. The neck is up to 18 px wide (`NECK`), never wider than the head width - 8 or the larger of the capsule width - 32 and 30% of it, with a radius up to 8 px, overlapping both ends by 4 px.
+Everything is a rounded rectangle in one signed-distance field (`morph.rs`), traced to one path. The capsule is a full pill. A merged marble is one pill per member in the same blend, so the glass pinches between them: the waist is 70% of the pill's height (`WAIST`), springs in from flat when members merge and back out when they part. Between members the line leaves a 14 px gap (`SEAM`) instead of a divider, so each member keeps the pill's own padding at the waist. The head is a rounded rectangle with a 22 px radius (`HEAD_R`), or half its height or width when that is smaller. The neck is up to 18 px wide (`NECK`), never wider than the head width - 8 or the larger of the capsule width - 32 and 30% of it, with a radius up to 8 px, overlapping both ends by 4 px.
 
 Shapes of one island are joined by a polynomial smooth minimum with k = 13 px (`K`), and the neck with k = 18 px (`NECK_BLEND`), which makes the fillet where the neck meets capsule and head, so the join reads as one piece. Shapes of different islands are joined by a hard minimum, so neighbours never melt together, except while one merges into another. The card's corners match the head's 22 px (`RADIUS` in `card.rs`).
 

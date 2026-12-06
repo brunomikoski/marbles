@@ -379,7 +379,7 @@ impl App {
 
     fn choice(&self, members: &[usize], now: Instant) -> Choice {
         let mut statuses = Vec::new();
-        let mut key = None;
+        let mut keys = Vec::new();
         let mut rotating = false;
         for &index in members {
             let source = &self.sources[index];
@@ -390,21 +390,20 @@ impl App {
                 }
                 let page = pages.get(self.turn % pages.len().max(1)).cloned().unwrap_or_else(|| source.idle(now));
                 statuses.push(page);
+                keys.push(None);
                 continue;
             }
             let mut items = source.items(now);
             items.sort_by_key(Item::rank);
             let choice = choose(&items, source.idle(now), self.turn);
             rotating |= choice.rotating;
-            if key.is_none() {
-                key = choice.key.map(|key| format!("{}|{key}", source.id()));
-            }
+            keys.push(choice.key.map(|key| format!("{}|{key}", source.id())));
             statuses.push(choice.status);
         }
         if statuses.len() == 1 {
-            return Choice { status: statuses.remove(0), key, rotating };
+            return Choice { status: statuses.remove(0), keys, rotating };
         }
-        Choice { status: Status::join(statuses), key, rotating }
+        Choice { status: Status::join(statuses), keys, rotating }
     }
 
     fn refresh(&mut self) -> Result<()> {
@@ -424,7 +423,7 @@ impl App {
         for lane in 0..self.lanes.len() {
             let members = self.members(lane);
             let mut statuses = Vec::with_capacity(members.len());
-            let mut key = None;
+            let mut keys = Vec::with_capacity(members.len());
             let mut rotating = false;
             for &index in &members {
                 shown.push(index);
@@ -454,19 +453,18 @@ impl App {
                     }
                     let page = pages.get(self.turn % pages.len().max(1)).cloned().unwrap_or_else(|| source.idle(now));
                     statuses.push(page);
+                    keys.push(None);
                     continue;
                 }
                 items.sort_by_key(Item::rank);
                 let picked = choose(&items, source.idle(now), self.turn);
                 rotating |= picked.rotating;
-                if key.is_none() {
-                    key = picked.key.map(|k| format!("{}|{k}", source.id()));
-                }
+                keys.push(picked.key.map(|k| format!("{}|{k}", source.id())));
                 statuses.push(picked.status);
             }
             let choice = match statuses.len() {
-                1 => Choice { status: statuses.remove(0), key, rotating },
-                _ => Choice { status: Status::join(statuses), key, rotating },
+                1 => Choice { status: statuses.remove(0), keys, rotating },
+                _ => Choice { status: Status::join(statuses), keys, rotating },
             };
             choices.push(choice);
         }
@@ -488,7 +486,7 @@ impl App {
         }
         self.cycling = choices.iter().any(|choice| choice.rotating);
         for (lane, choice) in self.lanes.iter_mut().zip(&choices) {
-            lane.current = choice.key.clone();
+            lane.current = choice.keys.clone();
         }
         self.sync_rotation();
         self.plan_refreshes(now);
@@ -1087,7 +1085,7 @@ impl App {
         Ok(())
     }
 
-    fn click_island(&mut self) -> Result<()> {
+    fn click_island(&mut self, side: usize) -> Result<()> {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), OPEN_TIMER);
         }
@@ -1101,17 +1099,17 @@ impl App {
             self.focus_field(true)?;
             return Ok(());
         }
-        let Some(key) = self.lanes.get(self.focus).and_then(|lane| lane.current.clone()) else {
-            return self.click_resting();
+        let Some(key) = self.lanes.get(self.focus).and_then(|lane| lane.current.get(side).cloned().flatten()) else {
+            return self.click_resting(side);
         };
         self.close_card()?;
         self.open(&key)
     }
 
-    fn click_resting(&mut self) -> Result<()> {
-        let fronts: Vec<u32> = self.members(self.focus).into_iter().filter_map(|index| self.sources[index].front()).collect();
+    fn click_resting(&mut self, side: usize) -> Result<()> {
+        let front = self.members(self.focus).get(side).and_then(|&index| self.sources[index].front());
         let was_open = self.card.open;
-        if let [pid] = fronts[..] {
+        if let Some(pid) = front {
             self.close_card()?;
             let raised = process::focus(pid);
             note!("resting click: pid {pid} raised={raised}");
@@ -1349,13 +1347,19 @@ struct Handoff {
 
 struct Choice {
     status: Status,
+    keys: Vec<Option<String>>,
+    rotating: bool,
+}
+
+struct Pick {
+    status: Status,
     key: Option<String>,
     rotating: bool,
 }
 
-fn choose(items: &[Item], idle: Status, turn: usize) -> Choice {
+fn choose(items: &[Item], idle: Status, turn: usize) -> Pick {
     let Some(first) = items.first() else {
-        return Choice { status: idle.conform(), key: None, rotating: false };
+        return Pick { status: idle.conform(), key: None, rotating: false };
     };
     let top: Vec<&Item> = items.iter().take_while(|item| item.rank() == first.rank()).collect();
     let pick = top[turn % top.len()];
@@ -1367,7 +1371,7 @@ fn choose(items: &[Item], idle: Status, turn: usize) -> Choice {
     if items.len() > 1 {
         status.parts.push(Part::Count(items.len() - 1));
     }
-    Choice { status, key: Some(pick.key.clone()), rotating: top.len() > 1 }
+    Pick { status, key: Some(pick.key.clone()), rotating: top.len() > 1 }
 }
 
 fn watched(sources: &[Box<dyn Integration>]) -> Vec<String> {

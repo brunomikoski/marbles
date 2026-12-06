@@ -567,6 +567,7 @@ impl App {
             let tray = spans.last().map_or(f32::MIN, |span| span.0);
             let mut fit = Vec::new();
             let mut tints = Vec::new();
+            let mut seams = Vec::new();
             let mut landed = Vec::new();
             for (slot, (&at, seat)) in on.iter().zip(seats).enumerate() {
                 let lane = &mut self.lanes[at];
@@ -581,6 +582,8 @@ impl App {
                 if wants[slot].new && seat.along < tray {
                     landed.push((key.clone(), seat));
                 }
+                let shares: Vec<f32> = lane.island.seams()?.into_iter().map(|seam| seam / seat.length).collect();
+                seams.push((key.clone(), shares));
                 fit.push((key, seat.along, seat.length));
             }
             let id = self.rails[r].bar.id.clone();
@@ -595,6 +598,9 @@ impl App {
             stage.fit(&fit);
             for (key, tint) in tints {
                 stage.tint(&key, tint);
+            }
+            for (key, shares) in seams {
+                stage.seams(&key, &shares);
             }
             let Some(grab) = self.grab.as_mut().filter(|grab| grab.moved && grab.rail == r) else {
                 continue;

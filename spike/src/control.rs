@@ -188,17 +188,22 @@ impl App {
     }
 
     fn marble_buttons(&self, lane: &Lane) -> Vec<Value> {
+        let buttons = lane.island.buttons().unwrap_or_default();
+        let points = self.marble_points(lane, buttons.iter().map(|(_, offset)| *offset));
+        buttons.iter().zip(points).map(|((button, _), at)| json!({ "key": button.key, "live": button.live, "at": at })).collect()
+    }
+
+    fn marble_points(&self, lane: &Lane, offsets: impl IntoIterator<Item = f32>) -> Vec<[i32; 2]> {
         let Some(seat) = self.seat_rect(lane) else {
             return Vec::new();
         };
         let (x, y) = ((seat.left + seat.right) / 2, (seat.top + seat.bottom) / 2);
         let horizontal = self.rails[lane.rail].bar.horizontal();
-        let buttons = lane.island.buttons().unwrap_or_default();
         let point = |offset: f32| match horizontal {
             true => [x + offset.round() as i32, y],
             false => [x, y + offset.round() as i32],
         };
-        buttons.iter().map(|(button, offset)| json!({ "key": button.key, "live": button.live, "at": point(*offset) })).collect()
+        offsets.into_iter().map(point).collect()
     }
 
     pub(crate) fn state(&self) -> Value {
@@ -257,7 +262,7 @@ impl App {
             },
             "menu": self.popup.describe(),
             "settings": self.sheet.describe(),
-            "current": focus.and_then(|lane| lane.current.clone()),
+            "current": focus.and_then(|lane| lane.current.iter().flatten().next().cloned()),
             "items": items,
             "sections": sections,
             "queue": self.asking,
@@ -333,6 +338,7 @@ impl App {
                     island["status"] = status(lane.island.status());
                     island["painted"] = status(lane.island.painted());
                     island["buttons"] = json!(self.marble_buttons(lane));
+                    island["seams"] = json!(self.marble_points(lane, lane.island.seams().unwrap_or_default()));
                 }
                 island
             })
