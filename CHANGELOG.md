@@ -4,6 +4,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.7] - 2026-12-06
+
 ### Highlights
 
 - Settings are simpler: fewer switches, and each marble does the sensible thing on its own.
