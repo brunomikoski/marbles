@@ -4,7 +4,13 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-11-29",
 	"workers_dev": true,
-	"routes": [{ "pattern": "marbles.bar", "custom_domain": true }],
+	"routes": [
+		{ "pattern": "marbles.bar", "custom_domain": true },
+		{ "pattern": "www.marbles.bar", "custom_domain": true }
+	],
+	"dev": {
+		"upstream_protocol": "https"
+	},
 	"observability": {
 		"enabled": true
 	},
@@ -16,7 +22,7 @@
 		},
 		{
 			"type": "Data",
-			"globs": ["**/*.png"],
+			"globs": ["**/*.png", "**/*.ico"],
 			"fallthrough": true
 		}
 	],

@@ -1,4 +1,5 @@
 import { icon, style } from "./guide";
+import { meta } from "./site";
 
 export const CONTACT = "badawe@gmail.com";
 export const PASSWORD_ROUNDS = 600_000;
@@ -87,14 +88,14 @@ a.ghost,span.ghost{display:inline-flex;align-items:center;text-decoration:none}
 ::view-transition-group(*){animation-duration:.35s;animation-timing-function:cubic-bezier(.22,1,.36,1)}
 `;
 
-export function shell(title: string, nav: string, main: string): string {
+export function shell(title: string, nav: string, main: string, head = ""): string {
 	return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
-<link rel="icon" href="${icon}">
+<link rel="icon" href="${icon}">${head}
 <style>${style}${look}</style>
 </head>
 <body>
@@ -105,13 +106,14 @@ ${main}
 </html>`;
 }
 
-function page(title: string, id: string, body: string): string {
+function page(title: string, id: string, body: string, head = ""): string {
 	return shell(
 		title,
 		guideLink,
 		`<main class="band" id="${id}"><div class="wrap narrow">
 ${body}
 </div></main>`,
+		head,
 	);
 }
 
@@ -269,6 +271,15 @@ export const mailLinkBroken = page(
 <p class="note">Or turn the emails off from <a href="/account">your account</a>.</p>`,
 );
 
+export const notFound = page(
+	"Page not found",
+	"missing",
+	`<h1>Nothing here</h1>
+<p class="lede">This page doesn't exist, or it has moved.</p>
+<a class="get" href="/">Go to the homepage</a>
+<p class="note">Setting up Marbles? <a href="/guide">Getting started</a> walks you through it.</p>`,
+);
+
 export const privacy = page(
 	"Marbles privacy policy",
 	"privacy",
@@ -322,4 +333,10 @@ export const privacy = page(
 
 <h2>Changes</h2>
 <p>Changes to this policy appear on this page, with a new date at the top.</p>`,
+	`
+${meta(
+		"/privacy",
+		"Marbles privacy policy",
+		"What the Marbles server keeps about you, why, and how to delete it. Your Google Calendar goes straight to your PC and never passes through our server.",
+	)}`,
 );

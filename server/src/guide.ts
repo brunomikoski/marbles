@@ -1,7 +1,8 @@
 import showcase from "../../showcase/index.html";
 import script from "./install.ps1";
+import { meta } from "./site";
 
-export const icon = /<link rel="icon" href="([^"]+)"/.exec(showcase)?.[1] ?? "";
+export const icon = /<link rel="icon" href="(data:[^"]+)"/.exec(showcase)?.[1] ?? "";
 
 const clock = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75V8l2.25 1.5"/></svg>`;
 const calendar = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2.5"/><path d="M2 6.75h12M5.25 1.5v3M10.75 1.5v3"/></svg>`;
@@ -126,6 +127,11 @@ export function guide(origin: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Getting started with Marbles</title>
 <link rel="icon" href="${icon}">
+${meta(
+	"/guide",
+	"Getting started with Marbles",
+	"Install Marbles on Windows 11 with one line, learn what each marble and colour means, and ask your own AI to build a new marble for your taskbar.",
+)}
 <style>${style}</style>
 </head>
 <body>

@@ -2,13 +2,16 @@ import page from "../../showcase/index.html";
 import { check } from "./guide";
 import { escape } from "./pages";
 import { html } from "./respond";
+import { structured } from "./site";
 
 export const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const EMAIL_LIMIT = 254;
 const JOIN = /<div class="join" id="join">[\s\S]*?<\/form>[\s\S]*?<\/div>/;
 
+const marked = structured(page);
+
 function shell(join: string): string {
-	return page.replace(JOIN, () => join);
+	return marked.replace(JOIN, () => join);
 }
 
 function form(email: string, error: string): string {

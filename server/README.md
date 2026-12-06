@@ -54,6 +54,8 @@ To take the marbles away, delete `beta-signups.json` and `crash-reports.json` fr
 
 `/` serves `showcase/index.html` from the repo root. `src/home.ts` swaps its invite block (`<div class="join" id="join">`) for the live form, or for "You're on the list" after a sign-up, so keep that block in the page. The old `/showcase` address redirects to `/`. `/og.png` serves `showcase/og.png`, the 1200×630 picture that shared links show: a shot of the hero while Claude asks for permission, so retake it when the hero changes. The page ships with the Worker, so edit it and run `npx wrangler deploy`.
 
+Search engines: `src/site.ts` lists the public pages (`/`, `/guide`, `/privacy`) for `/robots.txt` and `/sitemap.xml`, and gives `/guide` and `/privacy` their description, canonical address and link preview; the homepage keeps its own in `showcase/index.html`. Every other HTML page answers with `X-Robots-Tag: noindex`, so add a new public page to that list. The homepage's JSON-LD (Organization, WebSite, SoftwareApplication and FAQPage) is built from the page itself, its description and its Questions, so editing the FAQ updates it. Plain `http://marbles.bar` moves to https (308), `www.marbles.bar` moves to the bare domain (301), and https answers carry HSTS. `dev.upstream_protocol` is `https` in `wrangler.jsonc` so `npm run dev` doesn't loop on that redirect.
+
 ## Getting-started page
 
 `/guide` walks a tester through install, sign-in, using marbles and asking Claude for a new marble. Install starts with a line to paste in PowerShell, `irm <origin>/install.ps1 | iex`, which runs `src/install.ps1` (the `.ps1` rule in `wrangler.jsonc` bundles it as text): it stops with plain words if Smart App Control is on, downloads `Marbles-win-Setup.exe` from the latest release in `brunomikoski/marbles-releases`, runs it, then runs `marbles-cli setup`, which connects Claude Code and installs the Marbles skill that ships inside the app. Below it, Download the installer opens `/download`: a redirect to `Marbles-win-Setup.exe` in the latest release, so pages keep one address if the installer ever moves. No sign-in is needed to download, because the app asks for it before it does anything. Keep the script plain ASCII, since Windows PowerShell 5.1 misreads anything else; a test checks it. The page and the script ship with the Worker, so a change to either needs `npx wrangler deploy`. In Marbles, "How Marbles works" in the right-click menu opens the page.
@@ -139,13 +141,14 @@ Google sign-in on the website uses its own OAuth client, of type Web application
 | `GET /install.ps1` | | The install script, as `text/plain` |
 | `GET /download` | | 302 to `Marbles-win-Setup.exe` in the latest release |
 | `GET /mark.png` | | The Marbles mark, for emails |
+| `GET /favicon.ico`, `GET /apple-touch-icon.png` | | The app icon (`spike/assets/marbles.ico`) and a 180×180 home screen icon (`showcase/apple-touch-icon.png`) |
+| `GET /robots.txt`, `GET /sitemap.xml` | | Crawl rules and the public pages, from `src/site.ts` |
 | `POST /v1/release` | `Authorization: Bearer <release key>`, `{"version": "X.Y.Z", "notes": "<the version's changelog section>"}`; add `"dry": true` to only preview, `"to": "<invited email>"` to send one test, or `"kind": "invite"` to invite every tester instead | 200 `{version, sent, failed}`, or with `dry` `{version, audience, previews}`; 401 `bad_key`; 400 `bad_request`; 404 `not_invited` for `to` |
 | `GET /mail/off/<token>` | | "Stop these emails?" with a button |
 | `POST /mail/off/<token>` | Anything; a mail app's one-click stop sends `List-Unsubscribe=One-Click` | "Done"; 404 for a link that matches no one |
-| `GET /showcase` | | The password form, or the showcase once the cookie is set |
-| `POST /showcase` | Form field `password` | 303 to `/showcase` with a 30-day cookie; else the form again, 401 |
+| `GET /showcase` | | 301 to `/` |
 
-Every refusal is `{"error": "<code>", "message": "<words to show the user>"}`.
+Every refusal is `{"error": "<code>", "message": "<words to show the user>"}`. An unknown address under `/v1/` answers `404 not_found` the same way; any other unknown address gets the "Nothing here" page. `HEAD` answers like `GET`, without the body.
 
 Passwords never reach the server. The page runs PBKDF2-SHA256 over the password, 600,000 rounds salted with `marbles:<email>`, and sends that key; the server keeps a salted SHA-256 of the key (`invites.password`). The stretching runs in the browser because the Workers Free plan allows 10 ms of CPU a request, and 100,000 rounds alone take 15 ms on a fast PC. Ten wrong passwords in a row, on either sign-in page, lock that email for 15 minutes. A wrong password, an email with no password yet and an email that is not invited all get the same answer.
 
