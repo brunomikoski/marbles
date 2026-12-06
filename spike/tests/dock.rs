@@ -2878,7 +2878,8 @@ fn now_playing_buttons_sit_on_the_marble_and_a_click_between_them_still_opens_th
     });
     let state = dock.wait_for("three buttons on the marble", |s| {
         dock.send("media/now", song.clone());
-        island(s, "media")["buttons"].as_array().is_some_and(|buttons| buttons.len() == 3) && texts_of(s, "media").len() == 2
+        island(s, "media")["buttons"].as_array().is_some_and(|buttons| buttons.len() == 3)
+            && texts_of(s, "media") == ["Teardrop", "Massive Attack"]
     });
     let buttons = island(&state, "media")["buttons"].as_array().cloned().unwrap();
     let keys: Vec<&str> = buttons.iter().filter_map(|button| button["key"].as_str()).collect();
