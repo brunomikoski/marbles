@@ -10,7 +10,8 @@ use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::settings::{Choice, Field, Kind as FieldKind};
 use crate::status::{
-    Action, Glyph, Integration, Item, Note, Notice, Part, Section, Slot, Status, Tile, Tone, LINGER, MAX_SEGMENTS, TEXT_LIMIT,
+    Action, BarList, BarRow, Glyph, Hero, Integration, Item, Note, Notice, Part, Section, Slot, Status, Tile, Tone, LINGER, MAX_SEGMENTS,
+    TEXT_LIMIT,
 };
 
 const PREFIX: &str = "island/";
@@ -23,7 +24,7 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 15] = [
+const ISLAND_FIELDS: [&str; 18] = [
     "kind",
     "title",
     "summary",
@@ -33,8 +34,11 @@ const ISLAND_FIELDS: [&str; 15] = [
     "tone",
     "parts",
     "items",
+    "hero",
     "agenda",
+    "bars",
     "tiles",
+    "notes",
     "notice",
     "fields",
     "fresh_for",
@@ -42,6 +46,14 @@ const ISLAND_FIELDS: [&str; 15] = [
 ];
 const LEAST_MINUTES: f64 = 0.1;
 const MOST_MINUTES: f64 = 7.0 * 24.0 * 60.0;
+const HERO_FIELDS: [&str; 5] = ["value", "note", "badge", "series", "open"];
+const SERIES_MIN: usize = 2;
+const SERIES_LIMIT: usize = 16;
+const BARS_FIELDS: [&str; 2] = ["heading", "rows"];
+const BAR_ROW_FIELDS: [&str; 6] = ["key", "label", "detail", "value", "fill", "open"];
+const BAR_LIMIT: usize = 6;
+const NOTE_FIELDS: [&str; 4] = ["key", "text", "heading", "open"];
+const NOTE_LIMIT: usize = 8;
 const AGENDA_LIMIT: usize = 32;
 const AGENDA_FIELDS: [&str; 6] = ["key", "when", "name", "note", "hot", "open"];
 const TILE_LIMIT: usize = 6;
@@ -83,8 +95,11 @@ pub struct Custom {
     app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
+    hero: Option<(Hero, Action)>,
     agenda: Vec<(Slot, Action)>,
+    bars: Option<BarSpec>,
     tiles: Vec<(Tile, Action)>,
+    notes: Vec<(Note, Action)>,
     notice: Option<(Notice, Action)>,
     fields: Vec<Field>,
     values: Map<String, Value>,
@@ -115,6 +130,7 @@ impl Written {
 
 struct Look {
     accent: Rgba,
+    explicit_accent: Option<Rgba>,
     icon: Option<Arc<Icon>>,
 }
 
@@ -137,6 +153,8 @@ struct Entry {
     ended: Option<Instant>,
 }
 
+type BarSpec = (BarList, Vec<(String, Action)>);
+
 struct Spec {
     kind: Kind,
     title: String,
@@ -145,8 +163,11 @@ struct Spec {
     app: Option<String>,
     resting: Option<Status>,
     entries: Vec<Entry>,
+    hero: Option<(Hero, Action)>,
     agenda: Vec<(Slot, Action)>,
+    bars: Option<BarSpec>,
     tiles: Vec<(Tile, Action)>,
+    notes: Vec<(Note, Action)>,
     notice: Option<(Notice, Action)>,
     fields: Vec<(Field, Value)>,
     fresh: Option<Duration>,
@@ -221,12 +242,15 @@ impl Custom {
             kind: Kind::Activity,
             title: name.to_string(),
             summary: String::new(),
-            look: Look { accent: WHITE, icon: None },
+            look: Look { accent: WHITE, explicit_accent: None, icon: None },
             app: None,
             resting: None,
             entries: Vec::new(),
+            hero: None,
             agenda: Vec::new(),
+            bars: None,
             tiles: Vec::new(),
+            notes: Vec::new(),
             notice: None,
             fields: Vec::new(),
             values: Map::new(),
@@ -249,8 +273,11 @@ impl Custom {
             "clear" => {
                 self.resting = None;
                 self.entries.clear();
+                self.hero = None;
                 self.agenda.clear();
+                self.bars = None;
                 self.tiles.clear();
+                self.notes.clear();
                 self.notice = None;
                 self.written = None;
                 Ok("ok".into())
@@ -275,8 +302,11 @@ impl Custom {
         self.app = spec.app;
         self.resting = spec.resting;
         self.entries = entries;
+        self.hero = spec.hero;
         self.agenda = spec.agenda;
+        self.bars = spec.bars;
         self.tiles = spec.tiles;
+        self.notes = spec.notes;
         self.notice = spec.notice;
         self.values = spec
             .fields
@@ -335,10 +365,17 @@ impl Custom {
     }
 
     fn linked(&self, key: &str) -> Action {
-        let slot = self.agenda.iter().find(|(slot, _)| slot.key == key).map(|(_, action)| action);
-        let tile = self.tiles.iter().find(|(tile, _)| tile.key == key).map(|(_, action)| action);
-        let notice = self.notice.iter().find(|(notice, _)| notice.key == key).map(|(_, action)| action);
-        let Some(action) = slot.or(tile).or(notice) else {
+        let linked = |action: &Action| !matches!(action, Action::None);
+        let hero = self.hero.as_ref().filter(|(h, action)| h.key == key && linked(action)).map(|(_, action)| action);
+        let slot = self.agenda.iter().find(|(slot, action)| slot.key == key && linked(action)).map(|(_, action)| action);
+        let bar = self
+            .bars
+            .as_ref()
+            .and_then(|(_, actions)| actions.iter().find(|(k, action)| k == key && linked(action)).map(|(_, action)| action));
+        let tile = self.tiles.iter().find(|(tile, action)| tile.key == key && linked(action)).map(|(_, action)| action);
+        let note = self.notes.iter().find(|(note, action)| note.key == key && linked(action)).map(|(_, action)| action);
+        let notice = self.notice.iter().find(|(notice, action)| notice.key == key && linked(action)).map(|(_, action)| action);
+        let Some(action) = hero.or(slot).or(bar).or(tile).or(note).or(notice) else {
             return Action::None;
         };
         note!("{} open {key}", self.id);
@@ -386,12 +423,21 @@ impl Integration for Custom {
     }
 
     fn sections(&self, now: Instant) -> Vec<Section> {
-        let rows = Section::Rows(self.items(now));
-        let agenda = Section::Agenda(self.agenda.iter().map(|(slot, _)| slot.clone()).collect());
-        let tiles = Section::Tiles(self.tiles.iter().map(|(tile, _)| tile.clone()).collect());
-        let mut notes: Vec<Note> = self.written.iter().filter(|_| self.old(now)).map(stale).collect();
+        let mut shown = Vec::new();
+        if let Some((hero, _)) = &self.hero {
+            shown.push(Section::Hero(Box::new(hero.clone())));
+        }
+        shown.push(Section::Rows(self.items(now)));
+        shown.push(Section::Agenda(self.agenda.iter().map(|(slot, _)| slot.clone()).collect()));
+        if let Some((bars, _)) = &self.bars {
+            shown.push(Section::Bars(bars.clone()));
+        }
+        shown.push(Section::Tiles(self.tiles.iter().map(|(tile, _)| tile.clone()).collect()));
+        let mut notes: Vec<Note> = self.notes.iter().map(|(note, _)| note.clone()).collect();
+        notes.extend(self.written.iter().filter(|_| self.old(now)).map(stale));
         notes.extend(self.hint.iter().map(|text| Note { key: String::new(), text: text.clone(), heading: false }));
-        let shown: Vec<Section> = [rows, agenda, tiles, Section::Notes(notes)].into_iter().filter(|section| !section.is_empty()).collect();
+        shown.push(Section::Notes(notes));
+        let shown: Vec<Section> = shown.into_iter().filter(|section| !section.is_empty()).collect();
         if shown.is_empty() {
             return vec![Section::Rows(Vec::new())];
         }
@@ -562,7 +608,8 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     let kind = kind(map.get("kind"))?;
     let title = title(map.get("title"))?;
     let summary = optional_text(map.get("summary"), "the island", "summary", DESC_LIMIT)?;
-    let look = Look { accent: accent(map.get("accent"))?, icon: icon(map.get("icon"))? };
+    let explicit_accent = map.contains_key("accent").then(|| accent(map.get("accent"))).transpose()?;
+    let look = Look { accent: explicit_accent.unwrap_or(WHITE), explicit_accent, icon: icon(map.get("icon"))? };
     let app = app(map.get("app"))?;
     if map.contains_key("tone") && !map.contains_key("parts") {
         return Err("tone needs parts: send both, or neither".into());
@@ -573,8 +620,11 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     };
     let items = entries(map.get("items"), kind, &look)?;
     let (resting, entries) = shape(name, kind, &title, status, items)?;
+    let hero = hero(map.get("hero"), look.explicit_accent)?;
     let agenda = agenda(map.get("agenda"))?;
+    let bars = bars(map.get("bars"), look.explicit_accent)?;
     let tiles = tiles(map.get("tiles"), kind)?;
+    let notes = notes(map.get("notes"))?;
     let notice = match map.get("notice") {
         Some(value) => Some(notice(value)?),
         None => None,
@@ -582,8 +632,14 @@ fn read(name: &str, value: &Value) -> Result<Spec, String> {
     let fields = declared(map.get("fields"))?;
     let fresh = minutes(map.get("fresh_for"), "fresh_for is how many minutes the value stays true", 90)?;
     let show = show(map.get("show_for"))?;
-    seen_needs_a_card(show, entries.len() + agenda.len() + tiles.len())?;
-    Ok(Spec { kind, title, summary, look, app, resting, entries, agenda, tiles, notice, fields, fresh, show })
+    let card_lines = entries.len()
+        + usize::from(hero.is_some())
+        + agenda.len()
+        + bars.as_ref().map_or(0, |(b, _)| b.rows.len())
+        + tiles.len()
+        + notes.len();
+    seen_needs_a_card(show, card_lines)?;
+    Ok(Spec { kind, title, summary, look, app, resting, entries, hero, agenda, bars, tiles, notes, notice, fields, fresh, show })
 }
 
 fn minutes(value: Option<&Value>, meaning: &str, example: u32) -> Result<Option<Duration>, String> {
@@ -621,8 +677,141 @@ fn seen_needs_a_card(show: Show, lines: usize) -> Result<(), String> {
     if lines > 0 {
         return Ok(());
     }
-    Err("show_for \"seen\" keeps the marble until its card has been opened, so give the card something to show: items, tiles or agenda"
+    Err("show_for \"seen\" keeps the marble until its card has been opened, so give the card something to show: items, tiles, agenda, hero, bars or notes"
         .into())
+}
+
+fn hero(value: Option<&Value>, accent: Option<Rgba>) -> Result<Option<(Hero, Action)>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let place = "the hero";
+    let Some(map) = value.as_object() else {
+        return Err(format!("{place} must be an object with value, and optionally note, badge, series and open"));
+    };
+    known(map, &HERO_FIELDS, place)?;
+    let val = words(map.get("value"), place, "value", "$4,486", DESC_LIMIT)?;
+    let note = optional_text(map.get("note"), place, "note", DESC_LIMIT)?;
+    let badge = optional_text(map.get("badge"), place, "badge", TEXT_LIMIT)?;
+    let series = series(map.get("series"), place)?;
+    let action = action(map, place)?;
+    let clickable = !matches!(action, Action::None);
+    Ok(Some((Hero { key: "hero".into(), value: val, note, badge, series, accent, clickable }, action)))
+}
+
+fn series(value: Option<&Value>, place: &str) -> Result<Vec<f32>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let problem = || format!("{place}: series must be a list of {SERIES_MIN} to {SERIES_LIMIT} non-negative numbers");
+    let list = value.as_array().ok_or_else(problem)?;
+    if list.len() < SERIES_MIN || list.len() > SERIES_LIMIT {
+        return Err(problem());
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for item in list {
+        let Some(number) = item.as_f64().filter(|n| n.is_finite() && *n >= 0.0) else {
+            return Err(problem());
+        };
+        out.push(number as f32);
+    }
+    Ok(out)
+}
+
+fn bars(value: Option<&Value>, accent: Option<Rgba>) -> Result<Option<BarSpec>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let place = "bars";
+    let Some(map) = value.as_object() else {
+        return Err("bars must be an object with rows, and optionally heading".into());
+    };
+    known(map, &BARS_FIELDS, place)?;
+    let heading = optional_text(map.get("heading"), place, "heading", LABEL_LIMIT)?;
+    let Some(list) = map.get("rows").and_then(Value::as_array) else {
+        return Err("bars: rows must be a list of 1 to 6 objects with key, label and value".into());
+    };
+    if list.is_empty() {
+        return Err("bars: rows needs at least one row".into());
+    }
+    if list.len() > BAR_LIMIT {
+        return Err(format!("bars: {} rows; an island holds at most {BAR_LIMIT}", list.len()));
+    }
+    let mut rows = Vec::with_capacity(list.len());
+    let mut actions = Vec::new();
+    for (index, item) in list.iter().enumerate() {
+        let (row, act) = bar_row(index, item)?;
+        if rows.iter().any(|other: &BarRow| other.key == row.key) {
+            return Err(format!("bar row {}: key \"{}\" is used twice; keys must be unique", index + 1, row.key));
+        }
+        if !matches!(act, Action::None) {
+            actions.push((row.key.clone(), act));
+        }
+        rows.push(row);
+    }
+    Ok(Some((BarList { heading, rows, accent }, actions)))
+}
+
+fn bar_row(index: usize, value: &Value) -> Result<(BarRow, Action), String> {
+    let place = format!("bar row {}", index + 1);
+    let Some(map) = value.as_object() else {
+        return Err(format!("{place} must be an object with key, label and value"));
+    };
+    let key = token(map.get("key"), &place, "key", "mat")?;
+    let place = format!("{place} ({key})");
+    known(map, &BAR_ROW_FIELDS, &place)?;
+    let label = words(map.get("label"), &place, "label", "Studio Desk Mat", DESC_LIMIT)?;
+    let detail = optional_text(map.get("detail"), &place, "detail", DESC_LIMIT)?;
+    let val = words(map.get("value"), &place, "value", "$1,620", DESC_LIMIT)?;
+    let fill = match map.get("fill") {
+        Some(v) => Some(meter(Some(v), "fill").map_err(|error| format!("{place}: {error}"))?),
+        None => None,
+    };
+    let action = action(map, &place)?;
+    let clickable = !matches!(action, Action::None);
+    Ok((BarRow { key, label, detail, value: val, fill, clickable }, action))
+}
+
+fn notes(value: Option<&Value>) -> Result<Vec<(Note, Action)>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = value.as_array() else {
+        return Err("notes must be a list of 1 to 8 objects with key and text".into());
+    };
+    if list.is_empty() {
+        return Err("notes needs at least one line, or leave it out".into());
+    }
+    if list.len() > NOTE_LIMIT {
+        return Err(format!("{} notes; an island holds at most {NOTE_LIMIT}", list.len()));
+    }
+    let mut keys: Vec<String> = Vec::new();
+    let mut out = Vec::with_capacity(list.len());
+    for (index, item) in list.iter().enumerate() {
+        let place = format!("note {}", index + 1);
+        let Some(map) = item.as_object() else {
+            return Err(format!("{place} must be an object with key and text"));
+        };
+        let key = token(map.get("key"), &place, "key", "story-1")?;
+        let place = format!("{place} ({key})");
+        known(map, &NOTE_FIELDS, &place)?;
+        if keys.contains(&key) {
+            return Err(format!("note {}: key \"{key}\" is used twice; keys must be unique", index + 1));
+        }
+        keys.push(key.clone());
+        let text = words(map.get("text"), &place, "text", "Show HN: Marbles for Windows 11", DESC_LIMIT)?;
+        let heading = match map.get("heading") {
+            Some(v) => v.as_bool().ok_or_else(|| format!("{place}: heading must be true or false"))?,
+            None => false,
+        };
+        let action = action(map, &place)?;
+        let note_key = match action {
+            Action::None => String::new(),
+            _ => key,
+        };
+        out.push((Note { key: note_key, text, heading }, action));
+    }
+    Ok(out)
 }
 
 fn agenda(value: Option<&Value>) -> Result<Vec<(Slot, Action)>, String> {
@@ -1449,7 +1638,7 @@ mod tests {
             ),
             (
                 json!({ "kind": "own", "title": "a", "show_for": "seen", "parts": [["glyph", "spark"]] }),
-                "so give the card something to show: items, tiles or agenda",
+                "so give the card something to show: items, tiles, agenda, hero, bars or notes",
             ),
             (json!({ "kind": "own", "title": "a", "show_for": 0.05, "parts": [["glyph", "spark"]] }), "show_for is how many minutes"),
             (json!({ "kind": "own", "title": "a", "show_for": 10081, "parts": [["glyph", "spark"]] }), "10080 (a week)"),
@@ -1944,7 +2133,7 @@ mod tests {
         let guide = include_str!("../../../GUIDELINES.md");
         let section = guide.split("## Build an island").nth(1).unwrap().split("## Connect an AI agent").next().unwrap();
         let blocks: Vec<&str> = section.split("```json").skip(1).filter_map(|block| block.split("```").next()).collect();
-        assert_eq!(blocks.len(), 7);
+        assert_eq!(blocks.len(), 8);
         for block in blocks {
             let value: Value = serde_json::from_str(block).unwrap();
             if let Err(error) = read("example", &value) {
@@ -1979,6 +2168,10 @@ mod tests {
         says(
             guide,
             &format!("At most {ITEM_LIMIT} items, {AGENDA_LIMIT} agenda lines and {TILE_LIMIT} tiles per island, and {ISLAND_LIMIT} pushed islands"),
+        );
+        says(
+            guide,
+            &format!("Also at most {BAR_LIMIT} rows in `bars` (heading up to {LABEL_LIMIT} characters, `fill` from 0 to 1), {NOTE_LIMIT} lines in `notes`, and {SERIES_MIN} to {SERIES_LIMIT} non-negative numbers in `hero.series`"),
         );
         says(guide, &format!("Keys and choice values are at most {KEY_LIMIT} characters"));
         says(guide, &format!("a tile's label, value and note are at most {DESC_LIMIT} characters"));
@@ -2019,6 +2212,109 @@ mod tests {
                 TOGGLE_FIELDS.contains(&name.as_str()) || PICK_FIELDS.contains(&name.as_str()) || LINK_FIELDS.contains(&name.as_str());
             assert!(known, "GUIDELINES.md documents a settings field the dock refuses: {name}");
         }
+    }
+
+    #[test]
+    fn hero_bars_and_notes_order_links_and_seen_work() {
+        let now = Instant::now();
+        let sales = json!({
+            "kind": "widget",
+            "title": "Website sales",
+            "accent": "#30D158",
+            "parts": [["glyph", "chart"], ["detail", "Sales"], ["title", "$4,486"]],
+            "show_for": "seen",
+            "hero": {
+                "value": "$4,486",
+                "note": "68 orders today",
+                "badge": "+21.6%",
+                "series": [36, 52, 44, 68, 58, 76, 70, 96],
+                "open": "https://shop.example.com/stats"
+            },
+            "bars": {
+                "heading": "Top sellers",
+                "rows": [
+                    { "key": "mat", "label": "Studio Desk Mat", "detail": "27 sold", "value": "$1,620", "fill": 0.92, "open": "https://shop.example.com/mat" },
+                    { "key": "caps", "label": "Aluminum Keycap Set", "value": "$1,340", "fill": 0.76 }
+                ]
+            },
+            "notes": [
+                { "key": "hl", "text": "Highlights", "heading": true },
+                { "key": "n1", "text": "Record conversion rate today", "open": "https://shop.example.com/conv" },
+                { "key": "n2", "text": "No open link stays static" }
+            ]
+        });
+        let mut island = island(sales, now);
+        let sections = island.sections(now);
+        assert!(
+            matches!(&sections[0], Section::Hero(h) if h.value == "$4,486" && h.series.len() == 8 && h.clickable && h.accent.is_some())
+        );
+        assert!(
+            matches!(&sections[1], Section::Bars(b) if b.heading == "Top sellers" && b.rows.len() == 2 && b.rows[0].clickable && !b.rows[1].clickable)
+        );
+        assert!(matches!(&sections[2], Section::Notes(n) if n.len() == 3 && n[0].heading && n[1].key == "n1" && n[2].key.is_empty()));
+        assert_eq!(island.open("hero", now), Action::Open("https://shop.example.com/stats".into()));
+        assert_eq!(island.open("mat", now), Action::Open("https://shop.example.com/mat".into()));
+        assert_eq!(island.open("caps", now), Action::None);
+        assert_eq!(island.open("n1", now), Action::Open("https://shop.example.com/conv".into()));
+        island.take("clear", b"", now).unwrap();
+        assert!(island.sections(now).iter().all(Section::is_empty));
+    }
+
+    #[test]
+    fn hero_bars_and_notes_rules_refuse_with_plain_words() {
+        let base = |extra: Value| {
+            let mut body = json!({
+                "kind": "widget",
+                "title": "Sales",
+                "parts": [["glyph", "chart"], ["title", "$4,210"]]
+            });
+            body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            body
+        };
+        let too_many_bars: Vec<Value> = (0..7).map(|n| json!({ "key": format!("k{n}"), "label": "Item", "value": "$10" })).collect();
+        let too_many_notes: Vec<Value> = (0..9).map(|n| json!({ "key": format!("n{n}"), "text": "Line" })).collect();
+        let cases = [
+            (base(json!({ "hero": [] })), "the hero must be an object"),
+            (base(json!({ "hero": { "value": "" } })), "the hero: value must be text"),
+            (base(json!({ "hero": { "value": "$10", "series": [1] } })), "2 to 16 non-negative numbers"),
+            (base(json!({ "hero": { "value": "$10", "series": [1, -2] } })), "2 to 16 non-negative numbers"),
+            (base(json!({ "hero": { "value": "$10", "focus": 42 } })), "the hero: unknown field \"focus\""),
+            (base(json!({ "bars": "top" })), "bars must be an object"),
+            (base(json!({ "bars": { "rows": [] } })), "rows needs at least one row"),
+            (base(json!({ "bars": { "rows": too_many_bars } })), "at most 6"),
+            (
+                base(
+                    json!({ "bars": { "rows": [{ "key": "a", "label": "A", "value": "1" }, { "key": "a", "label": "B", "value": "2" }] } }),
+                ),
+                "used twice",
+            ),
+            (base(json!({ "bars": { "rows": [{ "key": "a", "label": "A", "value": "1", "fill": 1.5 }] } })), "fraction from 0 to 1"),
+            (base(json!({ "notes": [] })), "notes needs at least one line"),
+            (base(json!({ "notes": too_many_notes })), "at most 8"),
+            (base(json!({ "notes": [{ "key": "a", "text": "One" }, { "key": "a", "text": "Two" }] })), "used twice"),
+        ];
+        for (value, words) in cases {
+            let error = refusal(value);
+            assert!(error.contains(words), "expected \"{words}\" in: {error}");
+        }
+    }
+
+    #[test]
+    fn linked_ignores_unlinked_items_with_the_same_key() {
+        let now = Instant::now();
+        let sales = json!({
+            "kind": "widget",
+            "title": "Website sales",
+            "parts": [["glyph", "chart"], ["title", "$4,486"]],
+            "hero": { "value": "$4,486" },
+            "bars": {
+                "rows": [
+                    { "key": "hero", "label": "Hero product", "value": "$1,620", "fill": 0.9, "open": "https://shop.example.com/hero" }
+                ]
+            }
+        });
+        let mut island = island(sales, now);
+        assert_eq!(island.open("hero", now), Action::Open("https://shop.example.com/hero".into()));
     }
 
     #[test]

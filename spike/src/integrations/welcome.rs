@@ -37,7 +37,7 @@ fn row(key: &str, glyph: Part, title: &str, detail: &str, how: String) -> Item {
     }
 }
 
-fn tools(detected: &[String]) -> String {
+pub(crate) fn tools(detected: &[String]) -> String {
     let names: Vec<&str> = detected
         .iter()
         .filter_map(|id| match id.as_str() {

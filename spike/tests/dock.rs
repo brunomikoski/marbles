@@ -2962,3 +2962,52 @@ fn feedback_is_typed_in_its_card_and_an_empty_note_is_not_sent() {
     dock.run(&["key", "escape"]);
     dock.wait_for("the card closed by Escape", |s| s["card"]["open"] == false);
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn custom_hero_and_bars_card_renders_and_updates() {
+    let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
+    let initial = json!({
+        "kind": "widget",
+        "title": "Website sales",
+        "accent": "#30D158",
+        "parts": [["glyph", "chart"], ["detail", "Sales"], ["title", "$4,210"]],
+        "hero": { "value": "$4,210", "note": "64 orders today", "badge": "+18.4%", "series": [36, 52, 44, 68, 58, 76, 70, 54] },
+        "bars": {
+            "heading": "Top sellers",
+            "rows": [
+                { "key": "mat", "label": "Studio Desk Mat", "detail": "24 sold", "value": "$1,440", "fill": 0.72, "open": "https://shop.example.com/mat" },
+                { "key": "caps", "label": "Aluminum Keycap Set", "detail": "19 sold", "value": "$1,273", "fill": 0.64 }
+            ]
+        }
+    });
+    assert_eq!(dock.run(&["send", "island/sales", &initial.to_string()]).out.trim(), "ok");
+    dock.run(&["pick", "show:island/sales"]);
+    dock.wait_for("the sales marble on the taskbar", |s| shown(s, "island/sales"));
+    dock.run(&["card", "open", "island/sales"]);
+    let state = dock.wait_for("the hero and bars sections in the open card", |s| {
+        s["card"]["open"] == true && s["sections"].as_array().is_some_and(|a| a.len() >= 2)
+    });
+    assert_eq!(state["sections"][0]["hero"]["value"], "$4,210", "{state}");
+    assert_eq!(state["sections"][1]["bars"]["rows"][0]["value"], "$1,440", "{state}");
+
+    let updated = json!({
+        "kind": "widget",
+        "title": "Website sales",
+        "accent": "#30D158",
+        "parts": [["glyph", "chart"], ["detail", "Sales"], ["title", "$4,486"]],
+        "hero": { "value": "$4,486", "note": "68 orders today", "badge": "+21.6%", "series": [36, 52, 44, 68, 58, 76, 70, 96] },
+        "bars": {
+            "heading": "Top sellers",
+            "rows": [
+                { "key": "mat", "label": "Studio Desk Mat", "detail": "27 sold", "value": "$1,620", "fill": 0.92, "open": "https://shop.example.com/mat" },
+                { "key": "caps", "label": "Aluminum Keycap Set", "detail": "20 sold", "value": "$1,340", "fill": 0.76 }
+            ]
+        }
+    });
+    assert_eq!(dock.run(&["send", "island/sales", &updated.to_string()]).out.trim(), "ok");
+    let state = dock.wait_for("the updated sales figure while open", |s| s["sections"][0]["hero"]["value"] == "$4,486");
+    assert_eq!(state["sections"][1]["bars"]["rows"][0]["value"], "$1,620", "{state}");
+    dock.run(&["card", "close"]);
+    dock.wait_for("the card closed", |s| s["card"]["open"] == false);
+}

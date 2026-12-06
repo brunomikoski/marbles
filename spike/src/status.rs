@@ -146,6 +146,34 @@ pub struct Slot {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Hero {
+    pub key: String,
+    pub value: String,
+    pub note: String,
+    pub badge: String,
+    pub series: Vec<f32>,
+    pub accent: Option<Rgba>,
+    pub clickable: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct BarRow {
+    pub key: String,
+    pub label: String,
+    pub detail: String,
+    pub value: String,
+    pub fill: Option<f32>,
+    pub clickable: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct BarList {
+    pub heading: String,
+    pub rows: Vec<BarRow>,
+    pub accent: Option<Rgba>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct Note {
     pub key: String,
     pub text: String,
@@ -232,8 +260,10 @@ pub struct Compose {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Section {
+    Hero(Box<Hero>),
     Rows(Vec<Item>),
     Agenda(Vec<Slot>),
+    Bars(BarList),
     Tiles(Vec<Tile>),
     Notes(Vec<Note>),
     Meters(Vec<Meter>),
@@ -244,8 +274,10 @@ pub enum Section {
 impl Section {
     pub fn is_empty(&self) -> bool {
         match self {
+            Section::Hero(hero) => hero.value.is_empty(),
             Section::Rows(items) => items.is_empty(),
             Section::Agenda(slots) => slots.is_empty(),
+            Section::Bars(bars) => bars.rows.is_empty(),
             Section::Tiles(tiles) => tiles.is_empty(),
             Section::Notes(notes) => notes.is_empty(),
             Section::Meters(meters) => meters.is_empty(),

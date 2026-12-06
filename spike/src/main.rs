@@ -2075,7 +2075,6 @@ fn run() -> Result<()> {
             let updated = update::updated_from();
             if let Some(from) = &updated {
                 note!("updated from {from} to {}", update::VERSION);
-                sources.push(Box::new(News::new(update::VERSION, update::CHANGELOG)));
             }
             let crashed = crash::pending();
             if crashed {
@@ -2156,10 +2155,24 @@ fn run() -> Result<()> {
             note!("first-run auto-setup enabled: {added:?}");
         }
     }
-    if !gated && group::of(&plan, Welcome::ID).is_some() {
+    let need_welcome = !gated && group::of(&plan, Welcome::ID).is_some();
+    let need_news = !gated && updated.is_some();
+    if need_welcome || need_news {
         let cli = std::env::current_exe().ok().map(|exe| exe.with_file_name("marbles-cli.exe"));
         let cli = cli.map(|path| path.display().to_string()).unwrap_or_else(|| "marbles-cli".into());
-        sources.push(Box::new(Welcome::new(&detected, &cli)));
+        if need_welcome {
+            sources.push(Box::new(Welcome::new(&detected, &cli)));
+        }
+        if need_news {
+            let custom =
+                sources.iter().filter(|s| s.id().starts_with("island/")).map(|s| (s.id().to_string(), s.title().to_string())).collect();
+            sources.push(Box::new(News::new(update::VERSION, update::CHANGELOG).with_upgrade(
+                &detected,
+                &cli,
+                custom,
+                catalog::packages_dir(),
+            )));
+        }
     }
     if gated && signed.is_none() && gate::said().is_none() {
         unsafe { SetTimer(Some(hwnd), gate::WELCOME_TIMER, gate::WELCOME_MS, None) };

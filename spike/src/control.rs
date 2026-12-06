@@ -394,9 +394,18 @@ fn item(i: &Item) -> Value {
 
 fn section(s: &Section) -> Value {
     match s {
+        Section::Hero(h) => json!({
+            "hero": { "key": h.key, "value": h.value, "note": h.note, "badge": h.badge, "series": h.series }
+        }),
         Section::Rows(items) => json!({ "rows": items.iter().map(|i| i.key.clone()).collect::<Vec<_>>() }),
         Section::Agenda(slots) => json!({
             "agenda": slots.iter().map(|s| json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot })).collect::<Vec<_>>()
+        }),
+        Section::Bars(b) => json!({
+            "bars": {
+                "heading": b.heading,
+                "rows": b.rows.iter().map(|r| json!({ "key": r.key, "label": r.label, "detail": r.detail, "value": r.value, "fill": r.fill })).collect::<Vec<_>>(),
+            }
         }),
         Section::Tiles(tiles) => json!({
             "tiles": tiles

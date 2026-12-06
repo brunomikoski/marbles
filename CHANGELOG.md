@@ -4,6 +4,11 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Custom marbles you build with your AI now support rich card sections: `hero` (a featured KPI with an optional badge and animated mini bar sparkline), `bars` (a ranked list with animated fill bars and counts), and `notes` (compact clickable bullet lines for headlines or digests).
+- When an update introduces new custom marble cards, the What's new card previews them live (`hero` and `bars`) and offers a one-click prompt to ask your AI to upgrade your existing marbles.
+
 ### Changed
 
 - An open card is never narrower than the marble it rises from.

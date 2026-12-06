@@ -126,6 +126,12 @@ pub fn toggle(lanes: &mut Vec<Vec<String>>, id: &str) {
 pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Section {
     let own = |key: &str| format!("{id}|{key}");
     match section {
+        Section::Hero(mut hero) => {
+            if !hero.key.is_empty() {
+                hero.key = own(&hero.key);
+            }
+            Section::Hero(hero)
+        }
         Section::Rows(mut items) => {
             for item in &mut items {
                 item.key = own(&item.key);
@@ -145,6 +151,17 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
                 slots.truncate(ROWS_EACH);
             }
             Section::Agenda(slots)
+        }
+        Section::Bars(mut bars) => {
+            for row in &mut bars.rows {
+                if !row.key.is_empty() {
+                    row.key = own(&row.key);
+                }
+            }
+            if merged {
+                bars.rows.truncate(ROWS_EACH);
+            }
+            Section::Bars(bars)
         }
         Section::Tiles(mut tiles) => {
             for tile in &mut tiles {
@@ -708,6 +725,36 @@ mod tests {
             panic!("tiles stay tiles");
         };
         assert_eq!(tiles[0].key, "markets|btc");
+        let hero = crate::status::Hero {
+            key: "hero".into(),
+            value: "$4,486".into(),
+            note: String::new(),
+            badge: String::new(),
+            series: vec![1.0, 2.0],
+            accent: None,
+            clickable: true,
+        };
+        let Section::Hero(h) = tidy(Section::Hero(Box::new(hero)), "sales", &[], true) else {
+            panic!("hero stays hero");
+        };
+        assert_eq!(h.key, "sales|hero");
+        let bar_rows = (0..5)
+            .map(|n| crate::status::BarRow {
+                key: format!("r{n}"),
+                label: "Item".into(),
+                detail: String::new(),
+                value: "$10".into(),
+                fill: Some(0.5),
+                clickable: true,
+            })
+            .collect();
+        let Section::Bars(bars) =
+            tidy(Section::Bars(crate::status::BarList { heading: String::new(), rows: bar_rows, accent: None }), "sales", &[], true)
+        else {
+            panic!("bars stay bars");
+        };
+        assert_eq!(bars.rows.len(), ROWS_EACH);
+        assert_eq!(bars.rows[0].key, "sales|r0");
     }
 
     #[test]

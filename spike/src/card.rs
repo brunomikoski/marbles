@@ -17,7 +17,9 @@ use crate::draw::{self, Painter, Rgba, Symbol};
 use crate::glass::{argb, color, ms, Motion, Shared};
 use crate::icon::Icon;
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
-use crate::status::{Ask, Compose, Delivery, Glyph, Item, Meter, Note, Outcome, Pager, Part, Player, Section, Slot, Tile, Timeline, Tone};
+use crate::status::{
+    Ask, BarList, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome, Pager, Part, Player, Section, Slot, Tile, Timeline, Tone,
+};
 use crate::tally::{self, Digits};
 
 const MIN_WIDTH: f32 = 280.0;
@@ -65,6 +67,18 @@ const METER_BAR: f32 = 5.0;
 const METER_GAP: f32 = 10.0;
 const METER_MIN_BAR: f32 = 96.0;
 const METER_WARN: f32 = 0.8;
+const HERO_MIN_WIDTH: f32 = 340.0;
+const HERO_GAP: f32 = 14.0;
+const SPARK_BAR_W: f32 = 5.0;
+const SPARK_GAP: f32 = 3.0;
+const SPARK_H: f32 = 24.0;
+const SPARK_MIN_H: f32 = 3.0;
+const SPARK_RADIUS: f32 = 2.0;
+const BAR_HEADING_GAP: f32 = 6.0;
+const BAR_ROW_GAP: f32 = 8.0;
+const BAR_TRACK_H: f32 = 4.0;
+const BAR_TRACK_GAP: f32 = 4.0;
+const BAR_COL_GAP: f32 = 10.0;
 const GEAR: f32 = 28.0;
 const QUESTION_WIDTH: f32 = 376.0;
 const QUESTION_PAD: Vector2 = Vector2 { X: 18.0, Y: 16.0 };
@@ -330,6 +344,31 @@ struct Planned {
     ask: Option<Ask>,
 }
 
+struct PlannedHero {
+    key: String,
+    value: Figure,
+    note: Option<Figure>,
+    badge: Option<draw::Line>,
+    fractions: Vec<f32>,
+    accent: Option<Rgba>,
+    clickable: bool,
+}
+
+struct PlannedBarRow {
+    key: String,
+    label: draw::Line,
+    detail: Option<Figure>,
+    value: Figure,
+    fill: Option<f32>,
+    clickable: bool,
+}
+
+struct PlannedBarList {
+    heading: Option<draw::Line>,
+    rows: Vec<PlannedBarRow>,
+    accent: Option<Rgba>,
+}
+
 struct PlannedTile {
     key: String,
     label: draw::Line,
@@ -449,8 +488,10 @@ struct Nav {
 }
 
 enum Block {
+    Hero(Box<PlannedHero>),
     Rows(Vec<Planned>),
     Agenda(Vec<PlannedSlot>, Option<draw::Line>),
+    Bars(PlannedBarList),
     Tiles(Vec<PlannedTile>),
     Notes(Vec<PlannedNote>, draw::Line),
     Meters(Vec<PlannedMeter>),
@@ -476,6 +517,7 @@ pub struct Card {
     chip: Option<Chip>,
     clock: Option<Clock>,
     counters: Vec<Counter>,
+    sparks: Vec<(String, Vec<f32>)>,
     held: Option<Held>,
     art: RefCell<KnownArt>,
     hot: Option<usize>,
@@ -513,6 +555,7 @@ impl Card {
             chip: None,
             clock: None,
             counters: Vec::new(),
+            sparks: Vec::new(),
             held: None,
             art: RefCell::new(None),
             hot: None,
@@ -560,6 +603,7 @@ impl Card {
         self.chip = None;
         self.clock = None;
         self.counters.clear();
+        self.sparks.clear();
         self.held = None;
         self.art.replace(None);
         self.hot = None;
@@ -580,6 +624,7 @@ impl Card {
             && self.spots.is_empty()
             && self.buttons.is_empty()
             && self.counters.is_empty()
+            && self.sparks.is_empty()
             && self.field.is_none()
         {
             return Ok(());
@@ -595,6 +640,7 @@ impl Card {
         self.chip = None;
         self.clock = None;
         self.counters.clear();
+        self.sparks.clear();
         self.held = None;
         self.hot = None;
         self.hot_button = None;
@@ -630,6 +676,7 @@ impl Card {
         let mut clock = None;
         let mut field = None;
         let mut counters = Vec::new();
+        let mut sparks = Vec::new();
         let size = match (&content.asked, &content.noted) {
             (Some(asked), _) => {
                 let (size, made) = self.question(&sheet, asked, content.floor, &mut spots, &mut buttons)?;
@@ -638,12 +685,13 @@ impl Card {
             }
             (None, Some(noted)) => self.notice(&sheet, noted, content.floor, &mut spots)?,
             (None, None) => {
-                self.list(&sheet, &content, slide, &mut spots, &mut buttons, &mut gear, &mut clock, &mut field, &mut counters)?
+                self.list(&sheet, &content, slide, &mut spots, &mut buttons, &mut gear, &mut clock, &mut field, &mut counters, &mut sparks)?
             }
         };
         self.install(sheet, spots, buttons, gear, chip, size)?;
         self.clock = clock;
         self.counters = counters;
+        self.sparks = sparks;
         self.landed |= delivered(Some(&content)) && !delivered(self.content.as_ref());
         self.content = Some(content);
         self.field = field;
@@ -719,14 +767,7 @@ impl Card {
     }
 
     fn saw(&mut self) {
-        for spot in &self.spots {
-            let Some(Hit::Open(key)) = &spot.hit else {
-                continue;
-            };
-            if !self.seen.contains(key) {
-                self.seen.push(key.clone());
-            }
-        }
+        record_seen(&self.spots, self.content.as_ref(), &mut self.seen);
     }
 
     pub fn resolve(&mut self, outcome: &Outcome) -> Result<()> {
@@ -747,6 +788,7 @@ impl Card {
         self.put(&sheet, &note, left, top + title.height)?;
         self.install(sheet, Vec::new(), Vec::new(), None, None, Vector2::new(width, height))?;
         self.clock = None;
+        self.sparks.clear();
         self.content = None;
         Ok(())
     }
@@ -834,6 +876,7 @@ impl Card {
         clock: &mut Option<Clock>,
         field: &mut Option<Field>,
         counters: &mut Vec<Counter>,
+        sparks: &mut Vec<(String, Vec<f32>)>,
     ) -> Result<Vector2> {
         let s = self.scale;
         let line_h = self.painter.line_height();
@@ -896,8 +939,10 @@ impl Card {
                 y += gap * 2.0 + hair;
             }
             y = match block {
+                Block::Hero(planned) => self.hero(&body, *planned, y, width, spots, counters, sparks)?,
                 Block::Rows(rows) => self.rows(&body, rows, y, width, spots, buttons)?,
                 Block::Agenda(slots, more) => self.agenda(&body, slots, more, y, width, spots)?,
+                Block::Bars(planned) => self.bars(&body, planned, y, width, spots, counters)?,
                 Block::Tiles(tiles) => self.tiles(&body, tiles, y, width, spots, counters)?,
                 Block::Notes(notes, dot) => self.notes(&body, notes, &dot, y, width, spots)?,
                 Block::Meters(meters) => self.meters(&body, meters, y, width, counters)?,
@@ -1254,6 +1299,26 @@ impl Card {
         geometry.StartAnimation(h!("Size"), &size)
     }
 
+    fn grow_vertical(&self, bar: &ShapeVisual, from_h: f32, to_h: f32, bottom_y: f32) -> Result<()> {
+        let width = bar.Size()?.X;
+        let x = bar.Offset()?.X;
+        let shape: CompositionSpriteShape = bar.Shapes()?.GetAt(0)?.cast()?;
+        let geometry = shape.Geometry()?;
+        bar.SetSize(Vector2::new(width, from_h.max(to_h)))?;
+        let ease = self.comp.CreateCubicBezierEasingFunction(Vector2::new(0.33, 1.0), Vector2::new(0.68, 1.0))?;
+        let dur = ms(tally::COUNT.as_millis() as u32);
+        let size = self.comp.CreateVector2KeyFrameAnimation()?;
+        size.InsertKeyFrame(0.0, Vector2::new(width, from_h))?;
+        size.InsertKeyFrameWithEasingFunction(1.0, Vector2::new(width, to_h), &ease)?;
+        size.SetDuration(dur)?;
+        geometry.StartAnimation(h!("Size"), &size)?;
+        let offset = self.comp.CreateVector3KeyFrameAnimation()?;
+        offset.InsertKeyFrame(0.0, Vector3::new(x, (bottom_y - from_h).round(), 0.0))?;
+        offset.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(x, (bottom_y - to_h).round(), 0.0), &ease)?;
+        offset.SetDuration(dur)?;
+        bar.StartAnimation(h!("Offset"), &offset)
+    }
+
     fn plan_figure(&self, key: String, text: String, face: Face, color: Rgba, height: f32) -> Result<Figure> {
         let line = self.painter.line(&[face.item(text.clone(), color)], height)?;
         Ok(Figure { key, text, line, face, color, used: None })
@@ -1303,6 +1368,18 @@ impl Card {
         let pad = (PAD * s).round();
         let text_left = pad + ((DOT_SLOT + TEXT_GAP) * s).round();
         match block {
+            Block::Hero(hero) => {
+                let left_w = hero.value.line.width.max(hero.note.as_ref().map_or(0.0, |note| note.line.width));
+                let badge_w = hero.badge.as_ref().map_or(0.0, |badge| badge.width + (CHIP_PAD * s).round() * 2.0);
+                let n = hero.fractions.len();
+                let spark_w = match n {
+                    0 => 0.0,
+                    n => n as f32 * (SPARK_BAR_W * s).round() + n.saturating_sub(1) as f32 * (SPARK_GAP * s).round(),
+                };
+                let right_w = badge_w.max(spark_w);
+                let gap = if right_w > 0.0 { (HERO_GAP * s).round() } else { 0.0 };
+                (pad * 2.0 + left_w + gap + right_w).max((HERO_MIN_WIDTH * s).round())
+            }
             Block::Rows(rows) => {
                 let mut width: f32 = 0.0;
                 for row in rows {
@@ -1321,6 +1398,15 @@ impl Card {
                 let rest = slots.iter().map(|slot| slot.name.width + note(slot)).fold(0.0, f32::max);
                 let rows = pad * 2.0 + when + (AGENDA_GAP * s).round() + rest;
                 rows.max(pad * 2.0 + more.as_ref().map_or(0.0, |more| more.width))
+            }
+            Block::Bars(bars) => {
+                let col_gap = (BAR_COL_GAP * s).round();
+                let label_w = bars.rows.iter().map(|row| row.label.width).fold(0.0, f32::max);
+                let detail_w = bars.rows.iter().filter_map(|row| row.detail.as_ref().map(|d| d.line.width)).fold(0.0, f32::max);
+                let value_w = bars.rows.iter().map(|row| row.value.line.width).fold(0.0, f32::max);
+                let heading_w = bars.heading.as_ref().map_or(0.0, |heading| heading.width);
+                let detail_part = if detail_w > 0.0 { detail_w + col_gap } else { 0.0 };
+                (pad * 2.0 + (label_w + detail_part + col_gap + value_w).max(heading_w)).max((MIN_WIDTH * s).round())
             }
             Block::Tiles(tiles) => {
                 let columns = tiles.len().clamp(1, TILE_COLUMNS) as f32;
@@ -1516,6 +1602,156 @@ impl Card {
         run.InsertKeyFrameWithEasingFunction(1.0, 0.0, &self.comp.CreateLinearEasingFunction()?)?;
         run.SetDuration(ms(left as u32))?;
         clip.StartAnimation(h!("RightInset"), &run)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn hero(
+        &self,
+        body: &ContainerVisual,
+        hero: PlannedHero,
+        top: f32,
+        width: f32,
+        spots: &mut Vec<Spot>,
+        counters: &mut Vec<Counter>,
+        sparks: &mut Vec<(String, Vec<f32>)>,
+    ) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let pad = (PAD * s).round();
+        let inset = (INSET * s).round();
+        let val_h = hero.value.line.height;
+        let left_h = val_h + hero.note.as_ref().map_or(0.0, |note| note.line.height);
+        let chip_h = (CHIP_H * s).round();
+        let badge_h = hero.badge.as_ref().map_or(0.0, |_| chip_h);
+        let spark_h = if !hero.fractions.is_empty() { (SPARK_H * s).round() } else { 0.0 };
+        let right_gap = if badge_h > 0.0 && spark_h > 0.0 { (BAR_TRACK_GAP * s).round() * 2.0 } else { 0.0 };
+        let right_h = badge_h + right_gap + spark_h;
+        let block_h = left_h.max(right_h);
+
+        let left_y = top + ((block_h - left_h) / 2.0).round();
+        self.figure(body, hero.value, Vector2::new(pad, left_y), counters)?;
+        if let Some(note) = hero.note {
+            self.figure(body, note, Vector2::new(pad, left_y + val_h), counters)?;
+        }
+
+        let (_, badge_bg, bar_fill) = accent_colors(hero.accent, &p);
+        let right_y = top + ((block_h - right_h) / 2.0).round();
+        if let Some(badge) = &hero.badge {
+            let chip_pad = (CHIP_PAD * s).round();
+            let chip_w = badge.width + chip_pad * 2.0;
+            let left = width - pad - chip_w;
+            self.plate(body, Vector2::new(left, right_y), Vector2::new(chip_w, chip_h), chip_h / 2.0, badge_bg, None)?;
+            self.put(body, badge, left + chip_pad, right_y + ((chip_h - badge.height) / 2.0).round())?;
+        }
+
+        if !hero.fractions.is_empty() {
+            let bar_w = (SPARK_BAR_W * s).round();
+            let gap = (SPARK_GAP * s).round();
+            let min_h = (SPARK_MIN_H * s).round();
+            let radius = (SPARK_RADIUS * s).round().min(bar_w / 2.0);
+            let n = hero.fractions.len();
+            let total_w = n as f32 * bar_w + n.saturating_sub(1) as f32 * gap;
+            let spark_left = width - pad - total_w;
+            let spark_bottom = right_y + badge_h + right_gap + spark_h;
+            let prev = if self.open { self.sparks.iter().find(|(key, _)| *key == hero.key).map(|(_, f)| f.as_slice()) } else { None };
+            for (i, &frac) in hero.fractions.iter().enumerate() {
+                let h = (min_h + (spark_h - min_h) * frac.clamp(0.0, 1.0)).round();
+                let x = spark_left + i as f32 * (bar_w + gap);
+                let fill = if i + 1 == n { bar_fill } else { p.bar_track };
+                let (bar, _) = self.plate(body, Vector2::new(x, spark_bottom - h), Vector2::new(bar_w, h), radius, fill, None)?;
+                if let Some(old_h) = prev.and_then(|list| (list.len() == n).then(|| list[i])) {
+                    let old_px = (min_h + (spark_h - min_h) * old_h.clamp(0.0, 1.0)).round();
+                    if (old_px - h).abs() >= 0.5 {
+                        self.grow_vertical(&bar, old_px, h, spark_bottom)?;
+                    }
+                }
+            }
+            sparks.push((hero.key.clone(), hero.fractions));
+        }
+
+        if hero.clickable {
+            let hit_pad = (SPACE * s).round() / 2.0;
+            spots.push(Spot {
+                left: inset,
+                top: top - hit_pad,
+                width: width - inset * 2.0,
+                height: block_h + hit_pad * 2.0,
+                hit: Some(Hit::Open(hero.key)),
+            });
+        }
+        Ok(top + block_h)
+    }
+
+    fn bars(
+        &self,
+        body: &ContainerVisual,
+        bars: PlannedBarList,
+        top: f32,
+        width: f32,
+        spots: &mut Vec<Spot>,
+        counters: &mut Vec<Counter>,
+    ) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let pad = (PAD * s).round();
+        let inset = (INSET * s).round();
+        let col_gap = (BAR_COL_GAP * s).round();
+        let row_gap = (BAR_ROW_GAP * s).round();
+        let bar_h = (BAR_TRACK_H * s).round();
+        let track_gap = (BAR_TRACK_GAP * s).round();
+        let line_h = self.painter.line_height();
+        let (_, _, bar_fill) = accent_colors(bars.accent, &p);
+        let mut y = top;
+        if let Some(heading) = &bars.heading {
+            self.put(body, heading, pad, y)?;
+            y += heading.height + (BAR_HEADING_GAP * s).round();
+        }
+        let value_w = bars.rows.iter().map(|row| row.value.line.width).fold(0.0, f32::max);
+        let span = (width - pad * 2.0).max(bar_h * 2.0);
+        let count = bars.rows.len();
+        for (idx, row) in bars.rows.into_iter().enumerate() {
+            let row_start = y;
+            self.put(body, &row.label, pad, y)?;
+            let val_x = width - pad - row.value.line.width;
+            let val_y = y + ((line_h - row.value.line.height) / 2.0).round();
+            let used = row.fill;
+            let val_key = row.value.key.clone();
+            self.figure(body, row.value, Vector2::new(val_x, val_y), counters)?;
+            if let Some(detail) = row.detail {
+                let det_x = width - pad - value_w - col_gap - detail.line.width;
+                let det_y = y + ((line_h - detail.line.height) / 2.0).round();
+                self.figure(body, detail, Vector2::new(det_x, det_y), counters)?;
+            }
+            y += line_h;
+            if let Some(used) = used {
+                let clamped = used.clamp(0.0, 1.0);
+                y += track_gap;
+                self.plate(body, Vector2::new(pad, y), Vector2::new(span, bar_h), bar_h / 2.0, p.bar_track, None)?;
+                if clamped > 0.0 {
+                    let target_w = (span * clamped).max(bar_h);
+                    let (bar, _) = self.plate(body, Vector2::new(pad, y), Vector2::new(target_w, bar_h), bar_h / 2.0, bar_fill, None)?;
+                    let before = self.shown(&val_key).and_then(|old| old.used).map(|old| old.clamp(0.0, 1.0));
+                    if let Some(before) = before.filter(|before| *before != clamped) {
+                        self.grow(&bar, (span * before).max(bar_h), target_w)?;
+                    }
+                }
+                y += bar_h;
+            }
+            if row.clickable {
+                let hit_pad = (SPACE * s).round() / 2.0;
+                spots.push(Spot {
+                    left: inset,
+                    top: row_start - hit_pad,
+                    width: width - inset * 2.0,
+                    height: y - row_start + hit_pad * 2.0,
+                    hit: Some(Hit::Open(row.key)),
+                });
+            }
+            if idx + 1 < count {
+                y += row_gap;
+            }
+        }
+        Ok(y)
     }
 
     fn rows(
@@ -1907,8 +2143,10 @@ impl Card {
             .sum::<usize>();
         for section in sections {
             let block = match section {
+                Section::Hero(hero) => Block::Hero(Box::new(self.plan_hero(hero)?)),
                 Section::Rows(items) => Block::Rows(self.plan_rows(items, logos, line_h, asks, &mut expanded)?),
                 Section::Agenda(slots) => self.plan_agenda(slots, line_h)?,
+                Section::Bars(bars) => Block::Bars(self.plan_bars(bars, line_h)?),
                 Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
                 Section::Notes(notes) => self.plan_notes(notes, line_h)?,
                 Section::Meters(meters) => Block::Meters(self.plan_meters(meters, line_h)?),
@@ -1921,6 +2159,54 @@ impl Card {
             blocks.push(Block::Rows(self.plan_rows(&[], logos, line_h, 0, &mut expanded)?));
         }
         Ok(blocks)
+    }
+
+    fn plan_hero(&self, hero: &Hero) -> Result<PlannedHero> {
+        let s = self.scale;
+        let p = self.palette;
+        let small = (TILE_SMALL * s).ceil();
+        let big = (TILE_BIG * s).ceil();
+        let value = self.plan_figure(format!("{}|value", hero.key), clip(&hero.value, TILE_TEXT_LIMIT), Face::Big, p.ink, big)?;
+        let note = match hero.note.is_empty() {
+            true => None,
+            false => Some(self.plan_figure(format!("{}|note", hero.key), clip(&hero.note, TILE_TEXT_LIMIT), Face::Small, p.ink2, small)?),
+        };
+        let (badge_ink, _, _) = accent_colors(hero.accent, &p);
+        let badge = match hero.badge.is_empty() {
+            true => None,
+            false => Some(self.painter.line(&[chip_text(&clip(&hero.badge, crate::status::TEXT_LIMIT), badge_ink)], (CHIP_H * s).round())?),
+        };
+        let max_val = hero.series.iter().copied().fold(0.0f32, f32::max);
+        let fractions = hero.series.iter().map(|&v| if max_val > 0.0 { (v / max_val).clamp(0.0, 1.0) } else { 0.0 }).collect();
+        Ok(PlannedHero { key: hero.key.clone(), value, note, badge, fractions, accent: hero.accent, clickable: hero.clickable })
+    }
+
+    fn plan_bars(&self, bars: &BarList, line_h: f32) -> Result<PlannedBarList> {
+        let s = self.scale;
+        let p = self.palette;
+        let small = (TILE_SMALL * s).ceil();
+        let heading = match bars.heading.is_empty() {
+            true => None,
+            false => Some(self.painter.line(&[draw::Item::SmallBold(clip(&bars.heading, LABEL_LIMIT), p.ink2)], small)?),
+        };
+        let mut rows = Vec::with_capacity(bars.rows.len());
+        for row in &bars.rows {
+            let label = self.painter.line(&[draw::Item::Text { text: clip(&row.label, NAME_LIMIT), bold: false, color: p.ink }], line_h)?;
+            let detail = match row.detail.is_empty() {
+                true => None,
+                false => Some(self.plan_figure(
+                    format!("{}|detail", row.key),
+                    clip(&row.detail, TILE_TEXT_LIMIT),
+                    Face::Small,
+                    p.ink2,
+                    line_h,
+                )?),
+            };
+            let mut value = self.plan_figure(format!("{}|value", row.key), clip(&row.value, TILE_TEXT_LIMIT), Face::Bold, p.ink, line_h)?;
+            value.used = row.fill;
+            rows.push(PlannedBarRow { key: row.key.clone(), label, detail, value, fill: row.fill, clickable: row.clickable });
+        }
+        Ok(PlannedBarList { heading, rows, accent: bars.accent })
     }
 
     fn plan_rows(&self, items: &[Item], logos: &[Arc<Icon>], line_h: f32, asks: usize, expanded: &mut bool) -> Result<Vec<Planned>> {
@@ -2615,6 +2901,55 @@ fn tinted(tone: Rgba, alpha: f32) -> Color {
     color(Rgba(tone.0, tone.1, tone.2, tone.3 * alpha))
 }
 
+fn record_seen(spots: &[Spot], content: Option<&Content>, seen: &mut Vec<String>) {
+    let mut push = |key: &str| {
+        if !key.is_empty() && !seen.iter().any(|existing| existing == key) {
+            seen.push(key.to_string());
+        }
+    };
+    for spot in spots {
+        if let Some(Hit::Open(key)) = &spot.hit {
+            push(key);
+        }
+    }
+    let Some(content) = content else {
+        return;
+    };
+    for section in &content.sections {
+        match section {
+            Section::Hero(hero) => push(&hero.key),
+            Section::Bars(bars) => {
+                for row in &bars.rows {
+                    push(&row.key);
+                }
+            }
+            Section::Notes(notes) => {
+                for note in notes {
+                    push(&note.key);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn accent_colors(accent: Option<Rgba>, p: &Palette) -> (Rgba, Color, Color) {
+    let Some(c) = accent else {
+        return (p.ink, p.chip, p.bar_fill);
+    };
+    let lum = 0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2;
+    let badge_ink = match p.light && lum > 0.45 {
+        true => Rgba(c.0 * 0.62, c.1 * 0.62, c.2 * 0.62, 1.0),
+        false => Rgba(c.0, c.1, c.2, 1.0),
+    };
+    let bar_rgba = match p.light && lum > 0.55 {
+        true => Rgba(c.0 * 0.72, c.1 * 0.72, c.2 * 0.72, 1.0),
+        false => Rgba(c.0, c.1, c.2, 1.0),
+    };
+    let badge_bg = tinted(c, if p.light { 0.16 } else { 0.18 });
+    (badge_ink, badge_bg, color(bar_rgba))
+}
+
 fn dress(comp: &Compositor, scale: f32, tint: Color) -> Result<(ContainerVisual, ShapeVisual, CompositionRoundedRectangleGeometry)> {
     let holder = comp.CreateContainerVisual()?;
     let shape = comp.CreateRoundedRectangleGeometry()?;
@@ -2787,5 +3122,62 @@ mod tests {
             DetailFit::Clipped
         );
         assert_eq!(detail_fit("working", None), DetailFit::Distinct);
+    }
+
+    #[test]
+    fn bright_accents_darken_on_light_cards_for_contrast() {
+        let dark = Palette::new(false);
+        let light = Palette::new(true);
+        let bright = Rgba(0.95, 0.92, 0.25, 1.0);
+        let (d_ink, _, d_bar) = accent_colors(Some(bright), &dark);
+        let (l_ink, _, l_bar) = accent_colors(Some(bright), &light);
+        assert_eq!(d_ink, bright);
+        assert!(l_ink.1 < bright.1);
+        assert!(l_bar.G < d_bar.G);
+        let (none_ink, none_bg, none_bar) = accent_colors(None, &dark);
+        assert_eq!(none_ink, dark.ink);
+        assert_eq!(none_bg, dark.chip);
+        assert_eq!(none_bar, dark.bar_fill);
+    }
+
+    #[test]
+    fn seen_tracks_non_clickable_hero_and_bars() {
+        let content = Content {
+            head: Vec::new(),
+            logos: Vec::new(),
+            tail: Vec::new(),
+            sections: vec![
+                Section::Hero(Box::new(Hero {
+                    key: "sales|hero".into(),
+                    value: "$4,486".into(),
+                    note: String::new(),
+                    badge: String::new(),
+                    series: Vec::new(),
+                    accent: None,
+                    clickable: false,
+                })),
+                Section::Bars(BarList {
+                    heading: String::new(),
+                    rows: vec![crate::status::BarRow {
+                        key: "sales|mat".into(),
+                        label: "Desk Mat".into(),
+                        detail: String::new(),
+                        value: "$1,620".into(),
+                        fill: Some(0.8),
+                        clickable: false,
+                    }],
+                    accent: None,
+                }),
+                Section::Notes(vec![Note { key: String::new(), text: "Static".into(), heading: false }]),
+            ],
+            gear: false,
+            asked: None,
+            pager: None,
+            noted: None,
+            floor: 0.0,
+        };
+        let mut seen = Vec::new();
+        record_seen(&[], Some(&content), &mut seen);
+        assert_eq!(seen, ["sales|hero", "sales|mat"]);
     }
 }
