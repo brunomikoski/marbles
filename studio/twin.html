@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080, initial-scale=1">
+<title>Marbles — Deterministic 2D Twin (2-Act)</title>
+</head>
+<body>
+<div id="screen">
+  <div id="wallpaper"></div>
+
+  <!-- Quiet dark-mode editor window + interactive Claude terminal -->
+  <div id="editor" aria-hidden="true">
+    <div class="win-bar">
+      <div class="win-tabs">
+        <span class="win-tab active"><i class="dot-rust"></i>src/invoice.rs</span>
+        <span class="win-tab">Cargo.toml</span>
+        <span class="win-tab">tests/billing.rs</span>
+      </div>
+      <div class="win-title">billing-api</div>
+      <div class="win-ctrls"><span>&#x2013;</span><span>&#x25A1;</span><span>&#x2715;</span></div>
+    </div>
+    <div class="win-body">
+      <div class="code-pane">
+        <div class="cl"><span class="ln">41</span><span class="kw">pub async fn</span> <span class="fn">finalize_cycle</span>(pool: &amp;PgPool, sub_id: Uuid) -&gt; <span class="ty">Result</span>&lt;<span class="ty">Invoice</span>&gt; {</div>
+        <div class="cl"><span class="ln">42</span>    <span class="kw">let</span> sub = sqlx::query_as!(<span class="ty">Subscription</span>, <span class="str">"SELECT * FROM subs WHERE id = $1"</span>, sub_id)</div>
+        <div class="cl"><span class="ln">43</span>        .fetch_one(pool)</div>
+        <div class="cl"><span class="ln">44</span>        .<span class="kw">await</span>?;</div>
+        <div class="cl"><span class="ln">45</span>    <span class="kw">let</span> items = <span class="fn">collect_usage_events</span>(pool, &amp;sub).<span class="kw">await</span>?;</div>
+        <div class="cl"><span class="ln">46</span>    <span class="kw">let</span> subtotal = items.iter().map(|i| i.amount_cents).sum::&lt;<span class="ty">i64</span>&gt;();</div>
+        <div class="cl"><span class="ln">47</span>    <span class="kw">let</span> tax = <span class="fn">compute_tax</span>(&amp;sub.region, subtotal);</div>
+        <div class="cl"><span class="ln">48</span>    <span class="ty">Invoice</span>::draft(sub.id, subtotal, tax).<span class="fn">seal</span>(pool).<span class="kw">await</span></div>
+        <div class="cl"><span class="ln">49</span>}</div>
+      </div>
+
+      <div class="term-pane">
+        <div class="term-head">
+          <span>CLAUDE CODE · ~/src/billing-api</span>
+          <span class="term-pill">claude</span>
+        </div>
+        <div class="term-lines">
+          <div class="tl ok">&#x2713; Edited src/invoice.rs (+14 -6)</div>
+          <div class="tl" id="tl-build"><span class="tp">&#x276F;</span> Running <span class="mono-hi">cargo build --release</span>...</div>
+
+          <div class="tl-prompt" id="tl-prompt-row">
+            <span class="you-badge">You</span>
+            <span class="prompt-txt" id="tl-prompt-txt"></span><span class="caret" id="tl-caret"></span>
+          </div>
+
+          <div class="tl-think" id="tl-think-row">
+            <span class="think-spin" id="tl-think-spin"></span>
+            <span id="tl-think-txt">Reading GUIDELINES.md · connecting store metrics...</span>
+          </div>
+
+          <div class="tl-cli" id="tl-cli-row">
+            <span class="tp">&gt;</span> <span class="cli-cmd" id="tl-cli-txt"></span>
+          </div>
+
+          <div class="tl ok tl-done" id="tl-done-row">&#x2713; ok · Website sales marble added to taskbar</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Windows 11 Taskbar -->
+  <div id="taskbar">
+    <div id="tb-apps"></div>
+    <div id="tb-tray"></div>
+  </div>
+
+  <!-- WebGL2 SDF Smooth-Union Marble + Card Layer -->
+  <canvas id="sdf" width="1920" height="360"></canvas>
+  <div id="sdf-fallback"></div>
+
+  <!-- Marble Labels & Rising Cards -->
+  <div id="ui">
+    <div id="day-stem" class="stem"></div>
+    <div id="btc-stem" class="stem"></div>
+    <div id="music-stem" class="stem round"></div>
+    <div id="sales-stem" class="stem"></div>
+    <div id="claude-stem" class="stem"></div>
+
+    <!-- Act 1: Claude Permission Card -->
+    <div id="claude-head" class="head">
+      <div class="card perm">
+        <div class="main">
+          <div class="row">
+            <span id="card-logo"></span>
+            <span class="title">billing-api</span>
+            <span class="grow"></span>
+            <span class="chip">Waiting <span id="wait-el">0:00</span></span>
+          </div>
+          <p class="ask">Claude wants to run</p>
+          <code class="cmd">cargo build --release</code>
+          <div class="acts">
+            <button class="btn ghost" id="btn-deny">Deny</button>
+            <button class="btn ghost" id="btn-always">Always allow</button>
+            <button class="btn solid" id="btn-allow">Allow</button>
+          </div>
+        </div>
+        <div class="result" id="card-result">
+          <svg class="res-check" viewBox="0 0 30 30">
+            <circle cx="15" cy="15" r="14" fill="rgba(48,209,88,0.16)"/>
+            <path id="res-path" pathLength="1" d="M9.5 15.5l4 4 7-8.5" fill="none" stroke="#30D158" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div>
+            <div class="big">Allowed</div>
+            <div class="muted">cargo build --release is running</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Act 2: Custom Website Sales Card -->
+    <div id="sales-head" class="head">
+      <div class="card sales-card">
+        <div class="row">
+          <span class="sales-icon" id="sales-card-icon"></span>
+          <span class="title">Website sales</span>
+          <span class="grow"></span>
+          <span class="chip green" id="sales-pct">+18.4%</span>
+        </div>
+
+        <div class="sales-hero">
+          <div class="sales-total" id="sales-total">$4,210</div>
+          <div class="sales-meta">
+            <span class="sales-orders" id="sales-orders">64 orders today</span>
+            <div class="spark" id="sales-spark">
+              <i style="height:36%"></i>
+              <i style="height:52%"></i>
+              <i style="height:44%"></i>
+              <i style="height:68%"></i>
+              <i style="height:58%"></i>
+              <i style="height:76%"></i>
+              <i style="height:70%"></i>
+              <i class="live" id="spark-live" style="height:54%"></i>
+            </div>
+          </div>
+        </div>
+
+        <div class="sales-rule"></div>
+        <div class="top-label">TOP SELLERS</div>
+        <div class="sellers">
+          <div class="seller">
+            <div class="seller-row">
+              <span class="seller-name">Studio Desk Mat · Sand</span>
+              <span class="seller-qty" id="s1-qty">24 sold</span>
+              <span class="seller-rev" id="s1-rev">$1,440</span>
+            </div>
+            <div class="seller-bar"><i id="s1-bar" style="width:72%"></i></div>
+          </div>
+          <div class="seller">
+            <div class="seller-row">
+              <span class="seller-name">Aluminum Keycap Set</span>
+              <span class="seller-qty" id="s2-qty">19 sold</span>
+              <span class="seller-rev" id="s2-rev">$1,273</span>
+            </div>
+          </div>
+          <div class="seller">
+            <div class="seller-row">
+              <span class="seller-name">Braided USB-C Cable</span>
+              <span class="seller-qty">14 sold</span>
+              <span class="seller-rev">$490</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="cursor">
+      <svg viewBox="0 0 24 24"><path d="M5 2.8v16.4l4.1-4 2.8 6.4 2.7-1.2-2.8-6.3h5.7z"/></svg>
+    </div>
+  </div>
+</div>
+<script type="module" src="/src/twin.ts"></script>
+</body>
+</html>

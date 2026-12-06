@@ -1,0 +1,24 @@
+{
+  "name": "marbles-studio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "capture:2d": "node scripts/capture-2d.mjs",
+    "render": "node scripts/render-3d.mjs",
+    "audio": "node scripts/synth-audio.mjs",
+    "encode": "node scripts/encode.mjs",
+    "pipeline": "npm run build && npm run capture:2d && npm run render && npm run audio && npm run encode"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "playwright-core": "^1.50.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0"
+  }
+}

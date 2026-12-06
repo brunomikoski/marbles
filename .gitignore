@@ -16,3 +16,9 @@ spike/sandbox/out/
 
 # Local secrets and account details; .env.example lists the names
 .env.local
+
+# 3D video studio build & render artifacts
+studio/node_modules/
+studio/dist/
+studio/frames/
+studio/out/

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marbles Studio — 3D Stage & Optical Renderer</title>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <span>marbles studio</span>
+      <span class="tag" id="shot-tag">01 · Macro Hook</span>
+    </div>
+    <div class="seg" role="group" aria-label="Viewport view">
+      <button id="btn-cam" class="active">Camera View</button>
+      <button id="btn-stage">Stage View</button>
+    </div>
+    <div class="seg" role="group" aria-label="Cut mode">
+      <button id="btn-loop">10s Act 1</button>
+      <button id="btn-expand">11s Expand</button>
+      <button id="btn-launch" class="active">24.5s Launch</button>
+    </div>
+    <div class="top-right">
+      <span class="meta-pill">three.js · 1920x1080 · 30fps</span>
+      <button class="btn-sm" id="btn-copy">Copy shotAt()</button>
+    </div>
+  </header>
+
+  <main id="viewport-wrap">
+    <div id="viewport"></div>
+    <div id="hud-top-left">SCENE · FRAME <span id="hud-frame">000</span></div>
+    <div id="stage-labels">
+      <div class="callout cam" id="lbl-cam"><b>Film camera</b><span id="lbl-cam-sub">66mm · 1.38 out</span></div>
+      <div class="callout key" id="lbl-key"><b>Key light</b><span>Gaussian pool in shader</span></div>
+      <div class="callout" id="lbl-focus"><b>Focus</b><span>tracks target UV</span></div>
+      <div class="callout" id="lbl-win"><b>Screen slab</b><span>Marbles 2D twin · 16:9</span></div>
+    </div>
+    <div id="title-overlay"></div>
+  </main>
+
+  <aside id="inspector">
+    <div class="insp-head">
+      <span>FILM CAMERA</span>
+      <span id="insp-frame">FRAME 000</span>
+    </div>
+
+    <section>
+      <h3 class="sec-title">Lens</h3>
+      <div class="param"><label>Focal length</label><input id="s-focal" type="range" min="20" max="90" step="0.5"><span class="val drv" id="v-focal">66.0 mm</span></div>
+      <div class="param"><label>Distance</label><input id="s-dist" type="range" min="0.8" max="14" step="0.05"><span class="val drv" id="v-dist">1.38</span></div>
+      <div class="param"><label>Elevation</label><input id="s-elev" type="range" min="8" max="75" step="0.5"><span class="val drv" id="v-elev">25.5°</span></div>
+      <div class="param"><label>Azimuth</label><input id="s-azim" type="range" min="-70" max="70" step="0.5"><span class="val drv" id="v-azim">-29.0°</span></div>
+      <div class="param"><label>Roll</label><input id="s-roll" type="range" min="-15" max="15" step="0.2"><span class="val drv" id="v-roll">-4.2°</span></div>
+    </section>
+
+    <section>
+      <h3 class="sec-title">Depth of field</h3>
+      <div class="param"><label>Focus offset</label><input id="s-foff" type="range" min="-2.5" max="2.5" step="0.05"><span class="val" id="v-foff">+0.00</span></div>
+      <div class="param"><label>Blur</label><input id="s-blur" type="range" min="0" max="0.12" step="0.002"><span class="val drv" id="v-blur">0.055</span></div>
+      <div class="param"><label>Max blur</label><input id="s-maxblur" type="range" min="0" max="0.08" step="0.002"><span class="val drv" id="v-maxblur">0.045</span></div>
+    </section>
+
+    <section>
+      <h3 class="sec-title">Film &amp; Subpixels</h3>
+      <div class="param"><label>Exposure</label><input id="s-exp" type="range" min="0.6" max="2.4" step="0.02"><span class="val" id="v-exp">1.38</span></div>
+      <div class="param"><label>Bloom</label><input id="s-bloom" type="range" min="0" max="1.2" step="0.02"><span class="val" id="v-bloom">0.42</span></div>
+      <div class="param"><label>Vignette</label><input id="s-vig" type="range" min="0" max="1.0" step="0.02"><span class="val" id="v-vig">0.56</span></div>
+      <div class="param"><label>Grain</label><input id="s-grain" type="range" min="0" max="0.12" step="0.005"><span class="val" id="v-grain">0.040</span></div>
+      <div class="param"><label>Subpixels</label><input id="s-sub" type="range" min="0" max="1.0" step="0.02"><span class="val drv" id="v-sub">0.92</span></div>
+    </section>
+
+    <div class="insp-foot">
+      <span>driven by shotAt(t)</span>
+      <button class="btn-sm" id="btn-reset">Reset overrides</button>
+    </div>
+  </aside>
+
+  <footer id="timeline">
+    <div class="tl-controls">
+      <button class="btn-sm" id="btn-play">Play</button>
+      <button class="btn-sm" id="btn-prev">-1f</button>
+      <button class="btn-sm" id="btn-next">+1f</button>
+      <span class="tl-time" id="tl-time">00.00s / 16.00s</span>
+      <span class="meta-pill" style="margin-left:auto">Space: Play/Pause · Arrow keys: Step</span>
+    </div>
+    <div class="tl-track-wrap" id="tl-track">
+      <div class="tl-beats" id="tl-beats"></div>
+      <div class="tl-playhead" id="tl-playhead"></div>
+    </div>
+  </footer>
+</div>
+<script type="module" src="/src/studio.ts"></script>
+</body>
+</html>
