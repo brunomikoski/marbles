@@ -15,8 +15,9 @@ const EVENTS: [&str; 10] = [
     "Stop",
     "StopFailure",
 ];
+const VARIABLES: [&str; 4] = ["CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID"];
 const QUERY: &str =
-    "entry=$CLAUDE_CODE_ENTRYPOINT&host=$CLAUDE_CODE_HOST_SESSION_ID&attended=$CLAUDE_CODE_SESSION_ATTENDED&pid=$CLAUDE_PID";
+    "entry={{CLAUDE_CODE_ENTRYPOINT}}&host={{CLAUDE_CODE_HOST_SESSION_ID}}&attended={{CLAUDE_CODE_SESSION_ATTENDED}}&pid={{CLAUDE_PID}}";
 const ABSENT: &str = "Claude Code isn't on this PC yet. Install it, then run this setup again.";
 const ANTIGRAVITY: &str = "marbles";
 const ANTIGRAVITY_EVENTS: [&str; 6] = ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "PostInvocation", "Stop"];
@@ -338,19 +339,25 @@ pub fn connect(settings: &mut Value, port: u16) -> Option<StatusLine> {
     Some(StatusLine::Ours)
 }
 
+// Claude Code runs these in Git Bash, or in PowerShell where Git Bash is missing. One command works in both:
+// curl reads the variables itself, and single quotes, `-o NUL` and `exit 0` mean the same in either shell.
+fn post(port: u16, route: &str, seconds: u32, output: &str) -> String {
+    let variables: String = VARIABLES.iter().map(|name| format!(" --variable '%{name}='")).collect();
+    format!(
+        "curl.exe -s{output} -m {seconds}{variables} --expand-url 'http://127.0.0.1:{port}/claude/{route}?{QUERY}' --data-binary '@-'; exit 0"
+    )
+}
+
 fn event_hook(port: u16) -> Value {
-    let command = format!("curl -s -m 2 --data-binary @- \"http://127.0.0.1:{port}/claude/event?{QUERY}\" >/dev/null 2>&1 || true");
-    json!({ "type": "command", "command": command, "async": true, "timeout": 5 })
+    json!({ "type": "command", "command": post(port, "event", 2, " -o NUL"), "async": true, "timeout": 5 })
 }
 
 fn ask_hook(port: u16) -> Value {
-    let command = format!("curl -s -m 590 --data-binary @- \"http://127.0.0.1:{port}/claude/ask?{QUERY}\" 2>/dev/null || true");
-    json!({ "type": "command", "command": command, "timeout": 600 })
+    json!({ "type": "command", "command": post(port, "ask", 590, ""), "timeout": 600 })
 }
 
 fn status_line(port: u16) -> Value {
-    let command = format!("curl -s -m 1 --data-binary @- \"http://127.0.0.1:{port}/claude/status?{QUERY}\"");
-    json!({ "type": "command", "command": command })
+    json!({ "type": "command", "command": post(port, "status", 1, "") })
 }
 
 #[cfg(test)]
@@ -358,8 +365,9 @@ mod tests {
     use super::*;
 
     const PORT: u16 = 47821;
-    const BADA_EVENT: &str = "curl -s -m 2 --data-binary @- \"http://127.0.0.1:47821/claude/event?entry=$CLAUDE_CODE_ENTRYPOINT&host=$CLAUDE_CODE_HOST_SESSION_ID&attended=$CLAUDE_CODE_SESSION_ATTENDED&pid=$CLAUDE_PID\" >/dev/null 2>&1 || true";
-    const BADA_ASK: &str = "curl -s -m 590 --data-binary @- \"http://127.0.0.1:47821/claude/ask?entry=$CLAUDE_CODE_ENTRYPOINT&host=$CLAUDE_CODE_HOST_SESSION_ID&attended=$CLAUDE_CODE_SESSION_ATTENDED&pid=$CLAUDE_PID\" 2>/dev/null || true";
+    const BADA_EVENT: &str = "curl.exe -s -o NUL -m 2 --variable '%CLAUDE_CODE_ENTRYPOINT=' --variable '%CLAUDE_CODE_HOST_SESSION_ID=' --variable '%CLAUDE_CODE_SESSION_ATTENDED=' --variable '%CLAUDE_PID=' --expand-url 'http://127.0.0.1:47821/claude/event?entry={{CLAUDE_CODE_ENTRYPOINT}}&host={{CLAUDE_CODE_HOST_SESSION_ID}}&attended={{CLAUDE_CODE_SESSION_ATTENDED}}&pid={{CLAUDE_PID}}' --data-binary '@-'; exit 0";
+    const BADA_ASK: &str = "curl.exe -s -m 590 --variable '%CLAUDE_CODE_ENTRYPOINT=' --variable '%CLAUDE_CODE_HOST_SESSION_ID=' --variable '%CLAUDE_CODE_SESSION_ATTENDED=' --variable '%CLAUDE_PID=' --expand-url 'http://127.0.0.1:47821/claude/ask?entry={{CLAUDE_CODE_ENTRYPOINT}}&host={{CLAUDE_CODE_HOST_SESSION_ID}}&attended={{CLAUDE_CODE_SESSION_ATTENDED}}&pid={{CLAUDE_PID}}' --data-binary '@-'; exit 0";
+    const POSIX_EVENT: &str = "curl -s -m 2 --data-binary @- \"http://127.0.0.1:47821/claude/event?entry=$CLAUDE_CODE_ENTRYPOINT&host=$CLAUDE_CODE_HOST_SESSION_ID&attended=$CLAUDE_CODE_SESSION_ATTENDED&pid=$CLAUDE_PID\" >/dev/null 2>&1 || true";
     const GALLEON: &str = "curl -s http://127.0.0.1:39113/hook";
 
     fn commands(settings: &Value, event: &str) -> Vec<String> {
@@ -417,9 +425,11 @@ mod tests {
     #[test]
     fn an_older_version_of_our_hooks_is_replaced_in_place() {
         let old = "curl -s -m 2 --data-binary @- http://127.0.0.1:47821/claude/event >/dev/null 2>&1 || true";
-        let mut settings = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": old, "async": true }] }] } });
-        connect(&mut settings, PORT);
-        assert_eq!(commands(&settings, "Stop"), [BADA_EVENT]);
+        for old in [old, POSIX_EVENT] {
+            let mut settings = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": old, "async": true }] }] } });
+            connect(&mut settings, PORT);
+            assert_eq!(commands(&settings, "Stop"), [BADA_EVENT], "{old}");
+        }
     }
 
     #[test]
@@ -472,14 +482,16 @@ mod tests {
     #[test]
     fn an_older_version_of_our_hooks_counts_as_missing() {
         let old = "curl -s -m 2 --data-binary @- http://127.0.0.1:47821/claude/event >/dev/null 2>&1 || true";
-        let mut settings = json!({});
-        connect(&mut settings, PORT);
-        for groups in settings["hooks"].as_object_mut().unwrap().values_mut() {
-            for group in groups.as_array_mut().unwrap() {
-                group["hooks"][0]["command"] = json!(old);
+        for old in [old, POSIX_EVENT] {
+            let mut settings = json!({});
+            connect(&mut settings, PORT);
+            for groups in settings["hooks"].as_object_mut().unwrap().values_mut() {
+                for group in groups.as_array_mut().unwrap() {
+                    group["hooks"][0]["command"] = json!(old);
+                }
             }
+            assert!(!hooked(&settings, PORT), "{old}");
         }
-        assert!(!hooked(&settings, PORT));
     }
 
     #[test]

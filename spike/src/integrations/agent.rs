@@ -25,7 +25,6 @@ pub(crate) const LIT: Duration = Duration::from_secs(8);
 pub(crate) const KEPT: Duration = Duration::from_secs(30 * 60);
 pub const BACKGROUND: Duration = Duration::from_secs(30 * 60);
 const MINUTE: u64 = 60;
-const LIVENESS: Duration = Duration::from_secs(30);
 const SNAPSHOT_FRESH: u64 = 20 * 60;
 const LIMIT_KEY: &str = "limit";
 const ASK_LIMIT: usize = 160;
@@ -1043,6 +1042,14 @@ impl<T: Tool> Integration for Agents<T> {
         self.face.apps.iter().find_map(|app| process::app_window(app))
     }
 
+    fn pids(&self) -> Vec<u32> {
+        let mut pids: Vec<u32> =
+            self.sessions.values().filter(|session| session.pid != 0 && session.live()).map(|session| session.pid).collect();
+        pids.sort_unstable();
+        pids.dedup();
+        pids
+    }
+
     fn open(&mut self, key: &str, _: Instant) -> Action {
         let Some(session) = self.sessions.get_mut(key) else {
             return Action::None;
@@ -1125,10 +1132,6 @@ impl<T: Tool> Integration for Agents<T> {
                 }
             }
             waits.extend(session.behind(now).map(|job| (job.since + job.limit).saturating_duration_since(now)));
-            let watched = session.occupied(now) || !session.asking.is_empty() || session.question.is_some();
-            if watched && session.pid != 0 {
-                waits.push(LIVENESS);
-            }
         }
         let epoch = clock::epoch();
         let resets = self.live_windows().map(|w| Duration::from_secs(w.resets - epoch + 1));

@@ -293,6 +293,12 @@ fn hook(claude: &mut Claude, event: &Value, meta: &Meta, now: Instant) {
         return;
     };
     if name == "SessionEnd" {
+        // Claude Code waits for SessionEnd hooks but drops a pending async Stop hook as a headless run shuts down,
+        // and a hook run by PowerShell starts too slowly to beat it.
+        if let Some(session) = claude.sessions.get_mut(id).filter(|session| session.routine() && session.working()) {
+            land(session);
+            session.finish(now, None);
+        }
         if !claude.sessions.get(id).is_some_and(Session::ran) {
             claude.sessions.remove(id);
         }
@@ -809,6 +815,15 @@ mod tests {
         assert!(item.activity.as_deref().is_some_and(|how| how.ends_with("Click to open the run.")));
         assert_eq!(claude.open("s1", Instant::now()), Action::Open("claude://code/continue?session=local_test".into()));
         assert!(claude.items(Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn a_routine_whose_stop_never_came_shows_it_ran_once_the_session_ends() {
+        let mut claude = Claude::default();
+        event(&mut claude, routine_prompt());
+        event(&mut claude, hook("SessionEnd", json!({})));
+        let item = only(&claude);
+        assert!(texts(&item)[1].starts_with("ran "), "{:?}", texts(&item));
     }
 
     #[test]

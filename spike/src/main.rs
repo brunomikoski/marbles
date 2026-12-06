@@ -684,6 +684,7 @@ impl App {
             self.presence.follow(watched(&self.sources));
             self.adopt(&before)?;
         }
+        self.presence.track(pids(&self.sources));
         if self.merging(pushed, other, now) {
             return Ok(());
         }
@@ -1387,6 +1388,10 @@ fn watched(sources: &[Box<dyn Integration>]) -> Vec<String> {
     names
 }
 
+fn pids(sources: &[Box<dyn Integration>]) -> Vec<u32> {
+    sources.iter().flat_map(|source| source.pids()).collect()
+}
+
 fn pick_start() -> Option<String> {
     std::env::args().skip(1).find_map(|arg| match arg.as_str() {
         "demo" => Some("demo".to_string()),
@@ -1747,7 +1752,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         PRESENCE_MSG => {
             with_app(|app| {
                 app.presence.scan();
-                note!("an app with an island closed; running now: {:?}", app.presence.names());
+                app.presence.track(pids(&app.sources));
+                note!("an app or session with an island closed; apps running now: {:?}", app.presence.names());
                 app.refresh()
             });
             return LRESULT(0);
@@ -2146,7 +2152,8 @@ fn run() -> Result<()> {
         );
     }
     let hooks = hook_bar(&rails[0].bar);
-    let presence = Presence::new(hwnd, watched);
+    let mut presence = Presence::new(hwnd, watched);
+    presence.track(pids(&sources));
     let detected = catalog::detect_installed(|exe| presence.running(exe));
     let first_run = saved[settings::DOCK]["lanes"].is_null() && saved[settings::DOCK]["groups"].is_null();
     if !gated && auto_detect && first_run && std::env::var("SMART_DOCK_PORT").is_err() {

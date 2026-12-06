@@ -584,6 +584,7 @@ impl CodexScript {
         body["id"] = json!(Self::KEY);
         body["cwd"] = json!("D:\\Projects\\Personal\\match-defense");
         body["desktop"] = json!(true);
+        body["pid"] = json!(app());
         vec![("event".to_string(), body)]
     }
 }
@@ -716,9 +717,7 @@ fn codex_matches_claude_code_but_for_its_gaps() {
             "a question is answered from the island",
             "several questions and a multi-select are answered from the island",
             "a permission is answered from the island",
-            "a session leaves once its app closes",
-            "a failure shows red",
-            "a resting click brings the session forward"
+            "a failure shows red"
         ]
     );
 }

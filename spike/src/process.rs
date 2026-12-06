@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::mem::size_of;
+use std::path::Path;
 use std::time::Duration;
 
-use windows::core::{Result, BOOL, BSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, STILL_ACTIVE};
+use windows::core::{Result, BOOL, BSTR, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, HWND, LPARAM, RECT, STILL_ACTIVE};
 use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_CONNECTIONS,
 };
@@ -11,6 +12,9 @@ use windows::Win32::Networking::WinSock::AF_INET;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::RestartManager::{
+    RmEndSession, RmGetList, RmRegisterResources, RmStartSession, CCH_RM_SESSION_KEY, RM_PROCESS_INFO,
 };
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -81,6 +85,43 @@ fn connection_owner(from: u16, to: u16) -> Option<u32> {
         return rows.iter().find(|row| port(row.dwLocalPort) == from && port(row.dwRemotePort) == to).map(|row| row.dwOwningPid);
     }
     None
+}
+
+pub fn holders(path: &Path) -> Vec<u32> {
+    let mut session = 0u32;
+    let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+    if unsafe { RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())) } != ERROR_SUCCESS {
+        return Vec::new();
+    }
+    let found = registered_holders(session, path);
+    unsafe {
+        let _ = RmEndSession(session);
+    }
+    found
+}
+
+fn registered_holders(session: u32, path: &Path) -> Vec<u32> {
+    let name = HSTRING::from(path.as_os_str());
+    if unsafe { RmRegisterResources(session, Some(&[PCWSTR(name.as_ptr())]), None, None) } != ERROR_SUCCESS {
+        return Vec::new();
+    }
+    let mut needed = 0u32;
+    for _ in 0..TABLE_TRIES {
+        let mut found = vec![RM_PROCESS_INFO::default(); needed as usize];
+        let mut count = needed;
+        let mut reasons = 0u32;
+        let pointer = (!found.is_empty()).then_some(found.as_mut_ptr());
+        let read = unsafe { RmGetList(session, &mut needed, &mut count, pointer, &mut reasons) };
+        if read == ERROR_MORE_DATA {
+            continue;
+        }
+        if read != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        found.truncate(count as usize);
+        return found.iter().map(|info| info.Process.dwProcessId).collect();
+    }
+    Vec::new()
 }
 
 pub fn alive(pid: u32) -> bool {

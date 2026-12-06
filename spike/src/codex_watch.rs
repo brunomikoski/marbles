@@ -1,4 +1,5 @@
 use crate::inbox::Post;
+use crate::process;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -15,6 +16,7 @@ const INDEX_TAIL: u64 = 64 << 10;
 const TURNS: [&str; 3] = ["task_started", "task_complete", "turn_aborted"];
 const ITEMS: [&str; 5] = ["CommandExecution", "FileChange", "McpToolCall", "WebSearch", "ImageView"];
 const HEAVY: [&str; 5] = ["aggregated_output", "result", "stdout", "stderr", "content"];
+const WRITER: &str = "codex.exe";
 
 #[derive(Default)]
 struct FileState {
@@ -24,6 +26,7 @@ struct FileState {
     cwd: String,
     desktop: bool,
     excluded: bool,
+    pid: u32,
 }
 
 pub fn watch(post: Post) {
@@ -167,6 +170,14 @@ fn read_new(path: &Path, index: &Path, state: &mut FileState) -> Vec<Value> {
         }
         events.push(turn(state, "item", slim(&payload["item"])));
     }
+    if !events.is_empty() && (state.pid == 0 || !process::alive(state.pid)) {
+        state.pid = writer(path).unwrap_or(0);
+    }
+    if state.pid != 0 {
+        for event in &mut events {
+            event["pid"] = json!(state.pid);
+        }
+    }
     if events.iter().any(|event| event["event"] != "item") {
         if let Some(title) = title(index, &state.id) {
             for event in &mut events {
@@ -180,6 +191,11 @@ fn read_new(path: &Path, index: &Path, state: &mut FileState) -> Vec<Value> {
 
 fn turn(state: &FileState, kind: &str, msg: Value) -> Value {
     json!({"id":state.id, "cwd":state.cwd, "desktop":state.desktop, "event":kind, "msg":msg})
+}
+
+fn writer(path: &Path) -> Option<u32> {
+    let ours = std::process::id();
+    process::holders(path).into_iter().filter(|pid| *pid != ours).find(|pid| process::image(*pid).as_deref() == Some(WRITER))
 }
 
 fn slim(item: &Value) -> Value {

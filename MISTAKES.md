@@ -74,3 +74,8 @@ Windows 11 slides the taskbar's buttons for up to 700 ms after its last event. R
 ## A fixture sends only what the real tool sends
 
 The Antigravity tests posted `event?pid=`, which the real hook never sends, so they passed while every real session had pid 0 and stayed on the marble after Antigravity closed. A hook that cannot name its process is traced through its connection instead (`Reply::caller`).
+
+## Claude Code drops an async hook that is still starting when a headless run ends
+
+Without Git Bash, Claude Code runs hooks in PowerShell, which takes about 400 ms to start. A headless run's async `Stop` hook then never posts, while `SessionEnd`, which Claude Code waits for, always does, so a routine still working at `SessionEnd` counts as finished. Test hook commands under both shells (`"shell": "powershell"` and `"bash"`).
+

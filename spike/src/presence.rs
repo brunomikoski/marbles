@@ -48,11 +48,12 @@ pub struct Presence {
     hwnd: HWND,
     names: Vec<String>,
     watches: Vec<Watch>,
+    sessions: Vec<(u32, Exit)>,
 }
 
 impl Presence {
     pub fn new(hwnd: HWND, names: Vec<String>) -> Self {
-        let mut presence = Self { hwnd, names, watches: Vec::new() };
+        let mut presence = Self { hwnd, names, watches: Vec::new(), sessions: Vec::new() };
         presence.scan();
         presence
     }
@@ -91,6 +92,19 @@ impl Presence {
                 continue;
             }
             self.watch(pid, name);
+        }
+    }
+
+    pub fn track(&mut self, pids: Vec<u32>) {
+        self.sessions.retain(|(pid, _)| pids.contains(pid));
+        for pid in pids {
+            if self.sessions.iter().any(|(watched, _)| *watched == pid) {
+                continue;
+            }
+            let Some(exit) = on_exit(self.hwnd, pid, Some(exited)) else {
+                continue;
+            };
+            self.sessions.push((pid, exit));
         }
     }
 

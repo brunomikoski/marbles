@@ -2287,18 +2287,18 @@ fn a_real_claude_code_run_goes_from_working_to_done() {
 
 #[test]
 #[ignore = "runs the real Codex CLI on this desktop; run with --include-ignored"]
-fn a_real_codex_run_goes_from_working_to_done() {
+fn a_real_codex_run_works_then_leaves_when_the_cli_exits() {
     let dock = Dock::start();
     assert_eq!(dock.run(&["pick", "show:codex"]).code, 0);
     assert_eq!(dock.run(&["pick", "pin:codex"]).code, 0);
     assert_eq!(dock.run(&["card", "open", "codex"]).code, 0);
-    assert_eq!(dock.run(&["card", "close"]).code, 0, "a shut card keeps Codex in focus without seeing the finished row away");
+    assert_eq!(dock.run(&["card", "close"]).code, 0);
     let check = RealRun::new("codex");
     let mut codex = Command::new(codex_cli());
     codex.args(["exec", "--skip-git-repo-check", "Reply with the single word ok. Run no commands."]);
-    let row = check.run(&dock, codex, "done");
-    assert_eq!(row["source"], "CLI");
-    assert_eq!(row["status"]["tone"], "Success");
+    let (_, working) = check.watch(&dock, codex);
+    assert_eq!(working["source"], "CLI");
+    dock.within("the row to leave once the CLI has exited", Duration::from_secs(15), |state| check.row(state).is_null());
 }
 
 const AGY_INBOX: &str = "127.0.0.1:47821/antigravity/";
@@ -2347,6 +2347,40 @@ fn real_claude(prompt: &str, settings: &std::path::Path) -> Command {
     }
     claude.args(["-p", prompt, "--model", "haiku", "--setting-sources", "project", "--settings"]).arg(settings);
     claude
+}
+
+fn fresh_claude_hooks(shell: &str) -> Value {
+    let home = tempfile::TempDir::new().unwrap();
+    let config = home.path().join(".claude");
+    std::fs::create_dir_all(&config).unwrap();
+    let mut setup = Command::new(env!("CARGO_BIN_EXE_marbles-cli"));
+    let ran = setup.arg("setup").env("SMART_DOCK_PORT", PORT.as_str()).env("CLAUDE_CONFIG_DIR", &config).output().unwrap();
+    assert!(ran.status.success(), "marbles-cli setup failed: {}", String::from_utf8_lossy(&ran.stdout));
+    let settings: Value = serde_json::from_str(&std::fs::read_to_string(config.join("settings.json")).unwrap()).unwrap();
+    let mut hooks = settings["hooks"].clone();
+    for groups in hooks.as_object_mut().unwrap().values_mut() {
+        for group in groups.as_array_mut().unwrap() {
+            for hook in group["hooks"].as_array_mut().unwrap() {
+                hook["shell"] = json!(shell);
+            }
+        }
+    }
+    hooks
+}
+
+#[test]
+#[ignore = "runs the real Claude Code CLI on this desktop; run with --include-ignored"]
+fn a_real_claude_code_run_reaches_the_dock_whether_powershell_or_git_bash_runs_its_hooks() {
+    let dock = Dock::start();
+    for shell in ["powershell", "bash"] {
+        let check = RealRun::new(&format!("claude-{shell}"));
+        std::fs::write(check.folder.join("note.txt"), "marbles").unwrap();
+        let settings = check.folder.join("hooks.json");
+        std::fs::write(&settings, json!({ "hooks": fresh_claude_hooks(shell) }).to_string()).unwrap();
+        let claude = real_claude("Read note.txt and reply with its contents only.", &settings);
+        let row = check.run(&dock, claude, "ran ");
+        assert_eq!(row["source"], "Routine", "{shell}: the hook passed Claude Code's variables, so a headless run reads as unattended");
+    }
 }
 
 const ROUTE_CLAUDE: &str = "agent/claude-code";

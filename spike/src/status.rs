@@ -475,6 +475,9 @@ pub trait Integration {
     fn front(&self) -> Option<u32> {
         self.apps().into_iter().find_map(process::app_window)
     }
+    fn pids(&self) -> Vec<u32> {
+        Vec::new()
+    }
     fn wake(&self, now: Instant) -> Option<Duration>;
     fn backdate(&mut self, _: Duration, _: Instant) {}
     fn hint(&mut self, _: Option<String>) {}

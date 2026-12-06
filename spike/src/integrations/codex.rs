@@ -29,6 +29,7 @@ impl Tool for Rollouts {
     const APPS: &'static [&'static str] = &[APP];
     const SOURCES: &'static [&'static str] = &[DESKTOP, CLI];
     const INK: Rgba = COLOR;
+    const NEEDS_PID: bool = true;
 
     fn logo() -> Arc<Icon> {
         LOGO.clone()
@@ -44,6 +45,9 @@ impl Tool for Rollouts {
     fn open(key: &str, session: &Session<Self>) -> Action {
         if session.source == DESKTOP && valid_id(key) {
             return Action::Open(format!("codex://threads/{key}"));
+        }
+        if session.pid != 0 {
+            return Action::Focus(session.pid);
         }
         process::window_pid(APP).map(Action::Focus).unwrap_or(Action::None)
     }
@@ -73,6 +77,9 @@ fn hear(codex: &mut Codex, event: &Value, now: Instant) {
         true => DESKTOP,
         false => CLI,
     };
+    if let Some(pid) = event["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).filter(|pid| *pid != 0) {
+        session.pid = pid;
+    }
     if let Some(title) = event["title"].as_str().map(str::trim).filter(|title| !title.is_empty()) {
         session.title = title.to_string();
     }
