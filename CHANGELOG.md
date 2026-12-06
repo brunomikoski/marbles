@@ -4,6 +4,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.5] - 2026-12-06
+
 ### Added
 
 - Custom marbles you build with your AI now support rich card sections: `hero` (a featured KPI with an optional badge and animated mini bar sparkline), `bars` (a ranked list with animated fill bars and counts), and `notes` (compact clickable bullet lines for headlines or digests).
