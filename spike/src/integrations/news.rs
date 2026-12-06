@@ -428,8 +428,8 @@ mod tests {
     }
 
     #[test]
-    fn the_unreleased_changelog_triggers_the_rich_cards_showcase() {
-        let news = News::new("Unreleased", update::CHANGELOG);
+    fn the_release_that_ships_rich_cards_triggers_their_showcase() {
+        let news = News::new("0.1.0-dev.5", update::CHANGELOG);
         assert_eq!(news.sections(Instant::now()).len(), 4);
     }
 
