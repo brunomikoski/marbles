@@ -150,7 +150,7 @@ ${desk}
 ${command(line)}
 <ol class="steps">
 <li>When it's done, the <b>Sign in to Marbles</b> card rises from your taskbar. Pick <b>Sign in with Google</b> and allow calendar access to see your meetings, or <b>Sign in with email</b> and use the password you set from your invite's link. In Do Not Disturb or Focus the card waits: click the Sign in to Marbles marble.</li>
-<li>Your first marbles grow in: the AI tools found on your PC, your calendar, what's playing, Feedback and <b>Make it yours</b>. Add World clock and Markets from the right-click menu, Show.</li>
+<li>Your first marbles grow in: the AI tools found on your PC, your calendar, what's playing, Feedback and <b>Make it yours</b>. Add World clock, Weather and Markets from the right-click menu, Show.</li>
 </ol>
 <p class="say">Rather download it? <a href="/download">Download the installer</a> and run <b>Marbles-win-Setup.exe</b>. If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>: Marbles isn't signed with a certificate yet during the beta.</p>
 <h3>Use Claude Code?</h3>

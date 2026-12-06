@@ -4,14 +4,17 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.6] - 2026-12-06
+
 ### Added
 
-- Custom marbles now support `meters` (quota and budget bars), `strip` (pill-bar history for uptime, streaks, or activity), `pages` (switchable card views with the header arrows or scroll wheel), smooth `"line"` sparklines on `hero`, and balanced 2×2 layouts for 4 `tiles`. Static tiles without an `open` link no longer show a hover highlight, and the Marbles AI skill now teaches widget-design craft so AI-built marbles look sharp out of the box.
 - Weather marble: a native, GPU-animated weather widget with Open-Meteo by default (no API key needed) and configurable OpenWeather or WeatherAPI free keys, automatic IP location or 45+ searchable cities and custom coordinates, a compact animated taskbar badge, and an expanded forecast card with an atmospheric hero scene, key metrics, hourly temperature curve, and 5-day thermal range bars.
+- Custom marbles now support `meters` (quota and budget bars), `strip` (pill-bar history for uptime, streaks, or activity), `pages` (switchable card views with the header arrows or scroll wheel), smooth `"line"` sparklines on `hero`, and balanced 2×2 layouts for 4 `tiles`. Static tiles without an `open` link no longer show a hover highlight, and the Marbles AI skill now teaches widget-design craft so AI-built marbles look sharp out of the box.
 - Async marbles (Markets, Calendar, Weather, and custom marbles with a refresh script) now show a thin, faint arc circling their capsule while an update runs, including after "Refresh now" in economy mode and "Check now" in Settings. In economy mode, a marble that updates shows at full brightness at once while the others stay faded, then eases back when it is done.
 
 ### Fixed
 
+- `marbles-cli` (and the AI clients that use it) gets its answer at once when a call starts a marble's refresh script. Before, it waited until the script ended and then failed with "connection forcibly closed".
 - Performance improvements: fixed idle wake loops after sending feedback or crash reports and for closed AI sessions, stopped hidden animation loops and released card/popup visuals when fullscreen or closed, cut redundant Claude transcript disk reads and Calendar idle wakeups, and kept Google token refreshes from blocking the UI thread.
 
 - A closing card always sinks back into its own marble. Before, pointing at another marble while it sank pulled it sideways towards that one.
