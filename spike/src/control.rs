@@ -110,6 +110,9 @@ impl App {
             };
             rail = found;
         }
+        if !self.rails[rail].read {
+            return Ok(Err("the dock is still reading that taskbar: try again in a moment".into()));
+        }
         let before = self.spot(&id).cloned();
         let spot = Spot { bar: self.rails[rail].bar.id.clone(), from_end: x.starts_with('-'), offset: offset.abs() };
         self.set_spot(&id, Some(spot.clone()));
@@ -117,7 +120,7 @@ impl App {
             self.keep();
             return Ok(Ok(()));
         };
-        self.rails[rail].scan(&self.scanner)?;
+        self.look(rail);
         self.rehome()?;
         let bar = &self.rails[rail].bar;
         let size = self.lanes[lane].seat.map_or(self.rails[rail].capsule, |seat| seat.length);
@@ -300,11 +303,10 @@ impl App {
             .iter()
             .map(|rail| {
                 let bar = rail.bar.rect().unwrap_or_default();
-                let free: Vec<Value> = rail
-                    .open_spans()
-                    .iter()
-                    .map(|(start, end)| rect(rail.bar.place(&bar, *start as i32, (*end - *start) as i32)))
-                    .collect();
+                let free: Option<Vec<Value>> = rail.read.then(|| {
+                    let spans = rail.open_spans();
+                    spans.iter().map(|(start, end)| rect(rail.bar.place(&bar, *start as i32, (*end - *start) as i32))).collect()
+                });
                 json!({
                     "id": rail.bar.id,
                     "rect": rect(bar),

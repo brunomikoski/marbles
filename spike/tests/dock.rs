@@ -176,6 +176,8 @@ impl Dock {
             assert!(Instant::now() < deadline, "the test dock did not answer within 10 s");
             thread::sleep(Duration::from_millis(100));
         }
+        let read = |s: &Value| s["bars"].as_array().is_some_and(|bars| bars.iter().all(|bar| !bar["free"].is_null()));
+        dock.wait_for("every taskbar's first reading", read);
         dock
     }
 

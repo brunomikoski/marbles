@@ -10,7 +10,7 @@ use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_LEFT, ABE_RIGHT, ABE_TOP, A
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetWindowRect, GetWindowThreadProcessId};
 
 use crate::draw::Rgba;
-use crate::gap::{Gap, Scanner};
+use crate::gap::Ask;
 
 const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 const ACCENT: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
@@ -161,11 +161,10 @@ impl Taskbar {
         }
     }
 
-    pub fn gaps(&self, scanner: &Scanner, min_len: i32) -> Result<Vec<Gap>> {
+    pub fn ask(&self, min_len: i32) -> Result<Ask> {
         let r = self.rect()?;
-        let (span, origin) = if self.horizontal() { ((r.left, r.right), r.left) } else { ((r.top, r.bottom), r.top) };
-        let found = scanner.gaps(self.hwnd, span, self.horizontal(), min_len)?;
-        Ok(found.into_iter().map(|g| Gap { start: g.start - origin, end: g.end - origin }).collect())
+        let span = if self.horizontal() { (r.left, r.right) } else { (r.top, r.bottom) };
+        Ok(Ask { taskbar: self.hwnd.0 as isize, span, horizontal: self.horizontal(), min_len })
     }
 
     pub fn place(&self, rect: &RECT, along: i32, length: i32) -> RECT {

@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
@@ -23,8 +23,8 @@ use crate::stage::{Look, Stage};
 use crate::status::{Status, Tone, TEXT_LIMIT};
 use crate::taskbar::Taskbar;
 use crate::{
-    morph, tray, App, TOP_FALLBACK_MS, TOP_RISE_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS, WATCH_SETTLE_MAX,
-    WATCH_SETTLE_MS, WATCH_TIMER,
+    morph, tray, App, TOP_FALLBACK_MS, TOP_RISE_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS, WATCH_RETRY_MAX_MS,
+    WATCH_SETTLE_MAX, WATCH_SETTLE_MS, WATCH_TIMER,
 };
 
 // One taskbar's share of the dock: the invisible window that takes the pointer over that taskbar, the stage
@@ -38,6 +38,10 @@ pub(crate) struct Rail {
     pub thickness: i32,
     pub free: Vec<Gap>,
     seen: Vec<Gap>,
+    pub read: bool,
+    sliding: bool,
+    since: Option<Instant>,
+    failures: u32,
     pub hit_rects: Vec<RECT>,
     pub shown: bool,
     pub fullscreen: bool,
@@ -66,6 +70,10 @@ impl Rail {
             capsule,
             free: Vec::new(),
             seen: Vec::new(),
+            read: false,
+            sliding: false,
+            since: None,
+            failures: 0,
             hit_rects: Vec::new(),
             shown: false,
             fullscreen: false,
@@ -98,13 +106,9 @@ impl Rail {
         Ok(true)
     }
 
-    pub fn scan(&mut self, scanner: &Scanner) -> Result<bool> {
-        Ok(self.read(scanner, true)? == Reading::Moved)
-    }
-
-    fn read(&mut self, scanner: &Scanner, last: bool) -> Result<Reading> {
-        let gaps = self.bar.gaps(scanner, self.capsule as i32 + crate::margin(&self.bar) * 2)?;
-        Ok(gap::settle(&mut self.free, &mut self.seen, gaps, last))
+    fn ask(&self, scanner: &Scanner) -> Result<()> {
+        scanner.ask(self.bar.ask(self.capsule as i32 + crate::margin(&self.bar) * 2)?);
+        Ok(())
     }
 
     // The stage draws the island and the rail only takes the pointer, so the taskbar can slip between them and
@@ -350,9 +354,10 @@ impl App {
         self.host(self.home())?;
         self.seat()?;
         tray::show(self.hwnd, NIM_MODIFY, &self.rails[0].bar);
-        for rail in &mut self.rails {
-            rail.scan(&self.scanner)?;
-            note!("layout {} edge={:?} autohide={} free={:?}", rail.bar.id, rail.bar.edge, rail.bar.autohide, rail.free);
+        for r in 0..self.rails.len() {
+            let bar = &self.rails[r].bar;
+            note!("layout {} edge={:?} autohide={}", bar.id, bar.edge, bar.autohide);
+            self.look(r);
         }
         self.place(self.statuses())
     }
@@ -402,6 +407,9 @@ impl App {
     fn homeless(&self, at: usize) -> bool {
         let lane = &self.lanes[at];
         if self.rails[lane.rail].fullscreen {
+            return false;
+        }
+        if !self.rails[lane.rail].read {
             return false;
         }
         lane.seat.is_none()
@@ -500,6 +508,13 @@ impl App {
         self.rehome()?;
         for r in 0..self.rails.len() {
             let on: Vec<usize> = (0..self.lanes.len()).filter(|&at| self.lanes[at].rail == r).collect();
+            // A stage's first fit decides whether its marbles appear at once or spring in, so it waits for the first reading.
+            if !self.rails[r].read {
+                for &at in &on {
+                    self.lanes[at].seat = None;
+                }
+                continue;
+            }
             let rail = &self.rails[r];
             let scale = rail.bar.scale;
             let capsule = rail.capsule;
@@ -713,49 +728,79 @@ impl App {
         Ok(())
     }
 
-    pub(crate) fn watch(&mut self) -> Result<()> {
+    pub(crate) fn watch(&mut self) {
         self.nudged = None;
-        let started = Instant::now();
-        let waited = started - *self.settling.get_or_insert(started);
-        let last = waited >= WATCH_SETTLE_MAX;
-        let mut changed = false;
-        let mut sliding = false;
         for r in 0..self.rails.len() {
-            if self.rails[r].fullscreen {
+            let rail = &self.rails[r];
+            if rail.fullscreen {
                 continue;
             }
-            let used = self.grab.is_some() || self.lanes.iter().any(|lane| lane.rail == r);
+            let used = rail.sliding || self.grab.is_some() || self.lanes.iter().any(|lane| lane.rail == r);
             if !used {
                 continue;
             }
-            let reading = match self.rails[r].read(&self.scanner, last) {
-                Ok(reading) => reading,
-                Err(error) if last => {
-                    note!("taskbar scan on {} failed, giving up until the taskbar moves again: {error}", self.rails[r].bar.id);
-                    continue;
-                }
+            self.look(r);
+        }
+    }
+
+    pub(crate) fn look(&mut self, r: usize) {
+        let rail = &mut self.rails[r];
+        rail.since.get_or_insert_with(Instant::now);
+        if let Err(error) = rail.ask(&self.scanner) {
+            note!("taskbar scan on {} not asked: {error}", rail.bar.id);
+            rail.sliding = false;
+            rail.since = None;
+        }
+    }
+
+    pub(crate) fn scanned(&mut self) -> Result<()> {
+        let found = self.scanner.found();
+        if found.is_empty() {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let mut changed = false;
+        let mut waits = Vec::new();
+        for found in found {
+            let Some(rail) = self.rails.iter_mut().find(|rail| rail.bar.hwnd.0 as isize == found.taskbar) else {
+                continue;
+            };
+            let gaps = match found.gaps {
+                Ok(gaps) => gaps,
                 Err(error) => {
-                    note!("taskbar scan on {} failed, trying again: {error}", self.rails[r].bar.id);
-                    Reading::Sliding
+                    // Explorer stops answering for seconds while a console window opens, so a failed read is asked again,
+                    // more slowly each time, and the wait for two readings that agree starts over once Explorer answers.
+                    rail.failures += 1;
+                    rail.since = None;
+                    rail.sliding = true;
+                    let wait = retry_ms(rail.failures);
+                    note!("taskbar scan on {} failed {} times, trying again in {wait} ms: {error}", rail.bar.id, rail.failures);
+                    waits.push(wait);
+                    continue;
                 }
             };
-            match reading {
-                Reading::Same => continue,
-                Reading::Sliding => {
-                    sliding = true;
-                    continue;
-                }
-                Reading::Moved => {}
+            rail.failures = 0;
+            let waited = rail.since.map_or(Duration::ZERO, |at| now - at);
+            let reading = gap::settle(&mut rail.free, &mut rail.seen, gaps, waited >= WATCH_SETTLE_MAX);
+            rail.sliding = reading == Reading::Sliding;
+            if rail.sliding {
+                waits.push(WATCH_SETTLE_MS);
+                continue;
             }
-            let rail = &self.rails[r];
-            let scan = started.elapsed().as_millis();
-            note!("free space on {} changed: {:?} (scan {scan} ms, settled after {} ms)", rail.bar.id, rail.free, waited.as_millis());
+            rail.since = None;
+            if !rail.read {
+                rail.read = true;
+                changed = true;
+            }
+            if reading == Reading::Same {
+                continue;
+            }
+            let took = found.took.as_millis();
+            note!("free space on {} changed: {:?} (scan {took} ms, settled after {} ms)", rail.bar.id, rail.free, waited.as_millis());
             changed = true;
         }
-        if sliding {
-            unsafe { SetTimer(Some(self.hwnd), WATCH_TIMER, WATCH_SETTLE_MS, None) };
-        } else {
-            self.settling = None;
+        if let Some(wait) = waits.into_iter().min() {
+            unsafe { SetTimer(Some(self.hwnd), WATCH_TIMER, wait, None) };
         }
         if !changed {
             return Ok(());
@@ -799,6 +844,10 @@ impl App {
     }
 }
 
+fn retry_ms(failures: u32) -> u32 {
+    WATCH_SETTLE_MS.saturating_mul(1 << failures.saturating_sub(1).min(8)).min(WATCH_RETRY_MAX_MS)
+}
+
 fn next_check(after: u32) -> u32 {
     if after == TOP_RISE_MS {
         return TOP_SOON_MS;
@@ -829,6 +878,14 @@ mod tests {
         assert_eq!(next_check(TOP_RISE_MS), TOP_SOON_MS);
         assert_eq!(next_check(TOP_SOON_MS), TOP_FALLBACK_MS);
         assert_eq!(next_check(TOP_FALLBACK_MS), TOP_FALLBACK_MS);
+    }
+
+    #[test]
+    fn a_taskbar_explorer_cannot_read_is_asked_again_ever_more_slowly_and_never_given_up() {
+        assert_eq!(retry_ms(1), WATCH_SETTLE_MS);
+        assert_eq!(retry_ms(2), WATCH_SETTLE_MS * 2);
+        assert_eq!(retry_ms(3), WATCH_SETTLE_MS * 4);
+        assert_eq!(retry_ms(40), WATCH_RETRY_MAX_MS);
     }
 
     #[test]

@@ -1,12 +1,17 @@
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
 use windows::core::{Interface, Result};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationCondition, TreeScope_Descendants,
     UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_MenuItemControlTypeId, UIA_PaneControlTypeId,
     UIA_TextControlTypeId,
 };
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
+pub const SCAN_MSG: u32 = WM_APP + 10;
 const TIMEOUT_MS: u32 = 1000;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -37,17 +42,83 @@ pub fn settle(free: &mut Vec<Gap>, seen: &mut Vec<Gap>, gaps: Vec<Gap>, last: bo
     Reading::Moved
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Ask {
+    pub taskbar: isize,
+    pub span: (i32, i32),
+    pub horizontal: bool,
+    pub min_len: i32,
+}
+
+pub struct Found {
+    pub taskbar: isize,
+    pub gaps: Result<Vec<Gap>>,
+    pub took: Duration,
+}
+
+// UI Automation waits on Explorer, so the taskbar is read on a thread of its own and the window only hears the answer.
 pub struct Scanner {
+    asks: Sender<Ask>,
+    found: Receiver<Found>,
+}
+
+impl Scanner {
+    pub fn start(window: HWND, message: u32) -> Scanner {
+        let (asks, waiting) = mpsc::channel();
+        let (answer, found) = mpsc::channel();
+        let window = window.0 as isize;
+        std::thread::spawn(move || serve(&waiting, &answer, window, message));
+        Scanner { asks, found }
+    }
+
+    pub fn ask(&self, ask: Ask) {
+        let _ = self.asks.send(ask);
+    }
+
+    pub fn found(&self) -> Vec<Found> {
+        self.found.try_iter().collect()
+    }
+}
+
+fn serve(waiting: &Receiver<Ask>, answer: &Sender<Found>, window: isize, message: u32) {
+    let reader = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().and_then(|()| Reader::new());
+    while let Ok(first) = waiting.recv() {
+        for ask in latest(std::iter::once(first).chain(waiting.try_iter())) {
+            let started = Instant::now();
+            let gaps = match &reader {
+                Ok(reader) => reader.gaps(ask),
+                Err(error) => Err(error.clone()),
+            };
+            if answer.send(Found { taskbar: ask.taskbar, gaps, took: started.elapsed() }).is_err() {
+                return;
+            }
+            unsafe {
+                let _ = PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
+fn latest(asks: impl IntoIterator<Item = Ask>) -> Vec<Ask> {
+    let mut kept: Vec<Ask> = Vec::new();
+    for ask in asks {
+        kept.retain(|old| old.taskbar != ask.taskbar);
+        kept.push(ask);
+    }
+    kept
+}
+
+struct Reader {
     uia: IUIAutomation,
     cache: IUIAutomationCacheRequest,
     any: IUIAutomationCondition,
 }
 
-impl Scanner {
-    pub fn new() -> Result<Scanner> {
+impl Reader {
+    fn new() -> Result<Reader> {
         unsafe {
             let uia: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
-            // A busy Explorer otherwise holds the dock's window thread for UI Automation's default 20 s.
+            // A busy Explorer otherwise holds a reading for UI Automation's default 20 s, long after the taskbar moved on.
             let timed = uia.cast::<IUIAutomation2>()?;
             timed.SetConnectionTimeout(TIMEOUT_MS)?;
             timed.SetTransactionTimeout(TIMEOUT_MS)?;
@@ -55,12 +126,15 @@ impl Scanner {
             cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
             cache.AddProperty(UIA_ControlTypePropertyId)?;
             let any = uia.CreateTrueCondition()?;
-            Ok(Scanner { uia, cache, any })
+            Ok(Reader { uia, cache, any })
         }
     }
 
-    pub fn gaps(&self, taskbar: HWND, span: (i32, i32), horizontal: bool, min_len: i32) -> Result<Vec<Gap>> {
-        Ok(between(&self.occupied(taskbar, horizontal, span.1 - span.0)?, span, min_len))
+    fn gaps(&self, ask: Ask) -> Result<Vec<Gap>> {
+        let (start, end) = ask.span;
+        let occupied = self.occupied(HWND(ask.taskbar as _), ask.horizontal, end - start)?;
+        let gaps = between(&occupied, ask.span, ask.min_len);
+        Ok(gaps.into_iter().map(|gap| Gap { start: gap.start - start, end: gap.end - start }).collect())
     }
 
     fn occupied(&self, taskbar: HWND, horizontal: bool, length: i32) -> Result<Vec<(i32, i32)>> {
@@ -140,5 +214,11 @@ mod tests {
         assert_eq!(settle(&mut free, &mut seen, after.clone(), false), Reading::Same);
         assert_eq!(settle(&mut free, &mut seen, sliding.clone(), true), Reading::Moved, "out of time, the last reading counts");
         assert_eq!(free, sliding);
+    }
+
+    #[test]
+    fn a_taskbar_asked_again_before_its_turn_is_read_once_as_last_asked() {
+        let ask = |taskbar, min_len| Ask { taskbar, span: (0, 3840), horizontal: true, min_len };
+        assert_eq!(latest([ask(1, 64), ask(2, 64), ask(1, 80), ask(1, 96)]), [ask(2, 64), ask(1, 96)]);
     }
 }

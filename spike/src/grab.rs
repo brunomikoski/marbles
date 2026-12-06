@@ -136,7 +136,7 @@ impl App {
         grab.slot = None;
         self.rails[from].stage.near(None);
         self.rails[from].stage.lift(None);
-        self.rails[target].scan(&self.scanner)?;
+        self.look(target);
         self.rehome()?;
         self.rails[target].stage.lift(Some(&key));
         note!("{key} carried to the taskbar on {}", self.rails[target].bar.id);

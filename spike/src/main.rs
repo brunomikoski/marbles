@@ -97,7 +97,7 @@ use windows::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED;
 
 use card::{Card, Content, Hit};
 use fetch::Fetcher;
-use gap::Scanner;
+use gap::{Scanner, SCAN_MSG};
 use glass::Shared;
 use grab::Grab;
 use group::Lane;
@@ -170,6 +170,7 @@ const WATCH_QUIET_MS: u32 = 200;
 const WATCH_MAX: Duration = Duration::from_millis(1000);
 const WATCH_SETTLE_MS: u32 = 150;
 const WATCH_SETTLE_MAX: Duration = Duration::from_millis(2000);
+const WATCH_RETRY_MAX_MS: u32 = 2000;
 // The taskbar rises about 2 ms after the foreground event. Pressed to close the hidden-icons flyout, it takes
 // focus only once the button is let go, so this check catches what the focus event would leave hidden.
 const TOP_RISE_MS: u32 = 10;
@@ -325,7 +326,6 @@ struct App {
     paused: bool,
     drops: u32,
     nudged: Option<Instant>,
-    settling: Option<Instant>,
     top_after: u32,
     updater: update::Updater,
     gated: bool,
@@ -1289,7 +1289,8 @@ impl App {
             }
             WATCH_TIMER => {
                 self.stop(id);
-                self.watch()
+                self.watch();
+                Ok(())
             }
             TOP_TIMER => self.keep_on_top(),
             rest::SENSE_TIMER => {
@@ -1326,7 +1327,7 @@ impl App {
                 }
                 self.rails[rail].fullscreen = on;
                 if !on {
-                    self.watch()?;
+                    self.watch();
                 }
                 self.follow(rail)?;
                 self.sense(true)
@@ -1725,6 +1726,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with_app(App::refreshed);
             return LRESULT(0);
         }
+        SCAN_MSG => {
+            with_app(App::scanned);
+            return LRESULT(0);
+        }
         WM_WTSSESSION_CHANGE => {
             match wparam.0 as u32 {
                 WTS_SESSION_LOCK => with_app(|app| app.lock(true)),
@@ -2023,9 +2028,9 @@ fn run() -> Result<()> {
     note!("{:?}", Quiet::read());
     let comp = Compositor::new()?;
     let shared = Shared::new(&comp)?;
-    let scanner = Scanner::new()?;
 
     let hwnd = create_window(w!("IslandSpike"), Some(wndproc), None, WS_EX_NOACTIVATE)?;
+    let scanner = Scanner::start(hwnd, SCAN_MSG);
     let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None, WS_EX_NOACTIVATE)?;
 
     let signed = account::load();
@@ -2129,8 +2134,7 @@ fn run() -> Result<()> {
         if updated.is_some() || gate::relaunched() {
             rail.stage.spring_in();
         }
-        rail.scan(&scanner)?;
-        note!("taskbar {} capsule={} px free={:?}", rail.bar.id, rail.capsule, rail.free);
+        note!("taskbar {} capsule={} px", rail.bar.id, rail.capsule);
     }
     let (scale, theme) = (rails[0].bar.scale, rails[0].bar.theme);
     let painter = rails[0].painter.clone();
@@ -2231,7 +2235,6 @@ fn run() -> Result<()> {
             paused: false,
             drops: 0,
             nudged: None,
-            settling: None,
             top_after: TOP_FALLBACK_MS,
             updater: update::Updater::default(),
             gated,
@@ -2253,6 +2256,9 @@ fn run() -> Result<()> {
         note!("lock notices off: {e}");
     }
     with_app(|app| {
+        for r in 0..app.rails.len() {
+            app.look(r);
+        }
         app.learn_refreshes();
         app.arrange(plan)?;
         if app.offered.len() != offering {
