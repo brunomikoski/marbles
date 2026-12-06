@@ -9,6 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, PostM
 
 use crate::catalog::{self, CatalogEntry};
 use crate::integrations::feedback::Feedback;
+use crate::integrations::news::News;
 use crate::popup::Key;
 use crate::settings::{Choice, Field, Kind};
 use crate::sheet::{CatalogView, IslandSheet, SheetAction, SheetData, Tab, View};
@@ -109,14 +110,6 @@ fn field_entries(id: &str, field: &Field, value: &Value) -> Vec<Entry> {
             }
             vec![Entry::Sub(field.label.clone(), entries)]
         }
-        Kind::Text { .. } => {
-            let name = field.label.to_lowercase();
-            let mut out = vec![Entry::command(format!("paste:{id}:{}", field.key), format!("Paste {name}"), false)];
-            if value.is_string() {
-                out.push(Entry::command(format!("clear:{id}:{}", field.key), format!("Clear {name}"), false));
-            }
-            out
-        }
     }
 }
 
@@ -150,7 +143,9 @@ impl App {
             for field in &fields {
                 entries.extend(field_entries(source.id(), field, &values[field.key.as_str()]));
             }
-            entries.push(Entry::command(format!("do:{}:{}", source.id(), refresh::NOW), "Check now", false));
+            if values.get(refresh::KEEP).and_then(Value::as_bool) == Some(true) {
+                entries.push(Entry::command(format!("do:{}:{}", source.id(), refresh::NOW), "Check now", false));
+            }
         }
         let Some((label, _)) = keep(source) else {
             return entries;
@@ -164,66 +159,45 @@ impl App {
     }
 
     pub(crate) fn menu(&self, lane: Option<usize>) -> Vec<Entry> {
-        let members = lane.map(|lane| self.members(lane)).unwrap_or_default();
         let mut entries = Vec::new();
         if self.game_name().is_some() {
             entries.push(Entry::command("catchup".into(), "Refresh now", false));
             entries.push(Entry::Separator);
         }
-        if lane.is_some_and(|lane| !self.gear_for(lane).is_empty()) {
-            entries.push(Entry::command("gear".into(), "Settings", false));
-        }
-        entries.push(Entry::command("app-settings".into(), "Marbles Settings", false));
+        let Some(lane) = lane else {
+            entries.push(Entry::command("app-settings".into(), "Marbles Settings", false));
+            entries.push(Entry::command("pause".into(), "Pause alerts", self.paused));
+            entries.push(Entry::Separator);
+            entries.push(Entry::command("news".into(), "What's new", false));
+            let account = crate::account::load().filter(|_| !self.gated);
+            if account.is_some() {
+                entries.push(Entry::command("feedback".into(), "Send feedback", false));
+            }
+            entries.push(Entry::command("guide".into(), "How Marbles works", false));
+            if let Some(account) = account {
+                entries.push(Entry::command("signout".into(), format!("Sign out ({})", account.email), false));
+            }
+            entries.push(Entry::Separator);
+            entries.push(Entry::command("quit".into(), "Quit Marbles", false));
+            return entries;
+        };
+        let members = self.members(lane);
         if let Some(&first) = members.first() {
             let id = self.sources[first].id();
-            let others: Vec<Entry> = self
-                .sources
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| !members.contains(index))
-                .map(|(_, source)| Entry::command(format!("merge:{id}:{}", source.id()), source.title(), false))
-                .collect();
-            if !entries.is_empty() {
-                entries.push(Entry::Separator);
-            }
-            if !others.is_empty() {
-                entries.push(Entry::Sub("Merge with".into(), others));
+            let title = self.sources[first].title();
+            if !self.gear_for(lane).is_empty() {
+                let label = if members.len() > 1 { "Settings".to_string() } else { format!("{title} Settings") };
+                entries.push(Entry::command("gear".into(), label, false));
             }
             if members.len() > 1 {
                 entries.push(Entry::command(format!("split:{id}"), "Split apart", false));
             }
-            if self.spot(id).is_some() {
-                entries.push(Entry::command(format!("unplace:{id}"), "Reset position", false));
+            if !entries.is_empty() {
+                entries.push(Entry::Separator);
             }
         }
-        if !entries.is_empty() {
-            entries.push(Entry::Separator);
-        }
-        let plan = self.plan();
-        let show: Vec<Entry> = self
-            .sources
-            .iter()
-            .map(|source| {
-                let id = source.id();
-                let placed = group::of(&plan, id).is_some();
-                let shown = self.lane_of(id).is_some();
-                let mut label = source.title().to_string();
-                if placed && !shown {
-                    label.push_str(" (shows when open)");
-                }
-                Entry::command(format!("show:{id}"), label, shown)
-            })
-            .collect();
-        entries.push(Entry::Sub("Show".into(), show));
         entries.push(Entry::command("pause".into(), "Pause alerts", self.paused));
-        entries.push(Entry::command("guide".into(), "How Marbles works", false));
-        entries.push(Entry::command("log".into(), "Open log", false));
-        if let Some(account) = crate::account::load().filter(|_| !self.gated) {
-            entries.push(Entry::command("feedback".into(), "Send feedback", false));
-            entries.push(Entry::command("signout".into(), format!("Sign out ({})", account.email), false));
-        }
-        entries.push(Entry::Separator);
-        entries.push(Entry::command("quit".into(), "Quit", false));
+        entries.push(Entry::command("app-settings".into(), "Marbles Settings", false));
         entries
     }
 
@@ -234,7 +208,7 @@ impl App {
             ["set", island, field, value] => self.change(island, field, Some(value)),
             ["paste", island, field] => match clipboard(self.hwnd) {
                 Some(text) => self.paste(island, field, text),
-                None => Err(self.paste_prompt(island, field)),
+                None => Err("Copy the link first, then pick Paste again.".into()),
             },
             ["drop", island, field, at] => self.drop_entry(island, field, at),
             ["clear", island, field] => self.configure(island, field, Value::Null),
@@ -244,7 +218,7 @@ impl App {
                 Ok(())
             }
             ["app-settings"] => {
-                self.open_app_settings(Tab::Integrations)?;
+                self.open_app_settings(Tab::Integrations, self.menu_point())?;
                 Ok(())
             }
             ["merge", a, b] => self.join(a, b)?,
@@ -273,6 +247,10 @@ impl App {
             }
             ["feedback"] => {
                 self.feedback()?;
+                Ok(())
+            }
+            ["news"] => {
+                self.whats_new()?;
                 Ok(())
             }
             ["signout"] => {
@@ -329,9 +307,8 @@ impl App {
             "settings/open" => {
                 let target = query.strip_prefix("target=").unwrap_or_default();
                 match target {
-                    "" | "app" | "integrations" => self.open_app_settings(Tab::Integrations)?,
-                    "browse" => self.open_app_settings(Tab::Browse)?,
-                    "general" => self.open_app_settings(Tab::General)?,
+                    "" | "app" | "integrations" | "browse" => self.open_app_settings(Tab::Integrations, self.menu_point())?,
+                    "general" => self.open_app_settings(Tab::General, self.menu_point())?,
                     id => {
                         if self.index(id).is_none() {
                             let reason = format!("there is no island \"{id}\"");
@@ -404,7 +381,7 @@ impl App {
             .map(|index| self.sources[index].id().to_string())
             .collect();
         if members.is_empty() {
-            return self.open_app_settings(Tab::Integrations);
+            return self.open_app_settings(Tab::Integrations, self.menu_point());
         }
         self.popup.close(false);
         if !self.card.open {
@@ -434,10 +411,9 @@ impl App {
         self.sheet.open(view, &data, at, region)
     }
 
-    pub(crate) fn open_app_settings(&mut self, tab: Tab) -> Result<()> {
+    pub(crate) fn open_app_settings(&mut self, tab: Tab, at: POINT) -> Result<()> {
         self.popup.close(false);
         self.close_card()?;
-        let at = self.island_top().unwrap_or_else(cursor);
         let region = self.anchor(at)?;
         let view = View::App { tab };
         let data = self.sheet_data(&view);
@@ -464,10 +440,13 @@ impl App {
                     if !values.is_object() {
                         values = Value::Object(Default::default());
                     }
+                    let allow_now = set.get(refresh::KEEP).and_then(Value::as_bool) == Some(true);
                     for (key, value) in set {
                         values[key.as_str()] = value;
                     }
-                    commands.push((refresh::NOW.to_string(), "Check now".to_string()));
+                    if allow_now {
+                        commands.push((refresh::NOW.to_string(), "Check now".to_string()));
+                    }
                 }
                 IslandSheet {
                     id: source.id().to_string(),
@@ -489,6 +468,7 @@ impl App {
             .sources
             .iter()
             .enumerate()
+            .filter(|(_, source)| catalog::user_facing(catalog::origin_of(source.id(), &self.packages)))
             .map(|(index, source)| {
                 let id = source.id();
                 let glyph = source.idle(now).parts.into_iter().find_map(|part| match part {
@@ -512,17 +492,14 @@ impl App {
                 CatalogView { entry, glyph }
             })
             .collect();
-        let packages_dir = catalog::packages_dir()
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
-            .unwrap_or_else(|| "packages".to_string());
+        let account_email = crate::account::load().filter(|_| !self.gated).map(|a| a.email);
         SheetData {
             island,
             catalog,
             paused: self.paused,
-            auto_detect: self.auto_detect,
             login: crate::login::available().then(crate::login::on),
-            detected_count: self.detected.len(),
-            packages_dir,
+            account_email,
+            version: crate::update::VERSION,
         }
     }
 
@@ -589,27 +566,12 @@ impl App {
                 };
                 self.sync_sheet(Some(message))
             }
-            SheetAction::ToggleAutoDetect => {
-                self.auto_detect = !self.auto_detect;
-                note!("auto-detect apps: {}", self.auto_detect);
-                self.keep();
-                self.sync_sheet(None)
-            }
             SheetAction::OpenPackagesFolder => {
                 if let Some(dir) = catalog::packages_dir() {
                     let _ = std::fs::create_dir_all(&dir);
                     perform(self.hwnd, &crate::status::Action::Open(dir.to_string_lossy().to_string()));
                 }
                 Ok(())
-            }
-            SheetAction::ReloadPackages => {
-                let count = self.reload_packages()?;
-                let message = match count {
-                    0 => "Found no packages in the folder".to_string(),
-                    1 => "Loaded 1 package".to_string(),
-                    n => format!("Loaded {n} packages"),
-                };
-                self.sync_sheet(Some(message))
             }
         }
     }
@@ -657,15 +619,23 @@ impl App {
         Ok(())
     }
 
-    fn reload_packages(&mut self) -> Result<usize> {
-        let before: Vec<String> = self.sources.iter().map(|s| s.id().to_string()).collect();
-        let loaded = catalog::load_packages(&mut self.sources, Instant::now());
-        self.packages = loaded.clone();
-        self.learn_refreshes();
-        self.recall(&before);
-        self.presence.follow(crate::watched(&self.sources));
+    fn whats_new(&mut self) -> Result<()> {
+        if self.index(News::ID).is_none() {
+            let news = crate::news(&self.sources, &self.detected);
+            self.sources.push(Box::new(news));
+        }
+        if self.lane_of(News::ID).is_none() {
+            if let Err(reason) = self.show(News::ID)? {
+                note!("what's new not shown: {reason}");
+                return Ok(());
+            }
+        }
         self.refresh()?;
-        Ok(loaded.len())
+        let Some(lane) = self.lane_of(News::ID) else {
+            return Ok(());
+        };
+        self.point(lane);
+        self.open_card()
     }
 
     fn gear_anchor(&self) -> Option<POINT> {
@@ -701,7 +671,7 @@ impl App {
             return self.open_gear();
         }
         if id == "app-settings" {
-            return self.open_app_settings(Tab::Integrations);
+            return self.open_app_settings(Tab::Integrations, self.menu_point());
         }
         match self.pick(&id)? {
             Ok(()) => {
@@ -731,6 +701,13 @@ impl App {
         Ok(region)
     }
 
+    fn menu_point(&self) -> POINT {
+        if self.popup.is_open() {
+            return self.popup.at();
+        }
+        self.island_top().unwrap_or_else(cursor)
+    }
+
     fn island_top(&self) -> Option<POINT> {
         let r = self.seat_rect(self.lanes.get(self.focus)?)?;
         Some(POINT { x: (r.left + r.right) / 2, y: r.top })
@@ -747,17 +724,6 @@ impl App {
         let current = source.settings()[key].clone();
         let next = field.flip(&current, value).ok_or_else(|| format!("\"{key}\" cannot be changed that way"))?;
         self.configure(island, key, next)
-    }
-
-    fn paste_prompt(&self, island: &str, key: &str) -> String {
-        let is_text = self
-            .index(island)
-            .and_then(|index| self.sources[index].fields().into_iter().find(|f| f.key == key))
-            .is_some_and(|field| matches!(field.kind, Kind::Text { .. }));
-        if is_text {
-            return "Copy a value first, then pick Paste again.".into();
-        }
-        "Copy the link first, then pick Paste again.".into()
     }
 
     fn paste(&mut self, island: &str, key: &str, text: String) -> std::result::Result<(), String> {
@@ -815,7 +781,12 @@ pub fn cursor() -> POINT {
 }
 
 fn hands_off(id: &str) -> bool {
-    id == "log" || id == "guide" || (id.starts_with("do:") && id != "do:weather:refresh")
+    id == "log"
+        || id == "guide"
+        || id == "feedback"
+        || id == "news"
+        || id == "signout"
+        || (id.starts_with("do:") && id != "do:weather:refresh")
 }
 
 pub fn copy(hwnd: HWND, text: &str) -> bool {
@@ -897,17 +868,13 @@ mod tests {
         let mut all = Vec::new();
         ids(&entries, &mut all);
         assert!(all.contains(&"set:clocks:cities:lisbon".to_string()));
-        assert!(all.contains(&"set:clocks:hour24".to_string()));
     }
 
     #[test]
     fn a_link_field_offers_paste_and_the_island_s_own_commands() {
         let mut all = Vec::new();
         ids(&island(&Calendar::new()), &mut all);
-        let lead = ["off", "2", "5", "10"].map(|lead| format!("set:calendar:lead:{lead}"));
-        assert_eq!(all[0], "paste:calendar:links");
-        assert_eq!(all[1..5], lead);
-        assert_eq!(all[5], "do:calendar:help");
+        assert_eq!(all, ["set:calendar:lead", "paste:calendar:links", "do:calendar:help"]);
     }
 
     #[test]

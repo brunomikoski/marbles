@@ -23,7 +23,7 @@ Until the first release, all work commits straight to `main`. After it, `main` h
 
 A stable release ships only when the founder says so. `.github/workflows/release.yml` checks, builds and packs a `release/X.Y.Z` branch, and publishes a `vX.Y.Z` tag on `main`. The tag push is the approval.
 
-1. Set `version` in `spike/Cargo.toml`. In `CHANGELOG.md`, move Unreleased under that version, what people care about most first: the release emails show six lines.
+1. Set `version` in `spike/Cargo.toml`. In `CHANGELOG.md`, move Unreleased under that version and start it with `### Highlights`: two to four short lines in the words a tester would use ("A new weather marble."). What's new, the release emails and marbles.bar/changelog show those first and link the rest.
 2. Check that section against the getting-started page (`server/src/guide.ts`) and the showcase (`showcase/index.html`). Preview the emails with `./server/mail.ps1 X.Y.Z`.
 3. On a Windows desktop, `cargo test --release -- --include-ignored` passes.
 4. Install the run's `Marbles-X.Y.Z` artifact in Windows Sandbox and walk the "Still to test" items in `spike/NOTES.md` that this release touches.

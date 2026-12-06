@@ -1465,7 +1465,6 @@ fn blank(kind: &FieldKind) -> Value {
         FieldKind::Pick { many: true, .. } => json!([]),
         FieldKind::Link { .. } => Value::Null,
         FieldKind::Links { .. } => json!([]),
-        FieldKind::Text { .. } => Value::Null,
     }
 }
 

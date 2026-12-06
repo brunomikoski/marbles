@@ -67,14 +67,13 @@ struct Quote {
 pub struct Markets {
     watch: Vec<&'static str>,
     money: &'static str,
-    rotate: bool,
     quotes: HashMap<&'static str, Quote>,
     failed: bool,
 }
 
 impl Markets {
     pub fn new() -> Self {
-        Self { watch: DEFAULT.to_vec(), money: "usd", rotate: true, quotes: HashMap::new(), failed: false }
+        Self { watch: DEFAULT.to_vec(), money: "usd", quotes: HashMap::new(), failed: false }
     }
 
     fn watched(&self) -> impl Iterator<Item = &'static Asset> + '_ {
@@ -306,7 +305,7 @@ impl Integration for Markets {
     }
 
     fn pages(&self, now: Instant) -> Vec<Status> {
-        if !self.rotate || (self.failed && self.quotes.is_empty()) {
+        if self.failed && self.quotes.is_empty() {
             return vec![self.idle(now)];
         }
         let all: Vec<&'static Asset> = self.watched().collect();
@@ -335,17 +334,18 @@ impl Integration for Markets {
     }
 
     fn fields(&self) -> Vec<Field> {
+        let mut out = vec![Field::new("watch", "Coins & currencies", Kind::Pick { choices: choices(), many: true })
+            .with_description("The marble shows two at a time")];
+        if !self.watched().any(|asset| matches!(asset.source, Source::Coin(_))) {
+            return out;
+        }
         let money = MONEY.iter().map(|(value, label)| Choice::new(value, label, "")).collect();
-        vec![
-            Field::new("watch", "Coins & currencies", Kind::Pick { choices: choices(), many: true })
-                .with_description("The marble shows two at a time"),
-            Field::new("money", "Show crypto in", Kind::Pick { choices: money, many: false }),
-            Field::new("rotate", "Show all in turn", Kind::Toggle).with_description("With more than two, cycle through all of them"),
-        ]
+        out.push(Field::new("money", "Show crypto in", Kind::Pick { choices: money, many: false }));
+        out
     }
 
     fn settings(&self) -> Value {
-        json!({ "watch": self.watch, "money": self.money, "rotate": self.rotate })
+        json!({ "watch": self.watch, "money": self.money })
     }
 
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
@@ -358,7 +358,6 @@ impl Integration for Markets {
                 }
                 self.money = money;
             }
-            "rotate" => self.rotate = settings::toggle(value)?,
             _ => return Err(format!("Markets has no setting \"{key}\"")),
         }
         Ok(())
@@ -430,11 +429,19 @@ mod tests {
     }
 
     #[test]
-    fn watching_more_than_two_assets_alternates_pages_when_rotate_is_on() {
+    fn watching_more_than_two_assets_alternates_pages() {
         let mut markets = Markets::new();
         markets.set("watch", &json!(["btc", "eth", "sol", "eur-brl"])).unwrap();
         assert_eq!(markets.pages(Instant::now()).len(), 2);
-        markets.set("rotate", &json!(false)).unwrap();
-        assert_eq!(markets.pages(Instant::now()).len(), 1);
+    }
+
+    #[test]
+    fn shows_crypto_currency_only_when_coins_are_watched() {
+        let mut markets = Markets::new();
+        let with_btc: Vec<String> = markets.fields().into_iter().map(|f| f.key).collect();
+        assert_eq!(with_btc, ["watch", "money"]);
+        markets.set("watch", &json!(["eur-brl", "usd-brl"])).unwrap();
+        let forex_only: Vec<String> = markets.fields().into_iter().map(|f| f.key).collect();
+        assert_eq!(forex_only, ["watch"]);
     }
 }

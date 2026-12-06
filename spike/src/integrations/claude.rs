@@ -143,7 +143,6 @@ impl Tool for Hooks {
     const SOURCES: &'static [&'static str] = &["CLI", "Desktop", ROUTINE];
     const INK: Rgba = ORANGE;
     const NEEDS_PID: bool = true;
-    const ROUTINES: bool = true;
 
     fn logo() -> Arc<Icon> {
         LOGO.clone()
@@ -801,7 +800,7 @@ mod tests {
 
     use super::*;
     use crate::inbox;
-    use crate::integrations::agent::{KEPT, ROUTINES_KEY, ROUTINE_ICON, WAITING};
+    use crate::integrations::agent::{KEPT, ROUTINE_ICON, WAITING};
     use crate::status::{Glyph, Integration, Item, Part, Section, Tone};
 
     const DESKTOP: &str = "entry=claude-desktop&host=local_test&attended=1&pid=";
@@ -898,16 +897,12 @@ mod tests {
     }
 
     #[test]
-    fn a_ran_routine_leaves_after_an_hour_unless_it_waits_for_a_click() {
+    fn a_ran_routine_stays_until_clicked() {
         let mut claude = Claude::default();
         event(&mut claude, routine_prompt());
         event(&mut claude, hook("Stop", json!({})));
-        let later = Instant::now() + Duration::from_secs(3601);
-        assert!(claude.items(later).is_empty());
-        claude.set(ROUTINES_KEY, &json!("click")).unwrap();
-        assert_eq!(claude.settings()[ROUTINES_KEY], "click");
+        let later = Instant::now() + Duration::from_secs(86400);
         assert_eq!(claude.items(later).len(), 1);
-        assert!(claude.set(ROUTINES_KEY, &json!("forever")).is_err());
     }
 
     #[test]
@@ -950,8 +945,8 @@ mod tests {
         at(&mut claude, 0, prompt.clone());
         at(&mut claude, 10, hook("PostToolUse", plan));
         at(&mut claude, 600, prompt.clone());
-        let item = claude.items(start + Duration::from_secs(660)).remove(0);
-        assert_eq!(texts(&item), ["match-defense", "working 11m"], "a nudge or a queued message is the same turn");
+        let began = |claude: &Claude| claude.sessions["s1"].prompted.map(|at| at.duration_since(start).as_secs());
+        assert_eq!(began(&claude), Some(0), "a nudge or a queued message is the same turn");
         assert_eq!(claude.sessions["s1"].plan.len(), 1, "and the same plan");
 
         let stopped = r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#;
@@ -959,8 +954,7 @@ mod tests {
         std::io::Write::write_all(&mut file, format!("{stopped}\n").as_bytes()).unwrap();
         drop(file);
         at(&mut claude, 900, prompt);
-        let item = claude.items(start + Duration::from_secs(960)).remove(0);
-        assert_eq!(texts(&item), ["match-defense", "working 1m"], "after Esc the next prompt is a new turn");
+        assert_eq!(began(&claude), Some(900), "after Esc the next prompt is a new turn");
         assert!(claude.sessions["s1"].plan.is_empty());
     }
 
@@ -1192,6 +1186,9 @@ mod tests {
             claude.receive(&live, body.to_string().as_bytes(), reply, after(seconds));
         };
         let detail = |claude: &Claude, seconds: u64| texts(&claude.items(after(seconds)).remove(0))[1].clone();
+        let minutes = |claude: &Claude, seconds: u64| {
+            claude.sessions["s1"].prompted.map(|began| after(seconds).saturating_duration_since(began).as_secs() / 60)
+        };
         let mut claude = Claude::default();
         at(&mut claude, 0, hook("UserPromptSubmit", json!({ "transcript_path": path.to_string_lossy() })));
         let saved = claude.save(after(600));
@@ -1204,11 +1201,11 @@ mod tests {
         let mut back = restart();
         assert!(!back.items(after(605)).iter().any(|item| item.busy), "it waits for a sign of life before it says working");
         at(&mut back, 630, hook("PreToolUse", json!({ "tool_name": "Read" })));
-        assert_eq!(detail(&back, 690), "working 11m", "the turn began before the dock restarted");
+        assert_eq!(minutes(&back, 690), Some(11), "the turn began before the dock restarted");
         let mut again = Claude::default();
         again.restore(&back.save(after(700)), after(700));
         at(&mut again, 730, hook("PreToolUse", json!({ "tool_name": "Read" })));
-        assert_eq!(detail(&again, 750), "working 12m", "and it survives a second restart");
+        assert_eq!(minutes(&again, 750), Some(12), "and it survives a second restart");
 
         let mut back = restart();
         at(&mut back, 690, hook("Stop", json!({})));
@@ -1216,7 +1213,7 @@ mod tests {
 
         let mut back = restart();
         at(&mut back, 630, hook("UserPromptSubmit", json!({})));
-        assert_eq!(detail(&back, 690), "working 1m", "a prompt to a session not seen working is a new turn");
+        assert_eq!(minutes(&back, 690), Some(1), "a prompt to a session not seen working is a new turn");
 
         let typed = r#"{"type":"user","message":{"content":"now the other bug"}}"#;
         let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
@@ -1224,7 +1221,7 @@ mod tests {
         drop(file);
         let mut back = restart();
         at(&mut back, 630, hook("PreToolUse", json!({ "tool_name": "Read" })));
-        assert_eq!(detail(&back, 690), "working 1m", "a prompt typed while the dock was closed began a new turn");
+        assert_eq!(minutes(&back, 690), Some(1), "a prompt typed while the dock was closed began a new turn");
     }
 
     #[test]
@@ -1465,14 +1462,12 @@ mod tests {
     }
 
     #[test]
-    fn idle_limits_setting_hides_or_shows_usage_when_idle() {
+    fn usage_shows_when_idle_and_survives_a_restart() {
         let mut claude = Claude::default();
         let body = json!({ "session_id": "s1",
             "rate_limits": { "five_hour": { "used_percentage": 62.0, "resets_at": 4102444800u64 } } });
         let _ = send(&mut claude, &format!("status?{DESKTOP}"), body).recv().unwrap();
         assert!(claude.idle(Instant::now()).parts.iter().any(|p| matches!(p, Part::Usage(_))));
-        claude.set("idle_limits", &json!(false)).unwrap();
-        assert!(!claude.idle(Instant::now()).parts.iter().any(|p| matches!(p, Part::Usage(_))));
         let back = restarted(&claude);
         assert!(!back.windows.is_empty(), "unexpired rate limits survive restart");
     }

@@ -70,7 +70,7 @@ usage:
                                      esc, home or end
   marbles-cli gear [island]          print the settings panel behind an island's gear, as JSON
   marbles-cli gear open [island]     open the card and its settings popup
-  marbles-cli settings open [target] open the settings popup (app, integrations, browse, general,
+  marbles-cli settings open [target] open the settings popup (app, integrations, general,
                                      or an island id)
   marbles-cli settings close         close the settings popup
   marbles-cli detect                 scan this PC for known apps and set up their marbles

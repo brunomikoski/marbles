@@ -351,6 +351,16 @@ pub struct WeatherCard {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct Sample {
+    pub heading: String,
+    pub badge: String,
+    pub title: String,
+    pub detail: String,
+    pub caption: String,
+    pub sections: Vec<Section>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub enum Section {
     Hero(Box<Hero>),
     Weather(Box<WeatherCard>),
@@ -363,6 +373,7 @@ pub enum Section {
     Meters(Vec<Meter>),
     Player(Box<Player>),
     Compose(Box<Compose>),
+    Sample(Box<Sample>),
 }
 
 impl Section {
@@ -378,6 +389,7 @@ impl Section {
             Section::Notes(notes) => notes.is_empty(),
             Section::Meters(meters) => meters.is_empty(),
             Section::Player(_) | Section::Compose(_) => false,
+            Section::Sample(sample) => sample.sections.iter().all(Section::is_empty),
         }
     }
 }

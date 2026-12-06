@@ -1,6 +1,6 @@
 export const SITE = "https://marbles.bar";
 export const HOST = new URL(SITE).hostname;
-export const INDEXED = ["/", "/guide", "/privacy"];
+export const INDEXED = ["/", "/guide", "/changelog", "/privacy"];
 
 const FAQ = /<details><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g;
 const DESCRIPTION = /<meta name="description" content="([^"]+)">/;

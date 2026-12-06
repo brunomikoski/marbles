@@ -234,6 +234,16 @@ fn save(sources: &[Box<dyn Integration>]) {
 
 static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
+fn cli_path() -> String {
+    let cli = std::env::current_exe().ok().map(|exe| exe.with_file_name("marbles-cli.exe"));
+    cli.map(|path| path.display().to_string()).unwrap_or_else(|| "marbles-cli".into())
+}
+
+fn news(sources: &[Box<dyn Integration>], detected: &[String]) -> News {
+    let custom = sources.iter().filter(|s| s.id().starts_with("island/")).map(|s| (s.id().to_string(), s.title().to_string())).collect();
+    News::new(update::VERSION, update::CHANGELOG).with_upgrade(detected, &cli_path(), custom, catalog::packages_dir())
+}
+
 fn write_note(text: String) {
     static START: OnceLock<Instant> = OnceLock::new();
     let ms = START.get_or_init(Instant::now).elapsed().as_millis();
@@ -1728,7 +1738,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         TRAY_MSG => {
             let event = lparam.0 as u32;
             if event == WM_LBUTTONUP {
-                with_app(|app| app.open_app_settings(Tab::Integrations));
+                with_app(|app| app.open_app_settings(Tab::Integrations, menu::cursor()));
             } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                 with_app(|app| app.open_menu(menu::cursor(), None));
             }
@@ -2193,22 +2203,12 @@ fn run() -> Result<()> {
     }
     let need_welcome = !gated && group::of(&plan, Welcome::ID).is_some();
     let need_news = !gated && updated.is_some();
-    if need_welcome || need_news {
-        let cli = std::env::current_exe().ok().map(|exe| exe.with_file_name("marbles-cli.exe"));
-        let cli = cli.map(|path| path.display().to_string()).unwrap_or_else(|| "marbles-cli".into());
-        if need_welcome {
-            sources.push(Box::new(Welcome::new(&detected, &cli)));
-        }
-        if need_news {
-            let custom =
-                sources.iter().filter(|s| s.id().starts_with("island/")).map(|s| (s.id().to_string(), s.title().to_string())).collect();
-            sources.push(Box::new(News::new(update::VERSION, update::CHANGELOG).with_upgrade(
-                &detected,
-                &cli,
-                custom,
-                catalog::packages_dir(),
-            )));
-        }
+    if need_welcome {
+        sources.push(Box::new(Welcome::new(&detected, &cli_path())));
+    }
+    if need_news {
+        let news = news(&sources, &detected);
+        sources.push(Box::new(news));
     }
     if gated && signed.is_none() && gate::said().is_none() {
         unsafe { SetTimer(Some(hwnd), gate::WELCOME_TIMER, gate::WELCOME_MS, None) };

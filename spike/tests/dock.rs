@@ -119,30 +119,45 @@ fn account_file() -> std::path::PathBuf {
 
 impl Dock {
     fn start() -> Self {
-        Self::launch(true, None, false, None, None)
+        Self::launch(true, None, false, None, None, None)
+    }
+
+    fn legacy() -> Self {
+        Self::launch(true, None, false, None, None, Some("none"))
     }
 
     fn again() -> Self {
-        Self::launch(false, None, false, None, None)
+        Self::launch(false, None, false, None, None, None)
     }
 
     fn updated(from: &str) -> Self {
-        Self::launch(true, Some(from), false, None, None)
+        Self::launch(true, Some(from), false, None, None, None)
     }
 
     fn signed_out() -> Self {
-        Self::launch(true, None, true, None, None)
+        Self::launch(true, None, true, None, None, None)
     }
 
     fn laid_out(dock: Value) -> Self {
-        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None)
+        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None, None)
+    }
+
+    fn legacy_laid_out(dock: Value) -> Self {
+        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None, Some("none"))
     }
 
     fn with_claude(dock: Value, claude: &std::path::Path) -> Self {
-        Self::launch(true, None, false, Some(&json!({ "dock": dock })), Some(claude))
+        Self::launch(true, None, false, Some(&json!({ "dock": dock })), Some(claude), None)
     }
 
-    fn launch(clean: bool, from: Option<&str>, gate: bool, settings: Option<&Value>, claude: Option<&std::path::Path>) -> Self {
+    fn launch(
+        clean: bool,
+        from: Option<&str>,
+        gate: bool,
+        settings: Option<&Value>,
+        claude: Option<&std::path::Path>,
+        phases: Option<&str>,
+    ) -> Self {
         let turn = ONE_DOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if clean {
             let _ = std::fs::remove_file(settings_file());
@@ -162,6 +177,9 @@ impl Dock {
         std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
         let mut command = Command::new(env!("CARGO_BIN_EXE_Marbles"));
         command.env("SMART_DOCK_PORT", PORT.as_str()).env("APPDATA", app_data());
+        if let Some(phases) = phases {
+            command.env("MARBLES_PHASES", phases);
+        }
         if gate {
             let _ = std::fs::remove_file(account_file());
             command.env("SMART_DOCK_GATE", "1");
@@ -716,7 +734,7 @@ fn scroll_of(state: &Value) -> f64 {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_settings_scrollbar_drags_and_pages_with_the_pointer() {
-    let dock = Dock::start();
+    let dock = Dock::legacy();
     let opened: Value = serde_json::from_str(&dock.run(&["settings", "open", "browse"]).out).unwrap();
     let scroll = opened["settings"]["scroll"].clone();
     assert!(scroll.is_object(), "Browse is long enough to scroll: {opened}");
@@ -778,7 +796,7 @@ fn a_dock_that_starts_empty_shows_the_first_marble_added() {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn an_app_island_waits_for_its_app_unless_kept() {
-    let dock = Dock::start();
+    let dock = Dock::legacy();
     let island = json!({ "kind": "own", "title": "Ghost", "app": "smart-dock-e2e-none.exe",
         "tone": "calm", "parts": [["glyph", "spark"], ["title", "Ghost"]] });
     let run = dock.send("island/ghost", island);
@@ -1069,7 +1087,7 @@ fn texts_of(state: &Value, id: &str) -> Vec<String> {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_world_clock_shows_the_cities_picked_from_the_cli() {
-    let dock = Dock::start();
+    let dock = Dock::legacy();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     let run = dock.run(&["settings", "clocks", r#"{"cities":["lisbon","tokyo"],"hour24":true}"#]);
     assert_eq!(run.code, 0, "{}", run.err);
@@ -1920,7 +1938,7 @@ fn menu_after(dock: &Dock, key: &str) -> Value {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_glass_menu_walks_into_a_submenu_by_keyboard_and_picks() {
-    let dock = Dock::start();
+    let dock = Dock::legacy();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     let run = dock.run(&["menu", "open"]);
     assert_eq!(run.code, 0, "{}", run.err);
@@ -2719,7 +2737,7 @@ fn an_island_let_go_over_the_taskbar_s_buttons_floats_and_goes_back() {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_marble_pulled_up_off_the_taskbar_and_let_go_leaves_the_dock_but_the_last_one_stays() {
-    let dock = Dock::start();
+    let dock = Dock::legacy();
     let state = with_calendar(&dock);
     assert_eq!(state["lanes"], json!([["claude"], ["calendar"]]));
     let bar = numbers(&state["bars"][0]["rect"]);
@@ -2959,7 +2977,7 @@ fn the_taskbar_cannot_slip_between_the_island_s_windows() {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_menu_offers_the_getting_started_page() {
-    let dock = Dock::start();
+    let dock = Dock::legacy();
     let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
     assert_eq!(entry(&menu, "guide").unwrap()["label"], "How Marbles works");
 }
@@ -3098,7 +3116,7 @@ fn an_updating_package_marble_spins_while_its_refresh_script_runs() {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn weather_marble_shows_preview_expands_card_and_configures_settings() {
-    let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
+    let dock = Dock::legacy_laid_out(json!({ "lanes": [], "auto_detect": false }));
     dock.run(&["pick", "show:weather"]);
     dock.wait_for("the weather marble on the taskbar", |s| shown(s, "weather"));
 
@@ -3207,4 +3225,30 @@ fn custom_pages_strip_meters_and_line_hero_render_and_turn() {
     dock.wait_for("return to page 1", |s| s["card"]["page"]["title"] == "Overview");
     dock.run(&["card", "close"]);
     dock.wait_for("card closed", |s| s["card"]["open"] == false);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_marble_menu_leaves_moving_to_the_drag_and_the_tray_keeps_the_app() {
+    let dock = Dock::laid_out(json!({ "lanes": [["clocks", "markets"]], "auto_detect": false }));
+    let weather: Value = serde_json::from_str(&dock.run(&["settings", "weather"]).out).unwrap();
+    let weather_keys: Vec<&str> = weather["fields"].as_array().unwrap().iter().filter_map(|f| f["key"].as_str()).collect();
+    assert_eq!(weather_keys, ["city", "units"]);
+
+    let menu: Value = serde_json::from_str(&dock.run(&["menu", "clocks"]).out).unwrap();
+    assert!(entry(&menu, "gear").is_some());
+    assert!(entry(&menu, "split:clocks").is_some(), "a merged marble still splits from its menu: {menu}");
+    assert!(entry(&menu, "show:clocks").is_none(), "hiding is dragging off the taskbar: {menu}");
+    assert!(entry(&menu, "unplace:clocks").is_none(), "placing is dragging: {menu}");
+    let merges = menu.to_string().contains("merge:");
+    assert!(!merges, "merging is dropping one marble on another: {menu}");
+    assert!(entry(&menu, "quit").is_none());
+
+    let tray: Value = serde_json::from_str(&dock.run(&["menu", "tray"]).out).unwrap();
+    assert!(entry(&tray, "app-settings").is_some());
+    assert!(entry(&tray, "quit").is_some());
+    assert_eq!(entry(&tray, "news").expect("What's new in the tray menu")["label"], "What's new");
+
+    dock.run(&["pick", "news"]);
+    dock.wait_for("What's new brought back with its card open", |s| s["source"] == "news" && s["card"]["open"] == true);
 }

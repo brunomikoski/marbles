@@ -796,7 +796,6 @@ impl Integration for Calendar {
 
     fn fields(&self) -> Vec<Field> {
         let names = self.feeds.iter().map(Feed::label).collect();
-        let leads = LEADS.iter().map(|(value, label, _)| Choice::new(value, label, "")).collect();
         let mut fields = Vec::new();
         for google in &self.google {
             let listed = google.listed.as_deref().unwrap_or_default();
@@ -814,21 +813,17 @@ impl Integration for Calendar {
             }
             fields.push(field);
         }
+        fields.push(Field::new("lead", "Meeting heads-up", Kind::Toggle).with_description("Card rises 2 minutes before a meeting starts"));
         let (label, about) = match self.google.is_empty() {
-            false => ("Other calendars", "Paste a secret iCal address from Outlook or iCloud to add it"),
-            true => ("Calendars", "Copy a secret iCal address from Google Calendar, Outlook or iCloud, then paste it here"),
+            false => ("Other calendars (iCal)", "Paste a secret iCal address from Outlook or iCloud to add it"),
+            true => ("Calendars (iCal)", "Copy a secret iCal address from Google Calendar, Outlook or iCloud, then paste it here"),
         };
         fields.push(Field::new("links", label, Kind::Links { help: HELP.into(), names }).with_description(about));
-        fields.push(
-            Field::new("lead", "Heads-up before a meeting", Kind::Pick { choices: leads, many: false })
-                .with_description("The card rises by itself to say what is about to start"),
-        );
         fields
     }
 
     fn settings(&self) -> Value {
-        let lead = LEADS.iter().find(|(_, _, seconds)| *seconds == self.lead).map_or("off", |(value, _, _)| value);
-        let mut values = json!({ "links": self.links(), "lead": lead });
+        let mut values = json!({ "links": self.links(), "lead": self.lead > 0 });
         for google in &self.google {
             values[google.key()] = google.picks();
         }
@@ -869,6 +864,10 @@ impl Integration for Calendar {
                 Ok(())
             }
             "lead" => {
+                if let Some(on) = value.as_bool() {
+                    self.lead = if on { LEAD } else { 0 };
+                    return Ok(());
+                }
                 let allowed: Vec<&str> = LEADS.iter().map(|(value, _, _)| *value).collect();
                 let picked = settings::one(&allowed, value)?;
                 self.lead = LEADS.iter().find(|(value, _, _)| *value == picked).map_or(LEAD, |(_, _, seconds)| *seconds);
@@ -879,18 +878,18 @@ impl Integration for Calendar {
     }
 
     fn commands(&self) -> Vec<Command> {
-        let mut commands = vec![Command { key: "help".into(), label: "How to get your calendar link".into() }];
-        if !self.signed {
-            return commands;
+        let mut commands = Vec::new();
+        if self.signed {
+            let add = match self.google.is_empty() {
+                true => "Connect Google Calendar",
+                false => "Add another Google account",
+            };
+            commands.push(Command { key: ADD.into(), label: add.into() });
+            for google in &self.google {
+                commands.push(Command { key: format!("{REMOVE}{}", google.id), label: format!("Disconnect {}", google.name()) });
+            }
         }
-        let add = match self.google.is_empty() {
-            true => "Connect Google Calendar",
-            false => "Add another Google account",
-        };
-        commands.push(Command { key: ADD.into(), label: add.into() });
-        for google in &self.google {
-            commands.push(Command { key: format!("{REMOVE}{}", google.id), label: format!("Disconnect {}", google.name()) });
-        }
+        commands.push(Command { key: "help".into(), label: "How to get your calendar link".into() });
         commands
     }
 
@@ -1757,7 +1756,7 @@ mod tests {
         let now = noon();
         let labels = |calendar: &Calendar| calendar.commands().into_iter().map(|command| command.label).collect::<Vec<_>>();
         let mut none = accounts(&[]);
-        assert_eq!(labels(&none), ["How to get your calendar link", "Connect Google Calendar"]);
+        assert_eq!(labels(&none), ["Connect Google Calendar", "How to get your calendar link"]);
         assert_eq!(none.command(ADD, Instant::now()), Action::Connect);
         assert_eq!(labels(&Calendar::new()), ["How to get your calendar link"], "not signed in, there is no Google to connect");
         assert_eq!(Calendar::new().command(ADD, Instant::now()), Action::None);
@@ -1765,15 +1764,15 @@ mod tests {
         two.take_list("a", Some(LISTED), now);
         two.take_list("b", Some(WORK), now);
         let named =
-            ["How to get your calendar link", "Add another Google account", "Disconnect me@gmail.com", "Disconnect ana@work.example"];
+            ["Add another Google account", "Disconnect me@gmail.com", "Disconnect ana@work.example", "How to get your calendar link"];
         assert_eq!(labels(&two), named, "an account saved without its address is named by its main calendar");
         let keys: Vec<String> = two.commands().into_iter().map(|command| command.key).collect();
-        assert_eq!(two.command(&keys[3], Instant::now()), Action::Disconnect("b".into()));
+        assert_eq!(two.command(&keys[2], Instant::now()), Action::Disconnect("b".into()));
         assert!(!urls(&two).iter().any(|url| url.ends_with("#b")));
         assert!(two.settings().get("google-b").is_none());
         assert_eq!(labels(&two).len(), 3);
-        assert_eq!(two.command(&keys[3], Instant::now()), Action::None, "a second click has nothing left to disconnect");
-        let only = two.commands().into_iter().map(|command| command.key).nth(2).unwrap();
+        assert_eq!(two.command(&keys[2], Instant::now()), Action::None, "a second click has nothing left to disconnect");
+        let only = two.commands().into_iter().map(|command| command.key).nth(1).unwrap();
         two.command(&only, Instant::now());
         assert_eq!(two.status(now).conform().summary(), "Calm [Connect calendar]");
     }
@@ -2010,8 +2009,9 @@ mod tests {
         calendar.take("https://outlook.example/b.ics", Some(&personal), now);
         let names: Vec<String> = calendar.slots(now).into_iter().map(|slot| slot.name).collect();
         assert_eq!(names, ["Work sync", "Dentist"]);
-        let Kind::Links { names, .. } = &calendar.fields()[0].kind else {
-            panic!("the first field lists the calendars");
+        let links_field = calendar.fields().into_iter().find(|field| field.key == "links").unwrap();
+        let Kind::Links { names, .. } = &links_field.kind else {
+            panic!("the links field lists the calendars");
         };
         assert_eq!(names, &["Work \u{b7} calendar.google.com", "Personal \u{b7} outlook.example"]);
         calendar.set("links", &json!(["https://outlook.example/b.ics"])).unwrap();
@@ -2085,6 +2085,18 @@ mod tests {
         let soon = Event { name: "Standup".into(), start: at(2026, 12, 1, 9, 30), end: at(2026, 12, 1, 10, 0), ..Event::default() };
         assert_eq!(next_wake(&[soon], LEAD, now), Some(Duration::from_secs(43)));
         assert_eq!(next_wake(&[], LEAD, now), None);
+    }
+
+    #[test]
+    fn the_heads_up_is_a_toggle_and_migrates_legacy_strings() {
+        let mut cal = Calendar::new();
+        let lead_field = cal.fields().into_iter().find(|f| f.key == "lead").unwrap();
+        assert_eq!(lead_field.kind, Kind::Toggle);
+        assert_eq!(cal.settings()["lead"], json!(true));
+        cal.set("lead", &json!(false)).unwrap();
+        assert_eq!(cal.settings()["lead"], json!(false));
+        cal.set("lead", &json!("5")).unwrap();
+        assert_eq!(cal.settings()["lead"], json!(true));
     }
 
     mod props {

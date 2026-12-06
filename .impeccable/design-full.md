@@ -303,7 +303,7 @@ Shapes of one island are joined by a polynomial smooth minimum with k = 13 px (`
 - **Panel:** the right-click menu's panel recipe, anchored at the gear on the card's top edge instead of the pointer, so it rises from the gear and stays clear of the card. Submenus, keys, refusals and the close are the menu's. The card stays risen under it and does not start its close timer while the panel is open; when the panel closes, the card's normal linger starts again.
 
 ### Right-click menu
-- **Holds:** what belongs to the dock (`menu.rs`): Settings (the island's gear panel, when it has one), Marbles Settings, Merge with, Split apart, Reset position, Show, Pause alerts, How Marbles works, Open log, Send feedback, Sign out, Quit. An island's own settings live behind its gear.
+- **Holds:** what belongs to the dock (`menu.rs`). A marble's menu: Settings (the island's gear panel, when it has one), Split apart, Pause alerts, Marbles Settings. The tray icon's menu: Marbles Settings, Pause alerts, What's new, Send feedback, How Marbles works, Sign out, Quit. Moving, merging and hiding are drags. An island's own settings live behind its gear.
 - **Panels:** the marble material without the sheen, per Elevation & Depth, one panel per menu level: 16 px corner radius, 6 px padding, at least 180 px wide.
 - **Rows:** 32 px tall, 13 px text in ink, a 16 px slot for the check mark, labels clipped at 40 characters. A row with a submenu ends in a chevron in secondary ink. Separators are 9 px tall with a 10% white hairline inset 12 px.
 - **Hover:** a 10% white pad with a 10 px radius fades in under the pointer in 120 ms, glides from row to row (0.32, 0.86) and fades out in 140 ms. Hovering a row with a submenu opens it after 220 ms.

@@ -12,7 +12,7 @@ These are the rules every island follows. An island never draws its own pixels: 
 
 ## Kinds of island
 
-1. **Widget.** A value that is always true and needs no action: the time in Lisbon, a price, the euro in reais. Widgets are always calm: no tint, no pulse, no rise. The one exception is a heads-up (see "Expanded card"): a widget may raise a small calm card for something about to start, still with no tint and no pulse. The user shows a widget on its own or merges it into another island with "Merge with" in the right-click menu; a merged island shows each member's values side by side, split by a thin divider, and takes the tone of its most urgent member.
+1. **Widget.** A value that is always true and needs no action: the time in Lisbon, a price, the euro in reais. Widgets are always calm: no tint, no pulse, no rise. The one exception is a heads-up (see "Expanded card"): a widget may raise a small calm card for something about to start, still with no tint and no pulse. The user shows a widget on its own or merges it into another island by dropping it on that island; a merged island shows each member's values side by side, split by a thin divider, and takes the tone of its most urgent member.
 2. **Own island.** For an integration whose source can need the user (Claude Code waits on a permission). It may tint, pulse and rise into a card. An integration gets an own island only if it has a "needs you" moment; otherwise it is a widget.
 3. **Activity island.** For a task with a start and an end (Unity compiling, a DaVinci Resolve render, a local video generation). It appears when the task starts, shows progress, shows the result, and leaves.
 
@@ -98,7 +98,7 @@ For an AI client (Claude Code, Codex) or a script asked to "show my render progr
 ### Route
 
 - `POST http://127.0.0.1:47821/island/<id>` with a JSON body. `<id>` is yours: up to 32 characters of `a-z`, `0-9` and `-`. Each post replaces the island's whole state.
-- Everywhere else (Show, Merge with, settings, `marbles-cli pick`) the island is named `island/<id>`.
+- Everywhere else (settings, merges, `marbles-cli pick`) the island is named `island/<id>`.
 - `POST /island/<id>/clear` removes the island.
 - The reply is `ok` with status 200, or `{"error": "..."}` with the reason and status 400. The `marbles-cli` command prints the reason and exits 1 on a refusal.
 - Post from a program (the `marbles-cli` command, curl, a script), not from a web page. The inbox answers 403 to any request whose `Host` or `Origin` is not this PC.
@@ -330,7 +330,7 @@ A package is an island kept as a file. Write the file and the island shows; writ
 
 - The file is `<id>.json` in the dock's `packages` folder: `%LOCALAPPDATA%\Marbles\data\packages\` for an installed Marbles. Marbles Settings, Browse has "Open packages folder". The file name is the island's id, so `visitors.json` is `island/visitors`: `a-z`, `0-9` and `-` only.
 - It holds the body fields above, and optionally `version`, `author` and `refresh` (below). `kind` is `widget` when left out. An `id` field may be left out; when given it must match the file name.
-- The dock watches the folder and checks each file as it checks a post. A file it refuses (bad JSON, a broken rule) leaves the island as it was, and the log ("Open log" in the right-click menu) says why.
+- The dock watches the folder and checks each file as it checks a post. A file it refuses (bad JSON, a broken rule) leaves the island as it was, and the log ("Open log" in Marbles Settings) says why.
 - To learn whether the dock took your file, run `marbles-cli send package/<id> '{}'` right after writing it. It reads the file again and prints `ok`, or prints the reason and exits 1, so a scheduled job can report a refusal instead of failing quietly.
 - Write the whole file each time, in UTF-8; a byte order mark at its start is fine. Windows PowerShell 5.1 reads a `.ps1` script saved without a byte order mark as ANSI, so a script for it spells symbols out, as in `[char]0x25B2` for ▲. Writing it under another name, such as `visitors.json.tmp`, and renaming it over the old one means the dock never reads half a file.
 - A package's `fresh_for` and `show_for` count from the file's last write, also across a dock restart: a file an hourly job last wrote yesterday loads already old, and with `show_for` it stays off the taskbar until the next write.
@@ -383,7 +383,7 @@ The dock refuses a post that breaks one of these and says which:
 - Watches `fresh_for` and `show_for` for you: it wakes once, when the value goes old or the island's time is up, and draws nothing while the dock is hidden. Your job only has to keep writing.
 - Holds `success` for 8 s, then shows it calm with the result. A finished activity item (success or alert) leaves when it is opened or after 30 minutes, and a `success` item also leaves when a card that showed it closes; an activity with nothing left leaves the dock.
 - Layout: every island the user shows sits beside the others in the taskbar gap, in the order they were added. A pushed activity or own island joins the row by itself when it arrives and leaves with it; a pushed widget waits until the user picks it under "Show". When the row is wider than the gap, every island drops to its first part.
-- Merges: every island, pushed ones too, appears under "Merge with", so the user can merge yours with the world clock or with Claude Code. Your `fields` show behind the island's gear, an island with `app` also gets "Keep when the app closes" there, and one with `show_for` "Keep between updates".
+- Merges: every island, pushed ones too, can be dropped on another, so the user can merge yours with the world clock or with Claude Code. Your `fields` show behind the island's gear, an island with `app` also gets "Keep when the app closes" there, and one with `show_for` "Keep between updates".
 - Prompts with answer buttons are not open to pushed islands; an attention row opens its link instead. An AI agent gets them through its own route: see "Connect an AI agent".
 - The player section is not open to pushed islands either: the dock never calls your program back, so it could not hand you a press. A player of your own needs nothing from the dock: any app that talks to Windows' media controls already shows in Now playing.
 

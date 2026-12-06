@@ -5,8 +5,9 @@ use std::ffi::c_void;
 use windows::core::PCSTR;
 use windows::Win32::Globalization::{
     ucal_clear, ucal_close, ucal_get, ucal_getCanonicalTimeZoneID, ucal_getMillis, ucal_getTimeZoneIDForWindowsID, ucal_open,
-    ucal_setDateTime, ucal_setMillis, GetLocaleInfoEx, UCalendarDateFields, UErrorCode, LOCALE_SSHORTTIME, UCAL_DATE, UCAL_DAY_OF_WEEK,
-    UCAL_DST_OFFSET, UCAL_GREGORIAN, UCAL_HOUR_OF_DAY, UCAL_MINUTE, UCAL_MONTH, UCAL_SECOND, UCAL_YEAR, UCAL_ZONE_OFFSET, U_ZERO_ERROR,
+    ucal_setDateTime, ucal_setMillis, GetLocaleInfoEx, UCalendarDateFields, UErrorCode, LOCALE_IMEASURE, LOCALE_SSHORTTIME, UCAL_DATE,
+    UCAL_DAY_OF_WEEK, UCAL_DST_OFFSET, UCAL_GREGORIAN, UCAL_HOUR_OF_DAY, UCAL_MINUTE, UCAL_MONTH, UCAL_SECOND, UCAL_YEAR, UCAL_ZONE_OFFSET,
+    U_ZERO_ERROR,
 };
 
 const ID_CAPACITY: usize = 128;
@@ -179,6 +180,15 @@ pub fn hour24() -> bool {
     String::from_utf16_lossy(&buffer[..length as usize - 1]).contains('H')
 }
 
+pub fn metric() -> bool {
+    let mut buffer = [0u16; 8];
+    let length = unsafe { GetLocaleInfoEx(windows::core::PCWSTR::null(), LOCALE_IMEASURE, Some(&mut buffer)) };
+    if length <= 1 {
+        return true;
+    }
+    String::from_utf16_lossy(&buffer[..length as usize - 1]).trim() != "1"
+}
+
 pub fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     let y = year as i64 - if month <= 2 { 1 } else { 0 };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -234,5 +244,6 @@ mod tests {
         assert!(known("Europe/Lisbon").is_some());
         assert!(known("Mars/Olympus").is_none());
         assert_eq!(from_windows("W. Europe Standard Time").as_deref(), Some("Europe/Berlin"));
+        let _ = metric();
     }
 }

@@ -23,6 +23,7 @@ pub enum Origin {
     Package,
     Custom,
     Developer,
+    Internal,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -55,9 +56,14 @@ pub fn origin_of(id: &str, packages: &[String]) -> Origin {
     match id {
         "claude" | "antigravity" | "codex" | "clocks" | "calendar" | "weather" | "markets" | "media" => Origin::Verified,
         "demo" | "sim" => Origin::Developer,
+        "feedback" | "welcome" | "news" | "report" => Origin::Internal,
         _ if packages.iter().any(|p| p == id) => Origin::Package,
         _ => Origin::Custom,
     }
+}
+
+pub fn user_facing(origin: Origin) -> bool {
+    !matches!(origin, Origin::Developer | Origin::Internal)
 }
 
 pub fn detect_installed(running: impl Fn(&str) -> bool) -> Vec<String> {

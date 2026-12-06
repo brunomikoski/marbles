@@ -25,7 +25,6 @@ pub enum Kind {
     Pick { choices: Vec<Choice>, many: bool },
     Link { help: String },
     Links { help: String, names: Vec<String> },
-    Text { placeholder: String, secret: bool },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -73,11 +72,6 @@ impl Field {
                 out["help"] = json!(help);
                 out["names"] = json!(names);
             }
-            Kind::Text { placeholder, secret } => {
-                out["kind"] = json!("text");
-                out["placeholder"] = json!(placeholder);
-                out["secret"] = json!(secret);
-            }
         }
         out
     }
@@ -107,7 +101,6 @@ impl Field {
             Kind::Pick { choices, many: true } => many(&values(choices), value).map(|list| json!(list)),
             Kind::Link { .. } => link(value).map(|link| json!(link)),
             Kind::Links { .. } => links(value).map(|links| json!(links)),
-            Kind::Text { .. } => text(value).map(|text| json!(text)),
         }
     }
 
@@ -366,12 +359,10 @@ mod tests {
     }
 
     #[test]
-    fn text_field_trims_allows_null_and_rejects_control_chars() {
-        let field = Field::new("k", "K", Kind::Text { placeholder: "City".into(), secret: false });
-        assert_eq!(field.check(&json!("  Lisbon  ")), Ok(json!("Lisbon")));
-        assert_eq!(field.check(&json!("   ")), Ok(Value::Null));
-        assert_eq!(field.check(&Value::Null), Ok(Value::Null));
-        assert!(field.check(&json!("bad\nline")).is_err());
-        assert_eq!(field.pasted(&Value::Null, "abc".into()), json!("abc"));
+    fn text_trims_allows_null_and_rejects_control_chars() {
+        assert_eq!(text(&json!("  Lisbon  ")), Ok(Some("Lisbon".into())));
+        assert_eq!(text(&json!("   ")), Ok(None));
+        assert_eq!(text(&Value::Null), Ok(None));
+        assert!(text(&json!("bad\nline")).is_err());
     }
 }

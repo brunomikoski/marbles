@@ -1,7 +1,6 @@
 import { installLine } from "./guide";
 import { escape } from "./pages";
 
-export const RELEASES = "https://github.com/brunomikoski/marbles-releases/releases";
 export const SHOWN = 6;
 const HEADLINE_LIMIT = 160;
 const TERSE = 24;
@@ -39,12 +38,41 @@ const ACC = "#f2f2f2";
 const MARBLE = "#323232";
 const DONE = "#30D158";
 
+interface Parts {
+	top: string[];
+	rest: string[];
+}
+
+function parts(notes: string): Parts {
+	const out: Parts = { top: [], rest: [] };
+	let top = false;
+	for (const line of notes.split("\n")) {
+		if (line.startsWith("### ")) {
+			top = line.slice(4).trim() === "Highlights";
+			continue;
+		}
+		if (!line.startsWith("- ")) {
+			continue;
+		}
+		const text = headline(line.slice(2).trim());
+		if (text.length === 0) {
+			continue;
+		}
+		if (top) {
+			out.top.push(text);
+			continue;
+		}
+		out.rest.push(text);
+	}
+	return out;
+}
+
 export function headlines(notes: string): string[] {
-	return notes
-		.split("\n")
-		.filter((line) => line.startsWith("- "))
-		.map((line) => headline(line.slice(2).trim()))
-		.filter((line) => line.length > 0);
+	const { top, rest } = parts(notes);
+	if (top.length > 0) {
+		return top;
+	}
+	return rest;
 }
 
 function headline(item: string): string {
@@ -84,18 +112,19 @@ interface News {
 	link: string;
 }
 
-function news(releases: Release[], kind: Kind): News {
-	const all = releases.flatMap((release) => headlines(release.notes));
+function news(releases: Release[], kind: Kind, origin: string): News {
+	const lines = releases.flatMap((release) => headlines(release.notes));
+	const total = releases.reduce((sum, release) => sum + parts(release.notes).rest.length, 0);
 	let title = `What's new in ${releases[0].version}`;
-	let link = `${RELEASES}/tag/v${releases[0].version}`;
+	let link = `${origin}/changelog#${releases[0].version}`;
 	if (releases.length > 1) {
 		title = "What's new since you last used Marbles";
-		link = RELEASES;
+		link = `${origin}/changelog`;
 	}
 	if (kind === "invite") {
 		title = "What's in this build";
 	}
-	return { title, lines: all.slice(0, SHOWN), total: all.length, link };
+	return { title, lines: lines.slice(0, SHOWN), total, link };
 }
 
 export function develop(version: string): boolean {
@@ -201,7 +230,7 @@ function steps(letter: Letter): Step[] {
 
 export function compose(letter: Letter): Mail {
 	const said = words(letter);
-	const told = news(letter.releases, letter.kind);
+	const told = news(letter.releases, letter.kind, letter.origin);
 	const listed = steps(letter);
 	return {
 		subject: said.subject,

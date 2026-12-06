@@ -29,10 +29,12 @@ const MARGIN: f32 = 4.0;
 const PAD: f32 = 6.0;
 const INNER: f32 = 10.0;
 const ICON: f32 = 16.0;
-const ROW: f32 = 32.0;
+const ROW: f32 = 31.0;
 const SEPARATOR: f32 = 9.0;
 const RULE_INSET: f32 = 12.0;
 const RADIUS: f32 = 16.0;
+const CORNER: f32 = 14.0;
+const INNER_NO_GUTTER: f32 = 12.0;
 const MIN_WIDTH: f32 = 180.0;
 const CHEVRON_GAP: f32 = 24.0;
 const SUB_GAP: f32 = 10.0;
@@ -161,7 +163,7 @@ impl Panel {
         let h = self.h.x.max(0.0);
         let left = self.anchor.X + (self.rect.x - self.anchor.X) * w / self.rect.w;
         let top = self.anchor.Y + (self.rect.y - self.anchor.Y) * h / self.rect.h;
-        Shape { cx: left + w / 2.0, cy: top + h / 2.0, hw: w / 2.0, hh: h / 2.0, r: RADIUS.min(w / 2.0).min(h / 2.0), group: 0, k: K }
+        Shape { cx: left + w / 2.0, cy: top + h / 2.0, hw: w / 2.0, hh: h / 2.0, r: CORNER.min(w / 2.0).min(h / 2.0), group: 0, k: K }
     }
 
     fn settle(&mut self, rect: Rect, anchor: Vector2, scale: f32) -> Result<()> {
@@ -241,6 +243,7 @@ pub struct Popup {
     leaving: Vec<Panel>,
     focus: usize,
     region: RECT,
+    at: POINT,
     previous: Option<HWND>,
     handed_back: bool,
     picked: Option<(usize, usize)>,
@@ -266,6 +269,7 @@ impl Popup {
             leaving: Vec::new(),
             focus: 0,
             region: RECT::default(),
+            at: POINT::default(),
             previous: None,
             handed_back: false,
             picked: None,
@@ -312,11 +316,16 @@ impl Popup {
         !self.live.is_empty()
     }
 
+    pub fn at(&self) -> POINT {
+        self.at
+    }
+
     pub fn open(&mut self, entries: Vec<Entry>, at: POINT, region: RECT) -> Result<()> {
         self.ensure_ui()?;
         self.reset()?;
         self.entries = entries;
         self.region = region;
+        self.at = at;
         let s = self.scale;
         let point = Vector2::new((at.x - region.left) as f32 / s, (at.y - region.top) as f32 / s);
         let mut panel = self.rows_panel(Vec::new())?;
@@ -751,6 +760,11 @@ impl Popup {
         let (ink, ink2) = self.ink();
         let line_h = self.painter.line_height();
         let list = list(&self.entries, &path);
+        let use_gutter = has_checkable(list);
+        let inner = match use_gutter {
+            true => INNER,
+            false => INNER_NO_GUTTER,
+        };
         let chevron = self.painter.line(&[draw::Item::Chevron(ink2)], line_h)?;
         let mut rows = Vec::with_capacity(list.len());
         let mut lines = Vec::with_capacity(list.len());
@@ -769,12 +783,16 @@ impl Popup {
             let line = match kind {
                 Kind::Separator => None,
                 _ => {
-                    let glyph = match checked {
-                        true => draw::Item::Check(ink),
-                        false => draw::Item::Slot(ICON),
-                    };
                     let text = draw::Item::Text { text: clip(label, LABEL_LIMIT), bold: false, color: ink };
-                    let line = self.painter.line(&[glyph, text], line_h)?;
+                    let line = if use_gutter {
+                        let glyph = match checked {
+                            true => draw::Item::Check(ink),
+                            false => draw::Item::Slot(ICON),
+                        };
+                        self.painter.line(&[glyph, text], line_h)?
+                    } else {
+                        self.painter.line(&[text], line_h)?
+                    };
                     widest = widest.max(line.width / s);
                     Some(line)
                 }
@@ -787,10 +805,10 @@ impl Popup {
             true => CHEVRON_GAP + chevron.width / s,
             false => 0.0,
         };
-        let size = Vector2::new((PAD + INNER + widest + tail + INNER + PAD).max(MIN_WIDTH).ceil(), y + PAD);
+        let size = Vector2::new((PAD + inner + widest + tail + inner + PAD).max(MIN_WIDTH).ceil(), y + PAD);
         let (mut panel, sheet) = self.panel(size, path)?;
-        let left = ((PAD + INNER) * s).round();
-        let chevron_x = ((size.X - PAD - INNER) * s - chevron.width).round();
+        let left = ((PAD + inner) * s).round();
+        let chevron_x = ((size.X - PAD - inner) * s - chevron.width).round();
         for (row, line) in rows.iter().zip(&lines) {
             let mid = (row.top + row.height / 2.0) * s;
             let Some(line) = line else {
@@ -825,7 +843,7 @@ impl Popup {
         layer.SetSize(Vector2::new((size.X * s).ceil(), (size.Y * s).ceil()))?;
         let span = Vector2::new(((size.X - PAD * 2.0) * s).round(), (ROW * s).round());
         let shape = self.comp.CreateRoundedRectangleGeometry()?;
-        let r = ((RADIUS - PAD) * s).round();
+        let r = ((CORNER - PAD) * s).round();
         shape.SetCornerRadius(Vector2::new(r, r))?;
         shape.SetSize(span)?;
         let fill = self.comp.CreateSpriteShapeWithGeometry(&shape)?;
@@ -870,6 +888,15 @@ impl Popup {
         rule.SetOffset(Vector3::new((RULE_INSET * s).round(), (mid - hair / 2.0).round(), 0.0))?;
         sheet.Children()?.InsertAtTop(&rule)
     }
+}
+
+fn has_checkable(entries: &[Entry]) -> bool {
+    entries.iter().any(|entry| match entry {
+        Entry::Command { id, checked, .. } => {
+            *checked || id == "pause" || id.starts_with("show:") || id.starts_with("set:") || id.starts_with("pin:")
+        }
+        _ => false,
+    })
 }
 
 fn put(comp: &Compositor, sheet: &ContainerVisual, line: &draw::Line, x: f32, y: f32) -> Result<()> {
@@ -1006,5 +1033,19 @@ mod tests {
         assert_eq!(list(&entries, &[]).len(), 2);
         assert_eq!(list(&entries, &[1]).len(), 1);
         assert!(list(&entries, &[0]).is_empty());
+    }
+
+    #[test]
+    fn smart_gutter_only_reserves_space_when_checkable_entries_exist() {
+        let plain = vec![
+            Entry::Command { id: "gear".into(), label: "Weather Settings".into(), checked: false },
+            Entry::Command { id: "app-settings".into(), label: "Marbles Settings".into(), checked: false },
+        ];
+        assert!(!has_checkable(&plain));
+        let with_pause = vec![
+            Entry::Command { id: "gear".into(), label: "Weather Settings".into(), checked: false },
+            Entry::Command { id: "pause".into(), label: "Pause alerts".into(), checked: false },
+        ];
+        assert!(has_checkable(&with_pause));
     }
 }

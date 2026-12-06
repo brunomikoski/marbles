@@ -475,6 +475,16 @@ fn section(s: &Section) -> Value {
                 }
             })
         }
+        Section::Sample(sample) => json!({
+            "sample": {
+                "heading": sample.heading,
+                "badge": sample.badge,
+                "title": sample.title,
+                "detail": sample.detail,
+                "caption": sample.caption,
+                "sections": sample.sections.iter().map(section).collect::<Vec<_>>(),
+            }
+        }),
     }
 }
 

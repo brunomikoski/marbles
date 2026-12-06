@@ -206,6 +206,10 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
             }
             Section::Compose(compose)
         }
+        Section::Sample(mut sample) => {
+            sample.sections = sample.sections.into_iter().map(|s| tidy(s, id, queue, merged)).collect();
+            Section::Sample(sample)
+        }
     }
 }
 

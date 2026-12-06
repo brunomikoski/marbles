@@ -17,7 +17,7 @@
 	"rules": [
 		{
 			"type": "Text",
-			"globs": ["**/*.ps1"],
+			"globs": ["**/*.ps1", "**/*.md"],
 			"fallthrough": true
 		},
 		{

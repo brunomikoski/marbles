@@ -102,7 +102,6 @@ impl Tool for Hooks {
     const APPS: &'static [&'static str] = &[APP];
     const SOURCES: &'static [&'static str] = &["App", "IDE", "CLI"];
     const INK: Rgba = BLUE;
-    const SHOW_STEP: bool = true;
     const NEEDS_PID: bool = true;
 
     fn logo() -> Arc<Icon> {

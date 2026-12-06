@@ -18,8 +18,8 @@ use crate::glass::{argb, color, ms, Motion, Shared};
 use crate::icon::Icon;
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{
-    Ask, BarList, Cell, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome, Pager, Part, Player, Section, SeriesStyle, Sky, Slot,
-    Strip, Tile, Timeline, Tone, WeatherCard,
+    Ask, BarList, Cell, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome, Pager, Part, Player, Sample, Section, SeriesStyle, Sky,
+    Slot, Strip, Tile, Timeline, Tone, WeatherCard,
 };
 use crate::tally::{self, Digits};
 use crate::weather_art;
@@ -91,6 +91,14 @@ const BAR_ROW_GAP: f32 = 8.0;
 const BAR_TRACK_H: f32 = 4.0;
 const BAR_TRACK_GAP: f32 = 4.0;
 const BAR_COL_GAP: f32 = 10.0;
+const SAMPLE_INSET: f32 = 10.0;
+const SAMPLE_BADGE_H: f32 = 18.0;
+const SAMPLE_BADGE_PAD: f32 = 8.0;
+const SAMPLE_EYEBROW_GAP: f32 = 7.0;
+const SAMPLE_HEAD_H: f32 = 28.0;
+const SAMPLE_PAD_Y: f32 = 10.0;
+const SAMPLE_SECTION_GAP: f32 = 7.0;
+const SAMPLE_CAPTION_GAP: f32 = 6.0;
 const GEAR: f32 = 28.0;
 const QUESTION_WIDTH: f32 = 376.0;
 const QUESTION_PAD: Vector2 = Vector2 { X: 18.0, Y: 16.0 };
@@ -198,6 +206,9 @@ struct Palette {
     glow: Color,
     chip: Color,
     denied_disc: Color,
+    sample_bg: Color,
+    sample_edge: Color,
+    sample_badge_bg: Color,
     light: bool,
 }
 
@@ -223,6 +234,9 @@ impl Palette {
                 glow: argb(18, 15, 23, 42),
                 chip: argb(22, 15, 23, 42),
                 denied_disc: argb(24, 15, 23, 42),
+                sample_bg: argb(145, 255, 255, 255),
+                sample_edge: argb(30, 15, 23, 42),
+                sample_badge_bg: argb(16, 15, 23, 42),
                 light: true,
             };
         }
@@ -245,6 +259,9 @@ impl Palette {
             glow: argb(26, 255, 255, 255),
             chip: argb(82, 0, 0, 0),
             denied_disc: argb(38, 255, 255, 255),
+            sample_bg: argb(72, 0, 0, 0),
+            sample_edge: argb(38, 255, 255, 255),
+            sample_badge_bg: argb(26, 255, 255, 255),
             light: false,
         }
     }
@@ -564,6 +581,15 @@ struct Nav {
     pager: Pager,
 }
 
+struct PlannedSample {
+    heading: Option<draw::Line>,
+    badge: Option<draw::Line>,
+    title: Option<draw::Line>,
+    detail: Option<draw::Line>,
+    caption: Option<draw::Line>,
+    blocks: Vec<Block>,
+}
+
 enum Block {
     Hero(Box<PlannedHero>),
     Weather(Box<PlannedWeather>),
@@ -576,6 +602,7 @@ enum Block {
     Meters(Vec<PlannedMeter>),
     Player(Box<PlannedPlayer>),
     Compose(Box<PlannedCompose>),
+    Sample(Box<PlannedSample>),
 }
 
 pub struct Card {
@@ -1019,19 +1046,7 @@ impl Card {
                 self.rule(&body, pad, y + gap, width - pad * 2.0)?;
                 y += gap * 2.0 + hair;
             }
-            y = match block {
-                Block::Hero(planned) => self.hero(&body, *planned, y, width, spots, counters, sparks)?,
-                Block::Weather(planned) => self.weather(&body, *planned, y, width, spots, counters)?,
-                Block::Rows(rows) => self.rows(&body, rows, y, width, spots, buttons)?,
-                Block::Agenda(slots, more) => self.agenda(&body, slots, more, y, width, spots)?,
-                Block::Bars(planned) => self.bars(&body, planned, y, width, spots, counters)?,
-                Block::Strip(planned) => self.strip(&body, *planned, y, width, spots)?,
-                Block::Tiles(tiles) => self.tiles(&body, tiles, y, width, spots, counters)?,
-                Block::Notes(notes, dot) => self.notes(&body, notes, &dot, y, width, spots)?,
-                Block::Meters(meters) => self.meters(&body, meters, y, width, counters)?,
-                Block::Player(player) => self.player(&body, *player, y, width, spots, buttons, clock)?,
-                Block::Compose(planned) => self.compose(&body, *planned, y, width, spots, buttons, field)?,
-            };
+            y = self.render_block(&body, block, y, width, spots, buttons, clock, field, counters, sparks)?;
         }
         if let Some(from) = slide {
             let target: CompositionObject = body.cast()?;
@@ -1041,6 +1056,142 @@ impl Card {
             self.motion.fade(&target, 1.0, SLIDE_FADE_MS, 0)?;
         }
         Ok(Vector2::new(width, (y + (FOOT * s).round()).ceil()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_block(
+        &self,
+        body: &ContainerVisual,
+        block: Block,
+        y: f32,
+        width: f32,
+        spots: &mut Vec<Spot>,
+        buttons: &mut Vec<Button>,
+        clock: &mut Option<Clock>,
+        field: &mut Option<Field>,
+        counters: &mut Vec<Counter>,
+        sparks: &mut Vec<(String, Vec<f32>)>,
+    ) -> Result<f32> {
+        match block {
+            Block::Hero(planned) => self.hero(body, *planned, y, width, spots, counters, sparks),
+            Block::Weather(planned) => self.weather(body, *planned, y, width, spots, counters),
+            Block::Rows(rows) => self.rows(body, rows, y, width, spots, buttons),
+            Block::Agenda(slots, more) => self.agenda(body, slots, more, y, width, spots),
+            Block::Bars(planned) => self.bars(body, planned, y, width, spots, counters),
+            Block::Strip(planned) => self.strip(body, *planned, y, width, spots),
+            Block::Tiles(tiles) => self.tiles(body, tiles, y, width, spots, counters),
+            Block::Notes(notes, dot) => self.notes(body, notes, &dot, y, width, spots),
+            Block::Meters(meters) => self.meters(body, meters, y, width, counters),
+            Block::Player(player) => self.player(body, *player, y, width, spots, buttons, clock),
+            Block::Compose(planned) => self.compose(body, *planned, y, width, spots, buttons, field),
+            Block::Sample(planned) => self.sample(body, *planned, y, width, spots, buttons, clock, field, counters, sparks),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sample(
+        &self,
+        body: &ContainerVisual,
+        sample: PlannedSample,
+        top: f32,
+        width: f32,
+        spots: &mut Vec<Spot>,
+        buttons: &mut Vec<Button>,
+        clock: &mut Option<Clock>,
+        field: &mut Option<Field>,
+        counters: &mut Vec<Counter>,
+        sparks: &mut Vec<(String, Vec<f32>)>,
+    ) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let pad = (PAD * s).round();
+        let hair = s.max(1.0).round();
+        let mut y = top;
+
+        if sample.heading.is_some() || sample.badge.is_some() {
+            let head_h = sample.heading.as_ref().map_or(0.0, |h| h.height);
+            let pill_h = if sample.badge.is_some() { (SAMPLE_BADGE_H * s).round() } else { 0.0 };
+            let eyebrow_h = head_h.max(pill_h);
+            if let Some(heading) = &sample.heading {
+                self.put(body, heading, pad, y + ((eyebrow_h - heading.height) / 2.0).round())?;
+            }
+            if let Some(badge) = &sample.badge {
+                let pill_pad = (SAMPLE_BADGE_PAD * s).round();
+                let pill_w = badge.width + pill_pad * 2.0;
+                let left = width - pad - pill_w;
+                let pill_y = y + ((eyebrow_h - pill_h) / 2.0).round();
+                self.plate(
+                    body,
+                    Vector2::new(left, pill_y),
+                    Vector2::new(pill_w, pill_h),
+                    pill_h / 2.0,
+                    p.sample_badge_bg,
+                    Some(p.sample_edge),
+                )?;
+                self.put(body, badge, left + pill_pad, pill_y + ((pill_h - badge.height) / 2.0).round())?;
+            }
+            y += eyebrow_h + (SAMPLE_EYEBROW_GAP * s).round();
+        }
+
+        let frame_inset = (SAMPLE_INSET * s).round();
+        let frame_x = frame_inset;
+        let frame_y = y;
+        let inner_w = (width - frame_inset * 2.0).max(pad * 2.0 + 16.0);
+        let frame = self.comp.CreateContainerVisual()?;
+        frame.SetOffset(Vector3::new(frame_x, frame_y, 0.0))?;
+        body.Children()?.InsertAtTop(&frame)?;
+        let backdrop = self.comp.CreateContainerVisual()?;
+        let content = self.comp.CreateContainerVisual()?;
+        frame.Children()?.InsertAtTop(&backdrop)?;
+        frame.Children()?.InsertAtTop(&content)?;
+
+        let pad_y = (SAMPLE_PAD_Y * s).round();
+        let mut iy = if sample.title.is_some() || sample.detail.is_some() {
+            let mini_head_h = (SAMPLE_HEAD_H * s).round();
+            if let Some(title) = &sample.title {
+                self.put(&content, title, pad, ((mini_head_h - title.height) / 2.0).round())?;
+            }
+            if let Some(detail) = &sample.detail {
+                self.put(&content, detail, inner_w - pad - detail.width, ((mini_head_h - detail.height) / 2.0).round())?;
+            }
+            self.rule(&content, pad, mini_head_h - hair, inner_w - pad * 2.0)?;
+            mini_head_h + pad_y
+        } else {
+            pad_y
+        };
+
+        for (at, block) in sample.blocks.into_iter().enumerate() {
+            if at > 0 {
+                let gap = (SAMPLE_SECTION_GAP * s).round();
+                self.rule(&content, pad, iy + gap, inner_w - pad * 2.0)?;
+                iy += gap * 2.0 + hair;
+            }
+            let mut nested_spots = Vec::new();
+            iy = self.render_block(&content, block, iy, inner_w, &mut nested_spots, buttons, clock, field, counters, sparks)?;
+            for mut spot in nested_spots {
+                spot.left += frame_x;
+                spot.top += frame_y;
+                spots.push(spot);
+            }
+        }
+        iy += pad_y;
+
+        self.plate(
+            &backdrop,
+            Vector2::new(0.0, 0.0),
+            Vector2::new(inner_w, iy),
+            (TILE_RADIUS * s).round(),
+            p.sample_bg,
+            Some(p.sample_edge),
+        )?;
+        y += iy;
+
+        if let Some(caption) = &sample.caption {
+            y += (SAMPLE_CAPTION_GAP * s).round();
+            self.put(body, caption, pad, y)?;
+            y += caption.height;
+        }
+        Ok(y)
     }
 
     fn plan_nav(&self, pager: &Pager, line_h: f32) -> Result<Nav> {
@@ -1538,6 +1689,22 @@ impl Card {
                 let text = player.title.width.max(player.artist.width);
                 let wide = pad * 2.0 + (ART * s).round() + (ART_GAP * s).round() + text;
                 wide.max((PLAYER_WIDTH * s).round())
+            }
+            Block::Sample(sample) => {
+                let frame_inset = (SAMPLE_INSET * s).round();
+                let pill_pad = (SAMPLE_BADGE_PAD * s).round();
+                let text_gap = (TEXT_GAP * s).round();
+                let heading_w = sample.heading.as_ref().map_or(0.0, |h| h.width);
+                let badge_w = sample.badge.as_ref().map_or(0.0, |b| b.width + pill_pad * 2.0);
+                let eyebrow_gap = if heading_w > 0.0 && badge_w > 0.0 { text_gap } else { 0.0 };
+                let eyebrow_w = pad * 2.0 + heading_w + eyebrow_gap + badge_w;
+                let title_w = sample.title.as_ref().map_or(0.0, |t| t.width);
+                let detail_w = sample.detail.as_ref().map_or(0.0, |d| d.width);
+                let head_gap = if title_w > 0.0 && detail_w > 0.0 { text_gap } else { 0.0 };
+                let mini_head_w = frame_inset * 2.0 + pad * 2.0 + title_w + head_gap + detail_w;
+                let nested_w = frame_inset * 2.0 + sample.blocks.iter().map(|b| self.natural(b)).fold(0.0, f32::max);
+                let caption_w = sample.caption.as_ref().map_or(0.0, |c| pad * 2.0 + c.width);
+                eyebrow_w.max(mini_head_w).max(nested_w).max(caption_w)
             }
         }
     }
@@ -2330,25 +2497,59 @@ impl Card {
             })
             .sum::<usize>();
         for section in sections {
-            let block = match section {
-                Section::Hero(hero) => Block::Hero(Box::new(self.plan_hero(hero)?)),
-                Section::Weather(weather) => Block::Weather(Box::new(self.plan_weather(weather, line_h)?)),
-                Section::Rows(items) => Block::Rows(self.plan_rows(items, logos, line_h, asks, &mut expanded)?),
-                Section::Agenda(slots) => self.plan_agenda(slots, line_h)?,
-                Section::Bars(bars) => Block::Bars(self.plan_bars(bars, line_h)?),
-                Section::Strip(strip) => Block::Strip(Box::new(self.plan_strip(strip)?)),
-                Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
-                Section::Notes(notes) => self.plan_notes(notes, line_h)?,
-                Section::Meters(meters) => Block::Meters(self.plan_meters(meters, line_h)?),
-                Section::Player(player) => Block::Player(Box::new(self.plan_player(player, line_h)?)),
-                Section::Compose(compose) => Block::Compose(Box::new(self.plan_compose(compose, line_h)?)),
-            };
-            blocks.push(block);
+            blocks.push(self.plan_section(section, logos, line_h, asks, &mut expanded)?);
         }
         if blocks.is_empty() {
             blocks.push(Block::Rows(self.plan_rows(&[], logos, line_h, 0, &mut expanded)?));
         }
         Ok(blocks)
+    }
+
+    fn plan_section(&self, section: &Section, logos: &[Arc<Icon>], line_h: f32, asks: usize, expanded: &mut bool) -> Result<Block> {
+        Ok(match section {
+            Section::Hero(hero) => Block::Hero(Box::new(self.plan_hero(hero)?)),
+            Section::Weather(weather) => Block::Weather(Box::new(self.plan_weather(weather, line_h)?)),
+            Section::Rows(items) => Block::Rows(self.plan_rows(items, logos, line_h, asks, expanded)?),
+            Section::Agenda(slots) => self.plan_agenda(slots, line_h)?,
+            Section::Bars(bars) => Block::Bars(self.plan_bars(bars, line_h)?),
+            Section::Strip(strip) => Block::Strip(Box::new(self.plan_strip(strip)?)),
+            Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
+            Section::Notes(notes) => self.plan_notes(notes, line_h)?,
+            Section::Meters(meters) => Block::Meters(self.plan_meters(meters, line_h)?),
+            Section::Player(player) => Block::Player(Box::new(self.plan_player(player, line_h)?)),
+            Section::Compose(compose) => Block::Compose(Box::new(self.plan_compose(compose, line_h)?)),
+            Section::Sample(sample) => Block::Sample(Box::new(self.plan_sample(sample, logos, line_h)?)),
+        })
+    }
+
+    fn plan_sample(&self, sample: &Sample, logos: &[Arc<Icon>], line_h: f32) -> Result<PlannedSample> {
+        let s = self.scale;
+        let p = self.palette;
+        let small = (TILE_SMALL * s).ceil();
+        let heading = (!sample.heading.is_empty())
+            .then(|| self.painter.line(&[draw::Item::SmallBold(clip(&sample.heading, LABEL_LIMIT), p.ink2)], small))
+            .transpose()?;
+        let badge = (!sample.badge.is_empty())
+            .then(|| self.painter.line(&[chip_text(&clip(&sample.badge, 18), p.ink2)], (SAMPLE_BADGE_H * s).round()))
+            .transpose()?;
+        let title = (!sample.title.is_empty())
+            .then(|| self.painter.line(&[draw::Item::SmallBold(clip(&sample.title, LABEL_LIMIT), p.ink)], small))
+            .transpose()?;
+        let detail = (!sample.detail.is_empty())
+            .then(|| self.painter.line(&[draw::Item::Small(clip(&sample.detail, NAME_LIMIT), p.ink3)], small))
+            .transpose()?;
+        let caption = (!sample.caption.is_empty())
+            .then(|| self.painter.line(&[draw::Item::Small(clip(&sample.caption, ACTIVITY_LIMIT), p.ink3)], small))
+            .transpose()?;
+        let mut expanded = false;
+        let mut blocks = Vec::new();
+        for section in &sample.sections {
+            if section.is_empty() || matches!(section, Section::Sample(_)) {
+                continue;
+            }
+            blocks.push(self.plan_section(section, logos, line_h, 0, &mut expanded)?);
+        }
+        Ok(PlannedSample { heading, badge, title, detail, caption, blocks })
     }
 
     fn plan_weather(&self, weather: &WeatherCard, line_h: f32) -> Result<PlannedWeather> {
@@ -3390,32 +3591,41 @@ fn record_seen(spots: &[Spot], content: Option<&Content>, seen: &mut Vec<String>
         return;
     };
     for section in &content.sections {
-        match section {
-            Section::Hero(hero) => push(&hero.key),
-            Section::Weather(weather) => push(&weather.key),
-            Section::Bars(bars) => {
-                for row in &bars.rows {
-                    push(&row.key);
-                }
+        collect_section_keys(section, &mut push);
+    }
+}
+
+fn collect_section_keys(section: &Section, push: &mut impl FnMut(&str)) {
+    match section {
+        Section::Hero(hero) => push(&hero.key),
+        Section::Weather(weather) => push(&weather.key),
+        Section::Bars(bars) => {
+            for row in &bars.rows {
+                push(&row.key);
             }
-            Section::Strip(strip) => push(&strip.key),
-            Section::Tiles(tiles) => {
-                for tile in tiles {
-                    push(&tile.key);
-                }
-            }
-            Section::Meters(meters) => {
-                for meter in meters {
-                    push(&meter.key);
-                }
-            }
-            Section::Notes(notes) => {
-                for note in notes {
-                    push(&note.key);
-                }
-            }
-            _ => {}
         }
+        Section::Strip(strip) => push(&strip.key),
+        Section::Tiles(tiles) => {
+            for tile in tiles {
+                push(&tile.key);
+            }
+        }
+        Section::Meters(meters) => {
+            for meter in meters {
+                push(&meter.key);
+            }
+        }
+        Section::Notes(notes) => {
+            for note in notes {
+                push(&note.key);
+            }
+        }
+        Section::Sample(sample) => {
+            for inner in &sample.sections {
+                collect_section_keys(inner, push);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -3709,5 +3919,52 @@ mod tests {
         assert_eq!(tile_columns(4), 2);
         assert_eq!(tile_columns(5), 3);
         assert_eq!(tile_columns(6), 3);
+    }
+
+    #[test]
+    fn sample_section_emptiness_and_seen_keys_recurse_into_inner_sections() {
+        let empty = Section::Sample(Box::new(Sample {
+            heading: "Example custom marble".into(),
+            badge: "Sample".into(),
+            title: "Acme".into(),
+            detail: String::new(),
+            caption: String::new(),
+            sections: Vec::new(),
+        }));
+        assert!(empty.is_empty());
+
+        let populated = Section::Sample(Box::new(Sample {
+            heading: "Example custom marble".into(),
+            badge: "Sample".into(),
+            title: "Acme API".into(),
+            detail: "Line · Strip · Meters".into(),
+            caption: "Sample data showing how custom marbles can look.".into(),
+            sections: vec![Section::Hero(Box::new(Hero {
+                key: "news|sample-hero".into(),
+                value: "99.9%".into(),
+                note: "Avg 42 ms".into(),
+                badge: "Healthy".into(),
+                series: vec![48.0, 42.0],
+                style: SeriesStyle::Line,
+                accent: None,
+                clickable: false,
+            }))],
+        }));
+        assert!(!populated.is_empty());
+
+        let content = Content {
+            head: Vec::new(),
+            logos: Vec::new(),
+            tail: Vec::new(),
+            sections: vec![populated],
+            gear: false,
+            asked: None,
+            pager: None,
+            noted: None,
+            floor: 0.0,
+        };
+        let mut seen = Vec::new();
+        record_seen(&[], Some(&content), &mut seen);
+        assert_eq!(seen, ["news|sample-hero"]);
     }
 }

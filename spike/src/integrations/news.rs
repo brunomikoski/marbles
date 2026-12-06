@@ -4,12 +4,16 @@ use std::time::{Duration, Instant};
 use crate::draw::Rgba;
 use crate::inbox::Reply;
 use crate::integrations::welcome;
-use crate::status::{self, Action, BarList, BarRow, Glyph, Hero, Integration, Item, Note, Part, Section, Status, Tone, LINGER};
+use crate::status::{
+    self, Action, BarList, BarRow, Cell, Glyph, Hero, Integration, Item, Meter, Note, Part, Sample, Section, SeriesStyle, Status, Strip,
+    Tone, LINGER,
+};
 use crate::update;
 
 const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
-const RELEASES: &str = "https://github.com/brunomikoski/marbles-releases/releases";
+const HIGHLIGHTS: &str = "Highlights";
+const EVERYTHING: &str = "See everything that changed";
 const SHOWN: usize = 6;
 const SHOWCASE_SHOWN: usize = 4;
 const TEXT_LIMIT: usize = 160;
@@ -19,6 +23,7 @@ const UPGRADE: &str = "upgrade";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Showcase {
     RichCards,
+    NewControls,
 }
 
 pub struct News {
@@ -39,10 +44,16 @@ impl News {
     pub fn new(version: &str, changelog: &str) -> Self {
         let raw = update::notes(changelog, version);
         let showcase = detect_showcase(&raw);
-        let limit = if showcase.is_some() { SHOWCASE_SHOWN } else { SHOWN };
+        let notes = match highlights(&raw) {
+            Some(notes) => notes,
+            None => {
+                let limit = if showcase.is_some() { SHOWCASE_SHOWN } else { SHOWN };
+                shown(raw.into_iter().filter(|note| !(note.heading && note.text == HIGHLIGHTS)).collect(), limit)
+            }
+        };
         Self {
             version: version.to_string(),
-            notes: shown(raw, limit),
+            notes,
             showcase,
             tools: welcome::tools(&[]),
             cli: "marbles-cli".into(),
@@ -85,8 +96,16 @@ impl News {
     }
 
     fn upgrade_prompt(&self) -> String {
+        let visuals = match self.showcase {
+            Some(Showcase::NewControls) => {
+                "meters (quota and budget bars), strip (pill-bar history), pages (switchable card views), smooth \"line\" sparklines on hero, and balanced 2x2 layouts for 4 tiles"
+            }
+            Some(Showcase::RichCards) | None => {
+                "hero (featured KPI, badge, sparkline), bars (ranked breakdown with fill bars), and notes (clickable bullets)"
+            }
+        };
         let intro = format!(
-            "Marbles just added new card visuals for custom marbles: hero (featured KPI, badge, sparkline), bars (ranked breakdown with fill bars), and notes (clickable bullets). Include per-item open links on hero, bars rows, tiles, and notes wherever clicking an item can take me straight to its page. Run \"{}\" guide and read it first.",
+            "Marbles just added new card visuals for custom marbles: {visuals}. Include per-item open links on hero, bars rows, tiles, and notes wherever clicking an item can take me straight to its page. Run \"{}\" guide and read it first.",
             self.cli
         );
         if self.custom.is_empty() {
@@ -105,26 +124,46 @@ impl News {
 }
 
 fn detect_showcase(notes: &[Note]) -> Option<Showcase> {
-    notes
-        .iter()
-        .any(|note| {
-            if note.heading {
-                return false;
-            }
-            let lower = note.text.to_ascii_lowercase();
-            lower.contains("custom marble") && lower.contains("hero") && lower.contains("bars")
-        })
-        .then_some(Showcase::RichCards)
+    let matches = |predicate: fn(&str) -> bool| notes.iter().any(|note| !note.heading && predicate(&note.text.to_ascii_lowercase()));
+    if matches(|lower| lower.contains("custom marble") && lower.contains("meters") && lower.contains("strip")) {
+        return Some(Showcase::NewControls);
+    }
+    matches(|lower| lower.contains("custom marble") && lower.contains("hero") && lower.contains("bars")).then_some(Showcase::RichCards)
+}
+
+fn preview_sample(showcase: Showcase) -> Sample {
+    let (title, detail, sections) = match showcase {
+        Showcase::RichCards => {
+            ("Acme Store", "Hero \u{b7} Bars", vec![Section::Hero(Box::new(preview_hero())), Section::Bars(preview_bars())])
+        }
+        Showcase::NewControls => (
+            "Acme API",
+            "Line \u{b7} Strip \u{b7} Meters",
+            vec![
+                Section::Hero(Box::new(preview_api_hero())),
+                Section::Strip(Box::new(preview_uptime_strip())),
+                Section::Meters(preview_meters()),
+            ],
+        ),
+    };
+    Sample {
+        heading: "Example custom marble".into(),
+        badge: "Sample".into(),
+        title: title.into(),
+        detail: detail.into(),
+        caption: "Sample data showing how custom marbles can look.".into(),
+        sections,
+    }
 }
 
 fn preview_hero() -> Hero {
     Hero {
         key: "preview-hero".into(),
         value: "$4,486".into(),
-        note: "New card \u{b7} 68 orders".into(),
+        note: "68 orders".into(),
         badge: "+21.6%".into(),
         series: vec![36.0, 52.0, 44.0, 68.0, 58.0, 76.0, 70.0, 96.0],
-        style: crate::status::SeriesStyle::Bars,
+        style: SeriesStyle::Bars,
         accent: Some(GREEN),
         clickable: false,
     }
@@ -132,7 +171,7 @@ fn preview_hero() -> Hero {
 
 fn preview_bars() -> BarList {
     BarList {
-        heading: "New card \u{b7} Top sellers".into(),
+        heading: "Top sellers".into(),
         rows: vec![
             BarRow {
                 key: "preview-mat".into(),
@@ -153,6 +192,59 @@ fn preview_bars() -> BarList {
         ],
         accent: Some(GREEN),
     }
+}
+
+fn preview_api_hero() -> Hero {
+    Hero {
+        key: "preview-api-hero".into(),
+        value: "99.9%".into(),
+        note: "Avg 42 ms".into(),
+        badge: "Healthy".into(),
+        series: vec![48.0, 44.0, 46.0, 41.0, 39.0, 42.0],
+        style: SeriesStyle::Line,
+        accent: Some(GREEN),
+        clickable: false,
+    }
+}
+
+fn preview_uptime_strip() -> Strip {
+    let mut cells = vec![Cell::Tone(Tone::Success); 14];
+    cells[9] = Cell::Tone(Tone::Attention);
+    Strip {
+        key: "preview-uptime".into(),
+        label: "Uptime".into(),
+        value: "14d".into(),
+        cells,
+        start: "14d ago".into(),
+        end: "Today".into(),
+        accent: Some(GREEN),
+        clickable: false,
+    }
+}
+
+fn preview_meters() -> Vec<Meter> {
+    vec![
+        Meter { key: "preview-quota".into(), label: "API quota".into(), used: 0.42, value: "42%".into(), note: "resets 6h".into() },
+        Meter { key: "preview-budget".into(), label: "Storage".into(), used: 0.68, value: "68%".into(), note: "6.8 GB".into() },
+    ]
+}
+
+fn highlights(notes: &[Note]) -> Option<Vec<Note>> {
+    let start = notes.iter().position(|note| note.heading && note.text == HIGHLIGHTS)?;
+    let mut kept: Vec<Note> = notes[start + 1..]
+        .iter()
+        .take_while(|note| !note.heading)
+        .map(|note| Note { key: note.key.clone(), text: clip(&note.text), heading: false })
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
+    kept.push(Note { key: KEY.into(), text: EVERYTHING.into(), heading: false });
+    Some(kept)
+}
+
+fn changelog(version: &str) -> String {
+    format!("{}/changelog#{version}", crate::account::API)
 }
 
 fn shown(notes: Vec<Note>, limit: usize) -> Vec<Note> {
@@ -214,9 +306,8 @@ impl Integration for News {
 
     fn sections(&self, _: Instant) -> Vec<Section> {
         let mut out = vec![Section::Notes(self.notes.clone())];
-        if self.showcase == Some(Showcase::RichCards) {
-            out.push(Section::Hero(Box::new(preview_hero())));
-            out.push(Section::Bars(preview_bars()));
+        if let Some(showcase) = self.showcase {
+            out.push(Section::Sample(Box::new(preview_sample(showcase))));
             out.push(Section::Rows(vec![self.upgrade_row()]));
         }
         out
@@ -240,7 +331,7 @@ impl Integration for News {
             self.leaves = Some(now + LINGER);
             return Action::Copy(self.upgrade_prompt(), Box::new(Action::None));
         }
-        Action::Open(format!("{RELEASES}/tag/v{}", self.version))
+        Action::Open(changelog(&self.version))
     }
 
     fn seen(&mut self, _: &str, now: Instant) {
@@ -325,7 +416,39 @@ mod tests {
         news.seen(KEY, again);
         assert!(!news.gone(now + LINGER), "another look starts the wait over");
         assert!(news.gone(again + LINGER));
-        assert_eq!(news.open(KEY, now), Action::Open(format!("{RELEASES}/tag/v0.2.0")));
+        assert_eq!(news.open(KEY, now), Action::Open("https://marbles.bar/changelog#0.2.0".into()));
+    }
+
+    #[test]
+    fn a_release_with_highlights_shows_only_them_and_links_the_rest() {
+        let log = "## [0.2.0] - 2026-12-10
+
+### Highlights
+
+- A new weather marble.
+- More ways to style your custom marbles.
+
+### Added
+
+- One.
+- Two.
+";
+        let news = News::new("0.2.0", log);
+        assert_eq!(texts(&news), ["A new weather marble.", "More ways to style your custom marbles.", "See everything that changed"]);
+    }
+
+    #[test]
+    fn an_empty_highlights_section_falls_back_to_the_changes() {
+        let log = "## [0.2.0] - 2026-12-10
+
+### Highlights
+
+### Added
+
+- One.
+";
+        let news = News::new("0.2.0", log);
+        assert_eq!(texts(&news), ["Added", "One."]);
     }
 
     #[test]
@@ -355,21 +478,32 @@ mod tests {
         );
         let now = Instant::now();
         let sections = news.sections(now);
-        assert_eq!(sections.len(), 4);
+        assert_eq!(sections.len(), 3);
         assert!(matches!(sections[0], Section::Notes(_)));
-        let Section::Hero(hero) = &sections[1] else {
-            panic!("expected Hero preview");
+        let Section::Sample(sample) = &sections[1] else {
+            panic!("expected Sample showcase frame");
+        };
+        assert_eq!(sample.heading, "Example custom marble");
+        assert_eq!(sample.badge, "Sample");
+        assert_eq!(sample.title, "Acme Store");
+        assert_eq!(sample.detail, "Hero \u{b7} Bars");
+        assert_eq!(sample.caption, "Sample data showing how custom marbles can look.");
+        assert_eq!(sample.sections.len(), 2);
+        let Section::Hero(hero) = &sample.sections[0] else {
+            panic!("expected Hero preview inside Sample");
         };
         assert_eq!(hero.value, "$4,486");
+        assert_eq!(hero.note, "68 orders");
         assert_eq!(hero.accent, Some(GREEN));
         assert!(!hero.clickable);
-        let Section::Bars(bars) = &sections[2] else {
-            panic!("expected Bars preview");
+        let Section::Bars(bars) = &sample.sections[1] else {
+            panic!("expected Bars preview inside Sample");
         };
+        assert_eq!(bars.heading, "Top sellers");
         assert_eq!(bars.rows.len(), 2);
         assert_eq!(bars.accent, Some(GREEN));
         assert!(bars.rows.iter().all(|r| !r.clickable));
-        let Section::Rows(rows) = &sections[3] else {
+        let Section::Rows(rows) = &sections[2] else {
             panic!("expected upgrade row");
         };
         assert_eq!(rows.len(), 1);
@@ -387,7 +521,7 @@ mod tests {
         assert!(prompt.contains("Visitors (island/visitors)"), "{prompt}");
         assert!(prompt.contains(&pkg.display().to_string()), "{prompt}");
 
-        let Section::Rows(after) = &news.sections(now)[3] else {
+        let Section::Rows(after) = &news.sections(now)[2] else {
             panic!("expected copied row");
         };
         assert_eq!(after[0].status.clone().conform().summary(), "Calm [Copied \u{b7} now paste it]");
@@ -404,7 +538,7 @@ mod tests {
 - Custom marbles now support `hero`, `bars`, and `notes`.
 ";
         let mut news = News::new("0.2.0", log).with_upgrade(&["codex".into()], "marbles-cli", Vec::new(), None);
-        let Section::Rows(rows) = &news.sections(Instant::now())[3] else {
+        let Section::Rows(rows) = &news.sections(Instant::now())[2] else {
             panic!("expected try row");
         };
         assert_eq!(rows[0].name, "Try the new cards");
@@ -416,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn clicking_a_release_note_still_opens_the_release_page() {
+    fn clicking_a_release_note_opens_the_full_changelog_at_that_version() {
         let log = "\
 ## [0.2.0] - 2026-12-10
 
@@ -425,13 +559,39 @@ mod tests {
 - Custom marbles now support `hero`, `bars`, and `notes`.
 ";
         let mut news = News::new("0.2.0", log);
-        assert_eq!(news.open(KEY, Instant::now()), Action::Open(format!("{RELEASES}/tag/v0.2.0")));
+        assert_eq!(news.open(KEY, Instant::now()), Action::Open("https://marbles.bar/changelog#0.2.0".into()));
     }
 
     #[test]
     fn the_release_that_ships_rich_cards_triggers_their_showcase() {
         let news = News::new("0.1.0-dev.5", update::CHANGELOG);
-        assert_eq!(news.sections(Instant::now()).len(), 4);
+        let sections = news.sections(Instant::now());
+        assert_eq!(sections.len(), 3);
+        assert!(matches!(sections[1], Section::Sample(_)));
+    }
+
+    #[test]
+    fn the_release_that_ships_new_controls_previews_them_in_a_sample_frame() {
+        let mut news = News::new("0.1.0-dev.6", update::CHANGELOG).with_upgrade(&["codex".into()], "marbles-cli", Vec::new(), None);
+        let sections = news.sections(Instant::now());
+        assert_eq!(sections.len(), 3);
+        let Section::Sample(sample) = &sections[1] else {
+            panic!("expected Sample showcase frame");
+        };
+        assert_eq!(sample.heading, "Example custom marble");
+        assert_eq!(sample.badge, "Sample");
+        assert_eq!(sample.title, "Acme API");
+        assert_eq!(sample.detail, "Line \u{b7} Strip \u{b7} Meters");
+        assert_eq!(sample.sections.len(), 3);
+        assert!(matches!(&sample.sections[0], Section::Hero(h) if h.style == SeriesStyle::Line && h.value == "99.9%" && !h.clickable));
+        assert!(matches!(&sample.sections[1], Section::Strip(s) if s.cells.len() == 14 && !s.clickable));
+        assert!(matches!(&sample.sections[2], Section::Meters(m) if m.len() == 2));
+
+        let Action::Copy(prompt, _) = news.open(UPGRADE, Instant::now()) else {
+            panic!("expected copied prompt");
+        };
+        assert!(prompt.contains("meters"), "{prompt}");
+        assert!(prompt.contains("strip"), "{prompt}");
     }
 
     #[test]

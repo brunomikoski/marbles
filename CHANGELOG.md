@@ -1,8 +1,38 @@
 # Changelog
 
-Every change a user would notice goes here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Work in progress sits under Unreleased; a release moves it under its version and date.
+Every change a user would notice goes here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Work in progress sits under Unreleased; a release moves it under its version and date. Each version starts with Highlights: a few short lines in plain words, which What's new, the release emails and marbles.bar/changelog show first.
 
 ## [Unreleased]
+
+### Highlights
+
+- Settings are simpler: fewer switches, and each marble does the sensible thing on its own.
+- Weather needs no key: pick any city, or let it follow you.
+- What's new is short now, and it's in the Marbles icon's menu whenever you want it.
+- Right-click menus are shorter: drag marbles to move, merge or take them off the taskbar.
+
+### Added
+
+- "What's new" in the Marbles icon's menu by the clock brings back this version's What's new marble and opens it. The full list of changes, for every version, is at marbles.bar/changelog.
+- When an update brings new card styles for custom marbles, What's new shows them in a sample card with made-up data, and offers a prompt that asks your AI to use them.
+
+### Changed
+
+- What's new shows a few plain highlights instead of every change, with "See everything that changed" for the rest.
+- Marbles Settings opened from the Marbles icon opens above the icon, and from a marble's menu above that marble. Before, it always opened above the last marble you pointed at.
+- Marbles Settings groups your marbles into AI Agents, Widgets and Your Marbles, each with a switch to put it on the taskbar.
+- Claude Code, Codex and Antigravity always show the step they are on, keep a finished routine until you click it, and show your usage when nothing is working. These were settings before.
+- The world clock follows Windows for 12 or 24 hours and shows two cities at a time; Weather follows Windows for Celsius or Fahrenheit until you pick.
+- Calendar's meeting heads-up is a switch: on, the card rises 2 minutes before a meeting starts.
+- Markets asks which currency to show crypto in only when you watch a coin.
+- A custom marble's refresh script runs every 15 minutes, hour, 4 hours or day, and "Check every" shows once "Keep up to date" is on.
+- Menus are tighter: the tick column shows only where a row can be ticked.
+
+### Removed
+
+- Hide, Merge with and Reset position in a marble's right-click menu. Drag a marble off the taskbar to hide it, drop it on another to merge, and drag it where you want it. Split apart stays.
+- OpenWeather and WeatherAPI keys, and the weather marble's display options. Weather comes from Open-Meteo, which needs no key.
+- "Look for apps at startup" and "Reload packages" in Settings. Marbles sets up the apps it finds on first start, and picks up a new package as soon as it is saved.
 
 ## [0.1.0-dev.6] - 2026-12-06
 

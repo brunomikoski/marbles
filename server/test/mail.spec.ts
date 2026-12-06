@@ -82,6 +82,10 @@ describe("release headlines", () => {
 		]);
 	});
 
+	it("are only the highlights when a release has them", () => {
+		expect(headlines(["### Highlights", "", "- A new weather marble.", "", NOTES].join(String.fromCharCode(10)))).toEqual(["A new weather marble."]);
+	});
+
 	it("cut a long first sentence at a word, with an ellipsis", () => {
 		const [line] = headlines(`- ${"word ".repeat(60)}end.`);
 		expect(line.length).toBeLessThanOrEqual(160);
@@ -145,7 +149,15 @@ describe("the email", () => {
 		expect(mail.html).toContain("Change 5.");
 		expect(mail.html).not.toContain("Change 6.");
 		expect(mail.html).toContain("See all 9 changes");
-		expect(mail.html).toContain("releases/tag/v0.3.0");
+		expect(mail.html).toContain(`${ORIGIN}/changelog#0.3.0`);
+	});
+
+	it("shows a release's highlights and links every change behind them", () => {
+		const notes = ["### Highlights", "", "- A new weather marble.", "", "### Added", "", "- One.", "- Two.", "- Three."].join(String.fromCharCode(10));
+		const mail = compose({ ...base, kind: "back", releases: [{ version: "0.3.0", notes }] });
+		expect(mail.html).toContain("A new weather marble.");
+		expect(mail.html).not.toContain("One.");
+		expect(mail.html).toContain("See all 3 changes");
 	});
 
 	it("escapes what the release notes say", () => {

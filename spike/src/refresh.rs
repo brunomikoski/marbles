@@ -29,7 +29,7 @@ const FIELDS: [&str; 2] = ["script", "every"];
 const SCRIPTS: [&str; 4] = ["ps1", "cmd", "bat", "exe"];
 const LEAST_MINUTES: u64 = 5;
 const MOST_MINUTES: u64 = 7 * 24 * 60;
-const CHOICES: [u64; 6] = [5, 10, 30, 60, 180, 1440];
+const CHOICES: [u64; 4] = [15, 60, 240, 1440];
 const LIMIT: Duration = Duration::from_secs(120);
 const CPU_CAP: u32 = 1000;
 const BACKOFF_MOST: Duration = Duration::from_secs(24 * 60 * 60);
@@ -310,21 +310,25 @@ impl Refreshers {
     pub fn fields(&self, id: &str) -> Option<(Vec<Field>, Map<String, Value>)> {
         let plan = self.plans.get(id)?;
         let every = self.every(id, &plan.refresh);
-        let mut picks: Vec<u64> = CHOICES.to_vec();
-        for extra in [plan.refresh.every, every] {
-            if !picks.contains(&extra) {
-                picks.push(extra);
-            }
-        }
-        picks.sort_unstable();
-        let choices = picks.iter().map(|count| Choice::new(&count.to_string(), &span(*count), "")).collect();
         let script = file_name(&plan.refresh.script);
         let keep = Field::new(KEEP, "Keep up to date", Kind::Toggle)
             .with_description(format!("Runs {script} {}, never while a game or other app is fullscreen", every_words(every)));
-        let pick = Field::new(EVERY, "Check every", Kind::Pick { choices, many: false });
         let mut values = Map::new();
         values.insert(KEEP.into(), json!(self.allows(id)));
         values.insert(EVERY.into(), json!(every.to_string()));
+        if !self.allows(id) {
+            return Some((vec![keep], values));
+        }
+        let mut picks: Vec<u64> = CHOICES.to_vec();
+        if !picks.contains(&every) {
+            if let Some(nearest) = picks.iter_mut().min_by_key(|c| (**c).abs_diff(every)) {
+                *nearest = every;
+            }
+            picks.sort_unstable();
+            picks.dedup();
+        }
+        let choices = picks.iter().map(|count| Choice::new(&count.to_string(), &span(*count), "")).collect();
+        let pick = Field::new(EVERY, "Check every", Kind::Pick { choices, many: false });
         Some((vec![keep, pick], values))
     }
 
@@ -750,6 +754,24 @@ mod tests {
         refreshers.choose(ID, Some("180"), now).unwrap();
         refreshers.choose(ID, Some("60"), now).unwrap();
         assert!(refreshers.chosen.is_empty(), "picking the package's own interval keeps no override");
+    }
+
+    #[test]
+    fn the_interval_hides_until_kept_and_caps_choices_at_four() {
+        let now = Instant::now();
+        let mut refreshers = refreshers();
+        refreshers.learn(declared(SCRIPT, Duration::ZERO), now);
+        let (fields, _) = refreshers.fields(ID).unwrap();
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].key, KEEP);
+
+        refreshers.keep(ID, now).unwrap();
+        let (fields, _) = refreshers.fields(ID).unwrap();
+        assert_eq!(fields.len(), 2);
+        let Kind::Pick { choices, .. } = &fields[1].kind else {
+            panic!("expected pick field");
+        };
+        assert!(choices.len() <= 4, "renders as segmented bar without search box");
     }
 
     mod props {

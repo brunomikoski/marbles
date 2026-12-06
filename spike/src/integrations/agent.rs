@@ -10,16 +10,11 @@ use crate::draw::Rgba;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::process;
-use crate::settings::{self, Field, Kind as FieldKind};
 use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone};
 
 pub(crate) static ROUTINE_ICON: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(ROUTINE_PATH, Rule::NonZero));
 const ROUTINE_PATH: &str = "M18.364 5.636A9 9 0 1 1 12 3L12 1L15.5 4L12 7L12 5A7 7 0 1 0 16.95 7.05ZM11.1 7.5H12.9V11.1H15.5V12.9H11.1Z";
 pub const ROUTINE: &str = "Routine";
-pub(crate) const ROUTINES_KEY: &str = "routines";
-const ROUTINE_STAYS: [(&str, &str, Option<u64>); 3] =
-    [("60", "1 hour", Some(3600)), ("240", "4 hours", Some(4 * 3600)), ("click", "Until I click it", None)];
-const ROUTINE_STAY: Option<Duration> = Some(Duration::from_secs(3600));
 const GREEN: Rgba = Rgba(0.196, 0.843, 0.294, 1.0);
 pub(crate) const LIT: Duration = Duration::from_secs(8);
 pub(crate) const KEPT: Duration = Duration::from_secs(30 * 60);
@@ -58,9 +53,7 @@ pub trait Tool: Sized {
     const APPS: &'static [&'static str];
     const SOURCES: &'static [&'static str];
     const INK: Rgba;
-    const SHOW_STEP: bool = false;
     const NEEDS_PID: bool = false;
-    const ROUTINES: bool = false;
 
     fn logo() -> Arc<Icon>;
     fn hear(agents: &mut Agents<Self>, route: &str, query: &str, input: &Value, reply: Reply, now: Instant);
@@ -405,16 +398,16 @@ impl<T: Tool> Session<T> {
         self.live()
     }
 
-    fn stays(&self, routines: Option<Duration>) -> Option<Duration> {
+    fn stays(&self) -> Option<Duration> {
         match self.routine() {
-            true => routines,
+            true => None,
             false => Some(KEPT),
         }
     }
 
-    fn kept(&self, now: Instant, routines: Option<Duration>) -> Option<Finished> {
+    fn kept(&self, now: Instant) -> Option<Finished> {
         let finished = self.finished?;
-        let Some(stays) = self.stays(routines) else {
+        let Some(stays) = self.stays() else {
             return Some(finished);
         };
         Some(finished).filter(|f| now < f.at + stays)
@@ -601,7 +594,7 @@ impl<T: Tool> Session<T> {
         self.doing.clone()
     }
 
-    fn status(&self, face: &Face, now: Instant, routines: Option<Duration>, show_step: bool) -> Option<Status> {
+    fn status(&self, face: &Face, now: Instant) -> Option<Status> {
         let title = Part::Title(self.named(&face.title));
         let icon = self.icon(face, face.ink);
         if !self.asking.is_empty() {
@@ -611,11 +604,7 @@ impl<T: Tool> Session<T> {
             return Some(Status::new(Tone::Alert, vec![icon, title, Part::Detail(reason.clone())]));
         }
         if let Some(at) = self.prompted.filter(|_| self.working()) {
-            let step = match show_step {
-                true => self.activity(now),
-                false => None,
-            };
-            let detail = step.unwrap_or_else(|| working(now - at));
+            let detail = self.activity(now).unwrap_or_else(|| working(now - at));
             return Some(Status::new(Tone::Calm, vec![icon, title, Part::Detail(detail)]));
         }
         if self.question.is_some() {
@@ -625,7 +614,7 @@ impl<T: Tool> Session<T> {
         if behind > 0 {
             return Some(Status::new(Tone::Calm, vec![icon, title, Part::Detail(in_background(behind))]));
         }
-        let finished = self.kept(now, routines)?;
+        let finished = self.kept(now)?;
         let tone = if now < finished.at + LIT { Tone::Success } else { Tone::Calm };
         if self.routine() {
             let at = clock::epoch().saturating_sub(now.saturating_duration_since(finished.at).as_secs());
@@ -745,9 +734,6 @@ pub struct Agents<T: Tool> {
     snapshot: Option<u64>,
     heard: u64,
     pub limited: bool,
-    idle_limits: bool,
-    show_step: bool,
-    routines: Option<Duration>,
     reach: Option<(PathBuf, u16)>,
     link: Link,
 }
@@ -762,9 +748,6 @@ impl<T: Tool> Default for Agents<T> {
             snapshot: None,
             heard: 0,
             limited: false,
-            idle_limits: true,
-            show_step: T::SHOW_STEP,
-            routines: ROUTINE_STAY,
             reach: None,
             link: Link::Heard,
         }
@@ -849,15 +832,14 @@ impl<T: Tool> Agents<T> {
     }
 
     fn prune(&mut self, now: Instant) {
-        let routines = self.routines;
-        self.sessions.retain(|_, session| session.shown() && (!session.ran() || session.kept(now, routines).is_some()));
+        self.sessions.retain(|_, session| session.shown() && (!session.ran() || session.kept(now).is_some()));
     }
 
     fn status(&self, session: &Session<T>, now: Instant) -> Option<Status> {
         if !session.shown() {
             return None;
         }
-        session.status(&self.face, now, self.routines, self.show_step)
+        session.status(&self.face, now)
     }
 
     pub fn reach(&mut self, dir: PathBuf, port: u16) {
@@ -984,9 +966,6 @@ impl<T: Tool> Integration for Agents<T> {
     fn idle(&self, _: Instant) -> Status {
         if self.link != Link::Heard {
             return Status::new(Tone::Calm, vec![self.face.mark(), Part::Title("Connect".into())]);
-        }
-        if !self.idle_limits {
-            return Status::new(Tone::Calm, vec![self.face.mark()]);
         }
         if self.stale(clock::epoch()) {
             return Status::new(Tone::Calm, vec![self.face.mark()]);
@@ -1128,13 +1107,12 @@ impl<T: Tool> Integration for Agents<T> {
             }
             if let Some(f) = session.finished {
                 waits.extend((f.at + LIT).checked_duration_since(now));
-                if let Some(stays) = session.stays(self.routines) {
+                if let Some(stays) = session.stays() {
                     waits.extend((f.at + stays).checked_duration_since(now));
                 }
             }
             if let Some(at) = session.prompted.filter(|_| session.working()) {
-                let stepping = self.show_step && session.activity(now).is_some();
-                if !stepping {
+                if session.activity(now).is_none() {
                     let elapsed = now - at;
                     let next = Duration::from_secs((elapsed.as_secs() / MINUTE + 1) * MINUTE);
                     waits.push(next - elapsed);
@@ -1179,47 +1157,6 @@ impl<T: Tool> Integration for Agents<T> {
             self.sessions.insert(id.clone(), session);
         }
         note!("{} restored {} sessions", T::ID, self.sessions.len());
-    }
-
-    fn fields(&self) -> Vec<Field> {
-        let mut fields = vec![
-            Field::new("idle_limits", "Show limits when idle", FieldKind::Toggle)
-                .with_description("Keep the usage ring visible when no session is working"),
-            Field::new("show_step", "Show the current step", FieldKind::Toggle)
-                .with_description("Show the plan step or the running tool in place of how long it has been working"),
-        ];
-        if T::ROUTINES {
-            let stays = ROUTINE_STAYS.iter().map(|(value, label, _)| settings::Choice::new(value, label, "")).collect();
-            fields.push(
-                Field::new(ROUTINES_KEY, "Finished routines stay", FieldKind::Pick { choices: stays, many: false })
-                    .with_description("How long a routine that ran stays in this marble. Clicking it opens the run."),
-            );
-        }
-        fields
-    }
-
-    fn settings(&self) -> Value {
-        let mut values = json!({ "idle_limits": self.idle_limits, "show_step": self.show_step });
-        if T::ROUTINES {
-            let stays = ROUTINE_STAYS.iter().find(|(_, _, secs)| secs.map(Duration::from_secs) == self.routines);
-            values[ROUTINES_KEY] = json!(stays.map_or("60", |(value, _, _)| *value));
-        }
-        values
-    }
-
-    fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
-        match key {
-            "idle_limits" => self.idle_limits = settings::toggle(value)?,
-            "show_step" => self.show_step = settings::toggle(value)?,
-            ROUTINES_KEY if T::ROUTINES => {
-                let allowed: Vec<&str> = ROUTINE_STAYS.iter().map(|(value, _, _)| *value).collect();
-                let picked = settings::one(&allowed, value)?;
-                self.routines =
-                    ROUTINE_STAYS.iter().find(|(value, _, _)| *value == picked).and_then(|(_, _, secs)| secs.map(Duration::from_secs));
-            }
-            _ => return Err(format!("{} has no setting \"{key}\"", self.face.title)),
-        }
-        Ok(())
     }
 }
 
@@ -1460,8 +1397,6 @@ mod tests {
         assert_eq!(details(&restored.items(now + Duration::from_secs(15))[0]), ["app", "done in 12s"]);
         assert_eq!(restored.live_windows().count(), 1);
         assert!(restored.idle(now).parts.iter().any(|p| matches!(p, Part::Usage(_))));
-        restored.set("idle_limits", &json!(false)).unwrap();
-        assert!(!restored.idle(now).parts.iter().any(|p| matches!(p, Part::Usage(_))));
         assert!(restored.set("bogus", &json!(true)).is_err());
     }
 

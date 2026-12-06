@@ -4,7 +4,7 @@ import worker from "../src/index";
 
 const ORIGIN = "https://api.test";
 const SITE = "https://marbles.bar";
-const INDEXED = ["/", "/guide", "/privacy"];
+const INDEXED = ["/", "/guide", "/changelog", "/privacy"];
 
 function get(path: string, method = "GET", origin = ORIGIN): Promise<Response> {
 	return worker.fetch(new Request(`${origin}${path}`, { method, redirect: "manual" }), env);

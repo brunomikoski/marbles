@@ -1,5 +1,6 @@
 import { accountPage, changePassword, day, forgot, forgotPage, setMail, signInToAccount, signInWithGoogle, signOutOfAccount, signOutPc } from "./account";
 import { verify } from "./google";
+import { changelog } from "./changelog";
 import { guide, icon, installScript } from "./guide";
 import og from "../../showcase/og.png";
 import touch from "../../showcase/apple-touch-icon.png";
@@ -135,6 +136,8 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
 			return html(privacy);
 		case "GET /guide":
 			return html(guide(url.origin));
+		case "GET /changelog":
+			return html(changelog());
 		case "GET /install.ps1":
 			return installScript(url.origin);
 		case "GET /download":
