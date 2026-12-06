@@ -15,11 +15,30 @@ const READ_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const HOLD_LIMIT: Duration = Duration::from_secs(600);
 const LOOPBACK: [&str; 2] = ["127.0.0.1", "localhost"];
 
-pub struct Reply(SyncSender<String>);
+pub struct Reply {
+    sender: SyncSender<String>,
+    from: Caller,
+}
+
+enum Caller {
+    Unknown,
+    Port(u16),
+    #[cfg(test)]
+    Process(u32),
+}
 
 impl Reply {
     pub fn send(self, text: String) {
-        let _ = self.0.send(text);
+        let _ = self.sender.send(text);
+    }
+
+    pub fn caller(&self) -> Option<u32> {
+        match self.from {
+            Caller::Unknown => None,
+            Caller::Port(from) => crate::process::caller(from, port()),
+            #[cfg(test)]
+            Caller::Process(pid) => Some(pid),
+        }
     }
 }
 
@@ -36,12 +55,18 @@ pub fn port() -> u16 {
 
 pub fn capture() -> (Reply, Receiver<String>) {
     let (sender, receiver) = mpsc::sync_channel(1);
-    (Reply(sender), receiver)
+    (Reply { sender, from: Caller::Unknown }, receiver)
 }
 
 #[cfg(test)]
 pub fn reply() -> (Reply, Receiver<String>) {
     capture()
+}
+
+#[cfg(test)]
+pub fn reply_from(pid: u32) -> (Reply, Receiver<String>) {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    (Reply { sender, from: Caller::Process(pid) }, receiver)
 }
 
 #[derive(Clone)]
@@ -53,8 +78,8 @@ pub struct Post {
 
 impl Post {
     pub fn send(&self, route: &str, path: &str, body: Vec<u8>) {
-        let (reply, _) = mpsc::sync_channel(1);
-        self.deliver(Letter { route: route.to_string(), path: path.to_string(), body, reply: Reply(reply) });
+        let (sender, _) = mpsc::sync_channel(1);
+        self.deliver(Letter { route: route.to_string(), path: path.to_string(), body, reply: Reply { sender, from: Caller::Unknown } });
     }
 
     fn deliver(&self, letter: Letter) -> bool {
@@ -155,9 +180,10 @@ fn serve(mut stream: TcpStream, post: &Post) -> std::io::Result<()> {
     let mut segments = target.trim_start_matches('/').splitn(2, '/');
     let route = segments.next().unwrap_or("").to_string();
     let path = segments.next().unwrap_or("").to_string();
-    let (reply, answer) = mpsc::sync_channel(1);
+    let (sender, answer) = mpsc::sync_channel(1);
+    let from = stream.peer_addr().map_or(Caller::Unknown, |peer| Caller::Port(peer.port()));
     let mut text = String::new();
-    if post.deliver(Letter { route, path, body, reply: Reply(reply) }) {
+    if post.deliver(Letter { route, path, body, reply: Reply { sender, from } }) {
         text = answer.recv_timeout(HOLD_LIMIT).unwrap_or_default();
     }
     let status = match refused(&text) {

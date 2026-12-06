@@ -2178,27 +2178,35 @@ impl RealRun {
         items.into_iter().find(|item| item["name"] == self.name.as_str()).unwrap_or(Value::Null)
     }
 
-    fn run(&self, dock: &Dock, mut tool: Command, finished: &str) -> Value {
+    fn watch(&self, dock: &Dock, mut tool: Command) -> (String, Value) {
         let log = self.folder.join("output.txt");
         let out = std::fs::File::create(&log).expect("make the run's log");
         let err = out.try_clone().unwrap();
         let mut child =
             tool.current_dir(&self.folder).stdin(Stdio::null()).stdout(out).stderr(err).spawn().expect("start the tool: is it installed?");
         let deadline = Instant::now() + Duration::from_secs(120);
-        let mut worked = false;
+        let mut working = Value::Null;
         while child.try_wait().unwrap().is_none() {
             if Instant::now() > deadline {
                 let _ = child.kill();
                 panic!("the run took over 2 minutes: {}", std::fs::read_to_string(&log).unwrap_or_default());
             }
-            worked |= self.row(&dock.state())["busy"] == true;
+            let row = self.row(&dock.state());
+            if row["busy"] == true {
+                working = row;
+            }
             thread::sleep(Duration::from_millis(50));
         }
         let said = std::fs::read_to_string(&log).unwrap_or_default();
         assert!(child.wait().unwrap().success(), "the run failed: {said}");
+        assert!(!working.is_null(), "the row never showed the run working: {said}");
+        (said, working)
+    }
+
+    fn run(&self, dock: &Dock, tool: Command, finished: &str) -> Value {
+        self.watch(dock, tool);
         let done = |s: &Value| self.row(s)["status"]["texts"][1].as_str().is_some_and(|text| text.starts_with(finished));
         let state = dock.within("the row to show the run finished", Duration::from_secs(15), done);
-        assert!(worked, "the row never showed the run working: {said}");
         self.row(&state)
     }
 }
@@ -2309,7 +2317,7 @@ fn installed_antigravity_hook() -> Value {
 
 #[test]
 #[ignore = "runs the real Antigravity CLI on this desktop; run with --include-ignored"]
-fn a_real_antigravity_run_goes_from_working_to_done() {
+fn a_real_antigravity_run_works_then_leaves_when_the_cli_exits() {
     let hook = installed_antigravity_hook();
     let dock = Dock::start();
     assert_eq!(dock.run(&["pick", "show:antigravity"]).code, 0);
@@ -2323,11 +2331,10 @@ fn a_real_antigravity_run_goes_from_working_to_done() {
     std::fs::write(workspace.join("hooks.json"), json!({ "marbles": hook }).to_string()).unwrap();
     let mut agy = Command::new(home().join(".gemini").join("bin").join("agy.exe"));
     agy.args(["-p", "Use your file viewing tool to read note.txt, then reply with its contents only.", "--print-timeout", "120s"]);
-    let row = check.run(&dock, agy, "done");
-    assert_eq!(row["source"], "CLI");
-    assert_eq!(row["status"]["tone"], "Success");
-    let said = std::fs::read_to_string(check.folder.join("output.txt")).unwrap();
+    let (said, working) = check.watch(&dock, agy);
+    assert_eq!(working["source"], "CLI");
     assert!(said.contains("violet harbor 4127"), "the hook's PreToolUse answer kept the file from being read: {said}");
+    dock.within("the row to leave once the CLI has exited", Duration::from_secs(15), |state| check.row(state).is_null());
 }
 
 fn real_claude(prompt: &str, settings: &std::path::Path) -> Command {

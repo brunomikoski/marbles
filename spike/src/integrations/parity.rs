@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
@@ -13,6 +15,10 @@ const PLATFORMS: &str = "Which platforms?";
 const TITLE: &str = "Tower balance pass";
 const RESETS: u64 = 4102444800;
 const PORT: u16 = 47821;
+
+thread_local! {
+    static APP: Cell<u32> = const { Cell::new(0) };
+}
 
 enum Move {
     Begin,
@@ -41,6 +47,10 @@ trait Script {
 
 type Scenario = fn() -> Option<()>;
 
+fn app() -> u32 {
+    APP.get()
+}
+
 struct Run<S: Script> {
     island: Agents<S::T>,
     held: Option<Receiver<String>>,
@@ -50,12 +60,13 @@ struct Run<S: Script> {
 
 impl<S: Script> Run<S> {
     fn new() -> Self {
+        APP.set(std::process::id());
         Run { island: Agents::default(), held: None, now: Instant::now(), temp: tempfile::TempDir::new().unwrap() }
     }
 
     fn go(&mut self, step: Move) -> Option<()> {
         for (path, body) in S::play(&step, self.temp.path())? {
-            let (reply, answer) = inbox::reply();
+            let (reply, answer) = inbox::reply_from(app());
             self.island.receive(&path, body.to_string().as_bytes(), reply, self.now);
             self.held = Some(answer);
         }
@@ -237,6 +248,25 @@ fn a_closing_question_waits_for_you<S: Script>() -> Option<()> {
     Some(())
 }
 
+fn a_session_leaves_once_its_app_closes<S: Script>() -> Option<()> {
+    let mut stand_in =
+        Command::new("cmd").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("start a stand-in app");
+    let mut run = Run::<S>::new();
+    APP.set(stand_in.id());
+    let played = run.go(Move::Begin).and_then(|_| run.go(Move::Close));
+    let tracked = run.island.sessions.get(S::KEY).is_some_and(|session| session.pid == stand_in.id());
+    let waiting = run.item().is_some_and(|item| texts(&item).contains(&WAITING.to_string()));
+    let _ = stand_in.kill();
+    let _ = stand_in.wait();
+    played?;
+    if !tracked {
+        return None;
+    }
+    assert!(waiting, "{}: the closing question shows while the app runs", S::T::TITLE);
+    assert!(run.item().is_none(), "{}: the session leaves once its app closes", S::T::TITLE);
+    Some(())
+}
+
 fn a_failure_shows_red<S: Script>() -> Option<()> {
     let mut run = Run::<S>::new();
     run.go(Move::Begin)?;
@@ -342,7 +372,7 @@ fn connects_without_powershell<S: Script>() -> Option<()> {
 }
 
 fn gaps<S: Script>() -> Vec<&'static str> {
-    let scenarios: [(&str, Scenario); 21] = [
+    let scenarios: [(&str, Scenario); 22] = [
         ("works then finishes", works_then_finishes::<S>),
         ("background work keeps it busy until it ends", background_work_keeps_it_busy_until_it_ends::<S>),
         ("background work never heard from again lets it rest", background_work_never_heard_from_again_lets_it_rest::<S>),
@@ -357,6 +387,7 @@ fn gaps<S: Script>() -> Vec<&'static str> {
         ),
         ("a permission is answered from the island", a_permission_is_answered_from_the_island::<S>),
         ("a closing question waits for you", a_closing_question_waits_for_you::<S>),
+        ("a session leaves once its app closes", a_session_leaves_once_its_app_closes::<S>),
         ("a failure shows red", a_failure_shows_red::<S>),
         ("a cancel clears quietly", a_cancel_clears_quietly::<S>),
         ("a title names the session", a_title_names_the_session::<S>),
@@ -381,7 +412,7 @@ struct ClaudeScript;
 
 impl ClaudeScript {
     fn path(route: &str) -> String {
-        format!("{route}?entry=claude-desktop&host=local_test&attended=1&pid={}", std::process::id())
+        format!("{route}?entry=claude-desktop&host=local_test&attended=1&pid={}", app())
     }
 
     fn event(name: &str, extra: Value) -> Vec<(String, Value)> {
@@ -477,7 +508,7 @@ impl AntigravityScript {
         if body["transcriptPath"].is_null() {
             body["transcriptPath"] = json!(format!("C:/Users/test/.gemini/antigravity/brain/{}/transcript.jsonl", Self::KEY));
         }
-        vec![(format!("event?pid={}", std::process::id()), body)]
+        vec![("event".to_string(), body)]
     }
 
     fn tool(name: &str, args: Value) -> Vec<(String, Value)> {
@@ -511,7 +542,7 @@ impl Script for AntigravityScript {
                 });
                 std::fs::write(&path, format!("{first}\n")).ok()?;
                 vec![(
-                    format!("event?pid={}", std::process::id()),
+                    "event".to_string(),
                     json!({
                         "hookEventName": "PreToolUse",
                         "conversationId": "parity-sub-1",
@@ -601,7 +632,7 @@ impl RouteScript {
         body["tool"] = json!("Claude Code");
         body["session"] = json!(Self::KEY);
         body["cwd"] = json!("D:\\Projects\\Personal\\match-defense");
-        body["pid"] = json!(std::process::id());
+        body["pid"] = json!(app());
         vec![(connected::EVENT.to_string(), body)]
     }
 
@@ -685,6 +716,7 @@ fn codex_matches_claude_code_but_for_its_gaps() {
             "a question is answered from the island",
             "several questions and a multi-select are answered from the island",
             "a permission is answered from the island",
+            "a session leaves once its app closes",
             "a failure shows red",
             "a resting click brings the session forward"
         ]

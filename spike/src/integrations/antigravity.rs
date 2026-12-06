@@ -103,14 +103,16 @@ impl Tool for Hooks {
     const SOURCES: &'static [&'static str] = &["App", "IDE", "CLI"];
     const INK: Rgba = BLUE;
     const SHOW_STEP: bool = true;
+    const NEEDS_PID: bool = true;
 
     fn logo() -> Arc<Icon> {
         LOGO.clone()
     }
 
-    fn hear(agy: &mut Antigravity, route: &str, query: &str, input: &Value, reply: Reply, now: Instant) {
+    fn hear(agy: &mut Antigravity, route: &str, _: &str, input: &Value, reply: Reply, now: Instant) {
         if route == "event" {
-            hook(agy, input, query_pid(query), now);
+            let pid = owner(agy, input, &reply);
+            hook(agy, input, pid, now);
             reply.send("ok".into());
             return;
         }
@@ -370,6 +372,23 @@ fn find_parent(agy: &Antigravity, id: &str) -> Option<String> {
     agy.sessions.iter().find(|(_, session)| session.data.children.contains_key(id)).map(|(key, _)| key.clone())
 }
 
+fn owner(agy: &Antigravity, event: &Value, reply: &Reply) -> u32 {
+    let id = text(event, "conversationId");
+    if id.is_empty() {
+        return 0;
+    }
+    let root = find_parent(agy, id).unwrap_or_else(|| id.to_string());
+    let known = agy.sessions.get(&root).is_some_and(|session| session.pid != 0 && process::alive(session.pid));
+    if known {
+        return 0;
+    }
+    let Some(pid) = reply.caller() else {
+        return 0;
+    };
+    note!("antigravity {} runs in {} {pid}", short(&root), process::image(pid).unwrap_or_default());
+    pid
+}
+
 fn resolve_root(agy: &Antigravity, mut id: String) -> String {
     for _ in 0..ROOT_DEPTH_LIMIT {
         let Some(parent) = find_parent(agy, &id) else {
@@ -507,7 +526,7 @@ fn learn_parent_from_child(parent: &mut Session<Hooks>, event: &Value, parent_id
             parent.source = origin.tag();
         }
     }
-    if pid != 0 && parent.pid == 0 {
+    if pid != 0 {
         parent.pid = pid;
     }
     if parent.title.is_empty() {
@@ -1078,15 +1097,6 @@ fn unescape_pbtxt(text: &str) -> Option<String> {
     None
 }
 
-fn query_pid(query: &str) -> u32 {
-    query
-        .split('&')
-        .filter_map(|pair| pair.split_once('='))
-        .find(|(key, _)| *key == "pid")
-        .and_then(|(_, value)| value.parse().ok())
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -1097,7 +1107,7 @@ mod tests {
     use crate::status::{Integration, Item, Part, Section, Tone};
 
     fn send(agy: &mut Antigravity, body: Value, now: Instant) -> String {
-        let (reply, answer) = inbox::reply();
+        let (reply, answer) = inbox::reply_from(std::process::id());
         agy.receive("event", body.to_string().as_bytes(), reply, now);
         answer.recv().unwrap()
     }
@@ -1361,9 +1371,9 @@ mod tests {
         let mut agy = Antigravity::default();
         let now = Instant::now();
         let pid = std::process::id();
-        let (reply, answer) = inbox::reply();
+        let (reply, answer) = inbox::reply_from(pid);
         let body = hook("PreInvocation", json!({ "title": "Fix Glass Rim" }));
-        agy.receive(&format!("event?pid={pid}"), body.to_string().as_bytes(), reply, now);
+        agy.receive("event", body.to_string().as_bytes(), reply, now);
         assert_eq!(answer.recv().unwrap(), "ok");
         send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })), now + Duration::from_secs(3));
         assert_eq!(agy.open("test-conv-1", now + Duration::from_secs(4)), Action::Select(pid, "Fix Glass Rim".into()));

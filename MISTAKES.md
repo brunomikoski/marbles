@@ -70,3 +70,7 @@ Before chasing a bug the founder sees, compare the dock's start time with the fi
 ## Never trust one reading of a moving taskbar
 
 Windows 11 slides the taskbar's buttons for up to 700 ms after its last event. Read again every 150 ms and apply a reading only once the next agrees (`gap::settle`), giving up after 2 s.
+
+## A fixture sends only what the real tool sends
+
+The Antigravity tests posted `event?pid=`, which the real hook never sends, so they passed while every real session had pid 0 and stayed on the marble after Antigravity closed. A hook that cannot name its process is traced through its connection instead (`Reply::caller`).

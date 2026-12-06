@@ -4,6 +4,10 @@ use std::time::Duration;
 
 use windows::core::{Result, BOOL, BSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, STILL_ACTIVE};
+use windows::Win32::NetworkManagement::IpHelper::{
+    GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_CONNECTIONS,
+};
+use windows::Win32::Networking::WinSock::AF_INET;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -33,10 +37,50 @@ const WALK_UP: usize = 6;
 const SIDEBAR_MIN_W: i32 = 450;
 const SIDEBAR_RATIO_PCT: i32 = 45;
 const SIDEBAR_SLACK: i32 = 120;
+const GO_BETWEENS: [&str; 8] =
+    ["curl.exe", "marbles-cli.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe", "sh.exe", "conhost.exe"];
+const TABLE_TRIES: usize = 3;
 
 struct Entry {
     parent: u32,
     name: String,
+}
+
+pub fn caller(from: u16, to: u16) -> Option<u32> {
+    let client = connection_owner(from, to)?;
+    let table = processes();
+    let mut current = client;
+    for _ in 0..ANCESTORS {
+        let entry = table.get(&current)?;
+        if !GO_BETWEENS.contains(&entry.name.as_str()) {
+            return Some(current);
+        }
+        current = entry.parent;
+    }
+    None
+}
+
+fn connection_owner(from: u16, to: u16) -> Option<u32> {
+    let mut size = 0u32;
+    for _ in 0..TABLE_TRIES {
+        let mut buffer = vec![0u32; (size as usize).div_ceil(4)];
+        let pointer = (!buffer.is_empty()).then_some(buffer.as_mut_ptr().cast());
+        let read = unsafe { GetExtendedTcpTable(pointer, &mut size, false, AF_INET.0 as u32, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) };
+        if read != 0 {
+            continue;
+        }
+        if buffer.is_empty() {
+            continue;
+        }
+        let table = buffer.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>();
+        let rows = unsafe {
+            let count = (*table).dwNumEntries as usize;
+            std::slice::from_raw_parts(std::ptr::addr_of!((*table).table).cast::<MIB_TCPROW_OWNER_PID>(), count)
+        };
+        let port = |raw: u32| u16::from_be(raw as u16);
+        return rows.iter().find(|row| port(row.dwLocalPort) == from && port(row.dwRemotePort) == to).map(|row| row.dwOwningPid);
+    }
+    None
 }
 
 pub fn alive(pid: u32) -> bool {
