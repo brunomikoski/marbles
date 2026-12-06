@@ -12,7 +12,7 @@ These are the rules every island follows. An island never draws its own pixels: 
 
 ## Kinds of island
 
-1. **Widget.** A value that is always true and needs no action: the time in Lisbon, a price, the euro in reais. Widgets are always calm: no tint, no pulse, no rise. The one exception is a heads-up (see "Expanded card"): a widget may raise a small calm card for something about to start, still with no tint and no pulse. The user shows a widget on its own or merges it into another island with "Merge with" in the right-click menu; a merged island shows each member's values side by side, its glass pinched in a waist between members, and takes the tone of its most urgent member.
+1. **Widget.** A value that is always true and needs no action: the time in Lisbon, a price, the euro in reais. Widgets are always calm: no tint, no pulse, no rise. The one exception is a heads-up (see "Expanded card"): a widget may raise a small calm card for something about to start, still with no tint and no pulse. The user shows a widget on its own or merges it into another island with "Merge with" in the right-click menu; a merged island shows each member's values side by side, split by a thin divider, and takes the tone of its most urgent member.
 2. **Own island.** For an integration whose source can need the user (Claude Code waits on a permission). It may tint, pulse and rise into a card. An integration gets an own island only if it has a "needs you" moment; otherwise it is a widget.
 3. **Activity island.** For a task with a start and an end (Unity compiling, a DaVinci Resolve render, a local video generation). It appears when the task starts, shows progress, shows the result, and leaves.
 

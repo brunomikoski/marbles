@@ -31,7 +31,6 @@ const RISE_GAP: f32 = 3.0;
 const SINK_DEPTH: f32 = 10.0;
 const NECK: f32 = 18.0;
 const NECK_BLEND: f32 = 18.0;
-const WAIST: f32 = 0.7;
 pub const SPACE: f32 = 12.0;
 const LIFT: f32 = 2.0;
 const PULL: f32 = 2.5;
@@ -234,8 +233,6 @@ struct Segment {
     tint: Tint,
     gone: bool,
     kin: Option<String>,
-    seams: Vec<Spring>,
-    pinch: Spring,
 }
 
 struct Pop {
@@ -258,15 +255,12 @@ impl Segment {
             tint: Tint::new(),
             gone: false,
             kin: None,
-            seams: Vec::new(),
-            pinch: Spring::new(0.0, 0.4, 0.8),
         }
     }
 
     fn moving(&self) -> bool {
-        let springs =
-            [&self.x, &self.width, &self.lift, &self.rise, &self.hang, &self.out, &self.tint.amount, &self.tint.blend, &self.pinch];
-        springs.iter().any(|spring| spring.moving()) || self.seams.iter().any(Spring::moving) || self.popping()
+        let springs = [&self.x, &self.width, &self.lift, &self.rise, &self.hang, &self.out, &self.tint.amount, &self.tint.blend];
+        springs.iter().any(|spring| spring.moving()) || self.popping()
     }
 
     fn popping(&self) -> bool {
@@ -306,41 +300,6 @@ impl Segment {
         self.out.step(dt);
         self.tint.amount.step(dt);
         self.tint.blend.step(dt);
-        self.pinch.step(dt);
-        for seam in &mut self.seams {
-            seam.step(dt);
-        }
-        if self.pinch.target() == 0.0 && !self.pinch.moving() {
-            self.seams.clear();
-        }
-    }
-
-    fn pieces(&self, out: &mut Vec<Shape>, whole: Shape) {
-        let pinch = self.pinch.x.clamp(0.0, 1.0);
-        let (left, right, half) = (whole.cx - whole.hw, whole.cx + whole.hw, whole.hh);
-        let mut cuts = Vec::new();
-        let mut last = left;
-        for seam in self.seams.iter().filter(|_| pinch > 0.01) {
-            let at = whole.cx + seam.x * whole.hw * 2.0;
-            if at - last < half * 2.0 || right - at < half * 2.0 {
-                continue;
-            }
-            cuts.push(at);
-            last = at;
-        }
-        if cuts.is_empty() {
-            out.push(whole);
-            return;
-        }
-        let waist = half * (1.0 - (1.0 - WAIST) * pinch);
-        let lap = half - ((half + K / 4.0).powi(2) - waist * waist).max(0.0).sqrt();
-        let mut start = left;
-        for at in cuts {
-            let end = at + lap;
-            out.push(Shape { cx: (start + end) / 2.0, hw: (end - start) / 2.0, ..whole });
-            start = at - lap;
-        }
-        out.push(Shape { cx: (start + right) / 2.0, hw: (right - start) / 2.0, ..whole });
     }
 }
 
@@ -657,23 +616,6 @@ impl Morph {
             return;
         };
         segment.tint.set(tint);
-    }
-
-    pub fn seams(&mut self, key: &str, seams: &[f32]) {
-        let Some(segment) = self.segments.iter_mut().find(|segment| segment.key == key && !segment.gone) else {
-            return;
-        };
-        if seams.is_empty() {
-            segment.pinch.to(0.0, 0.4, 0.8);
-            return;
-        }
-        if segment.seams.len() != seams.len() {
-            segment.seams = seams.iter().map(|&at| Spring::new(at, 0.46, 0.78)).collect();
-        }
-        for (seam, &at) in segment.seams.iter_mut().zip(seams) {
-            seam.to(at, 0.46, 0.78);
-        }
-        segment.pinch.to(1.0, 0.4, 0.8);
     }
 
     pub fn focus(&mut self, key: &str) {
@@ -1007,7 +949,7 @@ impl Morph {
             let kin = segment.kin.as_ref().and_then(|kin| self.segments.iter().position(|other| other.key == *kin));
             let group = kin.unwrap_or(at) as u32;
             let (cy, hw, half) = self.capsule(segment);
-            segment.pieces(out, Shape { cx, cy, hw, hh: half, r: half, group, k: K });
+            out.push(Shape { cx, cy, hw, hh: half, r: half, group, k: K });
             if let Some(pop) = &segment.pop {
                 burst(out, cx, cy, pop.t, at);
             }
@@ -2493,40 +2435,6 @@ mod tests {
             elapsed += STEP;
             assert!(elapsed < 5.0, "the island never came to rest");
         }
-    }
-
-    fn top_at(shapes: &[Shape], x: f32) -> f32 {
-        let above = shapes.iter().map(|shape| shape.cy - shape.hh).fold(f32::MAX, f32::min) - 8.0;
-        (0..800).map(|step| above + step as f32 * 0.05).find(|&y| field(shapes, x, y) <= 0.0).unwrap_or(f32::MAX)
-    }
-
-    #[test]
-    fn a_merged_marble_pinches_at_its_seam_never_bulges_and_lets_go_when_split() {
-        let mut morph = morph();
-        morph.fit(&row(&[("a", 200.0, 240.0)]));
-        settle(&mut morph);
-        let whole = morph.shapes()[0];
-        let (left, right, rim) = (whole.cx - whole.hw, whole.cx + whole.hw, whole.cy - whole.hh);
-        let seam = whole.cx + 0.1 * whole.hw * 2.0;
-        morph.seams("a", &[0.1]);
-        let mut elapsed = 0.0;
-        while morph.moving() {
-            morph.step(STEP);
-            elapsed += STEP;
-            assert!(elapsed < 5.0, "the waist never came to rest");
-            let shapes = morph.shapes();
-            for x in (0..=48).map(|step| left + whole.hh + (right - left - whole.hh * 2.0) * step as f32 / 48.0) {
-                assert!(top_at(&shapes, x) >= rim - 0.5, "a bump rises over the marble at {x}: {}", top_at(&shapes, x));
-            }
-        }
-        let shapes = morph.shapes();
-        assert_eq!(shapes.len(), 2, "one capsule per member");
-        let depth = whole.cy - top_at(&shapes, seam);
-        assert!((depth - whole.hh * WAIST).abs() < 0.6, "the waist is {depth} high, not {}", whole.hh * WAIST);
-        assert!(top_at(&shapes, seam) > top_at(&shapes, seam - 12.0), "the waist is deepest at the seam");
-        morph.seams("a", &[]);
-        settle(&mut morph);
-        assert_eq!(morph.shapes(), vec![whole], "split apart, it is one round capsule again");
     }
 
     fn edge_distance(shape: &Shape, x: f32, y: f32) -> f32 {

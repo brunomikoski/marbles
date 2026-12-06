@@ -270,7 +270,7 @@ Contrast (WCAG, tested in `shade.rs`): white text holds 7:1 or more on every dar
 
 ## Shapes
 
-Everything is a rounded rectangle in one signed-distance field (`morph.rs`), traced to one path. The capsule is a full pill. A merged marble is one pill per member in the same blend, so the glass pinches between them: the waist is 70% of the pill's height (`WAIST`), springs in from flat when members merge and back out when they part. Between members the line leaves a 14 px gap (`SEAM`) instead of a divider, so each member keeps the pill's own padding at the waist. The head is a rounded rectangle with a 22 px radius (`HEAD_R`), or half its height or width when that is smaller. The neck is up to 18 px wide (`NECK`), never wider than the head width - 8 or the larger of the capsule width - 32 and 30% of it, with a radius up to 8 px, overlapping both ends by 4 px.
+Everything is a rounded rectangle in one signed-distance field (`morph.rs`), traced to one path. The capsule is a full pill. The head is a rounded rectangle with a 22 px radius (`HEAD_R`), or half its height or width when that is smaller. The neck is up to 18 px wide (`NECK`), never wider than the head width - 8 or the larger of the capsule width - 32 and 30% of it, with a radius up to 8 px, overlapping both ends by 4 px.
 
 Shapes of one island are joined by a polynomial smooth minimum with k = 13 px (`K`), and the neck with k = 18 px (`NECK_BLEND`), which makes the fillet where the neck meets capsule and head, so the join reads as one piece. Shapes of different islands are joined by a hard minimum, so neighbours never melt together, except while one merges into another. The card's corners match the head's 22 px (`RADIUS` in `card.rs`).
 

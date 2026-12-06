@@ -90,7 +90,6 @@ pub enum Item {
     Small(String, Rgba),
     SmallBold(String, Rgba),
     Slot(f32),
-    Gap(f32),
     Buttons(Vec<(Symbol, Rgba)>),
 }
 
@@ -122,7 +121,6 @@ impl Item {
             Item::Small(text, color) => Item::Small(text, fade(color)),
             Item::SmallBold(text, color) => Item::SmallBold(text, fade(color)),
             Item::Slot(width) => Item::Slot(width),
-            Item::Gap(width) => Item::Gap(width),
             Item::Buttons(buttons) => Item::Buttons(buttons.into_iter().map(|(symbol, color)| (symbol, fade(color))).collect()),
         }
     }
@@ -258,7 +256,7 @@ impl Painter {
                     let (layout, width, h) = self.layout(text, &self.small_bold)?;
                     (width, Some((layout, h)))
                 }
-                Item::Slot(w) | Item::Gap(w) => (w * s, None),
+                Item::Slot(w) => (w * s, None),
                 Item::Buttons(buttons) => (buttons_width(buttons.len()) * s, None),
                 Item::Rule(_) => (RULE_SPAN * s, None),
                 _ => (ICON * s, None),
@@ -281,9 +279,8 @@ impl Painter {
         Ok(centres)
     }
 
-    pub fn gap_centres(&self, items: &[Item]) -> Result<Vec<f32>> {
-        let spans = self.spans(items)?;
-        Ok(items.iter().zip(spans).filter(|(item, _)| matches!(item, Item::Gap(_))).map(|(_, (x, width))| x + width / 2.0).collect())
+    pub fn centres(&self, items: &[Item]) -> Result<Vec<f32>> {
+        Ok(self.spans(items)?.into_iter().map(|(x, width)| x + width / 2.0).collect())
     }
 
     fn spans(&self, items: &[Item]) -> Result<Vec<(f32, f32)>> {
@@ -344,7 +341,6 @@ impl Painter {
                         dc.DrawTextLayout(Vector2::new(x, (mid - h / 2.0).round()), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
                     }
                     Item::Slot(_) => slot_x = x,
-                    Item::Gap(_) => {}
                     Item::Buttons(buttons) => {
                         let k = ICON * s / 16.0;
                         for (index, (symbol, c)) in buttons.iter().enumerate() {

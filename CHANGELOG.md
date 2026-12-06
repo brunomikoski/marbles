@@ -6,7 +6,6 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
-- Merged marbles look like marbles that touch: the glass pinches in a waist between members, with more room there than between one member's own values.
 - An open card is never narrower than the marble it rises from.
 
 ### Fixed

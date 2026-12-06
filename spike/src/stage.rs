@@ -280,11 +280,6 @@ impl Stage {
         self.hwnd
     }
 
-    pub fn seams(&mut self, key: &str, seams: &[f32]) {
-        self.wake();
-        self.morph.seams(key, seams);
-    }
-
     pub fn tint(&mut self, key: &str, tint: Option<(Rgba, f32)>) {
         self.wake();
         self.morph.tint(key, tint);

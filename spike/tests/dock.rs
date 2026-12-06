@@ -837,7 +837,7 @@ fn a_click_on_either_side_of_a_merged_island_goes_to_that_side_and_its_card_is_a
     let run = dock.run(&["pick", "merge:island/map:island/about"]);
     assert_eq!(run.code, 0, "{}", run.err);
     let state =
-        dock.wait_for("one waist between them", |s| island(s, "island/map")["seams"].as_array().is_some_and(|seams| seams.len() == 1));
+        dock.wait_for("one divider between them", |s| island(s, "island/map")["seams"].as_array().is_some_and(|seams| seams.len() == 1));
     let rect = rect_of(&state, "island/map");
     let seam = island(&state, "island/map")["seams"][0][0].as_i64().unwrap();
     let y = (rect[1] + rect[3]) / 2;
