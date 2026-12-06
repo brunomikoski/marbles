@@ -64,6 +64,7 @@ usage:
                                      card, back deletes a character, newline breaks the line
   marbles-cli menu [island]          print the right-click menu of an island, as JSON: the one
                                      named, else the one last pointed at
+  marbles-cli menu tray              print the menu of the Marbles icon in the notification area
   marbles-cli menu open|close        open the right-click menu over the island, or close it
   marbles-cli menu key <key>         press a key in the open menu: up, down, left, right, enter,
                                      esc, home or end
@@ -125,6 +126,7 @@ fn main() -> ExitCode {
         ["menu", "open"] => post("dock/menu/open", b""),
         ["menu", "close"] => post("dock/menu/close", b""),
         ["menu", "key", name] => post(&format!("dock/menu/key?name={name}"), b""),
+        ["menu", "tray"] => post("dock/menu?tray", b""),
         ["menu", island] => post(&format!("dock/menu?island={island}"), b""),
         ["pick", id] => post(&format!("dock/pick?id={id}"), b""),
         ["gear"] => post("dock/gear", b""),

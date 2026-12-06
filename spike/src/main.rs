@@ -1670,7 +1670,7 @@ fn island_input(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
             Some(LRESULT(0))
         }
         WM_RBUTTONUP => {
-            with_app(|app| app.open_menu(menu::cursor()));
+            with_app(|app| app.open_menu(menu::cursor(), Some(app.focus)));
             Some(LRESULT(0))
         }
         APPBAR_MSG => {
@@ -1700,7 +1700,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if event == WM_LBUTTONUP {
                 with_app(|app| app.open_app_settings(Tab::Integrations));
             } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
-                with_app(|app| app.open_menu(menu::cursor()));
+                with_app(|app| app.open_menu(menu::cursor(), None));
             }
             return LRESULT(0);
         }

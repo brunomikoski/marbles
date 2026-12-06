@@ -10,6 +10,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- The Marbles icon's menu in the notification area shows only Marbles-wide items. Its Settings entry opened the settings of the last marble you pointed at, which made that marble expand.
 - A click on a merged marble goes to the member under the pointer: the Antigravity half opens Antigravity and the Claude half opens Claude. Before, every click went to the first member, or opened the card.
 - Marbles has its own icon, a dark marble, in the Start menu, in Windows search and on the installer, instead of the blank window Windows showed before.
 

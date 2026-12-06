@@ -155,14 +155,14 @@ impl App {
         entries
     }
 
-    pub(crate) fn menu(&self) -> Vec<Entry> {
-        let members = self.members(self.focus);
+    pub(crate) fn menu(&self, lane: Option<usize>) -> Vec<Entry> {
+        let members = lane.map(|lane| self.members(lane)).unwrap_or_default();
         let mut entries = Vec::new();
         if self.game_name().is_some() {
             entries.push(Entry::command("catchup".into(), "Refresh now", false));
             entries.push(Entry::Separator);
         }
-        if !self.gear().is_empty() {
+        if lane.is_some_and(|lane| !self.gear_for(lane).is_empty()) {
             entries.push(Entry::command("gear".into(), "Settings", false));
         }
         entries.push(Entry::command("app-settings".into(), "Marbles Settings", false));
@@ -287,6 +287,10 @@ impl App {
         let (command, query) = path.split_once('?').unwrap_or((path, ""));
         match command {
             "menu" => {
+                if query == "tray" {
+                    let list: Vec<Value> = self.menu(None).iter().map(Entry::describe).collect();
+                    return Ok(Some(Answer::Now(Value::Array(list).to_string())));
+                }
                 if let Some(id) = query.strip_prefix("island=") {
                     let Some(lane) = self.lane_of(id) else {
                         let reason = format!("\"{id}\" is not on the dock: show it first");
@@ -294,7 +298,7 @@ impl App {
                     };
                     self.point(lane);
                 }
-                let list: Vec<Value> = self.menu().iter().map(Entry::describe).collect();
+                let list: Vec<Value> = self.menu(Some(self.focus)).iter().map(Entry::describe).collect();
                 Ok(Some(Answer::Now(Value::Array(list).to_string())))
             }
             "pick" => {
@@ -306,7 +310,7 @@ impl App {
             }
             "menu/open" => {
                 let at = self.island_top().unwrap_or_else(cursor);
-                self.open_menu(at)?;
+                self.open_menu(at, Some(self.focus))?;
                 Ok(Some(Answer::State))
             }
             "menu/close" => {
@@ -373,8 +377,8 @@ impl App {
         }
     }
 
-    pub(crate) fn open_menu(&mut self, at: POINT) -> Result<()> {
-        let entries = self.menu();
+    pub(crate) fn open_menu(&mut self, at: POINT, lane: Option<usize>) -> Result<()> {
+        let entries = self.menu(lane);
         if entries.is_empty() {
             return Ok(());
         }

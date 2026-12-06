@@ -1087,6 +1087,11 @@ fn the_world_clock_shows_the_cities_picked_from_the_cli() {
     assert!(entry(&menu, "gear").is_some());
     assert_eq!(entry(&menu, "show:clocks").unwrap()["checked"], true);
     assert_eq!(entry(&menu, "show:markets").unwrap()["checked"], false);
+    let tray: Value = serde_json::from_str(&dock.run(&["menu", "tray"]).out).unwrap();
+    assert!(entry(&tray, "gear").is_none(), "the tray icon's menu never opens the last marble pointed at");
+    assert!(entry(&tray, "merge:clocks:claude").is_none());
+    assert!(entry(&tray, "app-settings").is_some());
+    assert_eq!(entry(&tray, "show:clocks").unwrap()["checked"], true);
     dock.run(&["pick", "set:clocks:cities:lisbon"]);
     let state = dock.wait_for("Lisbon to leave", |s| texts_of(s, "clocks").first().is_some_and(|t| t == "Tokyo"));
     assert_eq!(texts_of(&state, "clocks").len(), 2);
