@@ -235,6 +235,18 @@ impl Painter {
         Ok(self.parts(items)?.0.ceil())
     }
 
+    pub fn prefix_widths(&self, items: &[Item]) -> Result<Vec<f32>> {
+        let s = self.scale;
+        let (_, parts) = self.parts(items)?;
+        let mut widths = Vec::with_capacity(parts.len());
+        let mut sum = 0.0f32;
+        for (index, (part_width, _)) in parts.iter().enumerate() {
+            sum += *part_width;
+            widths.push((sum + GAP * s * index as f32).ceil());
+        }
+        Ok(widths)
+    }
+
     fn parts(&self, items: &[Item]) -> Result<(f32, Vec<Part>)> {
         let s = self.scale;
         let mut parts = Vec::with_capacity(items.len());

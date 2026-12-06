@@ -515,21 +515,28 @@ impl App {
             }
             self.count();
         }
+        let mut quiet: Option<Quiet> = None;
+        let asleep = self.rest == Some(rest::Rest::Economy);
+        let updating: Vec<bool> = (0..self.lanes.len()).map(|lane| self.lane_updating(lane)).collect();
         let statuses: Vec<Status> = choices.into_iter().map(|choice| choice.status).collect();
         let mut changed = std::mem::take(&mut self.arranged);
-        for (lane, status) in self.lanes.iter_mut().zip(&statuses) {
-            if *status == *lane.island.status() {
-                continue;
+        for ((lane, status), is_updating) in self.lanes.iter_mut().zip(&statuses).zip(updating) {
+            if *status != *lane.island.status() {
+                changed = true;
+                if !status.alerts() {
+                    note!("{} {}", lane.key(), logged(&lane.ids, status));
+                } else {
+                    let read = quiet.get_or_insert_with(Quiet::read);
+                    lane.island.quiet = self.paused || read.quiet();
+                    let mode = if lane.island.quiet { "quiet: colour only, no auto-rise, no pulse" } else { "normal: auto-rise and pulse" };
+                    note!("{} {} {read:?} paused={} -> {mode}", lane.key(), logged(&lane.ids, status), self.paused);
+                }
             }
-            changed = true;
-            if !status.alerts() {
-                note!("{} {}", lane.key(), logged(&lane.ids, status));
-                continue;
+            if is_updating && !lane.island.spinning() {
+                let read = quiet.get_or_insert_with(Quiet::read);
+                lane.island.quiet = self.paused || read.quiet();
             }
-            let quiet = Quiet::read();
-            lane.island.quiet = self.paused || quiet.quiet();
-            let mode = if lane.island.quiet { "quiet: colour only, no auto-rise, no pulse" } else { "normal: auto-rise and pulse" };
-            note!("{} {} {quiet:?} paused={} -> {mode}", lane.key(), logged(&lane.ids, status), self.paused);
+            lane.island.set_updating(is_updating, asleep)?;
         }
         if changed {
             self.place(statuses)?;
@@ -537,10 +544,17 @@ impl App {
         let Some(lane) = calling else {
             return Ok(());
         };
-        if self.paused || Quiet::read().quiet() {
+        if self.paused || quiet.get_or_insert_with(Quiet::read).quiet() {
             return Ok(());
         }
         self.summon(lane)
+    }
+
+    fn lane_updating(&self, lane: usize) -> bool {
+        self.members(lane).into_iter().any(|index| {
+            let source = &self.sources[index];
+            self.fetcher.schedule.flying(&source.fetches()) || self.refreshers.running(source.id())
+        })
     }
 
     fn summon(&mut self, lane: usize) -> Result<()> {

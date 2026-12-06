@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -212,6 +213,7 @@ pub struct Calendar {
     page: Vec<Event>,
     hour24: bool,
     answered: Vec<i64>,
+    cached_fetches: RefCell<Option<(Option<i64>, Vec<Fetch>)>>,
 }
 
 fn today(now: i64) -> Option<i64> {
@@ -251,6 +253,7 @@ impl Calendar {
             page: Vec::new(),
             hour24: zone::hour24(),
             answered: Vec::new(),
+            cached_fetches: RefCell::new(None),
         }
     }
 
@@ -299,8 +302,11 @@ impl Calendar {
         google.listed = Some(listed);
         google.problem = None;
         self.shelve();
+        *self.cached_fetches.borrow_mut() = None;
         let books: usize = self.google.iter().map(|google| google.books.len()).sum();
         note!("calendar: {} Google accounts, {books} calendars shown", self.google.len());
+        self.feeds.extend(Vec::new());
+        *self.cached_fetches.borrow_mut() = None;
         self.rebuild(now);
     }
 
@@ -339,6 +345,7 @@ impl Calendar {
             };
             self.feeds.push(feed);
         }
+        *self.cached_fetches.borrow_mut() = None;
         self.rebuild(now);
     }
 
@@ -396,6 +403,8 @@ impl Calendar {
             return;
         }
         self.shown = day;
+        self.feeds.extend(Vec::new());
+        *self.cached_fetches.borrow_mut() = None;
         self.rebuild(now);
     }
 
@@ -766,12 +775,7 @@ impl Integration for Calendar {
     }
 
     fn wake(&self, _: Instant) -> Option<Duration> {
-        let now = epoch() as i64;
-        let near = self.near.iter().any(|event| !event.all_day && event.over() > now && event.start - now < DAY);
-        if !near {
-            return None;
-        }
-        Some(Duration::from_secs((MINUTE - now % MINUTE) as u64))
+        next_wake(&self.near, self.lead, epoch() as i64)
     }
 
     fn save(&self, _: Instant) -> Value {
@@ -860,6 +864,7 @@ impl Integration for Calendar {
                     _ => return Err("send a list of calendar ids".into()),
                 };
                 self.shelve();
+                *self.cached_fetches.borrow_mut() = None;
                 self.rebuild(now);
                 Ok(())
             }
@@ -904,13 +909,19 @@ impl Integration for Calendar {
         };
         self.google.remove(at);
         self.shelve();
+        *self.cached_fetches.borrow_mut() = None;
         self.rebuild(epoch() as i64);
         Action::Disconnect(id.to_string())
     }
 
     fn fetches(&self) -> Vec<Fetch> {
-        let mut fetches: Vec<Fetch> = self.feeds.iter().map(|feed| Fetch { url: feed.url.clone(), every: EVERY }).collect();
         let today = today(epoch() as i64);
+        if let Some((day, cached)) = self.cached_fetches.borrow().as_ref() {
+            if *day == today {
+                return cached.clone();
+            }
+        }
+        let mut fetches: Vec<Fetch> = self.feeds.iter().map(|feed| Fetch { url: feed.url.clone(), every: EVERY }).collect();
         for google in &self.google {
             fetches.push(Fetch { url: google.list_url(), every: LIST_EVERY });
             let Some(today) = today else {
@@ -920,6 +931,7 @@ impl Integration for Calendar {
                 fetches.push(Fetch { url: format!("{}#{}", book_url(&book.id, today), google.id), every: GOOGLE_EVERY });
             }
         }
+        *self.cached_fetches.borrow_mut() = Some((today, fetches.clone()));
         fetches
     }
 
@@ -1191,9 +1203,43 @@ fn read(text: &str) -> (String, Vec<Raw>) {
     (title, raws)
 }
 
+fn next_wake(near: &[Event], lead: i64, now: i64) -> Option<Duration> {
+    if near.is_empty() {
+        return None;
+    }
+    let mut next: Option<i64> = None;
+    let mut consider = |at: i64| {
+        if at > now && next.is_none_or(|best| at < best) {
+            next = Some(at);
+        }
+    };
+    if let Some((_, midnight)) = today(now).and_then(bounds) {
+        consider(midnight);
+    }
+    for event in near.iter().filter(|event| !event.all_day && event.over() > now) {
+        for at in
+            [event.start - HOUR, event.start - SOON, event.start - HOT, event.start, event.start + LATE, event.start + HOT, event.over()]
+        {
+            consider(at);
+        }
+        if lead > 0 {
+            consider(event.start - lead);
+        }
+        if event.start > now && event.start - now <= HOUR {
+            consider(now + (MINUTE - now % MINUTE));
+        }
+    }
+    next.map(|at| Duration::from_secs((at - now) as u64))
+}
+
 fn expand(raws: &[Raw], from: i64, to: i64) -> Vec<Event> {
     let mut zones = HashMap::new();
-    let moved: HashSet<(String, i64)> = raws.iter().filter_map(|raw| Some((raw.uid.clone(), raw.recurrence.as_ref()?.utc()?))).collect();
+    let has_moved = raws.iter().any(|raw| raw.recurrence.is_some());
+    let moved: HashSet<(String, i64)> = if has_moved {
+        raws.iter().filter_map(|raw| Some((raw.uid.clone(), raw.recurrence.as_ref()?.utc()?))).collect()
+    } else {
+        HashSet::new()
+    };
     let mut events = Vec::new();
     for raw in raws {
         if raw.cancelled {
@@ -1213,6 +1259,10 @@ fn expand(raws: &[Raw], from: i64, to: i64) -> Vec<Event> {
             (None, None) => 0,
         }
         .max(0);
+        let rule = raw.rule.as_deref().filter(|_| raw.recurrence.is_none()).and_then(|text| rule(text, &mut zones));
+        if rule.is_none() && (first >= to || first + length.max(1) <= from) {
+            continue;
+        }
         let name = match raw.name.as_str() {
             "" => "Busy".to_string(),
             name => name.to_string(),
@@ -1228,14 +1278,13 @@ fn expand(raws: &[Raw], from: i64, to: i64) -> Vec<Event> {
                 events.push(Event { name, start: begin, end: begin + length, all_day, place, link, people: raw.people });
             }
         };
-        let rule = raw.rule.as_deref().and_then(|text| rule(text, &mut zones));
-        let Some(rule) = rule.filter(|_| raw.recurrence.is_none()) else {
+        let Some(rule) = rule else {
             add(first);
             continue;
         };
         let skip: HashSet<i64> = raw.exdates.iter().filter_map(Stamp::utc).collect();
         for begin in rule.instances(start, from - length, to) {
-            if skip.contains(&begin) || moved.contains(&(raw.uid.clone(), begin)) {
+            if skip.contains(&begin) || (!moved.is_empty() && moved.contains(&(raw.uid.clone(), begin))) {
                 continue;
             }
             add(begin);
@@ -2026,6 +2075,16 @@ mod tests {
         assert_eq!(duration("-PT15M"), Some(-900));
         assert_eq!(weekday_code("-1FR"), Some((-1, 5)));
         assert_eq!(weekday_code("MO"), Some((0, 1)));
+    }
+
+    #[test]
+    fn wake_sleeps_until_the_next_transition_instead_of_every_minute_all_day() {
+        let now = at(2026, 12, 1, 9, 0) + 17;
+        let far = Event { name: "Afternoon".into(), start: at(2026, 12, 1, 15, 0), end: at(2026, 12, 1, 16, 0), ..Event::default() };
+        assert_eq!(next_wake(&[far], LEAD, now), Some(Duration::from_secs(5 * HOUR as u64 - 17)));
+        let soon = Event { name: "Standup".into(), start: at(2026, 12, 1, 9, 30), end: at(2026, 12, 1, 10, 0), ..Event::default() };
+        assert_eq!(next_wake(&[soon], LEAD, now), Some(Duration::from_secs(43)));
+        assert_eq!(next_wake(&[], LEAD, now), None);
     }
 
     mod props {

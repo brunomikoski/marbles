@@ -214,6 +214,19 @@ impl Refreshers {
         self.running.is_some()
     }
 
+    pub fn running(&self, id: &str) -> bool {
+        self.running.as_deref() == Some(id)
+    }
+
+    pub fn poke(&mut self, id: &str, now: Instant) {
+        if !self.allows(id) {
+            return;
+        }
+        if let Some(plan) = self.plans.get_mut(id) {
+            plan.next = now;
+        }
+    }
+
     pub fn woke(&mut self, now: Instant) {
         for plan in self.plans.values_mut() {
             plan.failures = 0;
@@ -532,7 +545,12 @@ impl App {
         match key {
             KEEP => self.refreshers.keep(island, now)?,
             EVERY => self.refreshers.choose(island, value, now)?,
-            NOW => self.refreshers.now(island, now)?,
+            NOW => {
+                self.refreshers.now(island, now)?;
+                if self.rest == Some(crate::rest::Rest::Economy) {
+                    self.catching = true;
+                }
+            }
             _ => return Err(format!("{island} has no setting \"{key}\"")),
         }
         self.hint_refreshes();
@@ -615,9 +633,15 @@ mod tests {
         refreshers.keep(ID, now).unwrap();
         assert_eq!(refreshers.hint(ID), None);
         assert_eq!(refreshers.due(&[], now), None, "an island taken off the dock is not refreshed");
+        assert!(!refreshers.running(ID));
         assert_eq!(refreshers.due(&on_dock(), now), Some((ID.to_string(), PathBuf::from(SCRIPT))));
+        assert!(refreshers.running(ID));
         assert_eq!(refreshers.due(&on_dock(), now), None, "one run at a time");
         assert_eq!(refreshers.wait(&on_dock(), now), None);
+
+        report(&refreshers, Ok(()));
+        refreshers.landed(now);
+        assert!(!refreshers.running(ID));
 
         refreshers.keep(ID, now).unwrap();
         assert!(!refreshers.allows(ID), "a second click turns it off");

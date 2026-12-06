@@ -274,8 +274,15 @@ impl App {
             return Ok(Err("Marbles is not in economy mode: it updates by itself.".into()));
         };
         note!("refresh now while {game} runs");
+        let now = Instant::now();
+        self.fetcher.schedule.woke(now);
+        if let Some(lane) = self.lanes.get(self.focus) {
+            for id in &lane.ids {
+                self.refreshers.poke(id, now);
+            }
+        }
         let shown: Vec<usize> = (0..self.lanes.len()).flat_map(|lane| self.members(lane)).collect();
-        self.fetch(&shown, Instant::now());
+        self.fetch(&shown, now);
         self.stop(FETCH_TIMER);
         self.catching = true;
         Ok(Ok(()))
@@ -295,7 +302,7 @@ impl App {
         let was = std::mem::replace(&mut self.rest, rest);
         self.catching = false;
         for rail in &mut self.rails {
-            rail.stage.sleep(rest.is_some_and(Rest::dims));
+            rail.stage.sleep(rest.is_some_and(Rest::dims), rest != Some(Rest::Fullscreen));
         }
         if heavy(rest) != heavy(was) {
             lighten(heavy(rest));

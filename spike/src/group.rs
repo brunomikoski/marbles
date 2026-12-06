@@ -250,10 +250,16 @@ impl App {
         let Some(index) = self.index(id) else {
             return false;
         };
+        let pinned = self.pinned.iter().any(|pin| pin == id);
+        if pinned {
+            return true;
+        }
         let source = &self.sources[index];
         let apps = source.apps();
         let away = source.away(now) && !self.looked_at(id);
-        let pinned = self.pinned.iter().any(|pin| pin == id);
+        if !away && (apps.is_empty() || apps.iter().any(|app| self.presence.running(app))) {
+            return true;
+        }
         let busy = source.items(now).iter().any(|item| item.busy || item.status.tone == Tone::Attention);
         presence::visible(&apps, |app| self.presence.running(app), pinned, busy, away)
     }

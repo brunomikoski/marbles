@@ -220,7 +220,7 @@ impl Integration for Report {
         let Phase::Done(at) = self.phase else {
             return None;
         };
-        Some(LINGER.saturating_sub(now.duration_since(at)))
+        LINGER.checked_sub(now.duration_since(at)).filter(|wait| !wait.is_zero())
     }
 
     fn gone(&self, now: Instant) -> bool {
@@ -271,6 +271,7 @@ mod tests {
         said(&mut report, "done", "{}", now);
         assert_eq!(summary(&report), "Success [Report sent \u{b7} thank you]");
         assert_eq!(report.wake(now), Some(LINGER));
+        assert_eq!(report.wake(now + LINGER), None);
         assert!(!report.gone(now));
         assert!(report.gone(now + LINGER));
     }

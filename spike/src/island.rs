@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use windows::core::{h, IInspectable, Interface, Result};
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Composition::{
-    AnimationIterationBehavior, CompositionBatchCompletedEventArgs, CompositionBatchTypes, CompositionEffectBrush, CompositionStrokeCap,
-    CompositionSurfaceBrush, Compositor, ContainerVisual, LayerVisual, ShapeVisual, SpriteVisual,
+    AnimationIterationBehavior, CompositionBatchCompletedEventArgs, CompositionBatchTypes, CompositionColorBrush, CompositionEffectBrush,
+    CompositionRoundedRectangleGeometry, CompositionStrokeCap, CompositionSurfaceBrush, Compositor, ContainerVisual, LayerVisual,
+    ShapeVisual, SpriteVisual,
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -55,6 +56,16 @@ struct View {
     active: Arc<AtomicBool>,
 }
 
+struct ArcRing {
+    visual: ShapeVisual,
+    geometry: CompositionRoundedRectangleGeometry,
+    brush: CompositionColorBrush,
+    width: f32,
+    tone: Tone,
+    asleep: bool,
+    quiet: bool,
+}
+
 pub struct Island {
     comp: Compositor,
     painter: Rc<Painter>,
@@ -69,7 +80,10 @@ pub struct Island {
     painted: Status,
     tally: Option<(Tally, Instant)>,
     sizes: RefCell<Vec<(Status, Vec<f32>)>>,
-    arc: Option<ShapeVisual>,
+    arc: Option<ArcRing>,
+    updating: bool,
+    asleep: bool,
+    length: f32,
     height: f32,
     pad: f32,
     line_h: f32,
@@ -111,6 +125,9 @@ impl Island {
             tally: None,
             sizes: RefCell::new(Vec::new()),
             arc: None,
+            updating: false,
+            asleep: false,
+            length: height,
             height,
             pad,
             line_h,
@@ -203,12 +220,15 @@ impl Island {
             return Ok(sizes.clone());
         }
         let all = status.parts.len().max(1);
-        let mut sizes = vec![self.height];
-        for count in 2..=all {
-            sizes.push(self.painter.measure(&items(status, count, self.light))? + self.pad * 2.0);
-        }
+        let widths = self.painter.prefix_widths(&items(status, all, self.light))?;
+        let mut sizes = Vec::with_capacity(all);
         if all == 1 {
-            sizes[0] = self.painter.measure(&items(status, 1, self.light))? + self.pad * 2.0;
+            sizes.push(widths.first().copied().unwrap_or(0.0) + self.pad * 2.0);
+        } else {
+            sizes.push(self.height);
+            for width in widths.into_iter().skip(1) {
+                sizes.push(width + self.pad * 2.0);
+            }
         }
         let mut known = self.sizes.borrow_mut();
         known.insert(0, (status.clone(), sizes.clone()));
@@ -236,57 +256,112 @@ impl Island {
         self.arc.is_some()
     }
 
-    fn spin(&mut self, on: bool) -> Result<()> {
-        if on == self.arc.is_some() {
+    pub fn updating(&self) -> bool {
+        self.updating
+    }
+
+    pub fn asleep(&self) -> bool {
+        self.asleep
+    }
+
+    pub fn set_updating(&mut self, updating: bool, asleep: bool) -> Result<()> {
+        if self.updating == updating && self.asleep == asleep {
             return Ok(());
         }
-        let Some(arc) = self.arc.take() else {
-            return self.start_arc();
+        self.updating = updating;
+        self.asleep = asleep;
+        self.sync_arc()
+    }
+
+    fn arc_color(&self) -> Rgba {
+        match self.status.tone {
+            Tone::Calm if self.light && self.asleep => LIGHT_INK,
+            Tone::Calm if self.asleep => INK,
+            Tone::Calm if self.light => LIGHT_INK2,
+            Tone::Calm => INK2,
+            Tone::Attention => DARK2,
+            Tone::Success => FOREST2,
+            Tone::Alert => RED_INK2,
+        }
+    }
+
+    fn sync_arc(&mut self) -> Result<()> {
+        let on = self.updating || (self.status.busy && self.status.tone == Tone::Calm && self.count == 1);
+        if !on {
+            let Some(arc) = self.arc.take() else {
+                return Ok(());
+            };
+            let exit = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
+            let visual = arc.visual;
+            self.motion.fade(&visual.clone().cast()?, 0.0, 180, 0)?;
+            exit.End()?;
+            let content = self.content.clone();
+            exit.Completed(&TypedEventHandler::<IInspectable, CompositionBatchCompletedEventArgs>::new(move |_, _| {
+                let _ = content.Children().and_then(|children| children.Remove(&visual));
+                Ok(())
+            }))?;
+            return Ok(());
+        }
+        let width = self.length.max(self.height);
+        let inset = ARC_INSET * self.scale;
+        let w = (width - inset * 2.0).max(1.0);
+        let h = (self.height - inset * 2.0).max(1.0);
+        let r = w.min(h) / 2.0;
+        let ink = self.arc_color();
+        let Some(arc) = self.arc.as_mut() else {
+            return self.start_arc(width, w, h, r, inset, ink);
         };
-        let exit = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
-        self.motion.fade(&arc.cast()?, 0.0, 180, 0)?;
-        exit.End()?;
-        let content = self.content.clone();
-        exit.Completed(&TypedEventHandler::<IInspectable, CompositionBatchCompletedEventArgs>::new(move |_, _| {
-            let _ = content.Children().and_then(|children| children.Remove(&arc));
-            Ok(())
-        }))?;
+        let resized = (arc.width - width).abs() > 0.5;
+        if resized {
+            arc.width = width;
+            arc.visual.SetSize(Vector2::new(width, self.height))?;
+            arc.visual.SetOffset(Vector3::new(-width / 2.0, -self.height / 2.0, 0.0))?;
+            arc.geometry.SetSize(Vector2::new(w, h))?;
+            arc.geometry.SetCornerRadius(Vector2::new(r, r))?;
+        }
+        if arc.tone != self.status.tone || arc.asleep != self.asleep {
+            arc.tone = self.status.tone;
+            arc.asleep = self.asleep;
+            arc.brush.SetColor(color(ink))?;
+        }
+        if arc.quiet != self.quiet {
+            arc.quiet = self.quiet;
+            if self.quiet {
+                arc.geometry.StopAnimation(h!("TrimOffset"))?;
+                arc.geometry.SetTrimOffset(0.0)?;
+            } else {
+                animate_arc(&self.comp, &arc.geometry, arc_turn_ms(width, self.height))?;
+            }
+        } else if resized && !self.quiet {
+            animate_arc(&self.comp, &arc.geometry, arc_turn_ms(width, self.height))?;
+        }
         Ok(())
     }
 
-    fn start_arc(&mut self) -> Result<()> {
-        let mut ink = INK2;
-        if self.light {
-            ink = LIGHT_INK2;
-        }
-        let side = self.height;
-        let circle = self.comp.CreateEllipseGeometry()?;
-        let radius = side / 2.0 - ARC_INSET * self.scale;
-        circle.SetCenter(Vector2::new(side / 2.0, side / 2.0))?;
-        circle.SetRadius(Vector2::new(radius, radius))?;
-        circle.SetTrimEnd(ARC_LENGTH)?;
-        let stroke = self.comp.CreateSpriteShapeWithGeometry(&circle)?;
-        stroke.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(color(ink))?)?;
+    fn start_arc(&mut self, width: f32, w: f32, h: f32, r: f32, inset: f32, ink: Rgba) -> Result<()> {
+        let geometry = self.comp.CreateRoundedRectangleGeometry()?;
+        geometry.SetOffset(Vector2::new(inset, inset))?;
+        geometry.SetSize(Vector2::new(w, h))?;
+        geometry.SetCornerRadius(Vector2::new(r, r))?;
+        geometry.SetTrimStart(0.0)?;
+        geometry.SetTrimEnd(ARC_LENGTH)?;
+        let brush = self.comp.CreateColorBrushWithColor(color(ink))?;
+        let stroke = self.comp.CreateSpriteShapeWithGeometry(&geometry)?;
+        stroke.SetStrokeBrush(&brush)?;
         stroke.SetStrokeThickness(ARC_WEIGHT * self.scale)?;
         stroke.SetStrokeStartCap(CompositionStrokeCap::Round)?;
         stroke.SetStrokeEndCap(CompositionStrokeCap::Round)?;
-        let arc = self.comp.CreateShapeVisual()?;
-        arc.SetSize(Vector2::new(side, side))?;
-        arc.SetOffset(Vector3::new(-side / 2.0, -side / 2.0, 0.0))?;
-        arc.SetCenterPoint(Vector3::new(side / 2.0, side / 2.0, 0.0))?;
-        arc.Shapes()?.Append(&stroke)?;
-        arc.SetOpacity(0.0)?;
-        self.content.Children()?.InsertAtTop(&arc)?;
-        self.motion.fade(&arc.cast()?, 1.0, 220, 0)?;
+        let visual = self.comp.CreateShapeVisual()?;
+        visual.SetSize(Vector2::new(width, self.height))?;
+        visual.SetOffset(Vector3::new(-width / 2.0, -self.height / 2.0, 0.0))?;
+        visual.Shapes()?.Append(&stroke)?;
+        visual.SetOpacity(0.0)?;
+        self.content.Children()?.InsertAtTop(&visual)?;
+        self.motion.fade(&visual.clone().cast()?, 1.0, 220, 0)?;
         if !self.quiet {
-            let turn = self.comp.CreateScalarKeyFrameAnimation()?;
-            turn.InsertKeyFrame(0.0, 0.0)?;
-            turn.InsertKeyFrameWithEasingFunction(1.0, 360.0, &self.comp.CreateLinearEasingFunction()?)?;
-            turn.SetDuration(ms(ARC_TURN_MS))?;
-            turn.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
-            arc.StartAnimation(h!("RotationAngleInDegrees"), &turn)?;
+            animate_arc(&self.comp, &geometry, arc_turn_ms(width, self.height))?;
         }
-        self.arc = Some(arc);
+        self.arc = Some(ArcRing { visual, geometry, brush, width, tone: self.status.tone, asleep: self.asleep, quiet: self.quiet });
         Ok(())
     }
 
@@ -300,11 +375,12 @@ impl Island {
             drawn = status.clipped(TEXT_LIMIT);
         }
         let count = self.fitting(&drawn, length)?;
-        self.spin(status.busy && status.tone == Tone::Calm && count == 1)?;
         let face = visible(&drawn, count);
         let pop = status.tone != self.status.tone || (count == 1) != (self.count == 1);
         self.status = status;
         self.count = count;
+        self.length = length.max(self.height);
+        self.sync_arc()?;
         if self.view.is_some() && face == self.face {
             return Ok(());
         }
@@ -487,6 +563,20 @@ impl Island {
     }
 }
 
+fn animate_arc(comp: &Compositor, geometry: &CompositionRoundedRectangleGeometry, duration_ms: u32) -> Result<()> {
+    let turn = comp.CreateScalarKeyFrameAnimation()?;
+    turn.InsertKeyFrame(0.0, 0.0)?;
+    turn.InsertKeyFrameWithEasingFunction(1.0, 1.0, &comp.CreateLinearEasingFunction()?)?;
+    turn.SetDuration(ms(duration_ms))?;
+    turn.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+    geometry.StartAnimation(h!("TrimOffset"), &turn)
+}
+
+pub(crate) fn arc_turn_ms(width: f32, height: f32) -> u32 {
+    let extra = ((width - height).max(0.0) / height.max(1.0)).min(3.0);
+    (ARC_TURN_MS as f32 * (1.0 + 0.35 * extra)).round() as u32
+}
+
 fn visible(status: &Status, count: usize) -> Status {
     let mut face = status.clone();
     face.parts.truncate(count);
@@ -652,6 +742,14 @@ mod tests {
             let (_, alpha) = tint(tone).expect("semantic tone needs a tint");
             assert_eq!(alpha, 1.0, "{tone:?}");
         }
+    }
+
+    #[test]
+    fn arc_turn_duration_keeps_round_timing_and_scales_gently_for_pills() {
+        assert_eq!(arc_turn_ms(32.0, 32.0), ARC_TURN_MS);
+        assert_eq!(arc_turn_ms(24.0, 32.0), ARC_TURN_MS);
+        let pill = arc_turn_ms(128.0, 32.0);
+        assert!(pill > ARC_TURN_MS && pill <= ARC_TURN_MS * 3, "{pill}");
     }
 
     #[test]

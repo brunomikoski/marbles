@@ -101,6 +101,9 @@ impl Meta {
 #[derive(Default)]
 pub struct Host {
     id: String,
+    title_path: String,
+    title_scanned: u64,
+    title_depth: u64,
 }
 
 impl Data for Host {
@@ -109,7 +112,7 @@ impl Data for Host {
     }
 
     fn restore(saved: &Value) -> Self {
-        Host { id: text(saved, "host").to_string() }
+        Host { id: text(saved, "host").to_string(), ..Host::default() }
     }
 }
 
@@ -222,8 +225,40 @@ fn learn(session: &mut Session<Hooks>, input: &Value, meta: &Meta) {
     }
 }
 
-fn titled(session: &mut Session<Hooks>, reach: &[u64]) {
-    if let Some(title) = read_title(&session.transcript, reach) {
+fn titled(session: &mut Session<Hooks>, reaches: &[u64]) {
+    if session.transcript.is_empty() {
+        return;
+    }
+    if session.data.title_path != session.transcript {
+        session.data.title_path = session.transcript.clone();
+        session.data.title_scanned = 0;
+        session.data.title_depth = 0;
+    }
+    let Some(&max_reach) = reaches.last() else {
+        return;
+    };
+    let Ok(mut file) = File::open(&session.transcript) else {
+        return;
+    };
+    let Ok(size) = file.metadata().map(|m| m.len()) else {
+        return;
+    };
+    if size < session.data.title_scanned {
+        session.data.title_scanned = 0;
+        session.data.title_depth = 0;
+    }
+    if size == session.data.title_scanned && max_reach <= session.data.title_depth {
+        return;
+    }
+    let title = if session.data.title_scanned > 0 && max_reach <= session.data.title_depth {
+        let start = session.data.title_scanned.saturating_sub(4096);
+        scan_title(&mut file, size, start, size)
+    } else {
+        scan_reaches(&mut file, size, reaches)
+    };
+    session.data.title_scanned = size;
+    session.data.title_depth = session.data.title_depth.max(max_reach);
+    if let Some(title) = title {
         session.title = title;
     }
 }
@@ -702,23 +737,59 @@ fn cut_short(tail: &[u8]) -> bool {
     false
 }
 
+#[cfg(test)]
 fn read_title(path: &str, reaches: &[u64]) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
+    scan_reaches(&mut file, size, reaches)
+}
+
+fn scan_reaches(file: &mut File, size: u64, reaches: &[u64]) -> Option<String> {
+    let mut end = size;
     for &reach in reaches {
-        let reach = reach.min(size);
-        let mut buffer = vec![0; reach as usize];
-        file.seek(SeekFrom::Start(size - reach)).ok()?;
-        file.read_exact(&mut buffer).ok()?;
-        let found = buffer.windows(TITLE_MARK.len()).rposition(|w| w == TITLE_MARK).and_then(|at| {
-            let start = buffer[..at].iter().rposition(|&b| b == b'\n').map(|i| i + 1).or((reach == size).then_some(0))?;
-            let end = buffer[at..].iter().position(|&b| b == b'\n').map_or(buffer.len(), |i| at + i);
-            let line: Value = serde_json::from_slice(&buffer[start..end]).ok()?;
-            line["customTitle"].as_str().filter(|t| !t.trim().is_empty()).map(str::to_string)
-        });
-        if found.is_some() || reach == size {
-            return found;
+        let start = size.saturating_sub(reach);
+        if start < end {
+            let chunk_end = (end + 1024).min(size);
+            if let Some(found) = scan_title(file, size, start, chunk_end) {
+                return Some(found);
+            }
+            end = start;
         }
+        if start == 0 {
+            break;
+        }
+    }
+    None
+}
+
+fn scan_title(file: &mut File, size: u64, start: u64, end: u64) -> Option<String> {
+    let len = end.checked_sub(start)? as usize;
+    if len == 0 {
+        return None;
+    }
+    let mut buffer = vec![0; len];
+    file.seek(SeekFrom::Start(start)).ok()?;
+    file.read_exact(&mut buffer).ok()?;
+    let mut at = buffer.len();
+    while let Some(pos) = buffer[..at].windows(TITLE_MARK.len()).rposition(|w| w == TITLE_MARK) {
+        let line_start = match buffer[..pos].iter().rposition(|&b| b == b'\n') {
+            Some(i) => i + 1,
+            None if start == 0 => 0,
+            None => {
+                at = pos;
+                continue;
+            }
+        };
+        let line_end =
+            buffer[pos..].iter().position(|&b| b == b'\n').map_or_else(|| (end == size).then_some(buffer.len()), |i| Some(pos + i));
+        if let Some(line_end) = line_end {
+            if let Ok(line) = serde_json::from_slice::<Value>(&buffer[line_start..line_end]) {
+                if let Some(title) = line["customTitle"].as_str().filter(|t| !t.trim().is_empty()) {
+                    return Some(title.to_string());
+                }
+            }
+        }
+        at = pos;
     }
     None
 }
@@ -990,6 +1061,9 @@ mod tests {
         drop(file);
         event(&mut claude, hook("PreToolUse", json!({ "tool_name": "Read" })));
         assert_eq!(only(&claude).name, "Tower balance pass");
+        std::fs::write(&path, "{\"type\":\"custom-title\",\"customTitle\":\"Fresh rewrite\"}\n").unwrap();
+        event(&mut claude, hook("UserPromptSubmit", json!({ "prompt": "next" })));
+        assert_eq!(only(&claude).name, "Fresh rewrite", "shrinking or rewriting the transcript resets the scan");
     }
 
     #[test]

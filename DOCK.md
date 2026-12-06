@@ -89,14 +89,14 @@ From the command line, `marbles-cli settings <island>` prints an island's fields
 
 - Every change of size or position is a spring. Every content swap is a crossfade.
 - A new tone or a new presentation adds a small scale pop on the incoming content. A value change in the same tone (62% to 63%) only crossfades.
-- An idle island never moves, except to make room. A working island drawn round shows a thin arc circling it, one turn every 1.1 s, fading in and out with the round shape. The Main island's rotation is a crossfade every 5 s, paused while the pointer is over it.
+- An idle island never moves, except to make room. A working island drawn round shows a thin arc circling it, one turn every 1.1 s, fading in and out with the round shape. An async/interval marble (network fetch or refresh script) also shows the thin arc circling its capsule while its update runs, fading in and out cleanly. The Main island's rotation is a crossfade every 5 s, paused while the pointer is over it.
 - The Beacon pulses four times, then rests at full strength.
 
 ## Quiet
 
 - Do Not Disturb, Focus, presentation mode and quiet hours: colour still shows; nothing pulses or spins; nothing rises by itself.
 - Fullscreen apps and games: islands hide while the app is in front.
-- Economy mode: switch away from a fullscreen app that still runs (alt-tab, or it minimized itself) and the islands come back with their text and glyphs faded to half, over 0.5 s. The card ends with an "Economy mode" note naming the app, and the right-click menu starts with "Refresh now", which runs the fetches and refresh scripts that are due once, then rests again. When the app closes or leaves fullscreen, the islands brighten and the dock catches up. The desktop itself never counts as a fullscreen app.
+- Economy mode: switch away from a fullscreen app that still runs (alt-tab, or it minimized itself) and the islands come back with their text and glyphs faded to half, over 0.5 s. The card ends with an "Economy mode" note naming the app, and the right-click menu starts with "Refresh now", which runs the fetches and due refresh scripts (plus the clicked marble's script if allowed) once, showing the circling outline on each updating marble while it runs, then rests again. When the app closes or leaves fullscreen, the islands brighten and the dock catches up. The desktop itself never counts as a fullscreen app.
 - While an app is fullscreen on any screen, in front or behind, or the PC is locked, the dock rests: no fetches, refresh scripts, update checks or rotation. In front of the app or while locked, Windows runs it in efficiency mode at below-normal priority; in economy mode it keeps its normal priority, so its motion stays smooth. When the rest ends it catches up once.
 - The right-click menu's "Pause alerts" counts as quiet.
 

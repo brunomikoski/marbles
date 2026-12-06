@@ -322,17 +322,20 @@ impl Stage {
         self.morph.dim();
     }
 
-    pub fn sleep(&mut self, on: bool) {
-        if self.morph.sleep(on, self.shown) {
+    pub fn sleep(&mut self, on: bool, animate: bool) {
+        if self.morph.sleep(on, animate && self.shown) {
             self.wake();
         }
     }
 
     pub fn busy(&self) -> bool {
-        self.dirty || self.morph.moving()
+        self.shown && (self.dirty || self.morph.moving())
     }
 
     pub fn tick(&mut self, card: Option<&mut Card>) -> Result<()> {
+        if !self.shown {
+            return Ok(());
+        }
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f32().min(LONGEST_FRAME);
         self.last = now;
@@ -341,9 +344,6 @@ impl Stage {
             self.morph.step(dt);
         }
         self.dirty = false;
-        if !self.shown {
-            return Ok(());
-        }
         if !full {
             return Ok(());
         }

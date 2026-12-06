@@ -249,9 +249,12 @@ impl App {
         let rail = &self.rails[lane.rail];
         let status = lane.island.status().clone();
         let quiet = lane.island.quiet;
+        let updating = lane.island.updating();
+        let asleep = lane.island.asleep();
         let mut island =
             Island::new(&self.comp, &self.shared, rail.painter.clone(), rail.bar.scale, rail.capsule, status, rail.bar.theme.light)?;
         island.quiet = quiet;
+        island.set_updating(updating, asleep)?;
         self.lanes[at].island = island;
         Ok(())
     }
@@ -697,6 +700,9 @@ impl App {
         note!("hidden on {}: fullscreen={} bar={rect:?}", rail.bar.id, rail.fullscreen);
         if self.card_rail == r {
             self.close_card()?;
+            if !self.card.open {
+                self.card.clear()?;
+            }
         }
         if self.shown() {
             return Ok(());

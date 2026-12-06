@@ -4,7 +4,13 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Async marbles (Markets, Calendar, and custom marbles with a refresh script) now show a thin arc circling their capsule while an update runs, including after "Refresh now" in economy mode and "Check now" in Settings.
+
 ### Fixed
+
+- Performance improvements: fixed idle wake loops after sending feedback or crash reports and for closed AI sessions, stopped hidden animation loops and released card/popup visuals when fullscreen or closed, cut redundant Claude transcript disk reads and Calendar idle wakeups, and kept Google token refreshes from blocking the UI thread.
 
 - A closing card always sinks back into its own marble. Before, pointing at another marble while it sank pulled it sideways towards that one.
 - Close Codex, the app or a `codex exec` run, and its chats leave the marble, even one waiting for your answer. Before, a Codex chat that ended with a question kept the marble yellow until Marbles restarted. A click on a Codex CLI chat brings its terminal forward instead of the Codex app.

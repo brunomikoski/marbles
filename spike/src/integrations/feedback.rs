@@ -64,18 +64,21 @@ impl Feedback {
             self.phase = Phase::Failed(BUSY.into());
             return;
         };
-        let mut body = json!({ "kind": "feedback", "version": update::VERSION, "message": self.draft.text.trim(), "setup": setup });
-        if self.log {
-            body["log"] = json!(logs());
-        }
-        if self.dump {
-            if let Some((_, dump)) = crash::files() {
-                body["dump"] = json!(snapshot(&dump));
-            }
-        }
-        note!("feedback: sending {} characters, log {}, crash snapshot {}", self.draft.text.chars().count(), self.log, self.dump);
+        let message = self.draft.text.trim().to_string();
+        let attach_log = self.log;
+        let attach_dump = self.dump;
+        note!("feedback: sending {} characters, log {attach_log}, crash snapshot {attach_dump}", message.chars().count());
         self.phase = Phase::Sending;
         std::thread::spawn(move || {
+            let mut body = json!({ "kind": "feedback", "version": update::VERSION, "message": message, "setup": setup });
+            if attach_log {
+                body["log"] = json!(logs());
+            }
+            if attach_dump {
+                if let Some((_, dump)) = crash::files() {
+                    body["dump"] = json!(snapshot(&dump));
+                }
+            }
             let letter = match report::upload(&body) {
                 Ok(()) => ("done", json!({})),
                 Err(message) => ("failed", json!({ "message": message })),
@@ -226,7 +229,7 @@ impl Integration for Feedback {
         let Phase::Sent(at) = self.phase else {
             return None;
         };
-        Some(THANKS.saturating_sub(now.duration_since(at)))
+        THANKS.checked_sub(now.duration_since(at)).filter(|wait| !wait.is_zero())
     }
 }
 
@@ -339,6 +342,7 @@ mod tests {
         assert_eq!(compose(&feedback, now).delivery, Delivery::Sent);
         assert_eq!(feedback.wake(now), Some(THANKS));
         let later = now + THANKS;
+        assert_eq!(feedback.wake(later), None);
         assert_eq!(summary(&feedback, later), "Calm []");
         let fresh = compose(&feedback, later);
         assert_eq!((fresh.draft.text.as_str(), fresh.delivery, fresh.checks[0].on), ("", Delivery::Writing, true));

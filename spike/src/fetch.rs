@@ -66,6 +66,7 @@ impl Schedule {
             plan.every = every;
             plan.wanted = true;
         }
+        self.plans.retain(|_, plan| plan.wanted || plan.flying || now.saturating_duration_since(plan.next) <= CEILING);
         let mut due = Vec::new();
         for (url, plan) in &mut self.plans {
             if !plan.wanted || plan.flying || plan.next > now {
@@ -94,6 +95,10 @@ impl Schedule {
 
     pub fn wait(&self, now: Instant) -> Option<Duration> {
         self.plans.values().filter(|plan| plan.wanted && !plan.flying).map(|plan| plan.next.saturating_duration_since(now)).min()
+    }
+
+    pub fn flying(&self, fetches: &[Fetch]) -> bool {
+        fetches.iter().any(|fetch| self.plans.get(&fetch.url).is_some_and(|plan| plan.flying))
     }
 
     pub fn woke(&mut self, now: Instant) {
@@ -463,5 +468,17 @@ mod tests {
     #[test]
     fn host_is_shown_without_the_secret_path() {
         assert_eq!(host("https://calendar.google.com/calendar/ical/x/private-abc/basic.ics"), "calendar.google.com");
+    }
+
+    #[test]
+    fn flying_reports_while_a_fetch_is_in_flight() {
+        let mut schedule = Schedule::default();
+        let now = Instant::now();
+        let wanted = [fetch("https://a", 60)];
+        assert!(!schedule.flying(&wanted));
+        schedule.due(&wanted, now);
+        assert!(schedule.flying(&wanted));
+        schedule.landed("https://a", true, now);
+        assert!(!schedule.flying(&wanted));
     }
 }

@@ -3055,3 +3055,42 @@ fn custom_hero_and_bars_card_renders_and_updates() {
     dock.run(&["card", "close"]);
     dock.wait_for("the card closed", |s| s["card"]["open"] == false);
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn an_updating_package_marble_spins_while_its_refresh_script_runs() {
+    let folder = std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.packages"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("spin.json");
+    let script = folder.join("spin.cmd");
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(&script);
+    std::fs::write(&script, "@echo off\r\nping -n 3 127.0.0.1 > nul\r\n").unwrap();
+    let manifest = json!({
+        "kind": "widget",
+        "title": "Spin test",
+        "refresh": { "script": "spin.cmd", "every": 5 },
+        "parts": [["glyph", "chart"], ["detail", "Refresh"], ["title", "Ready"]]
+    });
+    std::fs::write(&file, manifest.to_string()).unwrap();
+
+    let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while dock.run(&["pick", "show:island/spin"]).code != 0 {
+        assert!(Instant::now() < deadline, "the package never reached the dock");
+        thread::sleep(Duration::from_millis(100));
+    }
+    let ready = dock.wait_for("the pill marble on the taskbar", |s| shown(s, "island/spin"));
+    assert_eq!(island(&ready, "island/spin")["round"], false, "{ready}");
+    assert_eq!(island(&ready, "island/spin")["spinning"], false, "{ready}");
+
+    assert_eq!(dock.run(&["pick", "set:island/spin:~refresh"]).code, 0);
+    let spinning =
+        dock.within("the updating pill marble to spin", Duration::from_secs(5), |s| island(s, "island/spin")["spinning"] == true);
+    assert_eq!(island(&spinning, "island/spin")["round"], false, "a pill marble spins while updating: {spinning}");
+    dock.within("the spinning outline to fade out once the script ends", Duration::from_secs(10), |s| {
+        island(s, "island/spin")["spinning"] == false
+    });
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(&script);
+}

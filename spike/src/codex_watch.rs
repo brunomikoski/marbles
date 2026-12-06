@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use windows::core::{Result, HSTRING};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME,
@@ -27,6 +28,7 @@ struct FileState {
     desktop: bool,
     excluded: bool,
     pid: u32,
+    pid_checked: Option<Instant>,
 }
 
 pub fn watch(post: Post) {
@@ -170,7 +172,11 @@ fn read_new(path: &Path, index: &Path, state: &mut FileState) -> Vec<Value> {
         }
         events.push(turn(state, "item", slim(&payload["item"])));
     }
-    if !events.is_empty() && (state.pid == 0 || !process::alive(state.pid)) {
+    if !events.is_empty()
+        && ((state.pid == 0 && state.pid_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)))
+            || (state.pid != 0 && !process::alive(state.pid)))
+    {
+        state.pid_checked = Some(Instant::now());
         state.pid = writer(path).unwrap_or(0);
     }
     if state.pid != 0 {

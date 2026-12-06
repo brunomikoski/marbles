@@ -194,6 +194,13 @@ impl Connected {
         Connected { core, icon: Value::Null, accent: Value::Null, heard: 0, looked: Cell::new(None) }
     }
 
+    fn apply(&mut self, mut event: Event, reply: Reply, now: Instant) {
+        self.wear(&mut event);
+        self.heard = clock::epoch();
+        self.looked.set(None);
+        play(&mut self.core, event, reply, now);
+    }
+
     fn wear(&mut self, event: &mut Event) {
         let face = &mut self.core.face;
         face.title = event.tool.clone();
@@ -384,6 +391,17 @@ impl Integration for Connected {
 }
 
 pub fn deliver(sources: &mut Vec<Box<dyn Integration>>, path: &str, body: &[u8], reply: Reply, now: Instant) {
+    if path == EVENT {
+        if let Ok(input) = serde_json::from_slice::<Value>(body) {
+            if let Some(tool) = input["tool"].as_str().map(str::trim).filter(|tool| !tool.is_empty()) {
+                let id = format!("{PREFIX}{}", slug(tool));
+                if let Some(source) = sources.iter_mut().find(|source| source.id() == id) {
+                    source.receive(path, body, reply, now);
+                    return;
+                }
+            }
+        }
+    }
     let event = match parse(path, body) {
         Ok(event) => event,
         Err(error) => return refuse(reply, &error),
@@ -399,7 +417,7 @@ pub fn deliver(sources: &mut Vec<Box<dyn Integration>>, path: &str, body: &[u8],
         return refuse(reply, &format!("Marbles already shows {AGENT_LIMIT} connected agents, the most it holds"));
     }
     let mut agent = Connected::new(&slug);
-    agent.receive(path, body, reply, now);
+    agent.apply(event, reply, now);
     note!("{id} connected");
     sources.push(Box::new(agent));
 }

@@ -894,11 +894,12 @@ impl SettingsSheet {
             return;
         }
         self.shown = false;
-        let Some(hwnd) = self.ui.as_ref().map(|ui| ui.hwnd) else {
+        let Some(ui) = &self.ui else {
             return;
         };
+        let _ = ui.shell.conceal();
         unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
+            let _ = ShowWindow(ui.hwnd, SW_HIDE);
         }
     }
 

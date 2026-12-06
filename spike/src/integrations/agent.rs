@@ -850,7 +850,7 @@ impl<T: Tool> Agents<T> {
 
     fn prune(&mut self, now: Instant) {
         let routines = self.routines;
-        self.sessions.retain(|_, session| !session.ran() || session.kept(now, routines).is_some());
+        self.sessions.retain(|_, session| session.shown() && (!session.ran() || session.kept(now, routines).is_some()));
     }
 
     fn status(&self, session: &Session<T>, now: Instant) -> Option<Status> {
@@ -1117,6 +1117,9 @@ impl<T: Tool> Integration for Agents<T> {
     fn wake(&self, now: Instant) -> Option<Duration> {
         let mut waits = Vec::new();
         for session in self.sessions.values() {
+            if !session.shown() {
+                continue;
+            }
             if let Some(f) = session.finished {
                 waits.extend((f.at + LIT).checked_duration_since(now));
                 if let Some(stays) = session.stays(self.routines) {
@@ -1548,5 +1551,15 @@ mod tests {
         assert_eq!(Window::read(10080, &json!({ "used_percent": 12.0, "resetsAt": 100 })).unwrap().label(), "Weekly");
         assert_eq!(span(Duration::from_secs(3665)), "1h 1m");
         assert_eq!(working(Duration::from_secs(3665)), "working 1h 1m");
+    }
+
+    #[test]
+    fn a_dead_working_session_never_wakes_the_dock() {
+        let now = Instant::now();
+        let mut agents = Agents::<DummyTool>::default();
+        send(&mut agents, "begin", json!({ "id": "dead" }), now);
+        agents.session("dead").pid = u32::MAX - 3;
+        assert!(agents.items(now).is_empty());
+        assert_eq!(agents.wake(now), None);
     }
 }

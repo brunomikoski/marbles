@@ -159,24 +159,27 @@ struct Token {
 static GOOGLE: Mutex<Vec<Token>> = Mutex::new(Vec::new());
 
 pub fn bearer(id: &str) -> Option<String> {
-    let mut held = GOOGLE.lock().unwrap_or_else(|e| e.into_inner());
-    if !held.iter().any(|token| token.id == id) {
-        let google = load()?.google.into_iter().find(|google| google.id() == id)?;
-        held.push(Token { id: id.to_string(), refresh: google.refresh, access: None });
-    }
-    let token = held.iter_mut().find(|token| token.id == id)?;
-    if let Some((access, until)) = &token.access {
-        if *until > Instant::now() + EARLY {
-            return Some(access.clone());
+    let refresh = {
+        let mut held = GOOGLE.lock().unwrap_or_else(|e| e.into_inner());
+        if !held.iter().any(|token| token.id == id) {
+            drop(held);
+            let google = load()?.google.into_iter().find(|google| google.id() == id)?;
+            held = GOOGLE.lock().unwrap_or_else(|e| e.into_inner());
+            if !held.iter().any(|token| token.id == id) {
+                held.push(Token { id: id.to_string(), refresh: google.refresh, access: None });
+            }
         }
-    }
+        let token = held.iter().find(|token| token.id == id)?;
+        if let Some((access, until)) = &token.access {
+            if *until > Instant::now() + EARLY {
+                return Some(access.clone());
+            }
+        }
+        token.refresh.clone()
+    };
     let secret = SECRET?;
-    let body = secure::form(&[
-        ("client_id", CLIENT_ID),
-        ("client_secret", secret),
-        ("refresh_token", &token.refresh),
-        ("grant_type", "refresh_token"),
-    ]);
+    let body =
+        secure::form(&[("client_id", CLIENT_ID), ("client_secret", secret), ("refresh_token", &refresh), ("grant_type", "refresh_token")]);
     let (code, text) = match fetch::call("POST", TOKEN, &[("Content-Type", "application/x-www-form-urlencoded")], body.as_bytes()) {
         Ok(reply) => reply,
         Err(e) => {
@@ -191,7 +194,10 @@ pub fn bearer(id: &str) -> Option<String> {
     }
     let access = reply["access_token"].as_str()?.to_string();
     let life = Duration::from_secs(reply["expires_in"].as_u64().unwrap_or(3600));
-    token.access = Some((access.clone(), Instant::now() + life));
+    let mut held = GOOGLE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(token) = held.iter_mut().find(|token| token.id == id) {
+        token.access = Some((access.clone(), Instant::now() + life));
+    }
     Some(access)
 }
 
