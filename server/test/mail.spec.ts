@@ -160,6 +160,14 @@ describe("the email", () => {
 		expect(mail.html).toContain("See all 3 changes");
 	});
 
+	it("leaves out older releases without highlights once one has them", () => {
+		const fresh = ["### Highlights", "", "- A new weather marble.", "", "### Added", "", "- One."].join(String.fromCharCode(10));
+		const mail = compose({ ...base, kind: "back", releases: [{ version: "0.3.0", notes: fresh }, { version: "0.2.0", notes: "- An old change." }] });
+		expect(mail.html).toContain("A new weather marble.");
+		expect(mail.html).not.toContain("An old change.");
+		expect(mail.html).toContain("See all 2 changes");
+	});
+
 	it("escapes what the release notes say", () => {
 		const mail = compose({ ...base, kind: "back", releases: [{ version: "0.3.0", notes: "- A <script>alert(1)</script> change." }] });
 		expect(mail.html).not.toContain("<script>");

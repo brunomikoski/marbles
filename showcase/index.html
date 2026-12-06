@@ -956,7 +956,7 @@ function bindDrag(sc){
   });
   const up=()=>{
     const st=sc.press;if(!st)return;clearTimeout(st.t);sc.press=null;
-    if(sc.drag){const{t,rm}=sc.drag;drop(sc);cap(sc,rm?'Popped. In Marbles, right-click and Show brings it back.':!t?'No room over the app icons, so it went home.':t.merge?'Merged. Press and hold it to pull one back out.':'Snapped in.');}
+    if(sc.drag){const{t,rm}=sc.drag;drop(sc);cap(sc,rm?'Popped. In Marbles, Marbles Settings brings it back.':!t?'No room over the app icons, so it went home.':t.merge?'Merged. Press and hold it to pull one back out.':'Snapped in.');}
     hold(sc);
   };
   W.addEventListener('pointerup',up);W.addEventListener('pointercancel',up);

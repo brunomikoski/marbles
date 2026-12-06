@@ -113,8 +113,13 @@ interface News {
 }
 
 function news(releases: Release[], kind: Kind, origin: string): News {
-	const lines = releases.flatMap((release) => headlines(release.notes));
-	const total = releases.reduce((sum, release) => sum + parts(release.notes).rest.length, 0);
+	const split = releases.map((release) => parts(release.notes));
+	const lit = split.filter((part) => part.top.length > 0);
+	let lines = split.flatMap((part) => part.rest);
+	if (lit.length > 0) {
+		lines = lit.flatMap((part) => part.top);
+	}
+	const total = split.reduce((sum, part) => sum + part.rest.length, 0);
 	let title = `What's new in ${releases[0].version}`;
 	let link = `${origin}/changelog#${releases[0].version}`;
 	if (releases.length > 1) {
@@ -222,8 +227,8 @@ function steps(letter: Letter): Step[] {
 	}
 	listed.push({
 		lead: "Tell us what you think",
-		rest: `: click the Feedback marble, the speech bubble by the tray, or right-click any marble and pick Send feedback. Write what broke, what confused you or what you'd like Marbles to do; it sends Marbles' log along, so we see what you saw. Or just reply to this email.`,
-		text: `Tell us what you think: click the Feedback marble, the speech bubble by the tray, or right-click any marble and pick Send feedback. Write what broke, what confused you or what you'd like Marbles to do; it sends Marbles' log along. Or just reply to this email.`,
+		rest: `: click the Feedback marble, the speech bubble by the tray, or right-click the Marbles icon by the clock and pick Send feedback. Write what broke, what confused you or what you'd like Marbles to do; it sends Marbles' log along, so we see what you saw. Or just reply to this email.`,
+		text: `Tell us what you think: click the Feedback marble, the speech bubble by the tray, or right-click the Marbles icon by the clock and pick Send feedback. Write what broke, what confused you or what you'd like Marbles to do; it sends Marbles' log along. Or just reply to this email.`,
 	});
 	return listed;
 }

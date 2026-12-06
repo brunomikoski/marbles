@@ -71,7 +71,7 @@ When a version is tagged, the Release workflow sends its changelog section to `P
 
 Everyone else is left alone: a Marbles that runs already shows "What's new" on the taskbar. Nobody gets two emails in 30 days, more than three in a row while away, or the same version twice, and an invite whose access has ended gets none. "Using Marbles" is `invites.seen_at`, which sign-in and the 6-hourly pass renewal set.
 
-Each email has the look of the website: a taskbar with the marble they will see ("Sign in to Marbles", or "Updated to X.Y.Z · What's new"), the install line to paste in PowerShell, and the first six changes of the version, so put the biggest first in `CHANGELOG.md`; the rest are one link away on the releases page. Each also has a stop link, and the one-click stop header mail apps show as Unsubscribe; once stopped, that address gets no more release emails.
+Each email has the look of the website: a taskbar with the marble they will see ("Sign in to Marbles", or "Updated to X.Y.Z · What's new"), the install line to paste in PowerShell, and the version's Highlights from `CHANGELOG.md` (or, for older versions without them, its first six changes); every change is one link away on marbles.bar/changelog. Each also has a stop link, and the one-click stop header mail apps show as Unsubscribe; once stopped, that address gets no more release emails.
 
 From `server/`:
 

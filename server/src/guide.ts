@@ -169,7 +169,7 @@ ${command(prompt)}
 <li><b>The gear</b> at the top right of a card holds that marble's settings: the cities, the coins and currencies, which calendars show, and another Google account for its calendars.</li>
 <li><b>Now playing</b> follows any app that plays: Spotify, a YouTube tab, VLC. While Meet, Teams, Zoom or any other app has your microphone on, it shows "On a call" instead.</li>
 <li><b>The speech bubble</b> is Feedback: click it, write what happened or what you'd like Marbles to do, and press Enter to send it to us.</li>
-<li><b>Right-click</b> a marble for Show (add or hide marbles), Pause alerts, How Marbles works (this page), Send feedback, Sign out and Quit.</li>
+<li><b>Right-click</b> a marble for its Settings, Pause alerts and Marbles Settings, where you add or hide marbles. Right-click the Marbles icon by the clock (it may sit under the ^ arrow) for What's new, How Marbles works (this page), Send feedback, Sign out and Quit.</li>
 <li><b>The Marbles icon</b> next to the clock opens Marbles Settings, with every marble Marbles has.</li>
 </ul>
 </div></section>
@@ -209,9 +209,9 @@ ${command(suggest)}
 <li><b>Forgot your password.</b> Pick Forgot your password on the sign-in page, or open <a href="/forgot">marbles.bar/forgot</a>, and we email you a link to set a new one.</li>
 <li><b>A new password, or one for email sign-in.</b> On <a href="/account">your account</a>, pick Change password. Only used Google so far? Pick Set a password.</li>
 <li><b>An old PC still signed in.</b> <a href="/account">Your account</a> lists every PC signed in to Marbles, with when each was last seen. Pick Sign out this PC.</li>
-<li><b>The Claude marble stays empty while Claude Code works.</b> Hover it and pick <b>Connect Claude Code</b>. No button? Claude Code came after Marbles started: right-click a marble, pick Quit, and open Marbles again from the Start menu.</li>
+<li><b>The Claude marble stays empty while Claude Code works.</b> Hover it and pick <b>Connect Claude Code</b>. No button? Claude Code came after Marbles started: right-click the Marbles icon by the clock, pick Quit Marbles, and open Marbles again from the Start menu.</li>
 <li><b>The Antigravity marble stays empty while Antigravity works.</b> Hover it and pick <b>Connect Antigravity</b>. Marbles saves a backup of Antigravity's hooks first, and Antigravity keeps asking for permission as before.</li>
-<li><b>Anything else.</b> Click the speech bubble on your taskbar, or right-click a marble and pick Send feedback, and tell us what happened. It sends your setup and Marbles' log with it, unless you untick the log, and never your calendar.</li>
+<li><b>Anything else.</b> Click the speech bubble on your taskbar, or right-click the Marbles icon by the clock and pick Send feedback, and tell us what happened. It sends your setup and Marbles' log with it, unless you untick the log, and never your calendar.</li>
 </ul>
 </div></section>
 
