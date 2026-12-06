@@ -6,6 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- A closing card always sinks back into its own marble. Before, pointing at another marble while it sank pulled it sideways towards that one.
 - Close Codex, the app or a `codex exec` run, and its chats leave the marble, even one waiting for your answer. Before, a Codex chat that ended with a question kept the marble yellow until Marbles restarted. A click on a Codex CLI chat brings its terminal forward instead of the Codex app.
 - A closed AI session leaves the marble the moment its app or terminal exits. Before, a finished session could stay until something else updated the marble.
 - Claude Code shows on PCs without Git, where it runs its hooks in PowerShell. Before, none of its sessions reached the marble there. Press Connect on the Claude marble once after updating so it switches to the new hooks.

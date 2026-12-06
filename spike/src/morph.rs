@@ -168,6 +168,7 @@ pub struct Head {
     pub h: Spring,
     pub b: Spring,
     pub x: Spring,
+    key: String,
 }
 
 #[derive(Clone, Copy)]
@@ -381,6 +382,7 @@ impl Morph {
                 h: Spring::new(SEED_H, 0.52, 0.78),
                 b: Spring::new(SINK_DEPTH, 0.34, 0.8),
                 x: Spring::new(0.0, 0.36, 0.82),
+                key: String::new(),
             },
             segments: Vec::new(),
             focus: String::new(),
@@ -597,7 +599,7 @@ impl Morph {
                 segment.kin = Some(to.to_string());
             }
         }
-        for name in [&mut self.focus, &mut self.held, &mut self.hint] {
+        for name in [&mut self.focus, &mut self.held, &mut self.hint, &mut self.head.key] {
             if name == from {
                 *name = to.to_string();
             }
@@ -623,11 +625,11 @@ impl Morph {
             return;
         }
         self.focus = key.to_string();
-        let to = self.focus_cx(false);
-        if !self.head.on {
-            self.head.x.snap(to);
+        if !self.head.want {
             return;
         }
+        self.head.key = key.to_string();
+        let to = self.head_cx(false);
         self.head.x.to(to, 0.36, 0.82);
     }
 
@@ -648,7 +650,7 @@ impl Morph {
             let cx = segment.x.x;
             let (ink, amount) = segment.tint.tinted();
             let on = (1.0 - segment.hang.x / self.float_height()).clamp(0.0, 1.0) * segment.ink();
-            let neck = (self.head.on && segment.key == self.focus).then(|| self.neck(cx, width).0);
+            let neck = (self.head.on && segment.key == self.head.key).then(|| self.neck(cx, width).0);
             let (cy, _, half) = self.capsule(segment);
             out.push(Tinted { cx, hw: width / 2.0, top: cy - half, bottom: cy + half, ink: (ink, amount * on), neck });
         }
@@ -738,8 +740,8 @@ impl Morph {
         }
     }
 
-    fn focus_cx(&self, target: bool) -> f32 {
-        match self.segments.iter().find(|segment| segment.key == self.focus) {
+    fn head_cx(&self, target: bool) -> f32 {
+        match self.segments.iter().find(|segment| segment.key == self.head.key) {
             Some(segment) => {
                 if target {
                     segment.x.target()
@@ -777,14 +779,15 @@ impl Morph {
     }
 
     pub fn rest_centre(&self) -> Vector2 {
-        let cx = self.focus_cx(true);
+        let cx = self.head_cx(true);
         Vector2::new(self.in_lane(cx, self.head.size.X), self.risen() - self.head.size.Y / 2.0)
     }
 
     pub fn rise(&mut self, size: Vector2) {
         self.cues.clear();
-        let fresh = !self.head.on || self.handing;
+        let fresh = !self.head.on || self.handing || self.head.key != self.focus;
         self.handing = false;
+        self.head.key = self.focus.clone();
         self.head.want = true;
         self.head.size = size;
         let risen = self.risen();
@@ -800,7 +803,7 @@ impl Morph {
         self.head.w.snap(SEED_W);
         self.head.h.snap(SEED_H);
         self.head.b.snap(sunk);
-        self.head.x.snap(self.focus_cx(false));
+        self.head.x.snap(self.head_cx(false));
         self.fade.snap(0.0);
         self.swell(4.0);
         self.head.b.to(risen, 0.36, 0.8);
@@ -900,7 +903,7 @@ impl Morph {
         }
         self.segments.retain(|segment| !segment.gone || segment.width.moving() || segment.out.moving() || segment.popping());
         self.part();
-        let to = self.focus_cx(false);
+        let to = self.head_cx(false);
         if self.head.on {
             self.head.x.to(to, 0.36, 0.82);
             self.head.x.step(dt);
@@ -924,7 +927,7 @@ impl Morph {
     fn capsule(&self, segment: &Segment) -> (f32, f32, f32) {
         let width = segment.width.x.max(0.0);
         let mut swell = segment.lift.x * LIFT;
-        if segment.key == self.focus {
+        if segment.key == self.head.key {
             swell += self.bulge.x;
         }
         if segment.key == self.hint {
@@ -953,7 +956,7 @@ impl Morph {
             if let Some(pop) = &segment.pop {
                 burst(out, cx, cy, pop.t, at);
             }
-            if segment.key == self.focus {
+            if segment.key == self.head.key {
                 focus = Some((cx, width, half, group));
             }
         }
@@ -2668,6 +2671,54 @@ mod tests {
         settle(&mut morph);
         assert_eq!(morph.head_centre().X, b);
         assert_eq!(morph.fade.x, 1.0);
+    }
+
+    #[test]
+    fn a_closing_card_sinks_into_its_own_island_while_the_pointer_moves_to_another() {
+        let mut morph = morph();
+        morph.lane(-1000.0, 2000.0);
+        morph.fit(&row(&[("a", 108.0, 120.0), ("b", 320.0, 80.0)]));
+        settle(&mut morph);
+        morph.focus("a");
+        morph.rise(CARD);
+        settle(&mut morph);
+        let a = morph.segment("a").unwrap().0;
+        morph.sink();
+        morph.step(STEP);
+        morph.focus("b");
+        for _ in 0..600 {
+            if !morph.head.on {
+                break;
+            }
+            morph.step(STEP);
+            assert_eq!(morph.head.x.x, a, "the card goes back into a");
+            for tint in morph.tints().iter().filter(|tint| tint.neck.is_some()) {
+                assert_eq!(tint.cx, a, "the neck stays on a");
+            }
+        }
+        assert!(!morph.head.on, "the card has sunk");
+    }
+
+    #[test]
+    fn a_card_opened_on_another_island_while_one_sinks_rises_fresh_from_it() {
+        let mut morph = morph();
+        morph.lane(-1000.0, 2000.0);
+        morph.fit(&row(&[("a", 108.0, 120.0), ("b", 320.0, 80.0)]));
+        settle(&mut morph);
+        morph.focus("a");
+        morph.rise(CARD);
+        settle(&mut morph);
+        morph.sink();
+        for _ in 0..12 {
+            morph.step(STEP);
+        }
+        morph.focus("b");
+        morph.rise(CARD);
+        let b = morph.segment("b").unwrap().0;
+        assert_eq!(morph.head.x.x, b, "the new card starts on b");
+        assert_eq!(morph.head.w.x, SEED_W);
+        settle(&mut morph);
+        assert_eq!(morph.head_centre().X, b);
     }
 
     #[test]
