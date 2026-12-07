@@ -8,6 +8,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 - Marbles tells marbles.bar its version when it signs in and checks in, and the server keeps which days Marbles ran for 90 days, so we can see how often the beta gets used. The privacy policy says so.
 
+### Fixed
+
+- Marbles make room every time an app's button appears on or leaves the taskbar. Before, about one time in three they missed it and could sit over the new button until something else moved the taskbar.
+
 ## [0.1.0-dev.7] - 2026-12-06
 
 ### Highlights

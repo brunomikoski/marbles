@@ -56,7 +56,7 @@ mod weather_art;
 mod zone;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::mem::size_of;
 use std::path::PathBuf;
@@ -191,7 +191,10 @@ const CAPTURE_OVERLAYS: [&str; 2] = ["snippingtool.exe", "screenclippinghost.exe
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+    static SOON: RefCell<VecDeque<Soon>> = const { RefCell::new(VecDeque::new()) };
 }
+
+type Soon = Box<dyn FnOnce(&mut App) -> Result<()>>;
 
 fn data_path(kind: &str) -> Option<PathBuf> {
     let name = match std::env::var("SMART_DOCK_PORT") {
@@ -1541,7 +1544,19 @@ fn with_app(f: impl FnOnce(&mut App) -> Result<()>) {
         if let Err(e) = f(app) {
             note!("error: {e:?}");
         }
+        while let Some(soon) = SOON.with_borrow_mut(VecDeque::pop_front) {
+            if let Err(e) = soon(app) {
+                note!("error: {e:?}");
+            }
+        }
     });
+}
+
+// Windows delivers a WinEvent whenever this thread waits on another process, also inside a handler that holds the
+// app. The event then runs once that handler returns instead of being lost.
+fn with_app_soon(f: impl FnOnce(&mut App) -> Result<()> + 'static) {
+    SOON.with_borrow_mut(|soon| soon.push_back(Box::new(f)));
+    with_app(|_| Ok(()));
 }
 
 fn schedule_layout(hwnd: HWND) {
@@ -1619,7 +1634,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         paste::front(pid);
-        with_app(|app| {
+        with_app_soon(move |app| {
             app.check_top(TOP_RISE_MS);
             app.raise()?;
             app.sense(true)?;
@@ -1638,17 +1653,17 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
     // The taskbar rises a moment after the foreground event, too late for the raise above; it takes focus
     // only once it has risen.
     if event == EVENT_OBJECT_FOCUS {
-        with_app(|app| app.lift("taskbar took focus"));
+        with_app_soon(|app| app.lift("taskbar took focus"));
         return;
     }
     if object != OBJID_WINDOW.0 || child != CHILDID_SELF as i32 {
         return;
     }
     if event == EVENT_OBJECT_DESTROY {
-        with_app(|app| app.bar_closed(hwnd));
+        with_app_soon(move |app| app.bar_closed(hwnd));
         return;
     }
-    with_app(|app| {
+    with_app_soon(move |app| {
         if let Some(rail) = app.rails.iter().position(|rail| rail.bar.hwnd == hwnd) {
             return app.follow(rail);
         }

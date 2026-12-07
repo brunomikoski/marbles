@@ -2,6 +2,10 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first. Keep each to the rule and a line of why, and delete it once a test guards it.
 
+## A WinEvent can arrive while the app is borrowed
+
+Windows delivers WinEvents whenever the window thread waits on another process, also inside a handler that holds the app. While `drain` answered a `state` call, Explorer added Character Map's button, every taskbar event of that button arrived inside that handler, and `with_app` dropped them all, so about one run in three the dock never scanned and marbles stayed over the new button. Hook callbacks go through `with_app_soon`, which runs them once the handler that holds the app returns.
+
 ## A scripted pointer loses to the real cursor on its screen
 
 `marbles-cli pointer` feeds the dock a fake point, but the real cursor still sends moves to any dock window under it, and `SetCapture` makes Windows send one at once. A shot of a scrollbar drag showed the thumb where the real cursor was while `state` said otherwise. Before judging a scripted drag in a shot, put the popup on a screen the real cursor is not on (`marbles-cli move <island> <x> <bar>`), and give `pointer up` its point.
