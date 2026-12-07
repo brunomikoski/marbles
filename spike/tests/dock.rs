@@ -240,6 +240,29 @@ impl Drop for Dock {
     }
 }
 
+struct App(Child);
+
+impl App {
+    fn start(exe: &str) -> Self {
+        Self(Command::new(exe).spawn().unwrap_or_else(|error| panic!("start {exe}: {error}")))
+    }
+
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    fn close(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 fn hook(name: &str, extra: Value) -> Value {
     let mut body = json!({ "session_id": "e2e", "cwd": "D:/Projects/Personal/match-defense", "hook_event_name": name });
     if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
@@ -371,7 +394,11 @@ fn a_session_row_shows_its_name_and_activity() {
     let item = &state["items"][0];
     assert_eq!(item["name"], "Tower balance pass");
     assert_eq!(item["source"], "Desktop");
-    assert_eq!(item["status"]["texts"], json!(["Tower balance pass", "working"]));
+    let texts = item["status"]["texts"].as_array().unwrap();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert_eq!(texts[0], "Tower balance pass");
+    let step = texts[1].as_str().unwrap().trim_end_matches('…');
+    assert!(!step.is_empty() && "Run the balance tests".starts_with(step), "the row shows the step it is on: {texts:?}");
     let _ = std::fs::remove_file(&transcript);
 }
 
@@ -701,7 +728,7 @@ fn labels(state: &Value, at: usize) -> Vec<String> {
 fn widgets_show_tiles_alone_and_stacked_in_one_merged_card() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
-    dock.run(&["settings", "clocks", r#"{"cities":["lisbon","tokyo"],"hour24":true}"#]);
+    dock.run(&["settings", "clocks", r#"{"cities":["lisbon","tokyo"]}"#]);
     dock.run(&["pick", "show:clocks"]);
     dock.run(&["pick", "show:markets"]);
     let alone: Value = serde_json::from_str(&dock.run(&["card", "open", "clocks"]).out).unwrap();
@@ -781,10 +808,21 @@ fn shown(state: &Value, id: &str) -> bool {
     state["visible"].as_array().is_some_and(|lanes| lanes.iter().any(|lane| lane.as_array().is_some_and(|ids| ids.contains(&json!(id)))))
 }
 
+fn running(image: &str) -> bool {
+    let filter = format!("IMAGENAME eq {image}");
+    let out = Command::new("tasklist").args(["/FI", &filter, "/NH"]).output().expect("run tasklist");
+    String::from_utf8_lossy(&out.stdout).to_ascii_lowercase().contains(image)
+}
+
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_dock_that_starts_empty_shows_the_first_marble_added() {
-    let dock = Dock::laid_out(json!({ "lanes": [["antigravity"]], "auto_detect": false }));
+    let closed = [("codex", "codex.exe"), ("antigravity", "antigravity.exe")]
+        .into_iter()
+        .find(|(_, image)| !running(image))
+        .map(|(id, _)| id)
+        .expect("close Codex or Antigravity: this test needs a marble whose app is closed");
+    let dock = Dock::laid_out(json!({ "lanes": [[closed]], "auto_detect": false }));
     let state = dock.state();
     assert!(state["visible"].as_array().is_some_and(|lanes| lanes.is_empty()), "the dock starts with nothing on it: {state}");
     dock.run(&["pick", "show:clocks"]);
@@ -803,8 +841,6 @@ fn an_app_island_waits_for_its_app_unless_kept() {
     assert_eq!(run.code, 0, "{}", run.err);
     let state = dock.wait_for("the ghost in the row", |s| s["lanes"].as_array().is_some_and(|l| l.contains(&json!(["island/ghost"]))));
     assert!(!shown(&state, "island/ghost"), "its app is not running");
-    let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
-    assert_eq!(entry(&menu, "show:island/ghost").unwrap()["label"], "Ghost (shows when open)");
     let refused = dock.run(&["gear", "island/ghost"]);
     assert_eq!(refused.code, 1);
     dock.run(&["pick", "show:island/ghost"]);
@@ -822,7 +858,7 @@ fn an_app_island_waits_for_its_app_unless_kept() {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_click_on_a_resting_app_island_brings_its_app_forward_instead_of_the_card() {
-    let mut app = Command::new("charmap.exe").spawn().expect("start Character Map");
+    let mut app = App::start("charmap.exe");
     let dock = Dock::start();
     let body = json!({ "kind": "own", "title": "Map", "app": "charmap.exe",
         "tone": "calm", "parts": [["glyph", "spark"], ["title", "Map"]] });
@@ -832,8 +868,7 @@ fn a_click_on_a_resting_app_island_brings_its_app_forward_instead_of_the_card() 
     let rect = rect_of(&state, "island/map");
     pointer(&dock, "down", Some(((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2)));
     let state = pointer(&dock, "up", None);
-    let _ = app.kill();
-    let _ = app.wait();
+    app.close();
     assert_eq!(state["card"]["open"], false, "the click went to Character Map, not the card: {state}");
     let log = std::fs::read_to_string(std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.log")));
     assert!(log.unwrap_or_default().contains(&format!("resting click: pid {} raised=true", app.id())));
@@ -842,8 +877,8 @@ fn a_click_on_a_resting_app_island_brings_its_app_forward_instead_of_the_card() 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_click_on_either_side_of_a_merged_island_goes_to_that_side_and_its_card_is_as_wide() {
-    let mut map = Command::new("charmap.exe").spawn().expect("start Character Map");
-    let mut about = Command::new("winver.exe").spawn().expect("start About Windows");
+    let mut map = App::start("charmap.exe");
+    let mut about = App::start("winver.exe");
     let dock = Dock::start();
     for (id, title, app) in [("map", "Map", "charmap.exe"), ("about", "About", "winver.exe")] {
         let body = json!({ "kind": "own", "title": title, "app": app, "tone": "calm",
@@ -871,10 +906,8 @@ fn a_click_on_either_side_of_a_merged_island_goes_to_that_side_and_its_card_is_a
     }
     let opened: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
     let card = numbers(&opened["card"]["rect"]);
-    let _ = map.kill();
-    let _ = about.kill();
-    let _ = map.wait();
-    let _ = about.wait();
+    map.close();
+    about.close();
     assert!(card[2] - card[0] >= rect[2] - rect[0], "the card {card:?} is narrower than its marble {rect:?}");
 }
 
@@ -1089,11 +1122,14 @@ fn texts_of(state: &Value, id: &str) -> Vec<String> {
 fn the_world_clock_shows_the_cities_picked_from_the_cli() {
     let dock = Dock::legacy();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
-    let run = dock.run(&["settings", "clocks", r#"{"cities":["lisbon","tokyo"],"hour24":true}"#]);
+    let run = dock.run(&["settings", "clocks", r#"{"cities":["lisbon","tokyo"]}"#]);
     assert_eq!(run.code, 0, "{}", run.err);
     let reply: Value = serde_json::from_str(&run.out).unwrap();
     assert_eq!(reply["values"]["cities"], json!(["lisbon", "tokyo"]));
-    assert!(reply["fields"].as_array().unwrap().iter().any(|field| field["key"] == "hour24"));
+    assert!(
+        !reply["fields"].as_array().unwrap().iter().any(|field| field["key"] == "hour24"),
+        "the clock follows Windows for 12 or 24 hours"
+    );
     let run = dock.run(&["pick", "show:clocks"]);
     assert_eq!(run.code, 0, "{}", run.err);
     let state = dock.wait_for("the world clock", |s| texts_of(s, "clocks").first().is_some_and(|t| t == "Lisbon"));
@@ -1105,13 +1141,12 @@ fn the_world_clock_shows_the_cities_picked_from_the_cli() {
     let menu: Value = serde_json::from_str(&dock.run(&["menu", "clocks"]).out).unwrap();
     assert!(entry(&menu, "set:clocks:cities:lisbon").is_none(), "settings live behind the gear");
     assert!(entry(&menu, "gear").is_some());
-    assert_eq!(entry(&menu, "show:clocks").unwrap()["checked"], true);
-    assert_eq!(entry(&menu, "show:markets").unwrap()["checked"], false);
+    assert!(entry(&menu, "show:clocks").is_none(), "showing and hiding live in Marbles Settings");
     let tray: Value = serde_json::from_str(&dock.run(&["menu", "tray"]).out).unwrap();
     assert!(entry(&tray, "gear").is_none(), "the tray icon's menu never opens the last marble pointed at");
     assert!(entry(&tray, "merge:clocks:claude").is_none());
     assert!(entry(&tray, "app-settings").is_some());
-    assert_eq!(entry(&tray, "show:clocks").unwrap()["checked"], true);
+    assert!(entry(&tray, "show:clocks").is_none());
     dock.run(&["pick", "set:clocks:cities:lisbon"]);
     let state = dock.wait_for("Lisbon to leave", |s| texts_of(s, "clocks").first().is_some_and(|t| t == "Tokyo"));
     assert_eq!(texts_of(&state, "clocks").len(), 2);
@@ -1141,8 +1176,7 @@ fn islands_sit_side_by_side_merge_with_a_divider_and_split_apart() {
     assert!(entry(&menu, "split:clocks").is_some());
     let gear: Value = serde_json::from_str(&dock.run(&["gear", "clocks"]).out).unwrap();
     assert!(entry(&gear, "paste:calendar:links").is_some());
-    assert!(entry(&menu, "merge:clocks:calendar").is_none());
-    assert!(entry(&menu, "merge:clocks:claude").is_some());
+    assert!(entry(&menu, "merge:clocks:claude").is_none(), "merging is a drop, not a menu entry");
     let run = dock.run(&["pick", "merge:clocks:claude"]);
     assert_eq!(run.code, 0, "{}", run.err);
     dock.wait_for("Claude in the merged island", |s| s["lanes"] == json!([["clocks", "calendar", "claude"]]));
@@ -1937,7 +1971,7 @@ fn menu_after(dock: &Dock, key: &str) -> Value {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_glass_menu_walks_into_a_submenu_by_keyboard_and_picks() {
+fn the_glass_menu_walks_by_keyboard_and_picks() {
     let dock = Dock::legacy();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     let run = dock.run(&["menu", "open"]);
@@ -1945,32 +1979,18 @@ fn the_glass_menu_walks_into_a_submenu_by_keyboard_and_picks() {
     let menu = dock.state()["menu"].clone();
     assert_eq!(menu["open"], true);
     assert_eq!(menu["panels"].as_array().unwrap().len(), 1);
-    let mut menu = menu_after(&dock, "end");
-    assert_eq!(menu["panels"][0]["hot"], "Quit");
-    for _ in 0..20 {
-        if menu["panels"][0]["hot"] == "Show" {
-            break;
-        }
-        menu = menu_after(&dock, "up");
-    }
-    assert_eq!(menu["panels"][0]["hot"], "Show");
+    let menu = menu_after(&dock, "end");
+    assert_eq!(menu["panels"][0]["hot"], "Marbles Settings");
+    let menu = menu_after(&dock, "up");
+    assert_eq!(menu["panels"][0]["hot"], "Pause alerts");
     let menu = menu_after(&dock, "right");
-    assert_eq!(menu["panels"].as_array().unwrap().len(), 2);
-    assert_eq!(menu["panels"][1]["hot"], "Claude Code");
+    assert_eq!(menu["panels"].as_array().unwrap().len(), 1, "a row with no submenu opens none");
     let file = std::env::temp_dir().join("smart-dock-e2e-menu.png");
     let shot = dock.run(&["shot", &file.to_string_lossy()]);
     assert_eq!(shot.code, 0, "{}", shot.err);
-    let menu = menu_after(&dock, "esc");
-    assert_eq!(menu["panels"].as_array().unwrap().len(), 1);
-    assert_eq!(menu["panels"][0]["hot"], "Show");
-    menu_after(&dock, "right");
-    let menu = menu_after(&dock, "down");
-    let second = menu["panels"][1]["hot"].as_str().unwrap().to_string();
     let menu = menu_after(&dock, "enter");
     assert_eq!(menu["open"], false);
-    let state = dock.state();
-    assert_eq!(state["lanes"][1], json!([state["sources"][1]]));
-    assert_ne!(second, "Claude Code");
+    assert_eq!(dock.state()["paused"], true, "Enter picks the row under the keyboard");
     let refused = dock.run(&["menu", "key", "sideways"]);
     assert_eq!(refused.code, 1);
     assert!(refused.err.contains("unknown key"), "{}", refused.err);
@@ -2506,12 +2526,11 @@ fn with_calendar(dock: &Dock) -> Value {
 fn free_space_moves_once_an_app_button_has_finished_sliding_in_or_out() {
     let dock = Dock::start();
     let before = with_calendar(&dock)["bars"][0]["free"].clone();
-    let mut app = Command::new("charmap.exe").spawn().expect("start Character Map");
+    let mut app = App::start("charmap.exe");
     let opened = dock.wait_for("room for Character Map's button", |s| s["bars"][0]["free"] != before)["bars"][0]["free"].clone();
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(dock.state()["bars"][0]["free"], opened, "the first move is the last: nothing read mid-slide seats a marble");
-    let _ = app.kill();
-    let _ = app.wait();
+    app.close();
     dock.wait_for("the free space from before Character Map", |s| s["bars"][0]["free"] == before);
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(dock.state()["bars"][0]["free"], before);
@@ -2542,8 +2561,6 @@ fn an_island_goes_where_it_is_put_but_never_onto_the_taskbar_s_buttons() {
     let dock = Dock::again();
     let state = dock.wait_for("the calendar island after a restart", |s| !island(s, "calendar")["rect"].is_null());
     assert_eq!(rect_of(&state, "calendar"), put, "an island stays where it was put");
-    let menu: Value = serde_json::from_str(&dock.run(&["menu", "calendar"]).out).unwrap();
-    assert!(entry(&menu, "unplace:calendar").is_some(), "a placed island can be sent back to the row");
     let run = dock.run(&["move", "calendar", "auto"]);
     assert_eq!(run.code, 0, "{}", run.err);
     let state: Value = serde_json::from_str(&run.out).unwrap();
@@ -2769,8 +2786,11 @@ fn a_marble_pulled_up_off_the_taskbar_and_let_go_leaves_the_dock_but_the_last_on
     let state = pointer(&dock, "up", None);
     assert!(state["held"].is_null());
     assert_eq!(state["lanes"], json!([["claude"]]), "let go there, it leaves the dock");
-    let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
-    assert_eq!(entry(&menu, "show:calendar").expect("Show lists the calendar")["checked"], false, "Show brings it back");
+    let run = dock.run(&["pick", "show:calendar"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.wait_for("the calendar back from its switch in Marbles Settings", |s| shown(s, "calendar"));
+    dock.run(&["pick", "show:calendar"]);
+    let state = dock.wait_for("the calendar off again", |s| s["lanes"] == json!([["claude"]]) && !island(s, "claude")["rect"].is_null());
 
     let last = rect_of(&state, "claude");
     pointer(&dock, "down", Some(((last[0] + last[2]) / 2, (last[1] + last[3]) / 2)));
@@ -2978,7 +2998,7 @@ fn the_taskbar_cannot_slip_between_the_island_s_windows() {
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_menu_offers_the_getting_started_page() {
     let dock = Dock::legacy();
-    let menu: Value = serde_json::from_str(&dock.run(&["menu"]).out).unwrap();
+    let menu: Value = serde_json::from_str(&dock.run(&["menu", "tray"]).out).unwrap();
     assert_eq!(entry(&menu, "guide").unwrap()["label"], "How Marbles works");
 }
 
@@ -3134,20 +3154,14 @@ fn weather_marble_shows_preview_expands_card_and_configures_settings() {
     assert_eq!(weather["hourly"], 6, "{open}");
     assert_eq!(weather["daily"], 5, "{open}");
 
-    let updated = dock.run(&["settings", "weather", r#"{"units":"imperial","marble":"city","animate":false}"#]);
+    let updated = dock.run(&["settings", "weather", r#"{"units":"imperial"}"#]);
     assert_eq!(updated.code, 0, "{}", updated.err);
-    let imperial = dock
-        .wait_for("imperial units and city mode on the marble", |s| island(s, "weather")["status"]["texts"] == json!(["São Paulo", "73°"]));
+    let reply: Value = serde_json::from_str(&updated.out).unwrap();
+    let keys: Vec<&str> = reply["fields"].as_array().unwrap().iter().filter_map(|f| f["key"].as_str()).collect();
+    assert_eq!(keys, ["city", "units"], "Open-Meteo needs no key, and the marble has no display options");
+    let imperial =
+        dock.wait_for("imperial units on the marble", |s| island(s, "weather")["status"]["texts"] == json!(["73°", "Partly cloudy"]));
     assert_eq!(imperial["sections"][0]["weather"]["temp"], "73°", "{imperial}");
-    assert_eq!(imperial["sections"][0]["weather"]["animate"], false, "{imperial}");
-
-    let owm = dock.run(&["settings", "weather", r#"{"provider":"openweather"}"#]);
-    assert_eq!(owm.code, 0, "{}", owm.err);
-    let fields: Value = serde_json::from_str(&owm.out).unwrap();
-    assert!(fields["fields"].as_array().unwrap().iter().any(|f| f["key"] == "api_key"), "{fields}");
-    dock.wait_for("Add API key prompt when keyed provider has no key", |s| {
-        island(s, "weather")["status"]["texts"] == json!(["Add API key"])
-    });
     dock.run(&["card", "close"]);
 }
 
