@@ -1,3 +1,4 @@
+import { inviteAll, testersPage } from "./admin";
 import { accountPage, changePassword, day, forgot, forgotPage, setMail, signInToAccount, signInWithGoogle, signOutOfAccount, signOutPc } from "./account";
 import { verify } from "./google";
 import { changelog } from "./changelog";
@@ -124,6 +125,10 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
 			return setMail(request, env.DB, now);
 		case "POST /account/password":
 			return changePassword(request, env.DB, now);
+		case "GET /admin":
+			return testersPage(request, env.DB, now);
+		case "POST /admin/invite":
+			return inviteAll(request, env.DB, env.RESEND_API_KEY, now, url.origin);
 		case "GET /forgot":
 			return forgotPage();
 		case "POST /forgot":

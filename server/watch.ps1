@@ -4,9 +4,11 @@ $ErrorActionPreference = 'Stop'
 
 $target = '--remote'
 $stateFile = Join-Path $PSScriptRoot 'watch-state.json'
+$testers = 'https://marbles.bar/admin'
 if ($Local) {
     $target = '--local'
     $stateFile = Join-Path $PSScriptRoot 'watch-state.local.json'
+    $testers = 'http://127.0.0.1:8787/admin'
 }
 
 $listed = 6
@@ -94,12 +96,27 @@ function Add-Empty($Body, [string]$Label) {
     return $Body
 }
 
+function Get-Stage($Row) {
+    if ($Row.seen_at) {
+        return 'opened Marbles'
+    }
+    if ($Row.invited) {
+        return 'invited'
+    }
+    return 'waiting'
+}
+
 function New-Signups([string]$Title) {
     $agenda = @()
     foreach ($row in $signups.rows) {
-        $agenda += New-Line "s$($agenda.Count + 1)" $row.added_at $signups.since $row.email
+        $line = New-Line "s$($agenda.Count + 1)" $row.added_at $signups.since $row.email
+        if (-not $line.hot) {
+            $line.note = Get-Stage $row
+        }
+        $line.open = $testers
+        $agenda += $line
     }
-    return Add-Empty ([ordered]@{
+    $body = Add-Empty ([ordered]@{
             kind     = 'own'
             title    = 'Beta sign-ups'
             summary  = 'New emails on the beta waitlist'
@@ -110,6 +127,11 @@ function New-Signups([string]$Title) {
             agenda   = $agenda
             refresh  = [ordered]@{ script = $PSCommandPath; every = $every }
         }) 'Sign-ups'
+    $waiting = [int]$signups.tally.waiting
+    if ($waiting -gt 0) {
+        $body.tiles = @([ordered]@{ key = 'invite'; label = 'Waiting for an invite'; value = "$waiting"; note = 'Invite all'; open = $testers })
+    }
+    return $body
 }
 
 function New-Crashes([string]$Title) {
@@ -151,8 +173,8 @@ if ($state) {
 
 $sql = @()
 if ($signups.due) {
-    $sql += "select count(*) as total, coalesce(sum(added_at > $($signups.since)), 0) as fresh from waitlist"
-    $sql += "select email, added_at from waitlist order by added_at desc limit $listed"
+    $sql += "select count(*) as total, coalesce(sum(added_at > $($signups.since)), 0) as fresh, coalesce(sum(email not in (select email from invites)), 0) as waiting from waitlist"
+    $sql += "select waitlist.email as email, waitlist.added_at as added_at, invites.email is not null as invited, invites.seen_at as seen_at from waitlist left join invites on invites.email = waitlist.email order by waitlist.added_at desc limit $listed"
 }
 if ($crashes.due) {
     $sql += "select count(*) as fresh from reports where kind = 'crash' and created_at > $($crashes.since)"

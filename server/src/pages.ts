@@ -20,6 +20,9 @@ const look = `
 .nav .out{margin-left:auto}
 .out button{font:15px var(--ui);color:var(--ink2);background:none;border:0;padding:16px 0;cursor:pointer}
 .out button:hover{color:var(--ink)}
+.nav a.out{font:15px var(--ui);color:var(--ink2);text-decoration:none;padding:16px 0}
+.nav a.out:hover{color:var(--ink)}
+.nav .out+.out{margin-left:24px}
 .narrow{max-width:640px}
 .narrow h1{font-size:clamp(44px,7vw,72px)}
 .narrow h2{margin:44px 0 14px;font-size:24px}

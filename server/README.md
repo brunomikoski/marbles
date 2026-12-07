@@ -24,7 +24,16 @@ Removing an invite also forgets that email's PCs and website sign-ins; each PC s
 
 ## Beta waitlist
 
-The homepage, `/`, asks visitors for their email to get an invite and keeps it in the `waitlist` table with the time. `./invite.ps1 -Waitlist` lists who asked, when, and whether they are invited yet; invite someone with `./invite.ps1 name@gmail.com` as above. `-Remove` also takes an email off the waitlist. A hidden form field catches simple bots: a post that fills it gets the same thanks and is not kept.
+The homepage, `/`, asks visitors for their email to get an invite and keeps it in the `waitlist` table with the time. `./invite.ps1 -Waitlist` lists who asked, when, and whether they are invited yet; invite someone with `./invite.ps1 name@gmail.com` as above, or everyone waiting at once from the testers page. `-Remove` also takes an email off the waitlist. A hidden form field catches simple bots: a post that fills it gets the same thanks and is not kept.
+
+## Testers page
+
+`/admin` is the founder's page: signed in on `/account` as the founder (`CONTACT` in `src/pages.ts`), the account page links it as "Testers". Anyone else signed in gets "Nothing here"; someone signed out goes to sign in.
+
+- **Waiting for an invite:** every waitlist email not invited yet, with "Invite all". Each gets an invite for life and the invite email with their own set-password link, the install steps and every version's biggest changes, recorded in `mailings` for the latest version in `releases` like `./mail.ps1 <version> -Invite`. Someone Resend refuses stays waiting, with Resend's error name on the page, and the button tries them again. It invites 40 per click, below the Worker's limit on outside calls.
+- **Invited:** every tester but the founder, newest check-in first: "Using" when Marbles checked in during the last 7 days, "Away" before that, "Not yet" when it never has, with when it was last seen and how many PCs are signed in. The top line counts them.
+
+"Last seen" is `invites.seen_at`, which sign-in and the pass renewal set: Marbles renews when it starts and every 6 hours while it runs, so it is when Marbles last ran, to within 6 hours. Signing in on the website doesn't count.
 
 ## Read reports
 
@@ -39,7 +48,7 @@ The first lists the 30 latest crash reports and feedback. The second saves one r
 
 ## Marbles for new sign-ups and crash reports
 
-`./watch.ps1` reads the live database and shows a marble on this PC for each kind of news: "New sign-up" when someone joins the waitlist, "New crash" when a crash report arrives. Each stays on the taskbar until you hover it and its card closes, and comes back only when there is something newer. The card lists the latest 6, with the new ones marked. It needs no server change: it asks D1 through wrangler, signed in as you, and writes the marbles as package files for the dock you run (the installed Marbles, else `spike/target/release`).
+`./watch.ps1` reads the live database and shows a marble on this PC for each kind of news: "New sign-up" when someone joins the waitlist, "New crash" when a crash report arrives. Each stays on the taskbar until you hover it and its card closes, and comes back only when there is something newer. The card lists the latest 6, with the new ones marked. The sign-ups card notes where each older one stands (waiting, invited, opened Marbles), and while anyone waits for an invite a "Waiting for an invite" tile counts them; a click on it, or on a line, opens the testers page, where "Invite all" invites them. It needs no server change: it asks D1 through wrangler, signed in as you, and writes the marbles as package files for the dock you run (the installed Marbles, else `spike/target/release`).
 
 The dock runs it, not Windows Task Scheduler: each package names `watch.ps1` as its refresher, so it runs only while Marbles runs, that marble is on the dock and no game or other app is fullscreen, at low priority and with 10% of the processor at most. Each run checks one marble, the one the dock names in `MARBLES_ISLAND`.
 
@@ -132,6 +141,8 @@ Google sign-in on the website uses its own OAuth client, of type Web application
 | `POST /account/mail` | The cookie, form field `mail`: `on` or `off` | Sets `invites.mail_off`; 303 to `/account` |
 | `POST /account/password` | The cookie, form fields `key` (the new password) and `old` (the current one, once a password is set) | The account page with "Password changed" or "Password set", other browsers signed out; 401 for a wrong current password, 429 while locked, 400 for a broken form; 303 to `/account` when signed out |
 | `POST /account/signout` | The cookie | Deletes the session and clears the cookie; 303 to `/account` |
+| `GET /admin` | The cookie | The testers page for the founder; 404 for anyone else signed in; 303 to `/account` when signed out |
+| `POST /admin/invite` | The cookie | Invites everyone waiting, 40 at most, and emails each the invite; the testers page with how many were invited and who Resend refused; 404 and 303 as above |
 | `GET /forgot` | | The "Forgot your password?" form |
 | `POST /forgot` | Form field `email` | "Check your email", the same for any email; mails a set-password link to an invited one, once per 10 minutes; 400 with the form for what isn't an email |
 | `POST /v1/pass` | `Authorization: Bearer <device_token>` | 200 `{email, pass, expires_at}`; 401 `removed` or `access_ended` |

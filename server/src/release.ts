@@ -13,6 +13,7 @@ export const GAP = 30 * DAY;
 export const NUDGES = 3;
 const LINK_SECONDS = 7 * DAY;
 const NOTES_LIMIT = 100_000;
+export const INVITE_BATCH = 40;
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
 export interface Person {
@@ -23,6 +24,12 @@ export interface Person {
 	mail_token: string | null;
 	last_mailed: number | null;
 	nudges: number;
+}
+
+export interface Invited {
+	sent: string[];
+	failed: { email: string; error: string }[];
+	released: boolean;
 }
 
 interface Stored extends Release {
@@ -97,6 +104,39 @@ export async function announce(body: Record<string, unknown>, db: D1Database, ke
 		sent.push(person.email);
 	}
 	return Response.json({ version, sent, failed });
+}
+
+export async function inviteWaiting(db: D1Database, key: string | undefined, now: number, origin: string): Promise<Invited> {
+	const history = await db.prepare("select version, notes, published_at from releases order by published_at desc").all<Stored>();
+	if (history.results.length === 0) {
+		return { sent: [], failed: [], released: false };
+	}
+	const run: Run = { version: history.results[0].version, invite: true, history: history.results, db, key, now, origin };
+	const waiting = await db
+		.prepare(`select email from waitlist where not exists (select 1 from invites where invites.email = waitlist.email) order by added_at limit ${INVITE_BATCH}`)
+		.all<{ email: string }>();
+	const sent: string[] = [];
+	const failed: { email: string; error: string }[] = [];
+	for (const { email } of waiting.results) {
+		const person = await db
+			.prepare(
+				"insert into invites (email, added_at) values (?, ?) on conflict (email) do nothing returning email, added_at, seen_at, password, mail_token, null as last_mailed, 0 as nudges",
+			)
+			.bind(email, now)
+			.first<Person>();
+		if (!person) {
+			continue;
+		}
+		const error = await deliver(person, "invite", run);
+		if (error) {
+			await db.batch([db.prepare("delete from codes where email = ?").bind(email), db.prepare("delete from invites where email = ?").bind(email)]);
+			failed.push({ email, error });
+			continue;
+		}
+		await db.prepare("insert into mailings (email, version, kind, sent_at) values (?, ?, 'invite', ?)").bind(email, run.version, now).run();
+		sent.push(email);
+	}
+	return { sent, failed, released: true };
 }
 
 export function due(person: Person, now: number): Kind | null {

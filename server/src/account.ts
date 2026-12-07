@@ -3,7 +3,7 @@ import { check as checkmark } from "./guide";
 import { EMAIL } from "./home";
 import { encode, sha256 } from "./jwt";
 import { reset } from "./mail";
-import { derive, escape, guideLink, monitor, shell } from "./pages";
+import { CONTACT, derive, escape, guideLink, monitor, shell } from "./pages";
 import { BROKEN_FORM, check, EMAIL_LIMIT, LOCKED, matching, MISMATCH, seal, text, TOKEN } from "./password";
 import { setupLink } from "./release";
 import { send } from "./resend";
@@ -281,6 +281,15 @@ function back(cookie = ""): Response {
 	return new Response(null, { status: 303, headers });
 }
 
+export async function signedInAs(request: Request, db: D1Database, now: number): Promise<string | null> {
+	const hash = await session(request);
+	if (!hash) {
+		return null;
+	}
+	const found = await db.prepare(OWNER).bind(hash, now).first<{ email: string }>();
+	return found?.email ?? null;
+}
+
 async function session(request: Request): Promise<string | null> {
 	for (const part of (request.headers.get("cookie") ?? "").split(";")) {
 		const [name, value] = part.trim().split("=");
@@ -350,9 +359,13 @@ function signInWithGoogle(response) {
 }
 
 function accountView(holder: Holder, pcs: Pc[], now: number, change: Change): string {
+	let testers = "";
+	if (holder.email.toLowerCase() === CONTACT) {
+		testers = `<a class="out" href="/admin">Testers</a>`;
+	}
 	return shell(
 		"Your Marbles account",
-		`<form class="out" method="post" action="/account/signout"><button type="submit">Sign out</button></form>`,
+		`${testers}<form class="out" method="post" action="/account/signout"><button type="submit">Sign out</button></form>`,
 		`<main class="band" id="account"><div class="wrap narrow">
 <h1>Your account</h1>
 <p class="lede">Signed in as ${escape(holder.email)}.</p>
@@ -450,7 +463,7 @@ function mailRow(off: number): string {
 <form method="post" action="/account/mail" data-swap><input type="hidden" name="mail" value="${next}"><button class="switch" type="submit" role="switch" aria-checked="${checked}" aria-label="Email me about new versions"><i></i></button></form></div>`;
 }
 
-function ago(then: number, now: number): string {
+export function ago(then: number, now: number): string {
 	const gone = Math.max(0, now - then);
 	if (gone < 2 * MINUTE) {
 		return "just now";
