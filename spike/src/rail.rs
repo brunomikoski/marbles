@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::UI::Composition::Compositor;
 
 use crate::draw::Painter;
-use crate::gap::{self, Gap, Reading, Scanner};
+use crate::gap::{self, Gap, Reading, Room, Scanner};
 use crate::glass::Shared;
 use crate::island::{self, Island};
 use crate::rest::Rest;
@@ -23,8 +23,8 @@ use crate::stage::{Look, Stage};
 use crate::status::{Status, Tone, TEXT_LIMIT};
 use crate::taskbar::Taskbar;
 use crate::{
-    morph, tray, App, TOP_FALLBACK_MS, TOP_RISE_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS, WATCH_RETRY_MAX_MS,
-    WATCH_SETTLE_MAX, WATCH_SETTLE_MS, WATCH_TIMER,
+    morph, tray, App, ROOM_HOLD, ROOM_TIMER, TOP_FALLBACK_MS, TOP_RISE_MS, TOP_SOON_MS, TOP_TIMER, WAKE_TIMER, WATCH_MAX, WATCH_QUIET_MS,
+    WATCH_RETRY_MAX_MS, WATCH_SETTLE_MAX, WATCH_SETTLE_MS, WATCH_TIMER,
 };
 
 // One taskbar's share of the dock: the invisible window that takes the pointer over that taskbar, the stage
@@ -37,6 +37,8 @@ pub(crate) struct Rail {
     pub capsule: f32,
     pub thickness: i32,
     pub free: Vec<Gap>,
+    settled: Vec<Gap>,
+    freed: Option<Instant>,
     seen: Vec<Gap>,
     pub read: bool,
     sliding: bool,
@@ -69,6 +71,8 @@ impl Rail {
             painter,
             capsule,
             free: Vec::new(),
+            settled: Vec::new(),
+            freed: None,
             seen: Vec::new(),
             read: false,
             sliding: false,
@@ -121,6 +125,10 @@ impl Rail {
             return true;
         }
         below(self.hwnd, self.bar.hwnd)
+    }
+
+    fn reading(&self) -> bool {
+        self.sliding || self.since.is_some()
     }
 
     pub fn open_spans(&self) -> Vec<(f32, f32)> {
@@ -787,7 +795,7 @@ impl App {
             };
             rail.failures = 0;
             let waited = rail.since.map_or(Duration::ZERO, |at| now - at);
-            let reading = gap::settle(&mut rail.free, &mut rail.seen, gaps, waited >= WATCH_SETTLE_MAX);
+            let reading = gap::settle(&mut rail.settled, &mut rail.seen, gaps, waited >= WATCH_SETTLE_MAX);
             rail.sliding = reading == Reading::Sliding;
             if rail.sliding {
                 waits.push(WATCH_SETTLE_MS);
@@ -796,22 +804,67 @@ impl App {
             rail.since = None;
             if !rail.read {
                 rail.read = true;
+                rail.free.clone_from(&rail.settled);
                 changed = true;
             }
             if reading == Reading::Same {
                 continue;
             }
+            let room = gap::room(&mut rail.free, &rail.settled, &mut rail.freed, now, ROOM_HOLD);
             let took = found.took.as_millis();
-            note!("free space on {} changed: {:?} (scan {took} ms, settled after {} ms)", rail.bar.id, rail.free, waited.as_millis());
-            changed = true;
+            let held = if room == Room::Held { ", islands wait for it to stay free" } else { "" };
+            note!(
+                "free space on {} changed: {:?} (scan {took} ms, settled after {} ms){held}",
+                rail.bar.id,
+                rail.settled,
+                waited.as_millis()
+            );
+            changed |= room == Room::Shrank || room == Room::Grew;
         }
         if let Some(wait) = waits.into_iter().min() {
             unsafe { SetTimer(Some(self.hwnd), WATCH_TIMER, wait, None) };
         }
+        self.arm_room(now);
         if !changed {
             return Ok(());
         }
         self.place(self.statuses())
+    }
+
+    pub(crate) fn grow_back(&mut self) -> Result<()> {
+        self.stop(ROOM_TIMER);
+        if self.nudged.is_some() {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let mut grew = false;
+        for rail in self.rails.iter_mut().filter(|rail| !rail.reading()) {
+            let Some(since) = rail.freed else {
+                continue;
+            };
+            if gap::room(&mut rail.free, &rail.settled, &mut rail.freed, now, ROOM_HOLD) != Room::Grew {
+                continue;
+            }
+            note!("islands on {} take the space freed {} ms ago: {:?}", rail.bar.id, (now - since).as_millis(), rail.free);
+            grew = true;
+        }
+        self.arm_room(now);
+        if !grew {
+            return Ok(());
+        }
+        self.place(self.statuses())
+    }
+
+    fn arm_room(&self, now: Instant) {
+        if self.nudged.is_some() {
+            return;
+        }
+        let Some(since) = self.rails.iter().filter(|rail| !rail.reading()).filter_map(|rail| rail.freed).min() else {
+            return;
+        };
+        let due = ROOM_HOLD.saturating_sub(now.saturating_duration_since(since));
+        let wait = u32::try_from(due.as_millis()).unwrap_or(u32::MAX).max(WATCH_SETTLE_MS);
+        unsafe { SetTimer(Some(self.hwnd), ROOM_TIMER, wait, None) };
     }
 
     pub(crate) fn check_top(&mut self, after: u32) {

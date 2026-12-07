@@ -1,7 +1,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use windows::core::{Interface, Result};
+use windows::core::{w, Interface, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::{
@@ -9,7 +9,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_MenuItemControlTypeId, UIA_PaneControlTypeId,
     UIA_TextControlTypeId,
 };
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, PostMessageW, WM_APP};
 
 pub const SCAN_MSG: u32 = WM_APP + 10;
 const TIMEOUT_MS: u32 = 1000;
@@ -142,7 +142,7 @@ impl Reader {
         let max_len = length * 2 / 5;
         let mut spans = Vec::new();
         unsafe {
-            let root = self.uia.ElementFromHandle(taskbar)?;
+            let root = self.uia.ElementFromHandle(content(taskbar))?;
             let all = root.FindAllBuildCache(TreeScope_Descendants, &self.any, &self.cache)?;
             for i in 0..all.Length()? {
                 let Ok(element) = all.GetElement(i) else {
@@ -186,6 +186,41 @@ fn between(occupied: &[(i32, i32)], span: (i32, i32), min_len: i32) -> Vec<Gap> 
     gaps
 }
 
+// The taskbar's UI Automation children include every window it owns, the dock's own among them, and asking about
+// those took most of each scan. Every button sits in the XAML content, where there is one.
+fn content(taskbar: HWND) -> HWND {
+    unsafe { FindWindowExW(Some(taskbar), None, w!("Windows.UI.Composition.DesktopWindowContentBridge"), None) }.unwrap_or(taskbar)
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Room {
+    Same,
+    Shrank,
+    Held,
+    Grew,
+}
+
+// Islands leave space a button takes at once, but take space a button gives up only once it has stayed free for
+// `hold`, so a button whose label keeps changing width does not slide the islands beside it back and forth.
+pub fn room(room: &mut Vec<Gap>, free: &[Gap], freed: &mut Option<Instant>, now: Instant, hold: Duration) -> Room {
+    if room.as_slice() == free {
+        *freed = None;
+        return Room::Same;
+    }
+    if !room.iter().all(|kept| free.iter().any(|gap| gap.start <= kept.start && kept.end <= gap.end)) {
+        *freed = None;
+        free.clone_into(room);
+        return Room::Shrank;
+    }
+    let since = *freed.get_or_insert(now);
+    if now.saturating_duration_since(since) < hold {
+        return Room::Held;
+    }
+    *freed = None;
+    free.clone_into(room);
+    Room::Grew
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +255,88 @@ mod tests {
     fn a_taskbar_asked_again_before_its_turn_is_read_once_as_last_asked() {
         let ask = |taskbar, min_len| Ask { taskbar, span: (0, 3840), horizontal: true, min_len };
         assert_eq!(latest([ask(1, 64), ask(2, 64), ask(1, 80), ask(1, 96)]), [ask(2, 64), ask(1, 96)]);
+    }
+
+    const HOLD: Duration = Duration::from_secs(4);
+
+    #[test]
+    fn islands_take_freed_space_only_once_it_has_stayed_free() {
+        let wide = vec![Gap { start: 0, end: 1589 }, Gap { start: 2251, end: 3558 }];
+        let narrow = vec![Gap { start: 0, end: 1562 }, Gap { start: 2278, end: 3558 }];
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let (mut used, mut freed) = (narrow.clone(), None);
+        assert_eq!(room(&mut used, &wide, &mut freed, at(0), HOLD), Room::Held);
+        assert_eq!(room(&mut used, &wide, &mut freed, at(3900), HOLD), Room::Held);
+        assert_eq!(used, narrow);
+        assert_eq!(room(&mut used, &wide, &mut freed, at(4000), HOLD), Room::Grew);
+        assert_eq!(used, wide);
+        assert_eq!(freed, None);
+        assert_eq!(room(&mut used, &narrow, &mut freed, at(4100), HOLD), Room::Shrank, "space a button takes is left at once");
+        assert_eq!(used, narrow);
+    }
+
+    #[test]
+    fn a_label_that_blinks_faster_than_the_hold_never_moves_the_islands() {
+        let wide = vec![Gap { start: 0, end: 1589 }, Gap { start: 2251, end: 3558 }];
+        let narrow = vec![Gap { start: 0, end: 1562 }, Gap { start: 2278, end: 3558 }];
+        let start = Instant::now();
+        let (mut used, mut freed) = (narrow.clone(), None);
+        for flip in 0..40u64 {
+            let now = start + Duration::from_millis(flip * 3000);
+            let free = if flip % 2 == 0 { &wide } else { &narrow };
+            let moved = room(&mut used, free, &mut freed, now, HOLD);
+            assert!(moved == Room::Held || moved == Room::Same, "flip {flip}: {moved:?}");
+            assert_eq!(used, narrow);
+        }
+    }
+
+    #[test]
+    fn space_taken_anywhere_is_left_at_once_even_while_other_space_is_freed() {
+        let before = vec![Gap { start: 0, end: 1000 }, Gap { start: 2000, end: 3000 }];
+        let after = vec![Gap { start: 0, end: 1100 }, Gap { start: 2100, end: 3000 }];
+        let (mut used, mut freed) = (before, Some(Instant::now()));
+        assert_eq!(room(&mut used, &after, &mut freed, Instant::now(), HOLD), Room::Shrank);
+        assert_eq!(used, after);
+        assert_eq!(freed, None);
+    }
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn stretches() -> impl Strategy<Value = Vec<Gap>> {
+            prop::collection::vec((0i32..=200, 1i32..=600), 0..=3).prop_map(|parts| {
+                let mut cursor = 0;
+                parts
+                    .into_iter()
+                    .map(|(gap, len)| {
+                        let start = cursor + gap;
+                        cursor = start + len;
+                        Gap { start, end: cursor }
+                    })
+                    .collect()
+            })
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(256))]
+
+            #[test]
+            fn islands_never_use_space_the_taskbar_does_not_have_free(
+                readings in prop::collection::vec((stretches(), 0u64..=6000), 1..=12),
+            ) {
+                let start = Instant::now();
+                let (mut used, mut freed) = (Vec::new(), None);
+                let mut now = start;
+                for (free, step) in readings {
+                    now += Duration::from_millis(step);
+                    room(&mut used, &free, &mut freed, now, HOLD);
+                    for kept in &used {
+                        prop_assert!(free.iter().any(|gap| gap.start <= kept.start && kept.end <= gap.end), "{kept:?} outside {free:?}");
+                    }
+                }
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- An app button that keeps changing width on the taskbar, such as a browser tab whose title blinks while taskbar labels are on, costs Marbles a third of what it did, and the marbles beside it no longer slide back and forth: they move into space a button gave up once it has stayed free for 4 seconds.
 - Marbles make room every time an app's button appears on or leaves the taskbar. Before, about one time in three they missed it and could sit over the new button until something else moved the taskbar.
 
 ## [0.1.0-dev.7] - 2026-12-06

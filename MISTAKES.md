@@ -2,6 +2,10 @@
 
 Mistakes this project has already made once, each with the rule that keeps it from happening again. Add an entry when a bug took more than one try to find, or when the cause would surprise the next person. Newest first. Keep each to the rule and a line of why, and delete it once a test guards it.
 
+## A scan of the whole taskbar asks the dock about itself
+
+UI Automation lists the windows a taskbar owns as its children, and the dock's own windows are owned by the taskbar, so every scan of the whole taskbar also asked the dock's window thread about them. A scan cost about 60 million cycles instead of 9, and a button whose label blinked cost the dock 1.6 s of CPU a minute, which looked like a layout or animation cost until each thread was measured. Scan only the taskbar's XAML content (`gap::content`), and measure a slow path per thread before choosing what to cut.
+
 ## A WinEvent can arrive while the app is borrowed
 
 Windows delivers WinEvents whenever the window thread waits on another process, also inside a handler that holds the app. While `drain` answered a `state` call, Explorer added Character Map's button, every taskbar event of that button arrived inside that handler, and `with_app` dropped them all, so about one run in three the dock never scanned and marbles stayed over the new button. Hook callbacks go through `with_app_soon`, which runs them once the handler that holds the app returns.

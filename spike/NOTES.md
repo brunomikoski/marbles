@@ -65,6 +65,7 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - Clocks redraws its text on WARP at every 5 s swap: about 10 ms and 150 wakeups a swap, half or more of the awake dock. Economy mode stops the swap, which is most of its saving; Now playing's audio events still run in it (the 44 ms of the second run).
 - A Claude Code session working, a tool call every 5 s: 16 to 20 ms per minute. Finished, showing "done": 6 to 18.
 - One weather card open (rise, 6 s linger, sink): 129 to 138 ms CPU. Private bytes peak at 22 to 23 MB and settle 4 to 5 MB above where they were.
+- A taskbar button that keeps changing width, 2026-12-07, `bench.ps1 -Parts alone -Marbles clocks`: a window shown and hidden every 2.5 s under its own app ID stood in for a blinking label, since labels are off on the founder's PC. `taskbar_changes` counts the bench dock's `free space on` lines in each row. Before: 76 to 84 ms and 2,600 to 3,000 wakeups a change, 1.3 to 1.9 s per minute at 14 to 25 changes, most of it the whole-taskbar scan asking the dock's own windows about themselves (`MISTAKES.md`). After scanning only the buttons' XAML content and taking freed space once it has stayed free 4 s: 24 to 25 ms and 830 to 960 wakeups a change, 0.6 to 0.8 s per minute at 24 changes, and the marbles beside the button stay still.
 
 ## Gotchas
 

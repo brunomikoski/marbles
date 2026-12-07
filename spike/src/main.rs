@@ -173,6 +173,8 @@ const WATCH_MAX: Duration = Duration::from_millis(1000);
 const WATCH_SETTLE_MS: u32 = 150;
 const WATCH_SETTLE_MAX: Duration = Duration::from_millis(2000);
 const WATCH_RETRY_MAX_MS: u32 = 2000;
+const ROOM_TIMER: usize = 35;
+const ROOM_HOLD: Duration = Duration::from_millis(4000);
 // The taskbar rises about 2 ms after the foreground event. Pressed to close the hidden-icons flyout, it takes
 // focus only once the button is let go, so this check catches what the focus event would leave hidden.
 const TOP_RISE_MS: u32 = 10;
@@ -1329,6 +1331,7 @@ impl App {
                 self.watch();
                 Ok(())
             }
+            ROOM_TIMER => self.grow_back(),
             TOP_TIMER => self.keep_on_top(),
             rest::SENSE_TIMER => {
                 self.stop(id);

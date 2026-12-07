@@ -2527,7 +2527,9 @@ fn free_space_moves_once_an_app_button_has_finished_sliding_in_or_out() {
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(dock.state()["bars"][0]["free"], opened, "the first move is the last: nothing read mid-slide seats a marble");
     app.close();
-    dock.wait_for("the free space from before Character Map", |s| s["bars"][0]["free"] == before);
+    thread::sleep(Duration::from_millis(2500));
+    assert_eq!(dock.state()["bars"][0]["free"], opened, "space a button gives up is taken only once it has stayed free");
+    dock.within("the free space from before Character Map", Duration::from_secs(8), |s| s["bars"][0]["free"] == before);
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(dock.state()["bars"][0]["free"], before);
 }

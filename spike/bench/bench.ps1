@@ -125,9 +125,26 @@ function Update-Threads($Proc, [hashtable]$Seen, [bool]$Initial) {
     }
 }
 
+function Get-Log([int]$DockPid, [int]$On) {
+    $name = "marbles.$On.log"
+    if ($On -eq 47821) {
+        $name = 'marbles.log'
+    }
+    Join-Path (Split-Path (Get-Process -Id $DockPid).Path) $name
+}
+
+function Get-LogLines([string]$Path) {
+    if (-not (Test-Path $Path)) {
+        return @()
+    }
+    @(Get-Content $Path)
+}
+
 function Measure-Dock([int]$DockPid, [string]$Name, [int]$Seconds, [int]$On = $Port, [scriptblock]$Every, [scriptblock]$Begin) {
     $before = Get-State $On
+    $log = Get-Log $DockPid $On
     Start-Sleep -Seconds 1
+    $logged = (Get-LogLines $log).Count
     $snapshot = [Probe]::Snapshot()
     $first = $snapshot[$DockPid]
     $dwm = $snapshot.Values | Where-Object Name -EQ 'dwm.exe' | Sort-Object Ws -Descending | Select-Object -First 1
@@ -154,6 +171,7 @@ function Measure-Dock([int]$DockPid, [string]$Name, [int]$Seconds, [int]$On = $P
         Update-Threads $snapshot[$DockPid] $threads $false
     }
     $elapsed = $clock.Elapsed.TotalSeconds
+    $changes = @(Get-LogLines $log | Select-Object -Skip $logged | Where-Object { $_ -match 'free space on' }).Count
     $last = $snapshot[$DockPid]
     $dwmLast = $snapshot[$dwm.Pid].Cycles
     $gui = [Probe]::Gui($DockPid)
@@ -166,6 +184,7 @@ function Measure-Dock([int]$DockPid, [string]$Name, [int]$Seconds, [int]$On = $P
         seconds                = [Math]::Round($elapsed, 1)
         resting                = "$($before.resting) -> $($after.resting)"
         shown                  = @($after.islands | ForEach-Object { ($_.ids -join '+') + ': ' + ($_.status.texts -join ' | ') })
+        taskbar_changes        = $changes
         cpu_ms                 = [Math]::Round(($last.Cycles - $first.Cycles) / ($mhz * 1000), 1)
         cpu_ms_per_min         = [Math]::Round(($last.Cycles - $first.Cycles) / ($mhz * 1000) / $minutes, 2)
         cpu_tick_ms_per_min    = [Math]::Round(($last.Ticks - $first.Ticks) / 10000 / $minutes, 1)
@@ -185,7 +204,7 @@ function Measure-Dock([int]$DockPid, [string]$Name, [int]$Seconds, [int]$On = $P
         gpu_committed_mb       = [Math]::Round($gpu[1] / 1MB, 1)
     }
     $record | ConvertTo-Json -Compress -Depth 4 | Add-Content $Out -Encoding utf8NoBOM
-    Write-Host ("{0,-24} cpu {1,7} ms/min  wake {2,6}/min  children {3,6} ms/min  priv {4,5} MB  privWS {5,5} MB  gpu {6,5} MB  [{7}]" -f $Name, $record.cpu_ms_per_min, $record.wakeups_per_min, $record.children_cpu_ms_per_min, $record.private_mb, $record.private_ws_mb, $record.gpu_committed_mb, $record.resting)
+    Write-Host ("{0,-24} cpu {1,7} ms/min  wake {2,6}/min  children {3,6} ms/min  priv {4,5} MB  privWS {5,5} MB  gpu {6,5} MB  taskbar {7,3}  [{8}]" -f $Name, $record.cpu_ms_per_min, $record.wakeups_per_min, $record.children_cpu_ms_per_min, $record.private_mb, $record.private_ws_mb, $record.gpu_committed_mb, $record.taskbar_changes, $record.resting)
 }
 
 function Find-Game {
