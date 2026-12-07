@@ -119,11 +119,13 @@ h3{margin:0 0 8px;font:600 20px/1.3 var(--disp)}
 .tabs button{height:36px;padding:0 14px;border:0;border-radius:10px;background:transparent;color:var(--ink2);font:500 14px var(--ui);cursor:pointer;transition:background-color .15s,color .15s}
 .tabs button:hover{background:rgba(237,237,237,.06);color:var(--ink)}
 .tabs button[aria-selected=true]{background:rgba(237,237,237,.1);color:var(--ink)}
-.out{height:240px;overflow:hidden;padding:16px;font:13px/1.55 var(--mono);color:#d4d4d8;display:flex;flex-direction:column;justify-content:flex-end;-webkit-mask-image:linear-gradient(transparent,#000 48px);mask-image:linear-gradient(transparent,#000 48px)}
+.out{height:290px;overflow:hidden;padding:16px;font:13px/1.55 var(--mono);color:#d4d4d8;display:flex;flex-direction:column;justify-content:flex-end;-webkit-mask-image:linear-gradient(transparent,#000 48px);mask-image:linear-gradient(transparent,#000 48px)}
 @media(max-width:719px){.out{height:300px}}
 .l{overflow-wrap:anywhere;padding:2px 0}
 .l.you{color:var(--ink);font-family:var(--ui);font-size:15px;padding:8px 0}
 .l.you::before{content:"You  ";color:var(--ink3);font-weight:600}
+.l.ai{color:var(--ink2);font-family:var(--ui);font-size:13px;padding:3px 0}
+.l.dim{color:var(--ink3);font-size:12px;padding:2px 0}
 .l.sh::before{content:"> ";color:var(--ink3)}
 .l.ok{color:var(--green)}
 .more{margin-top:56px}
@@ -185,8 +187,9 @@ footer a:hover{color:var(--ink)}
 .mb.gone{visibility:hidden;opacity:0;pointer-events:none}
 .mb.lift{z-index:3;transition:transform .07s linear,width .5s var(--spring),background-color .35s,opacity .3s,scale .3s var(--spring)}
 .mb.drop{scale:1.12}
+.mb.rm .v{opacity:.55}
 .mb.sq .v>*:not(:first-child){display:none}
-#s-hero .mb{cursor:pointer}
+#s-hero .mb,#s-build .mb{cursor:pointer}
 .snap,.snap .v{transition:none!important}
 #s-arrange .mb{touch-action:none;cursor:grab}
 .v{position:absolute;left:50%;top:50%;display:flex;align-items:center;gap:7px;white-space:nowrap;transform:translate(-50%,-50%) scale(.9);opacity:0;filter:blur(4px);transition:opacity .12s,filter .12s,transform .15s}
@@ -276,7 +279,7 @@ footer a:hover{color:var(--ink)}
 .rw.press,.tile.press{transform:scale(.96)}
 .hr{height:1px;background:rgba(255,255,255,.1);margin:10px 0}
 .mtrs{display:flex;flex-direction:column;gap:7px;margin-top:8px}
-.mtr{display:grid;grid-template-columns:48px 1fr auto auto;align-items:center;gap:8px;font-size:12px}
+.mtr{display:grid;grid-template-columns:60px 1fr auto auto;align-items:center;gap:8px;font-size:12px}
 .mtr .pb{width:100%}
 .mtr .pb.warn i{background:var(--red)}
 .mtr b{font-weight:600}
@@ -306,6 +309,16 @@ footer a:hover{color:var(--ink)}
 .wx-m small{font-size:10px;color:rgba(235,235,245,.68)}
 .wx-m b{font:600 12px/16px var(--ui)}
 .wx-cv{margin-top:8px;display:block;width:100%;height:38px}
+.pager{display:flex;align-items:center;justify-content:space-between;margin-top:6px;padding:3px 2px;font-size:12px;color:rgba(235,235,245,.74)}
+.pager b{color:#fff;font-weight:600}
+.pager .arr{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:6px;background:rgba(255,255,255,.08);font-size:11px;color:#fff}
+.pager .arr.dim{opacity:.3}
+.notes{display:flex;flex-direction:column;gap:5px;margin-top:8px;font-size:12px}
+.notes .nh{font-size:11px;font-weight:600;color:rgba(235,235,245,.6);margin-top:4px}
+.notes .nh:first-child{margin-top:0}
+.notes .ni{display:flex;align-items:baseline;gap:7px;line-height:16px}
+.notes .ni::before{content:"";width:4px;height:4px;border-radius:50%;background:rgba(235,235,245,.45);flex:none;transform:translateY(-2px)}
+.lc-cv{margin-top:6px;display:block;width:116px;height:30px;flex:none}
 @media(prefers-reduced-motion:reduce){.mb,.cd,.nk,.v,.v.on,.in,.in.on,.roll .d span,.go,.faq summary::after{transition-duration:.01s!important;transition-delay:0s!important}.pulse{animation:none}}
 </style>
 </head>
@@ -369,11 +382,11 @@ footer a:hover{color:var(--ink)}
   <div class="wrap">
     <div class="head2">
       <h2>No widget store. Ask your AI for the marble you need</h2>
-      <p>Claude Code, Codex and Antigravity already know your projects. Ask in your own words, and your AI reads how Marbles works, sends it one line, and the marble looks and moves like ours. Its card can lead with one big number, rank a list with bars or list the day's headlines. No plugin, nothing to install, no change to the app.</p>
+      <p>Claude Code, Codex and Antigravity already know your projects, scripts and tools. Ask in your own words, and your AI reads how Marbles works, wires up the data, and builds a native marble that looks and moves like ours—with live sparklines, ranked bars, uptime strips, quota meters, switchable pages, or its own settings under the gear. No plugin, nothing to install, no change to the app.</p>
     </div>
     <div class="buildgrid">
       <div class="term" id="term">
-        <div class="tabs" role="tablist" aria-label="Examples"><button role="tab" aria-selected="true">Render progress</button><button role="tab" aria-selected="false">Shop sales</button><button role="tab" aria-selected="false">Deploy approval</button></div>
+        <div class="tabs" role="tablist" aria-label="Examples"><button role="tab" aria-selected="true">Launch cockpit</button><button role="tab" aria-selected="false">CI &amp; prod guard</button><button role="tab" aria-selected="false">Cloud spend</button><button role="tab" aria-selected="false">Morning brief</button></div>
         <div class="out" aria-live="polite"></div>
       </div>
       <div class="desk" id="s-build" aria-label="The marble your AI built appears on the taskbar"></div>
@@ -381,7 +394,7 @@ footer a:hover{color:var(--ink)}
     <div class="pair more">
       <div>
         <h3>Things to ask for</h3>
-        <ul class="asks"><li>“Show my Blender render's progress while it runs”</li><li>“Tell me when a deploy is waiting for my approval”</li><li>“Show the dollar in reais instead of the euro”</li><li>“Every evening, show the price of the arroba do boi and whether it went up”</li><li>“Show the top 5 AI stories, updated a few times a day”</li></ul>
+        <ul class="asks"><li>“Watch every PR assigned to me across our repos, show failed CI in red, and only appear when someone is waiting on my review”</li><li>“Combine Stripe revenue, live site visitors, and open support tickets into one marble with Today and 7-day pages”</li><li>“Track my Blender renders and local ComfyUI queue with live progress and ETA, turn green when finished, and leave once I've seen it”</li><li>“Watch my AWS, OpenAI, and Vercel spend against a $500 monthly cap, turn red past 80%, and put the cap setting under the marble's gear”</li><li>“Every morning at 8:30, digest overnight error spikes, Linear blockers, and the top 5 AI papers—stay until I hover and read it”</li><li>“Connect OpenCode to Marbles so it shows its live step and lets me answer prompts from the taskbar, just like Claude Code”</li></ul>
       </div>
       <div>
         <h3>Not sure what you'd use?</h3>
@@ -590,7 +603,7 @@ function stage(host,def){
   host.addEventListener('click',e=>{
     const b=e.target.closest('[data-act]');if(!b)return;
     b.classList.add('press');setTimeout(()=>b.classList.remove('press'),120);
-    if(sc.def.keep)hold(sc);
+    if(sc.def.keep||sc.def.interactive)hold(sc);
     answer(sc,b.dataset.act);
   });
   scenes.push(sc);
@@ -917,7 +930,7 @@ const BEAT={
     await w(1400);
   },
 };
-function bindHero(sc){
+function bindHover(sc){
   let ht=null,ct=null;
   const open=m=>{
     if(!m||!m.card||m.off)return;
@@ -987,9 +1000,10 @@ const HERO={o:{w:1280,h:300,fill:1,keep:1,apps:['claude','web','term','files'],r
   }};
 
 const CL={o:{w:600,h:290,apps:['claude','term','files','web'],run:['claude','term'],pal:PAL.claude},
+  interactive:1,
   setup(sc){
     clear(sc);
-    const c=mk(sc,V.work('2m','billing-api'),{prio:0}),mu=mk(sc,G.note,{round:1,prio:1});
+    const c=mk(sc,V.work('working 2m','billing-api'),{prio:0}),mu=mk(sc,G.note,{round:1,prio:1});
     sc.r={c};sc.groups=[{s:9,end:'R',list:[mu,c]}];seat(sc,1);
   },
   async run(sc,w){
@@ -998,14 +1012,26 @@ const CL={o:{w:600,h:290,apps:['claude','term','files','web'],run:['claude','ter
     await w(800);ask(sc,c,kind);
     await w(2200);await clickAct(sc,w,ASK[kind].yes);
     await w(1300);
-    if(kind==='perm'){view(sc,c,V.work('2m','billing-api'),{tint:''});sink(sc);await w(2600);return;}
+    if(kind==='perm'){view(sc,c,V.work('Building','billing-api'),{tint:''});sink(sc);await w(2600);return;}
     view(sc,c,V.done('4m 12s','billing-api'),{tint:'done'});sink(sc);
     await w(2800);view(sc,c,V.done('4m 12s','billing-api'),{tint:''});await w(2000);
+  },
+  answered(sc,act){
+    if(sc.live)return;
+    const{c}=sc.r;
+    setTimeout(()=>{
+      if(act==='allow'||act==='always')view(sc,c,V.work('Building','billing-api'),{tint:''});
+      else if(act==='deny')view(sc,c,V.idle(62),{tint:''});
+      else if(act==='open')view(sc,c,V.done('4m 12s','billing-api'),{tint:'done'});
+      else view(sc,c,V.work('working 2m','billing-api'),{tint:''});
+      sink(sc);
+    },950);
   }};
 
 const MV=(left,calm)=>`${G.cal}<b>Standup</b>${left?`<span class="${left<=5?'hot':'lab'}">in ${left}m</span>`:`<span class="${calm?'lab':'hot'}">now</span>`}`;
 function vclock(sc,mins){const c=$('.clk',sc.tray);c.children[0].textContent=`${String(Math.floor(mins/60)).padStart(2,'0')}:${String(mins%60).padStart(2,'0')}`;}
 const MT={o:{w:600,h:270,apps:['cal','web','files','term'],run:['cal'],pal:PAL.meeting},
+  interactive:1,
   setup(sc){
     clear(sc);sc.vt=654;vclock(sc,sc.vt);
     const m=mk(sc,MV(6),{prio:0}),c=mk(sc,V.idle(41),{prio:1});
@@ -1025,11 +1051,14 @@ const MT={o:{w:600,h:270,apps:['cal','web','files','term'],run:['cal'],pal:PAL.m
     await w(1700);await clickAct(sc,w,'join');
     await w(2600);
   },
-  answered(sc){setTimeout(()=>{view(sc,sc.r.m,MV(0,1),{tint:''});sink(sc);},250);}};
+  answered(sc,act){
+    if(act==='join')icon(sc,'web','run act');
+    setTimeout(()=>{view(sc,sc.r.m,MV(0,1),{tint:''});sink(sc);if(act==='join')setTimeout(()=>icon(sc,'web','run'),1200);},250);
+  }};
 
 const PARTS={
   clock:{h:()=>`${G.clock}<b>${here()}</b>`},
-  btc:{h:()=>'<span class="lab">BTC</span><b>$52.8k</b>'},
+  btc:{h:()=>`${G.btc}<span class="lab">BTC</span><b>$96.4k</b>`},
   claude:{h:()=>`${cl()}<b>62%</b>`},
   music:{h:()=>G.note,round:1},
 };
@@ -1061,14 +1090,14 @@ function drag(sc,px,py){
   const d=sc.drag;if(!d)return;
   const up=py==null?0:sc.H-24-py,rm=up>72&&sc.ms.length>1;
   const t=rm?null:target(sc,px);d.t=t;d.rm=rm;
-  d.m.x=px-d.off;d.m.y=up>28?-up:t?-4:-46;d.m.s=rm?.8:1.07;d.m.el.style.opacity=rm?'.45':'';put(d.m);
+  d.m.x=px-d.off;d.m.y=up>28?-up:t?-4:-46;d.m.s=rm?.82:1.07;d.m.el.classList.toggle('rm',rm);put(d.m);
   for(const o of sc.ms)o.el.classList.toggle('drop',!!t&&t.merge===o);
   arrLay(sc,t&&!t.merge?{sl:t.sl,end:t.end,idx:t.idx,w:d.m.w}:null);
 }
 function drop(sc){
   const d=sc.drag;if(!d)return;sc.drag=null;
   const m=d.m,t=d.t;
-  m.el.classList.remove('lift');for(const o of sc.ms)o.el.classList.remove('drop');
+  m.el.classList.remove('lift','rm');for(const o of sc.ms)o.el.classList.remove('drop');
   if(d.rm){poof(sc,m);return;}
   if(t&&t.merge){merge(sc,m,t.merge);return;}
   if(t){
@@ -1080,8 +1109,8 @@ function drop(sc){
 function poof(sc,m){
   sc.ms=sc.ms.filter(o=>o!==m);arrLay(sc,null);
   const e=m.el,at=`translate(${m.x}px,${m.y}px)`;
-  e.classList.add('snap');
-  e.animate([{transform:`${at} scale(.8)`,opacity:.45,easing:'cubic-bezier(.3,1.6,.5,1)'},{transform:`${at} scale(1.22)`,opacity:1,offset:.4,easing:'ease-in-out'},{transform:`${at} scale(1.1)`,offset:.6,easing:'cubic-bezier(.5,0,.8,.2)'},{transform:`${at} scale(0)`,opacity:.6}],{duration:reduce?1:420,fill:'forwards'});
+  e.classList.remove('rm');e.classList.add('snap');
+  e.animate([{transform:`${at} scale(.82)`,opacity:1,easing:'cubic-bezier(.3,1.6,.5,1)'},{transform:`${at} scale(1.22)`,opacity:1,offset:.4,easing:'ease-in-out'},{transform:`${at} scale(1.1)`,opacity:1,offset:.6,easing:'cubic-bezier(.5,0,.8,.2)'},{transform:`${at} scale(0)`,opacity:1}],{duration:reduce?1:420,fill:'forwards'});
   setTimeout(()=>{
     if(!reduce){
       const r=document.createElement('div');r.className='poof';r.style.transform=`translate(${m.x+m.w/2}px,${sc.H-24+m.y}px)`;
@@ -1092,7 +1121,7 @@ function poof(sc,m){
 }
 function merge(sc,m,into){
   into.parts=into.parts.concat(m.parts);sc.ms=sc.ms.filter(o=>o!==m);
-  m.x=into.x+into.w-m.w/2-6;m.y=0;m.s=.7;put(m);m.el.style.opacity='0';setTimeout(()=>m.el.remove(),450);
+  m.x=into.x+into.w/2-m.w/2;m.y=0;m.s=.01;put(m);setTimeout(()=>m.el.remove(),420);
   arrView(sc,into);arrLay(sc,null);bump(into);
 }
 function split(sc,m,px){
@@ -1193,12 +1222,13 @@ const MP={o:{w:600,h:290,apps:['web','files','term','cal'],run:['web'],pal:PAL.m
   }};
 
 const J=o=>JSON.stringify(o);
-const TINT={attention:'wait',success:'done'};
+const TINT={attention:'wait',success:'done',alert:'red'};
 function fromJson(j){
   const top=j.items?j.items[0]:j,parts=top.parts||j.parts;
   const html=parts.map(([k,v])=>{
-    if(k==='glyph')return v==='spark'?G.spark(top.tone==='attention'?'':j.accent||'var(--claude)'):v==='chart'?G.chart:v==='check'?G.check:v==='calendar'?G.cal:G.clock;
+    if(k==='glyph'){const toned=top.tone==='attention'||top.tone==='alert'||top.tone==='success';return v==='spark'?G.spark(toned?'':j.accent||'var(--claude)'):v==='chart'?(toned?G.chart:tint(G.chart,j.accent||'#5ac8fa')):v==='check'?G.check:v==='calendar'?G.cal:v==='rack'?(toned?own(RACK):tint(own(RACK),j.accent||'#7fb3ff')):G.clock;}
     if(k==='progress')return pbar(Math.round(v*100));
+    if(k==='usage')return ring(Math.round(v*100));
     if(k==='title')return`<b>${esc(v)}</b>`;
     if(k==='detail')return`<span class="lab">${esc(v)}</span>`;
     if(k==='divider')return SEP;
@@ -1207,35 +1237,90 @@ function fromJson(j){
   }).join('');
   return[html,TINT[top.tone]||''];
 }
+const LCURVE='<svg class="lc-cv" viewBox="0 0 116 30"><defs><linearGradient id="lcf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5ac8fa" stop-opacity=".35"/><stop offset="1" stop-color="#5ac8fa" stop-opacity="0"/></linearGradient></defs><path d="M2 24 C22 22,36 16,52 18 C68 20,82 8,112 4 L112 30 L2 30Z" fill="url(#lcf)"/><path d="M2 24 C22 22,36 16,52 18 C68 20,82 8,112 4" fill="none" stroke="#5ac8fa" stroke-width="2" stroke-linecap="round"/><circle cx="112" cy="4" r="2.8" fill="#5ac8fa"/></svg>';
+const BC={
+  launchP1:()=>({w:350,html:`<div class="row">${tint(G.chart,'#5ac8fa')}<span class="title">Launch cockpit</span><span class="grow"></span><span class="badge">+64%</span></div><div class="pager"><span class="arr dim">‹</span><b>Today · Live</b><span class="arr">›</span></div><div class="hkpi"><div><div class="hkpi-v">$4,820</div><div class="muted">432 signups · 38 active</div></div>${LCURVE}</div><div class="hr"></div><div class="bars"><div class="bh">Top referrers</div>${brow('Product Hunt','214 signups','62%',.92)}${brow('Hacker News','128 signups','26%',.58)}</div>`}),
+  launchP2:()=>({w:350,html:`<div class="row">${tint(G.chart,'#5ac8fa')}<span class="title">Launch cockpit</span><span class="grow"></span><span class="badge">+41%</span></div><div class="pager"><span class="arr">‹</span><b>7 days · Weekly</b><span class="arr dim">›</span></div><div class="hkpi"><div><div class="hkpi-v">$28,410</div><div class="muted">2,940 signups</div></div>${spark([.32,.4,.48,.55,.64,.78,.96])}</div><div class="hr"></div><div class="bars"><div class="bh">Channels</div>${brow('Direct & search','1,620 signups','55%',.84)}${brow('Social & referrals','1,320 signups','45%',.68)}</div>`}),
+  prod:()=>({w:360,pending:'approve',html:`<div class="row">${tint(own(RACK),'#7fb3ff')}<span class="title">Prod guard</span><span class="grow"></span><span class="chip">1 waiting</span></div><div class="rws"><div class="rw" data-act="approve"><i class="dot wait"></i><b>Release v2.14.0</b><span class="muted">approve</span><span class="sub">Staging checks 14/14 passed · click to deploy</span></div></div>${strip14([0,0,0,0,0,0,0,0,0,0,0,0,0,0])}<div class="tiles">${tile('api-eu','24 ms','99.98%')}${tile('Errors','0.02%','last 1h')}${tile('Queue','12','workers ok')}</div>`}),
+  spend:()=>({w:350,html:`<div class="row">${tint(G.chart,'#ff6961')}<span class="title">Cloud spend</span><span class="grow"></span><span class="muted">$842 / $1,000</span></div><div class="mtrs">${mtr('AWS GPU',84,'$504')}${mtr('Anthropic',62,'$248')}${mtr('OpenAI',36,'$90')}</div><div class="hr"></div><div class="tiles">${tile('GPUs','2 jobs','running')}${tile('Projected','$980','this month')}${tile('Alert cap','$1,000','in gear')}</div>`}),
+  brief:()=>({w:360,html:`<div class="row">${G.cal}<span class="title">Morning brief</span><span class="grow"></span><span class="muted">Today · 08:30</span></div><div class="notes"><div class="nh">Needs review</div><div class="ni">PR #418 · Streaming SQL parser (+420/-88)</div><div class="ni">LIN-904 · Webhook retry loop blocked</div><div class="nh">Top AI today</div><div class="ni">Local 14B coder beats 70B on SWE-bench</div><div class="ni">Rust 1.94 cuts incremental builds 38%</div></div>`}),
+};
 const EX=[
-  {ask:'Show my Blender render progress on the taskbar',id:'render',
-    j:{kind:'activity',title:'Blender',accent:'#e87d0d',parts:[['glyph','spark'],['progress',0.4],['title','Shot 12'],['detail','40%']]},
-    steps:[[1300,'@render.json',{kind:'activity',title:'Blender',accent:'#e87d0d',parts:[['glyph','spark'],['progress',0.7],['title','Shot 12'],['detail','70%']]}],
-      [1300,'@render.json',{kind:'activity',title:'Blender',accent:'#e87d0d',parts:[['glyph','spark'],['progress',1],['title','Shot 12'],['detail','100%']]}],
-      [1000,null,{kind:'activity',title:'Blender',tone:'success',parts:[['glyph','check'],['title','Shot 12'],['detail','done in 6m']]}]]},
-  {ask:"Put my shop's sales today on the taskbar",id:'shop',
-    j:{kind:'widget',title:'Shop sales',parts:[['glyph','chart'],['detail','Today'],['title','R$ 4.210']]},
-    steps:[[1800,'@shop.json',{kind:'widget',title:'Shop sales',parts:[['glyph','chart'],['detail','Today'],['title','R$ 4.380']]}]]},
-  {ask:'Tell me when a deploy waits for my approval',id:'deploys',
-    j:{kind:'own',title:'Deploys',items:[{key:'web-42',name:'web #42',tone:'attention',open:'https://ci.example.com/web/42',parts:[['glyph','spark'],['title','web #42'],['detail','approve'],['beacon']]}]},
-    steps:[[2600,null,{kind:'own',title:'Deploys',accent:'#4f8cff',parts:[['glyph','spark'],['title','Deploys']]}]]},
+  {ask:'Watch our launch: Stripe MRR, live signups, and top referrers with Today & 7-day pages.',
+    ai:'Read marbles-cli guide · wired Stripe + PostHog → packages/launch.json (15m)',
+    id:'launch',
+    j:{kind:'widget',title:'Launch cockpit',accent:'#5ac8fa',parts:[['glyph','chart'],['detail','Launch'],['title','418']]},
+    async run(sc,w,m,type){
+      m.card=BC.launchP1;
+      await w(1200);await type('sh',`marbles-cli send island/launch @launch.json`,550);await w(200);line(sc,'ok','ok');
+      view(sc,m,fromJson({kind:'widget',accent:'#5ac8fa',parts:[['glyph','chart'],['detail','Launch'],['title','432']]})[0]);bump(m);
+      await w(900);await point(sc,w,m);const k1=BC.launchP1();rise(sc,m,k1.html,k1.w,k1.h);
+      await w(2400);const k2=BC.launchP2();m.card=BC.launchP2;morph(sc,k2.html,k2.w,k2.h);
+      await w(2500);hideCur(sc);sink(sc);
+      await w(1300);shrink(sc,m);
+    }},
+  {ask:'Watch GitHub releases and prod health. Stay hidden until a deploy needs approval.',
+    ai:'Wired GitHub Actions + Sentry → island/prod (own, show_for: seen)',
+    id:'prod',
+    j:{kind:'own',title:'Prod guard',items:[{key:'rel',name:'v2.14.0',tone:'attention',parts:[['glyph','rack'],['title','v2.14'],['detail','approve'],['beacon']]}]},
+    async run(sc,w,m){
+      m.card=BC.prod;sc.pending='approve';
+      await w(700);const k=BC.prod();rise(sc,m,k.html,k.w,k.h);
+      await w(1800);
+      const row=$('[data-act="approve"]',sc.in);
+      if(row){curFrom(sc,posOf(sc,row));await w(900);if(sc.pending){tap(sc);row.classList.add('press');await w(120);row.classList.remove('press');answer(sc,'approve');}}
+      await w(2600);hideCur(sc);
+      await w(900);line(sc,'dim','seen → resting until next deploy');shrink(sc,m);
+    }},
+  {ask:'Track AWS, OpenAI and Anthropic spend against a $1k cap. Turn red past 80%, cap under gear.',
+    ai:'Built packages/spend.ps1 + cap field under gear → island/spend',
+    id:'spend',
+    j:{kind:'own',title:'Cloud spend',accent:'#5ac8fa',parts:[['glyph','chart'],['usage',0.76],['detail','Spend'],['title','$760']]},
+    async run(sc,w,m,type){
+      m.card=BC.spend;
+      await w(1200);
+      const j2={kind:'own',title:'Cloud spend',items:[{key:'cap',name:'Cloud spend',tone:'alert',parts:[['glyph','chart'],['usage',0.84],['detail','Spend'],['title','84%']]}]};
+      await type('sh',`marbles-cli send island/spend @spend.json`,550);await w(200);line(sc,'ok','ok');
+      const[h2,t2]=fromJson(j2);view(sc,m,h2,{tint:t2});
+      await w(900);await point(sc,w,m);const k=BC.spend();rise(sc,m,k.html,k.w,k.h);
+      await w(3000);hideCur(sc);sink(sc);
+      await w(1300);shrink(sc,m);
+    }},
+  {ask:"Every weekday at 8:30, digest my PRs, Linear blockers and top AI papers—leave once I've read it.",
+    ai:'Scheduled packages/brief.json (08:30, show_for: seen)',
+    id:'brief',
+    j:{kind:'widget',title:'Morning brief',accent:'#ffd45c',parts:[['glyph','calendar'],['title','Brief'],['detail','3 PRs · 2 alerts']]},
+    async run(sc,w,m){
+      m.card=BC.brief;
+      await w(1100);await point(sc,w,m);const k=BC.brief();rise(sc,m,k.html,k.w,k.h);
+      await w(3200);hideCur(sc);sink(sc);
+      await w(650);line(sc,'dim','seen → resting until tomorrow 08:30');
+      await w(700);shrink(sc,m);
+    }},
 ];
 function line(sc,cls,t){const d=document.createElement('div');d.className='l '+cls;d.textContent=t;sc.out.appendChild(d);while(sc.out.children.length>10)sc.out.firstChild.remove();return d;}
-const BD={o:{w:560,h:230,apps:['term','render','web','files'],run:['term'],pal:PAL.build},
-  setup(sc){clear(sc);const mu=mk(sc,G.note,{round:1,prio:0});sc.groups=[{s:9,end:'R',list:[mu]}];seat(sc,1);sc.out.textContent='';},
+const BD={o:{w:560,h:290,apps:['term','web','files','claude'],run:['term','web'],pal:PAL.build},
+  interactive:1,
+  setup(sc){clear(sc);const mu=mk(sc,G.note,{round:1,prio:0});sc.groups=[{s:9,end:'R',list:[mu]}];seat(sc,1);if(sc.out)sc.out.textContent='';},
   async run(sc,w,tw){
     const i=sc.pick??0;sc.pick=(i+1)%EX.length;
     sc.tabs.forEach((t,j)=>t.setAttribute('aria-selected',String(j===i)));
     const e=EX[i],type=async(cls,t,ms)=>{const d=line(sc,cls,'');await tw(ms,p=>d.textContent=t.slice(0,Math.ceil(p*t.length)),1);};
-    await type('you',e.ask,1000);await w(500);
-    await type('sh',`marbles-cli send island/${e.id} '${J(e.j)}'`,1500);await w(300);line(sc,'ok','ok');
-    const[h,t]=fromJson(e.j),m=mk(sc,h,{prio:1});m.el.dataset.t=t;sc.groups[0].list.push(m);grow(sc,m);
-    for(const[d,file,j]of e.steps){
-      await w(d);await type('sh',`marbles-cli send island/${e.id} ${file||`'${J(j)}'`}`,file?500:1300);await w(250);line(sc,'ok','ok');
-      const[h2,t2]=fromJson(j);view(sc,m,h2,{tint:t2});
-    }
-    await w(2200);await type('sh',`marbles-cli send island/${e.id}/clear`,600);await w(250);line(sc,'ok','ok');shrink(sc,m);
-    await w(1600);
+    await type('you',e.ask,900);await w(350);
+    line(sc,'ai',e.ai);await w(450);
+    await type('sh',`marbles-cli send island/${e.id} '${J(e.j)}'`,1200);await w(250);line(sc,'ok','ok');
+    const[h,t]=fromJson(e.j),m=mk(sc,h,{prio:1});m.el.dataset.t=t;sc.r={m};sc.groups[0].list.push(m);grow(sc,m);
+    await e.run(sc,w,m,type);
+    await w(1400);
+  },
+  answered(sc,act){
+    if(act!=='approve'||!sc.r||!sc.r.m)return;
+    icon(sc,'web','run act');
+    setTimeout(()=>{
+      sink(sc);
+      view(sc,sc.r.m,fromJson({kind:'own',tone:'success',parts:[['glyph','check'],['title','v2.14'],['detail','live']]})[0],{tint:'done'});
+      setTimeout(()=>icon(sc,'web','run'),1200);
+    },220);
   }};
 
 function tick(){
@@ -1261,7 +1346,7 @@ function init(){
       sc.tabs.forEach((b,j)=>b.addEventListener('click',()=>{sc.pick=j;start(sc);}));
     }
     if(def===AR)bindDrag(sc);
-    if(def===HERO)bindHero(sc);
+    if(def===HERO||def===BD)bindHover(sc);
     fit(sc);ro.observe(host);io.observe(host);
   }
   setInterval(tick,15000);
