@@ -808,23 +808,19 @@ fn shown(state: &Value, id: &str) -> bool {
     state["visible"].as_array().is_some_and(|lanes| lanes.iter().any(|lane| lane.as_array().is_some_and(|ids| ids.contains(&json!(id)))))
 }
 
-fn running(image: &str) -> bool {
-    let filter = format!("IMAGENAME eq {image}");
-    let out = Command::new("tasklist").args(["/FI", &filter, "/NH"]).output().expect("run tasklist");
-    String::from_utf8_lossy(&out.stdout).to_ascii_lowercase().contains(image)
-}
-
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_dock_that_starts_empty_shows_the_first_marble_added() {
-    let closed = [("codex", "codex.exe"), ("antigravity", "antigravity.exe")]
-        .into_iter()
-        .find(|(_, image)| !running(image))
-        .map(|(id, _)| id)
-        .expect("close Codex or Antigravity: this test needs a marble whose app is closed");
-    let dock = Dock::laid_out(json!({ "lanes": [[closed]], "auto_detect": false }));
-    let state = dock.state();
-    assert!(state["visible"].as_array().is_some_and(|lanes| lanes.is_empty()), "the dock starts with nothing on it: {state}");
+fn a_dock_with_nothing_on_it_shows_the_first_marble_added() {
+    let dock = Dock::laid_out(json!({ "lanes": [["clocks"]], "auto_detect": false }));
+    let ghost = json!({ "kind": "own", "title": "Ghost", "app": "smart-dock-e2e-none.exe",
+        "tone": "calm", "parts": [["glyph", "spark"], ["title", "Ghost"]] });
+    let run = dock.send("island/ghost", ghost);
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.wait_for("the ghost in the row", |s| s["lanes"].as_array().is_some_and(|l| l.contains(&json!(["island/ghost"]))));
+    dock.run(&["pick", "show:clocks"]);
+    dock.wait_for("nothing left on the dock but the ghost waiting for its app", |s| {
+        s["lanes"] == json!([["island/ghost"]]) && s["visible"].as_array().is_some_and(|lanes| lanes.is_empty())
+    });
     dock.run(&["pick", "show:clocks"]);
     let state = dock.wait_for("the clocks on the taskbar", |s| s["islands"][0]["rect"].is_array());
     assert_eq!(state["islands"][0]["ids"], json!(["clocks"]));
