@@ -63,7 +63,7 @@ async function invited(): Promise<string[]> {
 }
 
 beforeEach(async () => {
-	await env.DB.batch(["invites", "devices", "codes", "sessions", "waitlist", "releases", "mailings"].map((table) => env.DB.prepare(`delete from ${table}`)));
+	await env.DB.batch(["invites", "devices", "codes", "sessions", "waitlist", "releases", "mailings", "checkins"].map((table) => env.DB.prepare(`delete from ${table}`)));
 	await env.DB.prepare("insert into releases (version, notes, published_at) values ('0.1.0-dev.7', '- A change.', ?)").bind(now() - DAY).run();
 });
 
@@ -98,6 +98,19 @@ describe("the testers page", () => {
 		expect(page).toMatch(/quiet@example\.com<\/b><span>Invited 9 days ago, hasn't opened Marbles yet/);
 		expect(page).not.toContain(`<b>${CONTACT}</b>`);
 		expect(page).toContain("2 invited · 1 opened Marbles · 1 used it in the last 7 days");
+	});
+
+	it("shows on how many of the last 7 days each tester used Marbles, and on which version", async () => {
+		const today = Math.floor(now() / DAY);
+		await env.DB.prepare("insert into invites (email, added_at, seen_at) values ('using@example.com', ?, ?)").bind(now() - 30 * DAY, now() - 3600).run();
+		await env.DB.prepare("insert into devices (id, email, token_hash, name, created_at, seen_at, version) values ('pc', 'using@example.com', 'hash', 'Desk', ?, ?, '0.1.0-dev.8')")
+			.bind(now() - 30 * DAY, now() - 3600)
+			.run();
+		await env.DB.prepare("insert into checkins (email, day) values ('using@example.com', ?), ('using@example.com', ?), ('using@example.com', ?)")
+			.bind(today, today - 3, today - 8)
+			.run();
+		const page = await (await call("GET", "/admin", await signedIn(CONTACT))).text();
+		expect(page).toContain("Last seen an hour ago · used 2 of the last 7 days · 1 PC on 0.1.0-dev.8");
 	});
 
 	it("links the founder's account page to it, and no one else's", async () => {

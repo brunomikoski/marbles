@@ -4,7 +4,8 @@ import { CONTACT, escape, monitor, notFound, shell } from "./pages";
 import { inviteWaiting, Invited } from "./release";
 import { html } from "./respond";
 
-const WEEK = 7 * 24 * 3600;
+const DAY = 24 * 3600;
+const WEEK = 7 * DAY;
 const NOTHING: Invited = { sent: [], failed: [], released: true };
 const envelope = `<svg class="g" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.5"/><path d="M2.25 4l5.75 4.5L13.75 4"/></svg>`;
 
@@ -19,6 +20,8 @@ interface Tester {
 	seen_at: number | null;
 	access_until: number | null;
 	pcs: number;
+	days: number;
+	versions: string | null;
 }
 
 export async function testersPage(request: Request, db: D1Database, now: number): Promise<Response> {
@@ -56,8 +59,8 @@ async function view(db: D1Database, now: number, invited: Invited): Promise<stri
 	const [waiting, testers] = await db.batch([
 		db.prepare("select email, added_at from waitlist where not exists (select 1 from invites where invites.email = waitlist.email) order by added_at desc"),
 		db.prepare(
-			"select invites.email as email, invites.added_at as added_at, invites.seen_at as seen_at, invites.access_until as access_until, (select count(*) from devices where devices.email = invites.email) as pcs from invites where invites.email != ? order by invites.seen_at is null, invites.seen_at desc, invites.added_at desc",
-		).bind(CONTACT),
+			"select invites.email as email, invites.added_at as added_at, invites.seen_at as seen_at, invites.access_until as access_until, (select count(*) from devices where devices.email = invites.email) as pcs, (select count(*) from checkins where checkins.email = invites.email and checkins.day > ?) as days, (select group_concat(distinct devices.version) from devices where devices.email = invites.email and devices.version != '') as versions from invites where invites.email != ? order by invites.seen_at is null, invites.seen_at desc, invites.added_at desc",
+		).bind(Math.floor(now / DAY) - 7, CONTACT),
 	]);
 	const people = testers.results as Tester[];
 	const opened = people.filter((tester) => tester.seen_at !== null).length;
@@ -118,13 +121,13 @@ function testerList(people: Tester[], now: number): string {
 	return `<ul class="rows">
 ${rows}
 </ul>
-<p class="note">Marbles checks in when it starts and every 6 hours while it runs, so "last seen" is when it last ran, to within 6 hours.</p>`;
+<p class="note">Marbles checks in when it starts and every 6 hours while it runs, so "last seen" is when it last ran, to within 6 hours. The days it ran are kept for 90 days.</p>`;
 }
 
 function status(tester: Tester, now: number): string {
 	let said = `Invited ${ago(tester.added_at, now)}, hasn't opened Marbles yet`;
 	if (tester.seen_at !== null) {
-		said = `Last seen ${ago(tester.seen_at, now)} · ${pcs(tester.pcs)}`;
+		said = `Last seen ${ago(tester.seen_at, now)} · used ${tester.days} of the last 7 days · ${pcs(tester.pcs)}${on(tester.versions)}`;
 	}
 	if (tester.access_until !== null && tester.access_until <= now) {
 		said += ` · access ended ${day(tester.access_until)}`;
@@ -140,6 +143,13 @@ function pcs(count: number): string {
 		return "1 PC";
 	}
 	return `${count} PCs`;
+}
+
+function on(versions: string | null): string {
+	if (!versions) {
+		return "";
+	}
+	return ` on ${escape(versions.replaceAll(",", ", "))}`;
 }
 
 function chip(tester: Tester, now: number): string {

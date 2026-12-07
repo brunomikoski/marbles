@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Changed
+
+- Marbles tells marbles.bar its version when it signs in and checks in, and the server keeps which days Marbles ran for 90 days, so we can see how often the beta gets used. The privacy policy says so.
+
 ## [0.1.0-dev.7] - 2026-12-06
 
 ### Highlights

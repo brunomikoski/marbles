@@ -300,7 +300,8 @@ export const privacy = page(
 <ul>
 <li>your email address, to check that it is on the invite list;</li>
 <li>if you set a password, a scrambled form of it that cannot be turned back into your password: your browser scrambles it 600,000 times before it leaves your PC, and the server scrambles the result again;</li>
-<li>one record for each PC you sign in on: a random ID, a one-way hash of that PC's sign-in token, the PC's name, when it signed in and when it last checked in;</li>
+<li>one record for each PC you sign in on: a random ID, a one-way hash of that PC's sign-in token, the PC's name, the Marbles version it runs, when it signed in and when it last checked in;</li>
+<li>the days Marbles checked in on any of your PCs, for 90 days, so we can see how often testers use it. Marbles checks in when it starts and every 6 hours while it runs, and says nothing about what you do with it;</li>
 <li>one record for each browser you sign in to your account page on: a one-way hash of its sign-in token and when it ends, 30 days later. The browser keeps the token in a cookie, which is the only cookie the account page sets.</li>
 </ul>
 <p>It does not keep your name, photo, your password itself or any Google token. It keeps more only when you send a crash report or feedback, below.</p>
@@ -332,7 +333,7 @@ export const privacy = page(
 <p>Only the services that run Marbles: Cloudflare, which hosts the server, Resend, which sends our emails, and Google, if you sign in with Google or connect your Google Calendar.</p>
 
 <h2>Removing your data</h2>
-<p>Signing out in Marbles, or "Sign out this PC" on your account page, deletes that PC's record; signing out of the account page deletes that browser's, and changing your password there deletes every other browser's. Your account page also turns release emails off and on. To delete everything, email <a href="mailto:${CONTACT}">${CONTACT}</a>: your place on the invite list, your invite, your password, every PC and browser record and every report are deleted within 7 days. You can also remove Marbles' access to your Google account at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+<p>Signing out in Marbles, or "Sign out this PC" on your account page, deletes that PC's record; signing out of the account page deletes that browser's, and changing your password there deletes every other browser's. Your account page also turns release emails off and on. To delete everything, email <a href="mailto:${CONTACT}">${CONTACT}</a>: your place on the invite list, your invite, your password, every PC and browser record, the days Marbles checked in and every report are deleted within 7 days. You can also remove Marbles' access to your Google account at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
 
 <h2>Changes</h2>
 <p>Changes to this policy appear on this page, with a new date at the top.</p>`,

@@ -14,7 +14,7 @@ export const NUDGES = 3;
 const LINK_SECONDS = 7 * DAY;
 const NOTES_LIMIT = 100_000;
 export const INVITE_BATCH = 40;
-const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+export const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
 export interface Person {
 	email: string;

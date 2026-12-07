@@ -266,7 +266,9 @@ fn renewed() -> (&'static str, Value) {
         return ("removed", json!({ "message": "Sign in to Marbles." }));
     };
     let bearer = format!("Bearer {}", account.device);
-    let (code, text) = match fetch::call("POST", &format!("{API}/v1/pass"), &[("Authorization", &bearer)], b"") {
+    let body = json!({ "version": crate::update::VERSION }).to_string();
+    let headers = [("Authorization", bearer.as_str()), ("Content-Type", "application/json")];
+    let (code, text) = match fetch::call("POST", &format!("{API}/v1/pass"), &headers, body.as_bytes()) {
         Ok(reply) => reply,
         Err(e) => return ("unreachable", json!({ "message": e })),
     };
@@ -535,6 +537,7 @@ fn session(mut request: Value, google: Option<Grant>) -> Outcome {
         }
     };
     request["device"] = json!(std::env::var("COMPUTERNAME").unwrap_or_default());
+    request["version"] = json!(crate::update::VERSION);
     let body = request.to_string();
     let (code, text) = match fetch::call("POST", &format!("{API}/v1/session"), &[("Content-Type", "application/json")], body.as_bytes()) {
         Ok(reply) => reply,

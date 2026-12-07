@@ -18,7 +18,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-	await env.DB.batch([env.DB.prepare("delete from devices"), env.DB.prepare("delete from invites")]);
+	await env.DB.batch(["devices", "invites", "checkins"].map((table) => env.DB.prepare(`delete from ${table}`)));
 });
 
 function rsa(): Promise<CryptoKeyPair> {
@@ -65,8 +65,8 @@ function call(method: string, path: string, init: { body?: unknown; token?: stri
 	return worker.fetch(new Request(`https://api.test${path}`, { method, headers, body }), env);
 }
 
-async function signIn(token: string): Promise<Response> {
-	return call("POST", "/v1/session", { body: { id_token: token, device: "Desk PC" } });
+async function signIn(token: string, version = "0.1.0-dev.8"): Promise<Response> {
+	return call("POST", "/v1/session", { body: { id_token: token, device: "Desk PC", version } });
 }
 
 async function passClaims(pass: string): Promise<Record<string, unknown>> {
@@ -196,6 +196,34 @@ describe("pass", () => {
 	it("refuses an unknown or missing device token", async () => {
 		expect((await call("POST", "/v1/pass", { token: "made-up" })).status).toBe(401);
 		expect((await call("POST", "/v1/pass")).status).toBe(401);
+	});
+
+	it("notes the PC's Marbles version and each day it checked in, once a day", async () => {
+		const token = await signedIn();
+		expect((await call("POST", "/v1/pass", { token, body: { version: "0.1.0-dev.9" } })).status).toBe(200);
+		expect((await call("POST", "/v1/pass", { token, body: { version: "0.1.0-dev.9" } })).status).toBe(200);
+		const device = await env.DB.prepare("select version from devices").first<{ version: string }>();
+		expect(device?.version).toBe("0.1.0-dev.9");
+		const days = await env.DB.prepare("select email, day from checkins").all();
+		expect(days.results).toEqual([{ email: "friend@gmail.com", day: Math.floor(now() / (24 * HOUR)) }]);
+	});
+
+	it("keeps the version it has when a check-in sends none or a broken one", async () => {
+		const token = await signedIn();
+		expect((await call("POST", "/v1/pass", { token })).status).toBe(200);
+		expect((await call("POST", "/v1/pass", { token, body: { version: "<b>9</b>" } })).status).toBe(200);
+		expect((await call("POST", "/v1/pass", { token, body: { version: `1.2.3-${"x".repeat(40)}` } })).status).toBe(200);
+		const device = await env.DB.prepare("select version from devices").first<{ version: string }>();
+		expect(device?.version).toBe("0.1.0-dev.8");
+	});
+
+	it("forgets check-in days older than 90 days", async () => {
+		const today = Math.floor(now() / (24 * HOUR));
+		await env.DB.prepare("insert into checkins (email, day) values ('friend@gmail.com', ?), ('friend@gmail.com', ?)").bind(today - 91, today - 89).run();
+		const token = await signedIn();
+		expect((await call("POST", "/v1/pass", { token })).status).toBe(200);
+		const days = await env.DB.prepare("select day from checkins order by day").all<{ day: number }>();
+		expect(days.results.map((row) => row.day)).toEqual([today - 89, today]);
 	});
 });
 

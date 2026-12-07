@@ -11,8 +11,8 @@ import { encode, sha256 } from "./jwt";
 import { notFound, privacy } from "./pages";
 import { issue } from "./pass";
 import { passwordPage, redeem, setPassword, signInPage, signInWithPassword } from "./password";
-import { announce, OFF, SETUP_URL, stop, stopPage } from "./release";
-import { Device, file } from "./reports";
+import { announce, OFF, SETUP_URL, stop, stopPage, VERSION } from "./release";
+import { Device, file, KEEP_SECONDS } from "./reports";
 import { html, reply } from "./respond";
 import { HOST, INDEXED, robots, SITE, sitemap } from "./site";
 
@@ -30,6 +30,8 @@ interface Access {
 }
 
 const NAME_LIMIT = 64;
+const VERSION_LIMIT = 32;
+const DAY = 24 * 3600;
 const PASSWORD = /^\/password\/([A-Za-z0-9_-]{43})$/;
 const MARK = Uint8Array.from(atob(icon.slice(icon.indexOf(",") + 1)), (char) => char.charCodeAt(0));
 const WWW = `www.${HOST}`;
@@ -178,7 +180,7 @@ async function signIn(request: Request, env: Env, now: number): Promise<Response
 	if (!email) {
 		return reply(401, "bad_token", "Google sign-in didn't go through. Try again.");
 	}
-	return admit(email, body.device, env, now);
+	return admit(email, body, env, now);
 }
 
 async function signInWithCode(body: Record<string, unknown>, code: string, env: Env, now: number): Promise<Response> {
@@ -186,10 +188,10 @@ async function signInWithCode(body: Record<string, unknown>, code: string, env: 
 	if (!email) {
 		return reply(401, "bad_code", "Sign-in took too long or didn't match. Try again.");
 	}
-	return admit(email, body.device, env, now);
+	return admit(email, body, env, now);
 }
 
-async function admit(email: string, device: unknown, env: Env, now: number): Promise<Response> {
+async function admit(email: string, body: Record<string, unknown>, env: Env, now: number): Promise<Response> {
 	const invite = await env.DB.prepare("select access_until from invites where email = ?").bind(email).first<Access>();
 	if (!invite) {
 		return reply(403, "not_invited", `Marbles is invite-only for now. ${email} isn't on the list yet.`, { email });
@@ -201,19 +203,21 @@ async function admit(email: string, device: unknown, env: Env, now: number): Pro
 	const id = crypto.randomUUID();
 	const token = encode(crypto.getRandomValues(new Uint8Array(32)));
 	let name = "";
-	if (typeof device === "string") {
-		name = device.slice(0, NAME_LIMIT);
+	if (typeof body.device === "string") {
+		name = body.device.slice(0, NAME_LIMIT);
 	}
 	await env.DB.batch([
-		env.DB.prepare("insert into devices (id, email, token_hash, name, created_at, seen_at) values (?, ?, ?, ?, ?, ?)").bind(
+		env.DB.prepare("insert into devices (id, email, token_hash, name, created_at, seen_at, version) values (?, ?, ?, ?, ?, ?, ?)").bind(
 			id,
 			email,
 			await sha256(token),
 			name,
 			now,
 			now,
+			versionOf(body.version) ?? "",
 		),
 		env.DB.prepare("update invites set seen_at = ? where email = ?").bind(now, email),
+		...checkIn(email, env, now),
 	]);
 	const pass = await issue(email, id, env.PASS_KEY, now);
 	return Response.json({ email, device_token: token, pass: pass.token, expires_at: pass.expires });
@@ -228,12 +232,34 @@ async function renew(request: Request, env: Env, now: number): Promise<Response>
 	if (ended) {
 		return ended;
 	}
+	const body = await read(request);
 	await env.DB.batch([
-		env.DB.prepare("update devices set seen_at = ? where id = ?").bind(now, device.id),
+		env.DB.prepare("update devices set seen_at = ?, version = coalesce(?, version) where id = ?").bind(now, versionOf(body.version), device.id),
 		env.DB.prepare("update invites set seen_at = ? where email = ?").bind(now, device.email),
+		...checkIn(device.email, env, now),
 	]);
 	const pass = await issue(device.email, device.id, env.PASS_KEY, now);
 	return Response.json({ email: device.email, pass: pass.token, expires_at: pass.expires });
+}
+
+function checkIn(email: string, env: Env, now: number): D1PreparedStatement[] {
+	return [
+		env.DB.prepare("insert into checkins (email, day) values (?, ?) on conflict do nothing").bind(email, Math.floor(now / DAY)),
+		env.DB.prepare("delete from checkins where day < ?").bind(Math.floor((now - KEEP_SECONDS) / DAY)),
+	];
+}
+
+function versionOf(value: unknown): string | null {
+	if (typeof value !== "string") {
+		return null;
+	}
+	if (value.length > VERSION_LIMIT) {
+		return null;
+	}
+	if (!VERSION.test(value)) {
+		return null;
+	}
+	return value;
 }
 
 async function report(request: Request, env: Env, now: number): Promise<Response> {

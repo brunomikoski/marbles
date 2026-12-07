@@ -113,6 +113,9 @@ function New-Signups([string]$Title) {
         if (-not $line.hot) {
             $line.note = Get-Stage $row
         }
+        if ($signups.opened -contains $row.email) {
+            $line.hot = $true
+        }
         $line.open = $testers
         $agenda += $line
     }
@@ -166,9 +169,17 @@ if (Test-Path $stateFile) {
 }
 $signups = [ordered]@{ since = 0; due = $checks -contains 'beta-signups' }
 $crashes = [ordered]@{ since = 0; due = $checks -contains 'crash-reports' }
+$card = ''
+$stages = @{}
 if ($state) {
     $signups.since = [long]$state.signups
     $crashes.since = [long]$state.crashes
+    $card = "$($state.card)"
+}
+if ($state.stages) {
+    foreach ($stage in $state.stages.PSObject.Properties) {
+        $stages[$stage.Name] = $stage.Value
+    }
 }
 
 $sql = @()
@@ -215,7 +226,28 @@ if ($signups.due) {
     if ($fresh -gt 1) {
         $title = "$fresh new sign-ups"
     }
-    if ($fresh -gt 0 -or -not (Test-Declared 'beta-signups')) {
+    $shown = [ordered]@{}
+    $signups.opened = @()
+    foreach ($row in $signups.rows) {
+        $shown[$row.email] = Get-Stage $row
+        if ($shown[$row.email] -ne 'opened Marbles') {
+            continue
+        }
+        if (-not $stages.ContainsKey($row.email)) {
+            continue
+        }
+        if ($stages[$row.email] -eq 'opened Marbles') {
+            continue
+        }
+        $signups.opened += $row.email
+    }
+    if ($fresh -eq 0 -and $signups.opened.Count -gt 0) {
+        $title = "$($signups.opened.Count) opened Marbles"
+    }
+    $stages = $shown
+    $was = $card
+    $card = "$($signups.tally.waiting) $(($shown.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')"
+    if ($fresh -gt 0 -or $card -ne $was -or -not (Test-Declared 'beta-signups')) {
         Write-Package 'beta-signups' (New-Signups $title)
         $written += 'beta-signups'
     }
@@ -241,7 +273,7 @@ if ($crashes.due) {
     $crashes.since = Get-Newest $crashes.rows 'created_at'
 }
 
-[ordered]@{ signups = $signups.since; crashes = $crashes.since } | ConvertTo-Json | Set-Content $stateFile -Encoding utf8
+[ordered]@{ signups = $signups.since; crashes = $crashes.since; card = $card; stages = $stages } | ConvertTo-Json | Set-Content $stateFile -Encoding utf8
 if ($written.Count -eq 0) {
     'Nothing new.'
     return
