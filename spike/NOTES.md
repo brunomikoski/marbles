@@ -37,6 +37,34 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 | "Show smaller app icons" set to Always, When taskbar is full, Never and Always again, Windows Sandbox (`shell.wsb`) | the taskbar stays 60 px and only its buttons move; the marbles follow the new free space within 0.1 s, drawn with their text. 0.1.0-dev.3 passed this too | 2026-12-05 |
 | "Taskbar size" Small and back to Default, Windows Sandbox (`shell.wsb`), 125% | the taskbar goes from 60 to 40 px and the marbles from 40 to 30 px within 0.1 s, drawn with their text, and back. On 0.1.0-dev.3 the marble stayed an empty bubble even after Default, until the dock restarted (the shell fix of 2026-12-05) | 2026-12-05 |
 | 40 windows that never combine, "When taskbar is full", Windows Sandbox (`shell.wsb`) | the taskbar stays 60 px and overflows into its `...` button; the clock marble goes round in the last 45 px beside the tray, and is back with its text when the windows close | 2026-12-05 |
+| Real dock 3 h after start, 0.1.0-dev.7, eight marbles and three custom ones | 100 to 114 ms CPU per minute; 20.6 MB private bytes (peak 26.1), 15.6 MB private working set, 7.7 MB GPU committed, all WARP | 2026-12-07 |
+
+### Cost per marble
+
+`bench/bench.ps1`, two runs on 2026-12-07 at `eca9e29`. A test dock shows one marble at a time, warms up 20 s and is measured for 60 s. CPU is the process's cycles at 4.2 GHz; wakeups are context switches of threads alive at a 1 s sample, second run only. The plain dock shows the Simulator marble, which never changes.
+
+| Marble | CPU, ms per minute | Wakeups per minute | Private bytes |
+|---|---|---|---|
+| Plain dock | 1.7 to 3.8 | 53 to 60 | 10.4 MB |
+| Clocks, three cities | 123 to 125 | 1,790 | 11.1 MB |
+| Markets, BTC and EUR/BRL | 25 to 41 | 1,417 | 11.5 to 12.3 MB |
+| Now playing, Slack holding the mic | 10 to 22 | 1,471 | 11.1 MB |
+| Calendar, no Google account | 4 to 12 | 239 | 10.1 to 11.0 MB |
+| Feedback | 1.8 to 7.6 | 611 | 9.6 to 9.9 MB |
+| Claude Code, no session | 1.8 to 3.8 | 129 | 9.2 to 9.9 MB |
+| Weather, animated badge | 2.2 | 79 | 11.7 MB |
+| Codex and Antigravity, not running, so hidden | 0.6 to 4.5 | 10 to 183 | 6.3 MB |
+
+| All eight marbles | CPU, ms per minute | Wakeups per minute | Private bytes |
+|---|---|---|---|
+| Awake | 199 to 255 | 6,153 | 13.8 to 14.2 MB |
+| Economy mode, the game behind | 7 to 44 | 845 | 13.7 to 14.1 MB |
+| The game in front | 3.1 to 5.4 | 161 | 13.8 to 14.1 MB |
+| First 30 s after the game closes | 151 to 158 | 1,975 | 14.2 MB |
+
+- Clocks redraws its text on WARP at every 5 s swap: about 10 ms and 150 wakeups a swap, half or more of the awake dock. Economy mode stops the swap, which is most of its saving; Now playing's audio events still run in it (the 44 ms of the second run).
+- A Claude Code session working, a tool call every 5 s: 16 to 20 ms per minute. Finished, showing "done": 6 to 18.
+- One weather card open (rise, 6 s linger, sink): 129 to 138 ms CPU. Private bytes peak at 22 to 23 MB and settle 4 to 5 MB above where they were.
 
 ## Gotchas
 

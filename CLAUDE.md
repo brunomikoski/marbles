@@ -11,6 +11,7 @@ Run these from `spike/`.
 - Before every commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. CI runs the same, but only on pull requests and by hand (`gh workflow run CI`), so on a straight push to `main` your local run is the only check.
 - Before a release, on a Windows desktop: `cargo test --release -- --include-ignored`. It starts test docks beside the real one and spends one short turn each of the real Claude Code, Codex and Antigravity CLIs, so all three must be installed and signed in.
 - Drive a running dock: `./target/release/marbles-cli.exe help`. Fake any marble state at `http://127.0.0.1:47821/panel`.
+- Benchmark, about 30 minutes: `pwsh bench/bench.ps1` (`-Exe` for another build, `-Parts`, `-Marbles` for less). It runs test docks beside the real one, one marble at a time, then all of them awake, in economy mode and behind a game, and covers the main screen twice with a stand-in game. JSON lines land beside the exe; compare with `NOTES.md`, "Cost per marble".
 
 From `server/`: `npm test` and `npm run check`. Scripts and deploy steps are in `server/README.md`.
 
