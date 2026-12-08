@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, ShowWindow, HWND_TOP
 use windows::UI::Color;
 use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionColorBrush, CompositionObject, CompositionRoundedRectangleGeometry, CompositionSpriteShape,
-    CompositionStrokeCap, Compositor, ContainerVisual, ShapeVisual, SpriteVisual,
+    CompositionStrokeCap, Compositor, ContainerVisual, InsetClip, ShapeVisual, SpriteVisual,
 };
 use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
@@ -131,6 +131,12 @@ const LANE_LABEL: f32 = 15.0;
 const LANE_FOOT: f32 = 6.0;
 const LANE_MIN_WIDTH: f32 = 300.0;
 const LANE_LATER: f32 = 0.42;
+const LANE_SHOW_MS: u32 = 120;
+const LANE_OPEN_MS: u32 = 300;
+const LANE_SWEEP_MS: u32 = 640;
+const LANE_FADE_MS: u32 = 220;
+const LANE_POP_MS: u32 = 360;
+const LANE_POP: f32 = 0.4;
 const HOUR_S: i64 = 3600;
 const NAV_BOX: f32 = 28.0;
 const NAV_REACH: f32 = 10.0;
@@ -547,6 +553,13 @@ struct PlannedSlot {
     key: String,
 }
 
+struct Unroll {
+    clip: InsetClip,
+    reach: f32,
+    marks: Vec<(SpriteVisual, f32)>,
+    now: ShapeVisual,
+}
+
 struct PlannedAgenda {
     days: Vec<PlannedAllDay>,
     lane: Option<PlannedLane>,
@@ -668,6 +681,7 @@ pub struct Card {
     sparks: Vec<(String, Vec<f32>)>,
     held: Option<Held>,
     art: RefCell<KnownArt>,
+    lanes: RefCell<Vec<Unroll>>,
     hot: Option<usize>,
     hot_button: Option<usize>,
     hot_gear: bool,
@@ -707,6 +721,7 @@ impl Card {
             sparks: Vec::new(),
             held: None,
             art: RefCell::new(None),
+            lanes: RefCell::new(Vec::new()),
             hot: None,
             hot_button: None,
             hot_gear: false,
@@ -756,6 +771,7 @@ impl Card {
         self.sparks.clear();
         self.held = None;
         self.art.replace(None);
+        self.lanes.borrow_mut().clear();
         self.hot = None;
         self.hot_button = None;
         self.hot_gear = false;
@@ -792,6 +808,7 @@ impl Card {
         self.clock = None;
         self.counters.clear();
         self.sparks.clear();
+        self.lanes.borrow_mut().clear();
         self.held = None;
         self.hot = None;
         self.hot_button = None;
@@ -821,6 +838,8 @@ impl Card {
             return Ok(());
         }
         let sheet = self.comp.CreateContainerVisual()?;
+        let laned = !self.lanes.borrow().is_empty();
+        self.lanes.borrow_mut().clear();
         let mut spots = Vec::new();
         let mut buttons = Vec::new();
         let mut gear = None;
@@ -852,6 +871,9 @@ impl Card {
         }
         self.dress_field()?;
         self.saw();
+        if self.open && !laned {
+            self.unroll(LANE_SHOW_MS)?;
+        }
         Ok(())
     }
 
@@ -941,6 +963,7 @@ impl Card {
         self.install(sheet, Vec::new(), Vec::new(), None, None, Vector2::new(width, height))?;
         self.clock = None;
         self.sparks.clear();
+        self.lanes.borrow_mut().clear();
         self.content = None;
         Ok(())
     }
@@ -1360,18 +1383,17 @@ impl Card {
         let mid = top + (LANE_TOP * s).round() + dot / 2.0;
         let track_top = (mid - track_h / 2.0).round();
         let round = track_h / 2.0;
-        self.plate(body, Vector2::new(left, track_top), Vector2::new(span, track_h), round, p.bar_track, None)?;
         let tick_top = track_top + track_h + hair;
         let tick_h = (LANE_TICK * s).round();
         let label_top = tick_top + tick_h + (LANE_LABEL_GAP * s).round();
-        let mut bottom = mid + dot / 2.0;
-        for (at, line) in &lane.hours {
-            let x = (left + span * at - hair / 2.0).round();
-            self.plate(body, Vector2::new(x, tick_top), Vector2::new(hair, tick_h), 0.0, color(p.ink3), None)?;
-            let label = (x - line.width / 2.0).clamp(pad, width - pad - line.width);
-            self.put(body, line, label, label_top)?;
-            bottom = bottom.max(label_top + line.height);
-        }
+        let labels = lane.hours.iter().map(|(_, line)| line.height).fold(0.0, f32::max);
+        let bottom = (mid + dot / 2.0).max(label_top + labels);
+        let sweep = self.comp.CreateContainerVisual()?;
+        sweep.SetSize(Vector2::new(width, bottom))?;
+        let clip = self.comp.CreateInsetClip()?;
+        sweep.SetClip(&clip)?;
+        body.Children()?.InsertAtTop(&sweep)?;
+        self.plate(&sweep, Vector2::new(left, track_top), Vector2::new(span, track_h), round, p.bar_track, None)?;
         let later = Color { A: (p.bar_fill.A as f32 * LANE_LATER).round() as u8, ..p.bar_fill };
         let order = lane.busy.iter().filter(|busy| !busy.next).chain(lane.busy.iter().filter(|busy| busy.next));
         for busy in order {
@@ -1381,10 +1403,51 @@ impl Card {
             };
             let x = left + span * busy.from;
             let w = (span * (busy.to - busy.from)).max(track_h);
-            self.plate(body, Vector2::new(x, track_top), Vector2::new(w, track_h), round, fill, None)?;
+            self.plate(&sweep, Vector2::new(x, track_top), Vector2::new(w, track_h), round, fill, None)?;
         }
-        self.plate(body, Vector2::new(left - dot / 2.0, (mid - dot / 2.0).round()), Vector2::new(dot, dot), dot / 2.0, color(p.ink), None)?;
+        let mut marks = Vec::new();
+        for (at, line) in &lane.hours {
+            let x = (left + span * at - hair / 2.0).round();
+            self.plate(&sweep, Vector2::new(x, tick_top), Vector2::new(hair, tick_h), 0.0, color(p.ink3), None)?;
+            let mark = self.sprite(body, line, (x - line.width / 2.0).clamp(pad, width - pad - line.width), label_top)?;
+            marks.push((mark, at * span / (width - left)));
+        }
+        let (now, _) = self.plate(
+            body,
+            Vector2::new(left - dot / 2.0, (mid - dot / 2.0).round()),
+            Vector2::new(dot, dot),
+            dot / 2.0,
+            color(p.ink),
+            None,
+        )?;
+        self.lanes.borrow_mut().push(Unroll { clip, reach: width - left, marks, now });
         Ok(bottom + (LANE_FOOT * s).round())
+    }
+
+    fn unroll(&self, delay: u32) -> Result<()> {
+        let lanes = self.lanes.borrow();
+        if lanes.is_empty() {
+            return Ok(());
+        }
+        let ease = self.comp.CreateCubicBezierEasingFunction(Vector2::new(0.33, 1.0), Vector2::new(0.68, 1.0))?;
+        for lane in lanes.iter() {
+            lane.clip.SetRightInset(lane.reach)?;
+            let wipe = self.comp.CreateScalarKeyFrameAnimation()?;
+            wipe.InsertKeyFrameWithEasingFunction(1.0, 0.0, &ease)?;
+            wipe.SetDuration(ms(LANE_SWEEP_MS))?;
+            wipe.SetDelayTime(ms(delay))?;
+            lane.clip.cast::<CompositionObject>()?.StartAnimation(h!("RightInset"), &wipe)?;
+            for (mark, at) in &lane.marks {
+                mark.SetOpacity(0.0)?;
+                let shown = delay + (LANE_SWEEP_MS as f32 * reached(*at)) as u32;
+                self.motion.fade(&mark.cast()?, 1.0, LANE_FADE_MS, shown)?;
+            }
+            let now: CompositionObject = lane.now.cast()?;
+            lane.now.SetScale(Vector3::new(LANE_POP, LANE_POP, 1.0))?;
+            self.motion.glide(&now, h!("Scale.X"), 1.0, LANE_POP_MS, delay)?;
+            self.motion.glide(&now, h!("Scale.Y"), 1.0, LANE_POP_MS, delay)?;
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2482,6 +2545,7 @@ impl Card {
     }
 
     pub fn open_at(&mut self, rect: RECT) -> Result<()> {
+        let fresh = !self.open;
         self.open = true;
         unsafe {
             SetWindowPos(
@@ -2492,8 +2556,12 @@ impl Card {
                 rect.right - rect.left,
                 rect.bottom - rect.top,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            )
+            )?
+        };
+        if !fresh {
+            return Ok(());
         }
+        self.unroll(LANE_OPEN_MS)
     }
 
     pub fn close(&mut self) {
@@ -3542,11 +3610,16 @@ impl Card {
     }
 
     fn put(&self, sheet: &ContainerVisual, line: &draw::Line, x: f32, y: f32) -> Result<()> {
+        self.sprite(sheet, line, x, y).map(|_| ())
+    }
+
+    fn sprite(&self, sheet: &ContainerVisual, line: &draw::Line, x: f32, y: f32) -> Result<SpriteVisual> {
         let sprite = self.comp.CreateSpriteVisual()?;
         sprite.SetBrush(&self.comp.CreateSurfaceBrushWithSurface(&line.surface)?)?;
         sprite.SetSize(Vector2::new(line.width, line.height))?;
         sprite.SetOffset(Vector3::new(x.round(), y.round(), 0.0))?;
-        sheet.Children()?.InsertAtTop(&sprite)
+        sheet.Children()?.InsertAtTop(&sprite)?;
+        Ok(sprite)
     }
 
     fn rule(&self, sheet: &ContainerVisual, left: f32, top: f32, width: f32) -> Result<()> {
@@ -3704,6 +3777,10 @@ fn busy(spans: &[(i64, i64)], now: i64, window: i64) -> Vec<Busy> {
         busy.push(Busy { from: at(start), to: at(end), next });
     }
     busy
+}
+
+fn reached(at: f32) -> f32 {
+    1.0 - (1.0 - at.clamp(0.0, 1.0)).cbrt()
 }
 
 fn hours_ahead(into_hour: i64, window: i64) -> Vec<i64> {
@@ -4187,6 +4264,14 @@ mod tests {
         assert_eq!(lane[1], Busy { from: 0.0, to: 900.0 / window as f32, next: true });
         assert!(!lane[2].next, "only one meeting is the next one");
         assert!(busy(&[], now, window).is_empty());
+    }
+
+    #[test]
+    fn an_hour_label_shows_when_the_wipe_reaches_it() {
+        assert_eq!(reached(0.0), 0.0);
+        assert_eq!(reached(1.0), 1.0);
+        assert!((reached(0.875) - 0.5).abs() < 1e-6, "the wipe eases out, so it reaches seven eighths at half its time");
+        assert!(reached(0.3) < 0.3, "an ease-out wipe passes each mark early");
     }
 
     #[test]
