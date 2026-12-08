@@ -13,16 +13,18 @@ use windows::UI::Composition::{
 };
 use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
+use crate::clock::epoch;
 use crate::draw::{self, Painter, Rgba, Symbol};
 use crate::glass::{argb, color, ms, Motion, Shared};
 use crate::icon::Icon;
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{
     Ask, BarList, Cell, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome, Pager, Part, Player, Sample, Section, SeriesStyle, Sky,
-    Slot, Strip, Tile, Timeline, Tone, WeatherCard,
+    Slot, Strip, Tile, Timeline, Tone, WeatherCard, AGENDA_WINDOW,
 };
 use crate::tally::{self, Digits};
 use crate::weather_art;
+use crate::zone;
 
 const MIN_WIDTH: f32 = 280.0;
 const ASK_WIDTH: f32 = 360.0;
@@ -115,6 +117,21 @@ const CROSS: [[(f32, f32); 2]; 2] = [[(10.5, 10.5), (19.5, 19.5)], [(19.5, 10.5)
 const DRAW_MS: [(u32, u32); 2] = [(90, 160), (170, 250)];
 const AGENDA_ROW: f32 = 30.0;
 const AGENDA_GAP: f32 = 12.0;
+const DAY_ROW: f32 = 34.0;
+const DAY_CHIP_H: f32 = 24.0;
+const DAY_CHIP_PAD: f32 = 10.0;
+const DAY_CHIP_GAP: f32 = 6.0;
+const DAY_CHIPS_WIDTH: f32 = 360.0;
+const LANE_TOP: f32 = 8.0;
+const LANE_H: f32 = 6.0;
+const LANE_NOW: f32 = 10.0;
+const LANE_TICK: f32 = 4.0;
+const LANE_LABEL_GAP: f32 = 3.0;
+const LANE_LABEL: f32 = 15.0;
+const LANE_FOOT: f32 = 6.0;
+const LANE_MIN_WIDTH: f32 = 300.0;
+const LANE_LATER: f32 = 0.42;
+const HOUR_S: i64 = 3600;
 const NAV_BOX: f32 = 28.0;
 const NAV_REACH: f32 = 10.0;
 const NOTICE_WIDTH: f32 = 300.0;
@@ -530,6 +547,30 @@ struct PlannedSlot {
     key: String,
 }
 
+struct PlannedAgenda {
+    days: Vec<PlannedAllDay>,
+    lane: Option<PlannedLane>,
+    slots: Vec<PlannedSlot>,
+    more: Option<draw::Line>,
+}
+
+struct PlannedAllDay {
+    line: draw::Line,
+    key: String,
+}
+
+struct PlannedLane {
+    busy: Vec<Busy>,
+    hours: Vec<(f32, draw::Line)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Busy {
+    from: f32,
+    to: f32,
+    next: bool,
+}
+
 struct PlannedPlayer {
     player: Player,
     art: Option<draw::Line>,
@@ -595,7 +636,7 @@ enum Block {
     Hero(Box<PlannedHero>),
     Weather(Box<PlannedWeather>),
     Rows(Vec<Planned>),
-    Agenda(Vec<PlannedSlot>, Option<draw::Line>),
+    Agenda(Box<PlannedAgenda>),
     Bars(PlannedBarList),
     Strip(Box<PlannedStrip>),
     Tiles(Vec<PlannedTile>),
@@ -1080,7 +1121,7 @@ impl Card {
             Block::Hero(planned) => self.hero(body, *planned, y, width, spots, counters, sparks),
             Block::Weather(planned) => self.weather(body, *planned, y, width, spots, counters),
             Block::Rows(rows) => self.rows(body, rows, y, width, spots, buttons),
-            Block::Agenda(slots, more) => self.agenda(body, slots, more, y, width, spots),
+            Block::Agenda(agenda) => self.agenda(body, *agenda, y, width, spots),
             Block::Bars(planned) => self.bars(body, planned, y, width, spots, counters),
             Block::Strip(planned) => self.strip(body, *planned, y, width, spots),
             Block::Tiles(tiles) => self.tiles(body, tiles, y, width, spots, counters),
@@ -1242,22 +1283,21 @@ impl Card {
         Ok(top + row_h)
     }
 
-    fn agenda(
-        &self,
-        body: &ContainerVisual,
-        slots: Vec<PlannedSlot>,
-        more: Option<draw::Line>,
-        top: f32,
-        width: f32,
-        spots: &mut Vec<Spot>,
-    ) -> Result<f32> {
+    fn agenda(&self, body: &ContainerVisual, agenda: PlannedAgenda, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
         let s = self.scale;
         let pad = (PAD * s).round();
         let inset = (INSET * s).round();
         let line_h = self.painter.line_height();
         let row_h = (AGENDA_ROW * s).round();
-        let name_left = pad + slots.iter().map(|slot| slot.when.width).fold(0.0, f32::max) + (AGENDA_GAP * s).round();
+        let PlannedAgenda { days, lane, slots, more } = agenda;
         let mut y = top;
+        if !days.is_empty() {
+            y = self.days(body, days, y, width, spots)?;
+        }
+        if let Some(lane) = &lane {
+            y = self.lane(body, lane, y, width)?;
+        }
+        let name_left = pad + slots.iter().map(|slot| slot.when.width).fold(0.0, f32::max) + (AGENDA_GAP * s).round();
         for slot in slots {
             let line_y = (y + (row_h - line_h) / 2.0).round();
             self.put(body, &slot.when, pad, line_y)?;
@@ -1273,6 +1313,78 @@ impl Card {
             y += row_h;
         }
         Ok(y)
+    }
+
+    fn days(&self, body: &ContainerVisual, days: Vec<PlannedAllDay>, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let pad = (PAD * s).round();
+        let chip_h = (DAY_CHIP_H * s).round();
+        let chip_pad = (DAY_CHIP_PAD * s).round();
+        let gap = (DAY_CHIP_GAP * s).round();
+        let row_h = (DAY_ROW * s).round();
+        let line_h = self.painter.line_height();
+        let more = |count: usize| self.painter.line(&[draw::Item::Text { text: format!("+{count}"), bold: false, color: p.ink2 }], line_h);
+        let widths: Vec<f32> = days.iter().map(|day| day.line.width + chip_pad * 2.0).collect();
+        let room = width - pad * 2.0;
+        let shown = fitting(&widths, gap, room, more(days.len())?.width + chip_pad * 2.0);
+        let hidden = days.len() - shown;
+        let chip_top = (top + (row_h - chip_h) / 2.0).round();
+        let mut x = pad;
+        let chip = |line: &draw::Line, x: f32, w: f32| -> Result<()> {
+            self.plate(body, Vector2::new(x, chip_top), Vector2::new(w, chip_h), chip_h / 2.0, p.well, Some(p.well_edge))?;
+            self.put(body, line, x + chip_pad, chip_top + ((chip_h - line.height) / 2.0).round())
+        };
+        for (day, w) in days.into_iter().zip(widths).take(shown) {
+            let w = w.min(room);
+            chip(&day.line, x, w)?;
+            spots.push(Spot { left: x, top: chip_top, width: w, height: chip_h, hit: Some(Hit::Open(day.key)) });
+            x += w + gap;
+        }
+        if hidden > 0 {
+            let line = more(hidden)?;
+            chip(&line, x, line.width + chip_pad * 2.0)?;
+        }
+        Ok(top + row_h)
+    }
+
+    fn lane(&self, body: &ContainerVisual, lane: &PlannedLane, top: f32, width: f32) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let pad = (PAD * s).round();
+        let track_h = (LANE_H * s).round().max(2.0);
+        let dot = (LANE_NOW * s).round();
+        let hair = s.max(1.0).round();
+        let left = pad + dot / 2.0;
+        let span = width - pad - left;
+        let mid = top + (LANE_TOP * s).round() + dot / 2.0;
+        let track_top = (mid - track_h / 2.0).round();
+        let round = track_h / 2.0;
+        self.plate(body, Vector2::new(left, track_top), Vector2::new(span, track_h), round, p.bar_track, None)?;
+        let tick_top = track_top + track_h + hair;
+        let tick_h = (LANE_TICK * s).round();
+        let label_top = tick_top + tick_h + (LANE_LABEL_GAP * s).round();
+        let mut bottom = mid + dot / 2.0;
+        for (at, line) in &lane.hours {
+            let x = (left + span * at - hair / 2.0).round();
+            self.plate(body, Vector2::new(x, tick_top), Vector2::new(hair, tick_h), 0.0, color(p.ink3), None)?;
+            let label = (x - line.width / 2.0).clamp(pad, width - pad - line.width);
+            self.put(body, line, label, label_top)?;
+            bottom = bottom.max(label_top + line.height);
+        }
+        let later = Color { A: (p.bar_fill.A as f32 * LANE_LATER).round() as u8, ..p.bar_fill };
+        let order = lane.busy.iter().filter(|busy| !busy.next).chain(lane.busy.iter().filter(|busy| busy.next));
+        for busy in order {
+            let fill = match busy.next {
+                true => p.bar_fill,
+                false => later,
+            };
+            let x = left + span * busy.from;
+            let w = (span * (busy.to - busy.from)).max(track_h);
+            self.plate(body, Vector2::new(x, track_top), Vector2::new(w, track_h), round, fill, None)?;
+        }
+        self.plate(body, Vector2::new(left - dot / 2.0, (mid - dot / 2.0).round()), Vector2::new(dot, dot), dot / 2.0, color(p.ink), None)?;
+        Ok(bottom + (LANE_FOOT * s).round())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1636,12 +1748,18 @@ impl Card {
                 }
                 width
             }
-            Block::Agenda(slots, more) => {
-                let when = slots.iter().map(|slot| slot.when.width).fold(0.0, f32::max);
+            Block::Agenda(agenda) => {
+                let when = agenda.slots.iter().map(|slot| slot.when.width).fold(0.0, f32::max);
                 let note = |slot: &PlannedSlot| slot.note.as_ref().map_or(0.0, |note| note.width + (GUTTER * s).round());
-                let rest = slots.iter().map(|slot| slot.name.width + note(slot)).fold(0.0, f32::max);
-                let rows = pad * 2.0 + when + (AGENDA_GAP * s).round() + rest;
-                rows.max(pad * 2.0 + more.as_ref().map_or(0.0, |more| more.width))
+                let rest = agenda.slots.iter().map(|slot| slot.name.width + note(slot)).fold(0.0, f32::max);
+                let mut width = pad * 2.0 + when + (AGENDA_GAP * s).round() + rest;
+                width = width.max(pad * 2.0 + agenda.more.as_ref().map_or(0.0, |more| more.width));
+                if agenda.lane.is_some() {
+                    width = width.max((LANE_MIN_WIDTH * s).round());
+                }
+                let chip = |day: &PlannedAllDay| day.line.width + (DAY_CHIP_PAD * s).round() * 2.0 + (DAY_CHIP_GAP * s).round();
+                let chips = agenda.days.iter().map(chip).sum::<f32>();
+                width.max(pad * 2.0 + chips.min((DAY_CHIPS_WIDTH * s).round()))
             }
             Block::Bars(bars) => {
                 let col_gap = (BAR_COL_GAP * s).round();
@@ -3008,8 +3126,14 @@ impl Card {
     fn plan_agenda(&self, slots: &[Slot], line_h: f32) -> Result<Block> {
         let p = self.palette;
         let text = |text: String, bold: bool, color: Rgba| self.painter.line(&[draw::Item::Text { text, bold, color }], line_h);
+        let mut days = Vec::new();
+        for slot in slots.iter().filter(|slot| slot.all_day) {
+            days.push(PlannedAllDay { line: text(clip(&slot.name, LABEL_LIMIT), false, p.ink2)?, key: slot.key.clone() });
+        }
+        let timed: Vec<&Slot> = slots.iter().filter(|slot| !slot.all_day).collect();
+        let lane = self.plan_lane(&timed)?;
         let mut planned = Vec::new();
-        for slot in slots.iter().take(ROWS) {
+        for slot in timed.iter().take(ROWS) {
             let note_ink = match slot.hot {
                 true => p.ink,
                 false => p.ink2,
@@ -3025,11 +3149,34 @@ impl Card {
                 key: slot.key.clone(),
             });
         }
-        let more = match slots.len() > ROWS {
-            true => Some(text(format!("+{} more", slots.len() - ROWS), false, p.ink3)?),
+        let more = match timed.len() > ROWS {
+            true => Some(text(format!("+{} more", timed.len() - ROWS), false, p.ink3)?),
             false => None,
         };
-        Ok(Block::Agenda(planned, more))
+        Ok(Block::Agenda(Box::new(PlannedAgenda { days, lane, slots: planned, more })))
+    }
+
+    fn plan_lane(&self, timed: &[&Slot]) -> Result<Option<PlannedLane>> {
+        let now = epoch() as i64;
+        let spans: Vec<(i64, i64)> = timed.iter().filter_map(|slot| slot.span).collect();
+        let busy = busy(&spans, now, AGENDA_WINDOW);
+        if busy.is_empty() {
+            return Ok(None);
+        }
+        let Some(wall) = zone::wall(None, now) else {
+            return Ok(None);
+        };
+        let hour24 = zone::hour24();
+        let height = (LANE_LABEL * self.scale).round();
+        let mut hours = Vec::new();
+        for offset in hours_ahead(i64::from(wall.minute * 60 + wall.second), AGENDA_WINDOW) {
+            let Some(at) = zone::wall(None, now + offset) else {
+                continue;
+            };
+            let line = self.painter.line(&[draw::Item::Small(hour_label(at.hour, hour24), self.palette.ink3)], height)?;
+            hours.push((offset as f32 / AGENDA_WINDOW as f32, line));
+        }
+        Ok(Some(PlannedLane { busy, hours }))
     }
 
     fn plan_notes(&self, notes: &[Note], line_h: f32) -> Result<Block> {
@@ -3543,6 +3690,64 @@ fn waiting(waited: Duration) -> String {
     format!("Waiting {}:{:02}", seconds / 60, seconds % 60)
 }
 
+fn busy(spans: &[(i64, i64)], now: i64, window: i64) -> Vec<Busy> {
+    let seen: Vec<(i64, i64)> = spans.iter().copied().filter(|(start, end)| *start < now + window && *end > now).collect();
+    let Some(first) = seen.iter().map(|(start, _)| *start).min() else {
+        return Vec::new();
+    };
+    let at = |time: i64| (time - now).clamp(0, window) as f32 / window as f32;
+    let mut marked = false;
+    let mut busy = Vec::new();
+    for (start, end) in seen {
+        let next = !marked && start == first;
+        marked |= next;
+        busy.push(Busy { from: at(start), to: at(end), next });
+    }
+    busy
+}
+
+fn hours_ahead(into_hour: i64, window: i64) -> Vec<i64> {
+    let mut at = HOUR_S - into_hour.rem_euclid(HOUR_S);
+    let mut hours = Vec::new();
+    while at <= window {
+        hours.push(at);
+        at += HOUR_S;
+    }
+    hours
+}
+
+fn hour_label(hour: u32, hour24: bool) -> String {
+    if hour24 {
+        return format!("{hour:02}:00");
+    }
+    let twelve = match hour % 12 {
+        0 => 12,
+        other => other,
+    };
+    let half = match hour < 12 {
+        true => "AM",
+        false => "PM",
+    };
+    format!("{twelve} {half}")
+}
+
+fn fitting(widths: &[f32], gap: f32, room: f32, more: f32) -> usize {
+    let total = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
+    if total <= room {
+        return widths.len();
+    }
+    let mut used = 0.0;
+    let mut count = 0;
+    for width in widths {
+        if used + width + gap + more > room {
+            break;
+        }
+        used += width + gap;
+        count += 1;
+    }
+    count
+}
+
 fn chip_text(text: &str, color: Rgba) -> draw::Item {
     draw::Item::Text { text: text.to_string(), bold: true, color }
 }
@@ -3731,6 +3936,11 @@ mod tests {
         assert!(guide.contains(&clips), "GUIDELINES.md no longer says \"{clips}\": make the guide match the code");
         let rows = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight"][ROWS];
         assert!(guide.contains(&format!("Shows {rows} agenda lines")), "GUIDELINES.md gives another number of agenda lines than {ROWS}");
+        let hours = AGENDA_WINDOW / HOUR_S;
+        assert!(
+            guide.contains(&format!("the next {hours} hours as a strip")),
+            "GUIDELINES.md gives another agenda strip than {hours} hours"
+        );
     }
 
     fn tokens(doc: &str) -> String {
@@ -3958,6 +4168,42 @@ mod tests {
         let mut seen = Vec::new();
         record_seen(&[], Some(&content), &mut seen);
         assert_eq!(seen, ["sales|hero", "sales|mat", "sales|strip", "sales|t1", "sales|m1"]);
+    }
+
+    #[test]
+    fn the_lane_marks_the_first_meeting_in_the_window_and_leaves_the_rest_off() {
+        let now = 1_000_000;
+        let window = 3 * HOUR_S;
+        let spans = [
+            (now + 2 * HOUR_S, now + 4 * HOUR_S),
+            (now - 600, now + 900),
+            (now + 5 * HOUR_S, now + 6 * HOUR_S),
+            (now - HOUR_S, now - 60),
+            (now - 600, now + 1800),
+        ];
+        let lane = busy(&spans, now, window);
+        assert_eq!(lane.len(), 3, "a meeting that is over or beyond the window stays off the lane");
+        assert_eq!(lane[0], Busy { from: 2.0 / 3.0, to: 1.0, next: false });
+        assert_eq!(lane[1], Busy { from: 0.0, to: 900.0 / window as f32, next: true });
+        assert!(!lane[2].next, "only one meeting is the next one");
+        assert!(busy(&[], now, window).is_empty());
+    }
+
+    #[test]
+    fn hour_marks_fall_on_the_full_hours_ahead() {
+        assert_eq!(hours_ahead(52 * 60, 3 * HOUR_S), [8 * 60, 68 * 60, 128 * 60]);
+        assert_eq!(hours_ahead(0, 3 * HOUR_S), [HOUR_S, 2 * HOUR_S, 3 * HOUR_S]);
+        assert_eq!(hour_label(9, true), "09:00");
+        assert_eq!(hour_label(0, false), "12 AM");
+        assert_eq!(hour_label(13, false), "1 PM");
+    }
+
+    #[test]
+    fn all_day_chips_keep_room_for_the_count_of_the_rest() {
+        assert_eq!(fitting(&[100.0, 60.0], 6.0, 166.0, 30.0), 2, "chips that fit need no count");
+        assert_eq!(fitting(&[100.0, 60.0, 80.0], 6.0, 200.0, 30.0), 1);
+        assert_eq!(fitting(&[100.0, 50.0, 80.0], 6.0, 200.0, 30.0), 2);
+        assert_eq!(fitting(&[], 6.0, 200.0, 30.0), 0);
     }
 
     #[test]

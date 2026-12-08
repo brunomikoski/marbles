@@ -10,7 +10,9 @@ use crate::fetch::{self, Fetch};
 use crate::inbox::Reply;
 use crate::secure;
 use crate::settings::{self, Choice, Field, Kind};
-use crate::status::{Action, Ask, Command, Glyph, Integration, Item, Notice, Outcome, Pager, Part, Section, Slot, Status, Tone};
+use crate::status::{
+    Action, Ask, Command, Glyph, Integration, Item, Notice, Outcome, Pager, Part, Section, Slot, Status, Tone, AGENDA_WINDOW,
+};
 use crate::zone::{self, civil_from_days, days_from_civil, weekday};
 
 const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
@@ -22,7 +24,6 @@ const SOON: i64 = 15 * 60;
 const HOT: i64 = 5 * 60;
 const LATE: i64 = 60;
 const HOUR: i64 = 3600;
-const WINDOW: i64 = 3 * HOUR;
 const MINUTE: i64 = 60;
 const BACK: i64 = 30;
 const FORWARD: i64 = 90;
@@ -426,7 +427,7 @@ impl Calendar {
             return Vec::new();
         };
         let left = self.near.iter().filter(|event| event.start < to && event.over() > from && event.over() > now).collect();
-        ranked(left, now + WINDOW)
+        ranked(left, now + AGENDA_WINDOW)
     }
 
     fn next(&self, now: i64) -> Option<&Event> {
@@ -573,7 +574,11 @@ impl Calendar {
                 false => self.time(event.start),
             };
             let (note, hot) = self.note(event, now);
-            Slot { key: format!("ev-{at}"), when, name: event.name.clone(), note, hot }
+            let span = match event.all_day {
+                true => None,
+                false => Some((event.start, event.over())),
+            };
+            Slot { key: format!("ev-{at}"), when, name: event.name.clone(), note, hot, all_day: event.all_day, span }
         };
         self.listed(now).iter().enumerate().map(slot).collect()
     }
@@ -1150,27 +1155,7 @@ fn google_stamp(value: &Value) -> Option<Stamp> {
         let (year, month, day) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
         return Some(Stamp { year: year as i32, month, day, time: None, zone: Zone::Floating });
     }
-    let text = value["dateTime"].as_str()?;
-    let (date, time) = text.split_once('T')?;
-    let mut parts = date.splitn(3, '-').map(str::parse::<u32>);
-    let (year, month, day) = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
-    let clock = time.get(..8)?;
-    let mut fields = clock.splitn(3, ':').map(str::parse::<i64>);
-    let (hour, minute, second) = (fields.next()?.ok()?, fields.next()?.ok()?, fields.next()?.ok()?);
-    let rest = time[8..].trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
-    let offset = match rest {
-        "" | "Z" => 0,
-        _ => {
-            let sign = match rest.as_bytes()[0] {
-                b'+' => 1,
-                b'-' => -1,
-                _ => return None,
-            };
-            let (hours, minutes) = rest[1..].split_once(':')?;
-            sign * (hours.parse::<i64>().ok()? * HOUR + minutes.parse::<i64>().ok()? * MINUTE)
-        }
-    };
-    let at = days_from_civil(year as i32, month, day) * DAY + hour * HOUR + minute * MINUTE + second - offset;
+    let at = zone::instant(value["dateTime"].as_str()?)?;
     let (year, month, day) = civil_from_days(at.div_euclid(DAY));
     let clock = at.rem_euclid(DAY);
     let time = Some(((clock / HOUR) as u32, (clock % HOUR / MINUTE) as u32, (clock % MINUTE) as u32));

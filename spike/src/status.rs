@@ -12,6 +12,7 @@ use crate::process;
 use crate::settings::Field;
 
 pub const TEXT_LIMIT: usize = 18;
+pub const AGENDA_WINDOW: i64 = 3 * 3600;
 pub const ROOMY_LIMIT: usize = 22;
 const MAX_PARTS: usize = 4;
 const MAX_TEXTS: usize = 2;
@@ -154,13 +155,15 @@ pub struct Meter {
     pub note: String,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Slot {
     pub key: String,
     pub when: String,
     pub name: String,
     pub note: String,
     pub hot: bool,
+    pub all_day: bool,
+    pub span: Option<(i64, i64)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

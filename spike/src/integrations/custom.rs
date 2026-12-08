@@ -13,6 +13,7 @@ use crate::status::{
     Action, BarList, BarRow, Cell, Glyph, Hero, Integration, Item, Meter, Note, Notice, Pager, Part, Section, SeriesStyle, Slot, Status,
     Strip, Tile, Tone, LINGER, MAX_SEGMENTS, TEXT_LIMIT,
 };
+use crate::zone;
 
 const PREFIX: &str = "island/";
 const WHITE: Rgba = Rgba(1.0, 1.0, 1.0, 0.92);
@@ -67,7 +68,7 @@ const PAGE_LIMIT: usize = 12;
 const NOTE_FIELDS: [&str; 4] = ["key", "text", "heading", "open"];
 const NOTE_LIMIT: usize = 8;
 const AGENDA_LIMIT: usize = 32;
-const AGENDA_FIELDS: [&str; 6] = ["key", "when", "name", "note", "hot", "open"];
+const AGENDA_FIELDS: [&str; 9] = ["key", "when", "name", "note", "hot", "all_day", "start", "end", "open"];
 const TILE_LIMIT: usize = 6;
 const TILE_FIELDS: [&str; 6] = ["key", "label", "value", "note", "tone", "open"];
 const NOTICE_FIELDS: [&str; 5] = ["key", "name", "chip", "text", "open"];
@@ -1072,8 +1073,36 @@ fn slot(index: usize, value: &Value) -> Result<(Slot, Action), String> {
         Some(value) => value.as_bool().ok_or_else(|| format!("{place}: hot must be true or false"))?,
         None => false,
     };
+    let all_day = match map.get("all_day") {
+        Some(value) => value.as_bool().ok_or_else(|| format!("{place}: all_day must be true or false"))?,
+        None => false,
+    };
+    let span = span(map, &place)?;
+    if all_day && span.is_some() {
+        return Err(format!("{place}: an all_day line takes no start or end"));
+    }
     let action = action(map, &place)?;
-    Ok((Slot { key, when, name, note, hot }, action))
+    Ok((Slot { key, when, name, note, hot, all_day, span }, action))
+}
+
+fn span(map: &Map<String, Value>, place: &str) -> Result<Option<(i64, i64)>, String> {
+    let at = |name: &str| -> Result<Option<i64>, String> {
+        let Some(value) = map.get(name) else {
+            return Ok(None);
+        };
+        let example = "2026-12-08T15:00:00-03:00";
+        let text = value.as_str().ok_or_else(|| format!("{place}: {name} must be a time with its offset, such as \"{example}\""))?;
+        zone::instant(text).map(Some).ok_or_else(|| format!("{place}: {name} must be a time with its offset, such as \"{example}\""))
+    };
+    let (start, end) = match (at("start")?, at("end")?) {
+        (None, None) => return Ok(None),
+        (Some(start), Some(end)) => (start, end),
+        _ => return Err(format!("{place}: start and end come together")),
+    };
+    if end <= start {
+        return Err(format!("{place}: end must come after start"));
+    }
+    Ok(Some((start, end)))
 }
 
 fn tiles(value: Option<&Value>, kind: Kind) -> Result<Vec<(Tile, Action)>, String> {
@@ -2155,7 +2184,17 @@ mod tests {
             panic!("the card shows no agenda");
         };
         assert_eq!(island.sections(now).len(), 1);
-        assert_eq!(slots[0], Slot { key: "standup".into(), when: "14:00".into(), name: "Standup".into(), note: "in 2m".into(), hot: true });
+        assert_eq!(
+            slots[0],
+            Slot {
+                key: "standup".into(),
+                when: "14:00".into(),
+                name: "Standup".into(),
+                note: "in 2m".into(),
+                hot: true,
+                ..Slot::default()
+            }
+        );
         assert_eq!(slots[1].note, "Room 4");
         assert!(!slots[1].hot);
         let notice = island.notice(now).unwrap();
@@ -2264,6 +2303,23 @@ mod tests {
     }
 
     #[test]
+    fn agenda_lines_carry_all_day_and_their_time_span() {
+        let now = Instant::now();
+        let agenda = json!([
+            { "key": "holiday", "when": "all day", "name": "Holiday", "all_day": true },
+            { "key": "standup", "when": "14:00", "name": "Standup", "start": "2026-12-08T14:00:00-03:00", "end": "2026-12-08T14:30:00.000-03:00" },
+        ]);
+        let island = island(day(json!({ "agenda": agenda })), now);
+        let Section::Agenda(slots) = &island.sections(now)[0] else {
+            panic!("the card shows no agenda");
+        };
+        let five = zone::days_from_civil(2026, 12, 8) * 86_400 + 17 * 3600;
+        assert!(slots[0].all_day);
+        assert_eq!(slots[0].span, None);
+        assert_eq!(slots[1].span, Some((five, five + 1800)));
+    }
+
+    #[test]
     fn agenda_and_notice_rules_refuse_with_plain_words() {
         let line = |extra: Value| {
             let mut slot = json!({ "key": "a", "when": "14:00", "name": "A" });
@@ -2288,6 +2344,11 @@ mod tests {
             (line(json!({ "when": "the fourteenth hour of the day" })), "when is over 18 characters"),
             (line(json!({ "name": " " })), "name must be text"),
             (line(json!({ "hot": "yes" })), "hot must be true or false"),
+            (line(json!({ "all_day": 1 })), "all_day must be true or false"),
+            (line(json!({ "start": "15:00", "end": "16:00" })), "start must be a time with its offset"),
+            (line(json!({ "start": "2026-12-08T15:00:00Z" })), "start and end come together"),
+            (line(json!({ "start": "2026-12-08T15:00:00Z", "end": "2026-12-08T14:00:00Z" })), "end must come after start"),
+            (line(json!({ "all_day": true, "start": "2026-12-08T15:00:00Z", "end": "2026-12-08T16:00:00Z" })), "takes no start or end"),
             (line(json!({ "open": "file:///C:/x" })), "never opens a file"),
             (line(json!({ "key": "a b" })), "may use only"),
             (day(json!({ "notice": [] })), "must be one object"),

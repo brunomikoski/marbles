@@ -427,7 +427,10 @@ fn section(s: &Section) -> Value {
         }),
         Section::Rows(items) => json!({ "rows": items.iter().map(|i| i.key.clone()).collect::<Vec<_>>() }),
         Section::Agenda(slots) => json!({
-            "agenda": slots.iter().map(|s| json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot })).collect::<Vec<_>>()
+            "agenda": slots
+                .iter()
+                .map(|s| json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot, "all_day": s.all_day, "span": s.span }))
+                .collect::<Vec<_>>()
         }),
         Section::Bars(b) => json!({
             "bars": {

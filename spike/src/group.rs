@@ -154,7 +154,11 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
                 slot.key = own(&slot.key);
             }
             if merged {
-                slots.truncate(ROWS_EACH);
+                let mut timed = 0;
+                slots.retain(|slot| {
+                    timed += usize::from(!slot.all_day);
+                    slot.all_day || timed <= ROWS_EACH
+                });
             }
             Section::Agenda(slots)
         }
@@ -792,6 +796,17 @@ mod tests {
         };
         assert_eq!(bars.rows.len(), ROWS_EACH);
         assert_eq!(bars.rows[0].key, "sales|r0");
+    }
+
+    #[test]
+    fn a_merged_agenda_keeps_its_all_day_chips_and_a_few_timed_lines() {
+        let slot = |key: &str, all_day: bool| crate::status::Slot { key: key.into(), all_day, ..Default::default() };
+        let slots = vec![slot("a", false), slot("holiday", true), slot("b", false), slot("c", false), slot("home", true), slot("d", false)];
+        let Section::Agenda(kept) = tidy(Section::Agenda(slots), "calendar", &[], true) else {
+            panic!("an agenda stays an agenda");
+        };
+        let keys: Vec<&str> = kept.iter().map(|slot| slot.key.as_str()).collect();
+        assert_eq!(keys, ["calendar|a", "calendar|holiday", "calendar|b", "calendar|c", "calendar|home"]);
     }
 
     #[test]
