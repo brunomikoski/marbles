@@ -51,7 +51,7 @@ Every change answers to the four pillars in `PRODUCT.md`. Say in the pull reques
 - Back up `~/.claude/settings.json` (`settings.json.bak-smartdock<N>`) before changing Claude Code hooks by hand.
 - Tools that post window messages or read window positions must be per-monitor DPI aware. Use `marbles-cli press` instead of clicking pixels.
 - The release dock has no console. Use `marbles-cli.exe` for output and exit codes.
-- `SMART_DOCK_PORT` moves the inbox and the log file name, so a test dock runs beside the real one. A test dock skips sign-in unless `SMART_DOCK_GATE=1`.
+- `SMART_DOCK_PORT` moves the inbox and the log file name, so a test dock runs beside the real one. A test dock skips sign-in unless `SMART_DOCK_GATE=1`, and a test dock or `marbles-cli setup` with that port never touches Claude Desktop's settings unless `SMART_DOCK_DESKTOP=1`.
 - The Google client secret is built in from `GOOGLE_DESKTOP_CLIENT_SECRET` or the git-ignored `.env.local` (`spike/build.rs`).
 - Several sessions share this checkout. Never switch branches, stash or reset; commit from a private index as `MISTAKES.md` describes.
 

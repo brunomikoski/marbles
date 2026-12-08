@@ -6,7 +6,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use crate::inbox;
-use crate::integrations::agent::{Agents, Tool, BACKGROUND, CONNECT, WAITING};
+use crate::integrations::agent::{Agents, Tool, BACKGROUND, CONNECT, CONNECT_CHAT, WAITING};
 use crate::integrations::{antigravity, claude, codex, connected};
 use crate::status::{Action, Integration, Item, Part, Section, Tone};
 
@@ -82,11 +82,15 @@ impl<S: Script> Run<S> {
     }
 
     fn offer(&self) -> Option<Item> {
+        self.row(CONNECT)
+    }
+
+    fn row(&self, key: &str) -> Option<Item> {
         let rows = self.island.sections(self.now).into_iter().find_map(|section| match section {
             Section::Rows(items) => Some(items),
             _ => None,
         });
-        rows.into_iter().flatten().find(|item| item.key == CONNECT)
+        rows.into_iter().flatten().find(|item| item.key == key)
     }
 
     fn restarted(&self) -> Agents<S::T> {
@@ -371,8 +375,26 @@ fn connects_without_powershell<S: Script>() -> Option<()> {
     Some(())
 }
 
+fn connects_its_chat_app_without_powershell<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    let dir = run.temp.path().join("chat");
+    std::fs::create_dir_all(&dir).ok()?;
+    if S::T::chat_hooked(&dir, PORT)? {
+        return Some(());
+    }
+    run.island.reach_chat(dir.clone(), PORT);
+    let offer = run.row(CONNECT_CHAT).unwrap_or_else(|| panic!("{}: the card offers to connect {}", S::T::TITLE, S::T::CHAT));
+    let ask = offer.ask.unwrap_or_else(|| panic!("{}: the chat offer has a button", S::T::TITLE));
+    assert_eq!(ask.options, [format!("Connect {}", S::T::CHAT)], "{}", S::T::TITLE);
+    let (_, outcome) = run.island.answer(CONNECT_CHAT, 0, run.now);
+    assert!(outcome.is_some_and(|outcome| outcome.good), "{}: the card shows the chat app connected", S::T::TITLE);
+    assert_eq!(S::T::chat_hooked(&dir, PORT), Some(true), "{}", S::T::TITLE);
+    assert!(run.row(CONNECT_CHAT).is_none(), "{}: the chat offer leaves once connected", S::T::TITLE);
+    Some(())
+}
+
 fn gaps<S: Script>() -> Vec<&'static str> {
-    let scenarios: [(&str, Scenario); 22] = [
+    let scenarios: [(&str, Scenario); 23] = [
         ("works then finishes", works_then_finishes::<S>),
         ("background work keeps it busy until it ends", background_work_keeps_it_busy_until_it_ends::<S>),
         ("background work never heard from again lets it rest", background_work_never_heard_from_again_lets_it_rest::<S>),
@@ -398,6 +420,7 @@ fn gaps<S: Script>() -> Vec<&'static str> {
         ("a click opens the session", a_click_opens_the_session::<S>),
         ("a resting click brings the session forward", a_resting_click_brings_the_session_forward::<S>),
         ("connects without PowerShell", connects_without_powershell::<S>),
+        ("connects its chat app without PowerShell", connects_its_chat_app_without_powershell::<S>),
     ];
     scenarios.into_iter().filter(|(_, scenario)| scenario().is_none()).map(|(name, _)| name).collect()
 }
@@ -699,7 +722,8 @@ fn antigravity_matches_claude_code_but_for_its_gaps() {
         [
             "a question is answered from the island",
             "several questions and a multi-select are answered from the island",
-            "a permission is answered from the island"
+            "a permission is answered from the island",
+            "connects its chat app without PowerShell"
         ]
     );
 }
@@ -717,12 +741,13 @@ fn codex_matches_claude_code_but_for_its_gaps() {
             "a question is answered from the island",
             "several questions and a multi-select are answered from the island",
             "a permission is answered from the island",
-            "a failure shows red"
+            "a failure shows red",
+            "connects its chat app without PowerShell"
         ]
     );
 }
 
 #[test]
 fn an_agent_connected_through_the_route_matches_claude_code_but_for_connecting() {
-    assert_eq!(gaps::<RouteScript>(), ["connects without PowerShell"]);
+    assert_eq!(gaps::<RouteScript>(), ["connects without PowerShell", "connects its chat app without PowerShell"]);
 }

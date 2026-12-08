@@ -14,8 +14,6 @@ const SCRIPT_LIMIT: usize = 64;
 const SCRIPTS: [&str; 3] = ["ps1", "cmd", "bat"];
 const BOM: [u8; 3] = [0xef, 0xbb, 0xbf];
 const NAME: &str = "marbles";
-const CONFIG: &str = "claude_desktop_config.json";
-const DEFAULT_PORT: u16 = 47821;
 const RESTART: &str = "Quit Claude Desktop from its icon in the notification area, then open it again to use it.";
 const INSTRUCTIONS: &str = "Marbles shows small live widgets, called marbles or islands, in the empty space of the Windows taskbar. \
 Before you make one, call read_guide with section \"Build an island\", then \"Pick a card shape\". \
@@ -35,36 +33,18 @@ pub fn serve(guide: &str, post: Post) -> Result<String, String> {
     Ok(String::new())
 }
 
-pub fn register(exe: &Path, port: u16) -> String {
-    let Some(appdata) = std::env::var_os("APPDATA") else {
-        return "Claude Desktop: APPDATA is not set, so it was skipped.".into();
-    };
-    register_in(&PathBuf::from(appdata).join("Claude"), exe, port)
-}
-
-fn register_in(dir: &Path, exe: &Path, port: u16) -> String {
-    if !dir.is_dir() {
+pub fn register(port: u16) -> String {
+    let Some(dir) = setup::desktop_folder() else {
         return "Claude Desktop isn't on this PC, so it was skipped.".into();
-    }
-    let saved = setup::rewrite(dir, CONFIG, "Claude Desktop", "Claude Desktop can't make marbles yet", |config| add(config, exe, port));
-    match saved {
+    };
+    match setup::desktop(&dir, port) {
         Err(why) => why,
-        Ok((Saved::Already, _)) => "Claude Desktop: already connected.".into(),
-        Ok((Saved::Fresh, _)) => format!("Claude Desktop: connected, so it can make marbles for you. {RESTART}"),
-        Ok((Saved::Backed(backup), _)) => {
+        Ok(Saved::Already) => "Claude Desktop: already connected.".into(),
+        Ok(Saved::Fresh) => format!("Claude Desktop: connected, so it can make marbles for you. {RESTART}"),
+        Ok(Saved::Backed(backup)) => {
             format!("Claude Desktop: connected, so it can make marbles for you. Your old settings are saved as {backup}. {RESTART}")
         }
     }
-}
-
-fn add(config: &mut Value, exe: &Path, port: u16) -> Option<()> {
-    let servers = config.as_object_mut()?.entry("mcpServers").or_insert_with(|| json!({})).as_object_mut()?;
-    let mut entry = json!({ "command": exe.display().to_string(), "args": ["mcp"] });
-    if port != DEFAULT_PORT {
-        entry["env"] = json!({ "SMART_DOCK_PORT": port.to_string() });
-    }
-    servers.insert(NAME.into(), entry);
-    Some(())
 }
 
 pub fn answer(line: &str, guide: &str, post: Post) -> Option<Value> {
@@ -638,35 +618,5 @@ mod tests {
         drop(posts);
         let (_, failed) = tool(&fake, "island_settings", json!({ "id": "render", "values": ["final"] }));
         assert!(failed);
-    }
-
-    #[test]
-    fn claude_desktop_gets_the_server_and_keeps_its_own() {
-        let temp = folder();
-        let exe = Path::new(r"C:\Users\me\AppData\Local\Marbles\current\marbles-cli.exe");
-        assert!(register_in(&temp.path().join("Claude"), exe, DEFAULT_PORT).contains("isn't on this PC"));
-        let dir = temp.path().join("Claude");
-        std::fs::create_dir(&dir).unwrap();
-        let theirs = json!({ "mcpServers": { "tavily": { "command": "npx" } }, "preferences": { "sidebarMode": "chat" } });
-        std::fs::write(dir.join(CONFIG), theirs.to_string()).unwrap();
-        let said = register_in(&dir, exe, DEFAULT_PORT);
-        assert!(said.contains("connected") && said.contains(".bak-smartdock1"), "{said}");
-        let config: Value = serde_json::from_slice(&std::fs::read(dir.join(CONFIG)).unwrap()).unwrap();
-        assert_eq!(config["mcpServers"]["tavily"], theirs["mcpServers"]["tavily"]);
-        assert_eq!(config["preferences"], theirs["preferences"]);
-        assert_eq!(config["mcpServers"][NAME], json!({ "command": exe.display().to_string(), "args": ["mcp"] }));
-        assert_eq!(register_in(&dir, exe, DEFAULT_PORT), "Claude Desktop: already connected.");
-        register_in(&dir, exe, 47831);
-        let config: Value = serde_json::from_slice(&std::fs::read(dir.join(CONFIG)).unwrap()).unwrap();
-        assert_eq!(config["mcpServers"][NAME]["env"], json!({ "SMART_DOCK_PORT": "47831" }), "a test dock's port goes with it");
-    }
-
-    #[test]
-    fn an_unreadable_claude_desktop_config_is_left_alone() {
-        let temp = folder();
-        std::fs::write(temp.path().join(CONFIG), "{ broken").unwrap();
-        let said = register_in(temp.path(), Path::new("marbles-cli.exe"), DEFAULT_PORT);
-        assert!(said.contains("left as it was"), "{said}");
-        assert_eq!(std::fs::read_to_string(temp.path().join(CONFIG)).unwrap(), "{ broken");
     }
 }

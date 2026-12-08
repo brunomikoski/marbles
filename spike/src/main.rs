@@ -2123,6 +2123,9 @@ fn run() -> Result<()> {
                 }
                 claude.reach(dir, inbox::port());
             }
+            if let Some(dir) = setup::desktop_folder() {
+                claude.reach_chat(dir, inbox::port());
+            }
             let mut antigravity = Antigravity::default();
             if let Some(dir) = antigravity_folder() {
                 antigravity.reach(dir, inbox::port());

@@ -119,7 +119,7 @@ A new island joins the group before the tray when that stretch has room for ever
 
 ### Apps that cannot run commands
 
-An AI app that cannot run commands, such as a chat in the Claude Desktop app, reaches the dock through `marbles-cli mcp`: a local MCP server over stdin and stdout, held to the same rules as the inbox. `marbles-cli setup` adds it to Claude Desktop, which picks it up once it is quit and opened again. Its tools:
+An AI app that cannot run commands, such as a chat in the Claude Desktop app, reaches the dock through `marbles-cli mcp`: a local MCP server over stdin and stdout, held to the same rules as the inbox. `marbles-cli setup`, or Connect Claude Desktop on the Claude marble's card, adds it to Claude Desktop, which picks it up once it is quit and opened again. Its tools:
 
 | Tool | What it does |
 |---|---|

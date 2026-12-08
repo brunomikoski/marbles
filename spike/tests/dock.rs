@@ -119,35 +119,39 @@ fn account_file() -> std::path::PathBuf {
 
 impl Dock {
     fn start() -> Self {
-        Self::launch(true, None, false, None, None, None)
+        Self::launch(true, None, false, None, None, None, false)
     }
 
     fn legacy() -> Self {
-        Self::launch(true, None, false, None, None, Some("none"))
+        Self::launch(true, None, false, None, None, Some("none"), false)
     }
 
     fn again() -> Self {
-        Self::launch(false, None, false, None, None, None)
+        Self::launch(false, None, false, None, None, None, false)
     }
 
     fn updated(from: &str) -> Self {
-        Self::launch(true, Some(from), false, None, None, None)
+        Self::launch(true, Some(from), false, None, None, None, false)
     }
 
     fn signed_out() -> Self {
-        Self::launch(true, None, true, None, None, None)
+        Self::launch(true, None, true, None, None, None, false)
     }
 
     fn laid_out(dock: Value) -> Self {
-        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None, None)
+        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None, None, false)
     }
 
     fn legacy_laid_out(dock: Value) -> Self {
-        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None, Some("none"))
+        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None, Some("none"), false)
+    }
+
+    fn with_desktop(dock: Value) -> Self {
+        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None, None, true)
     }
 
     fn with_claude(dock: Value, claude: &std::path::Path) -> Self {
-        Self::launch(true, None, false, Some(&json!({ "dock": dock })), Some(claude), None)
+        Self::launch(true, None, false, Some(&json!({ "dock": dock })), Some(claude), None, false)
     }
 
     fn launch(
@@ -157,6 +161,7 @@ impl Dock {
         settings: Option<&Value>,
         claude: Option<&std::path::Path>,
         phases: Option<&str>,
+        desktop: bool,
     ) -> Self {
         let turn = ONE_DOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if clean {
@@ -179,6 +184,9 @@ impl Dock {
         command.env("SMART_DOCK_PORT", PORT.as_str()).env("APPDATA", app_data());
         if let Some(phases) = phases {
             command.env("MARBLES_PHASES", phases);
+        }
+        if desktop {
+            command.env("SMART_DOCK_DESKTOP", "1");
         }
         if gate {
             let _ = std::fs::remove_file(account_file());
@@ -3326,4 +3334,40 @@ fn an_app_with_no_shell_makes_and_removes_marbles_through_mcp() {
     assert!(!folder.join("mcp-rate.json").exists());
     dock.wait_for("both marbles gone", |s| island(s, "island/mcp-rate").is_null() && island(s, "island/mcp-job").is_null());
     let _ = std::fs::remove_file(folder.join("mcp-rate.ps1"));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_claude_card_connects_claude_desktop_so_its_chats_can_make_marbles() {
+    let desktop = app_data().join("Claude");
+    let config = desktop.join("claude_desktop_config.json");
+    std::fs::create_dir_all(&desktop).unwrap();
+    let theirs = json!({ "mcpServers": { "tavily": { "command": "npx" } }, "preferences": { "sidebarMode": "chat" } });
+    std::fs::write(&config, theirs.to_string()).unwrap();
+    let backup = desktop.join("claude_desktop_config.json.bak-smartdock1");
+    let _ = std::fs::remove_file(&backup);
+    let dock = Dock::with_desktop(json!({ "lanes": [["claude"]] }));
+    let open: Value = serde_json::from_str(&dock.run(&["card", "open", "claude"]).out).unwrap();
+    assert_eq!(open["sections"][0]["rows"], json!(["claude|connect-chat"]), "{open}");
+    let offer = &open["items"][0];
+    assert_eq!(offer["ask"]["options"], json!(["Connect Claude Desktop"]), "{open}");
+    assert!(offer["ask"]["text"].as_str().unwrap_or_default().contains("backs them up first"), "{open}");
+    assert!(texts_of(&open, "claude").is_empty(), "the marble keeps its logo: {open}");
+    assert!(!backup.exists(), "nothing changes before the click");
+    let pressed: Value = serde_json::from_str(&dock.run(&["press", "claude|connect-chat", "0"]).out).unwrap();
+    assert_eq!(pressed["card"]["result"], "Claude Desktop connected", "{pressed}");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+    assert_eq!(saved["mcpServers"]["tavily"], theirs["mcpServers"]["tavily"]);
+    assert_eq!(saved["preferences"], theirs["preferences"]);
+    let server = &saved["mcpServers"]["marbles"];
+    assert_eq!(server["args"], json!(["mcp"]), "{saved}");
+    assert_eq!(server["command"].as_str().map(std::path::PathBuf::from), Some(std::path::PathBuf::from(env!("CARGO_BIN_EXE_marbles-cli"))));
+    assert_eq!(server["env"]["SMART_DOCK_PORT"], PORT.as_str());
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), theirs.to_string());
+    dock.within("the card to close on its own", Duration::from_secs(5), |s| s["card"]["open"] == false);
+    let reopened: Value = serde_json::from_str(&dock.run(&["card", "open", "claude"]).out).unwrap();
+    assert_eq!(reopened["sections"][0]["rows"], json!([]), "{reopened}");
+    drop(dock);
+    let _ = std::fs::remove_file(&config);
+    let _ = std::fs::remove_file(&backup);
 }

@@ -190,8 +190,7 @@ fn port() -> u16 {
 fn setup() -> Result<String, String> {
     let dir = setup::folder().ok_or("USERPROFILE is not set, so there is no home folder to set up")?;
     let mut lines = setup::claude(&dir, port()).lines();
-    let exe = std::env::current_exe().map_err(|e| format!("couldn't find marbles-cli.exe itself: {e}"))?;
-    lines.push(mcp::register(&exe, port()));
+    lines.push(mcp::register(port()));
     Ok(lines.join("\n"))
 }
 

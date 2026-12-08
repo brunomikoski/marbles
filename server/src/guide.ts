@@ -196,7 +196,7 @@ ${command(prompt)}
 <p class="say" style="margin-top:18px">Not sure what to ask for? Paste this and your AI suggests marbles for your day. The Make it yours marble copies the same kind of sentence.</p>
 ${command(suggest)}
 <p class="say" style="margin-top:18px">Your AI first checks whether a marble you already have can do it. It asks you before it sets up anything that runs on a schedule, and <b>Keep up to date</b> under the marble's gear turns that on or off. A marble your AI refreshes itself uses a little of your AI plan each time it runs.</p>
-<p class="note">Claude Code learns about Marbles when you connect it from the Claude marble. The Claude Desktop app learns when the install line connects it: quit Claude from its icon by the clock and open it again. Installed from the download? Paste the install line too: it's safe to run again. Codex and Antigravity learn from the sentence above, so start with it.</p>
+<p class="note">Claude Code learns about Marbles when you connect it from the Claude marble. The Claude Desktop app learns when the install line connects it, or when you hover the Claude marble and pick <b>Connect Claude Desktop</b>: then quit Claude from its icon by the clock and open it again. Codex and Antigravity learn from the sentence above, so start with it.</p>
 <p class="say" style="margin-top:18px">Use another AI agent, such as OpenCode or Aider? Ask your AI to "connect OpenCode to Marbles". It gets a marble that works like Claude's, as far as the tool reports: working and done for most, and answer buttons on the taskbar when the tool can wait for your answer.</p>
 </div></section>
 

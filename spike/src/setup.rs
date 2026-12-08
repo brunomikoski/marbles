@@ -19,6 +19,9 @@ const VARIABLES: [&str; 4] = ["CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_HOST_SESSIO
 const QUERY: &str =
     "entry={{CLAUDE_CODE_ENTRYPOINT}}&host={{CLAUDE_CODE_HOST_SESSION_ID}}&attended={{CLAUDE_CODE_SESSION_ATTENDED}}&pid={{CLAUDE_PID}}";
 const ABSENT: &str = "Claude Code isn't on this PC yet. Install it, then run this setup again.";
+const DESKTOP_CONFIG: &str = "claude_desktop_config.json";
+const DESKTOP_SERVER: &str = "marbles";
+const DEFAULT_PORT: u16 = 47821;
 const ANTIGRAVITY: &str = "marbles";
 const ANTIGRAVITY_EVENTS: [&str; 6] = ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "PostInvocation", "Stop"];
 const ANTIGRAVITY_PRE_MATCHER: &str =
@@ -80,6 +83,43 @@ pub fn refresh_skill(dir: &Path, port: u16) -> Option<String> {
         return None;
     }
     Some(skill(dir))
+}
+
+pub fn desktop_folder() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("APPDATA")?).join("Claude");
+    if !dir.is_dir() {
+        return None;
+    }
+    if std::env::var_os("SMART_DOCK_PORT").is_none() {
+        return Some(dir);
+    }
+    // A test dock or test run never writes its throwaway port into Claude Desktop's settings unless it asks to.
+    std::env::var_os("SMART_DOCK_DESKTOP").map(|_| dir)
+}
+
+pub fn desktop_missing(dir: &Path, port: u16) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    unhooked(&dir.join(DESKTOP_CONFIG), |config| config["mcpServers"][DESKTOP_SERVER] == desktop_entry(port))
+}
+
+pub fn desktop(dir: &Path, port: u16) -> Result<Saved, String> {
+    let (saved, _) = rewrite(dir, DESKTOP_CONFIG, "Claude Desktop", "Claude Desktop can't make marbles yet", |config| {
+        let servers = config.as_object_mut()?.entry("mcpServers").or_insert_with(|| json!({})).as_object_mut()?;
+        servers.insert(DESKTOP_SERVER.into(), desktop_entry(port));
+        Some(())
+    })?;
+    Ok(saved)
+}
+
+fn desktop_entry(port: u16) -> Value {
+    let cli = std::env::current_exe().map(|exe| exe.with_file_name("marbles-cli.exe")).unwrap_or_else(|_| "marbles-cli.exe".into());
+    let mut entry = json!({ "command": cli.display().to_string(), "args": ["mcp"] });
+    if port != DEFAULT_PORT {
+        entry["env"] = json!({ "SMART_DOCK_PORT": port.to_string() });
+    }
+    entry
 }
 
 pub fn antigravity_folder() -> Option<PathBuf> {
@@ -728,5 +768,39 @@ mod tests {
         std::fs::write(cli.join("settings.json"), r#"{"statusLine":{"command":"my-status"}}"#).unwrap();
         assert!(!antigravity_missing(&dir, PORT), "a user's own statusLine counts as connected");
         assert_eq!(antigravity(&dir, PORT), Ok(Saved::Already));
+    }
+
+    #[test]
+    fn claude_desktop_gets_the_marbles_server_and_keeps_its_own() {
+        let temp = home();
+        assert!(!desktop_missing(&temp.path().join("Claude"), PORT), "no Claude Desktop, nothing to connect");
+        let dir = temp.path().join("Claude");
+        std::fs::create_dir(&dir).unwrap();
+        assert!(desktop_missing(&dir, PORT), "a Claude Desktop that never saved its settings is not connected yet");
+        let theirs = json!({ "mcpServers": { "tavily": { "command": "npx" } }, "preferences": { "sidebarMode": "chat" } });
+        std::fs::write(dir.join(DESKTOP_CONFIG), theirs.to_string()).unwrap();
+        assert_eq!(desktop(&dir, PORT), Ok(Saved::Backed(format!("{DESKTOP_CONFIG}.bak-smartdock1"))));
+        assert!(!desktop_missing(&dir, PORT));
+        let config: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(DESKTOP_CONFIG)).unwrap()).unwrap();
+        assert_eq!(config["mcpServers"]["tavily"], theirs["mcpServers"]["tavily"]);
+        assert_eq!(config["preferences"], theirs["preferences"]);
+        assert_eq!(config["mcpServers"][DESKTOP_SERVER]["args"], json!(["mcp"]));
+        assert!(config["mcpServers"][DESKTOP_SERVER]["command"].as_str().unwrap().ends_with("marbles-cli.exe"));
+        assert!(config["mcpServers"][DESKTOP_SERVER].get("env").is_none(), "the real dock's port needs no setting");
+        assert_eq!(desktop(&dir, PORT), Ok(Saved::Already));
+        assert!(desktop_missing(&dir, 47831), "a dock on another port is not connected yet");
+        desktop(&dir, 47831).unwrap();
+        let config: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(DESKTOP_CONFIG)).unwrap()).unwrap();
+        assert_eq!(config["mcpServers"][DESKTOP_SERVER]["env"], json!({ "SMART_DOCK_PORT": "47831" }));
+    }
+
+    #[test]
+    fn an_unreadable_claude_desktop_config_is_left_alone_and_still_offered() {
+        let temp = home();
+        std::fs::write(temp.path().join(DESKTOP_CONFIG), "{ broken").unwrap();
+        assert!(desktop_missing(temp.path(), PORT));
+        let failed = desktop(temp.path(), PORT).unwrap_err();
+        assert!(failed.contains("left as it was"), "{failed}");
+        assert_eq!(std::fs::read_to_string(temp.path().join(DESKTOP_CONFIG)).unwrap(), "{ broken");
     }
 }

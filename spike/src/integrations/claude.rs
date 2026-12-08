@@ -143,6 +143,7 @@ impl Tool for Hooks {
     const SOURCES: &'static [&'static str] = &["CLI", "Desktop", ROUTINE];
     const INK: Rgba = ORANGE;
     const NEEDS_PID: bool = true;
+    const CHAT: &'static str = "Claude Desktop";
 
     fn logo() -> Arc<Icon> {
         LOGO.clone()
@@ -202,6 +203,19 @@ impl Tool for Hooks {
             (Saved::Backed(backup), _) => Ok(format!("Backup saved as {backup}")),
             (Saved::Fresh, _) => Ok("Your sessions show here from now on".into()),
             (Saved::Already, _) => Ok("It was already connected".into()),
+        }
+    }
+
+    fn chat_hooked(dir: &Path, port: u16) -> Option<bool> {
+        Some(!setup::desktop_missing(dir, port))
+    }
+
+    fn hook_chat(dir: &Path, port: u16) -> Result<String, String> {
+        let saved = setup::desktop(dir, port);
+        note!("claude desktop setup from the card: {saved:?}");
+        match saved? {
+            Saved::Already => Ok("It was already connected".into()),
+            _ => Ok("Quit Claude by the clock, then reopen it".into()),
         }
     }
 }

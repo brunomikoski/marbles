@@ -32,6 +32,7 @@ const PASTE_HINT: &str = "Opens the session and sends your answer.";
 const NEXT: &str = "Next";
 const SEND: &str = "Send";
 pub(crate) const CONNECT: &str = "connect";
+pub(crate) const CONNECT_CHAT: &str = "connect-chat";
 
 pub trait Data: Default {
     fn save(&self) -> Value {
@@ -54,6 +55,7 @@ pub trait Tool: Sized {
     const SOURCES: &'static [&'static str];
     const INK: Rgba;
     const NEEDS_PID: bool = false;
+    const CHAT: &'static str = "";
 
     fn logo() -> Arc<Icon>;
     fn hear(agents: &mut Agents<Self>, route: &str, query: &str, input: &Value, reply: Reply, now: Instant);
@@ -78,13 +80,79 @@ pub trait Tool: Sized {
     fn hook(_: &Path, _: u16) -> Result<String, String> {
         Err(format!("Marbles can't connect {} by itself yet.", Self::TITLE))
     }
+
+    fn chat_hooked(_: &Path, _: u16) -> Option<bool> {
+        None
+    }
+
+    fn hook_chat(_: &Path, _: u16) -> Result<String, String> {
+        Err(format!("Marbles can't connect {} by itself yet.", Self::CHAT))
+    }
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 enum Link {
+    #[default]
     Heard,
     Missing,
     Failed(String),
+}
+
+#[derive(Default)]
+struct Door {
+    reach: Option<(PathBuf, u16)>,
+    link: Link,
+}
+
+impl Door {
+    fn recheck(&mut self, hooked: fn(&Path, u16) -> Option<bool>) {
+        let Some((dir, port)) = &self.reach else {
+            return;
+        };
+        if hooked(dir, *port) != Some(false) {
+            self.link = Link::Heard;
+            return;
+        }
+        if self.link == Link::Heard {
+            self.link = Link::Missing;
+        }
+    }
+
+    fn offer(&self, key: &str, mark: Part, missing: impl FnOnce() -> [String; 3]) -> Option<Item> {
+        let [title, text, button] = match &self.link {
+            Link::Heard => return None,
+            Link::Missing => missing(),
+            Link::Failed(why) => ["Couldn't connect".to_string(), why.clone(), "Try again".to_string()],
+        };
+        Some(Item {
+            key: key.into(),
+            status: Status::new(Tone::Calm, vec![mark, Part::Title(title)]),
+            busy: false,
+            source: "",
+            name: String::new(),
+            activity: None,
+            ask: Some(Ask { text, options: vec![button], ..Ask::default() }),
+        })
+    }
+
+    fn connect(&mut self, name: &str, hook: fn(&Path, u16) -> Result<String, String>) -> Option<Outcome> {
+        if self.link == Link::Heard {
+            return None;
+        }
+        let (dir, port) = self.reach.clone()?;
+        match hook(&dir, port) {
+            Ok(note) => {
+                note!("{name} connected from its card");
+                self.link = Link::Heard;
+                Some(Outcome::new(true, &format!("{name} connected"), &note))
+            }
+            Err(why) => {
+                note!("{name} could not connect: {why}");
+                self.link = Link::Failed(why);
+                None
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -734,8 +802,8 @@ pub struct Agents<T: Tool> {
     snapshot: Option<u64>,
     heard: u64,
     pub limited: bool,
-    reach: Option<(PathBuf, u16)>,
-    link: Link,
+    door: Door,
+    chat: Door,
 }
 
 impl<T: Tool> Default for Agents<T> {
@@ -748,8 +816,8 @@ impl<T: Tool> Default for Agents<T> {
             snapshot: None,
             heard: 0,
             limited: false,
-            reach: None,
-            link: Link::Heard,
+            door: Door::default(),
+            chat: Door::default(),
         }
     }
 }
@@ -843,66 +911,32 @@ impl<T: Tool> Agents<T> {
     }
 
     pub fn reach(&mut self, dir: PathBuf, port: u16) {
-        self.reach = Some((dir, port));
-        self.recheck();
+        self.door.reach = Some((dir, port));
+        self.door.recheck(T::hooked);
     }
 
-    fn recheck(&mut self) {
-        let Some((dir, port)) = &self.reach else {
-            return;
-        };
-        if T::hooked(dir, *port) != Some(false) {
-            self.link = Link::Heard;
-            return;
-        }
-        if self.link == Link::Heard {
-            self.link = Link::Missing;
-        }
+    pub fn reach_chat(&mut self, dir: PathBuf, port: u16) {
+        self.chat.reach = Some((dir, port));
+        self.chat.recheck(T::chat_hooked);
     }
 
-    fn offer(&self) -> Option<Item> {
-        let (title, text, button) = match &self.link {
-            Link::Heard => return None,
-            Link::Missing => (
+    fn offers(&self) -> Vec<Item> {
+        let title = &self.face.title;
+        let tool = self.door.offer(CONNECT, self.face.mark(), || {
+            [
                 "Not connected yet".to_string(),
-                format!(
-                    "To show your {} sessions here, Marbles adds a few lines to its settings. It backs them up first.",
-                    self.face.title
-                ),
-                format!("Connect {}", self.face.title),
-            ),
-            Link::Failed(why) => ("Couldn't connect".to_string(), why.clone(), "Try again".to_string()),
-        };
-        Some(Item {
-            key: CONNECT.into(),
-            status: Status::new(Tone::Calm, vec![self.face.mark(), Part::Title(title)]),
-            busy: false,
-            source: "",
-            name: String::new(),
-            activity: None,
-            ask: Some(Ask { text, options: vec![button], ..Ask::default() }),
-        })
-    }
-
-    fn connect(&mut self) -> (Action, Option<Outcome>) {
-        if self.link == Link::Heard {
-            return (Action::None, None);
-        }
-        let Some((dir, port)) = self.reach.clone() else {
-            return (Action::None, None);
-        };
-        match T::hook(&dir, port) {
-            Ok(note) => {
-                note!("{} connected from its card", T::ID);
-                self.link = Link::Heard;
-                (Action::None, Some(Outcome::new(true, &format!("{} connected", self.face.title), &note)))
-            }
-            Err(why) => {
-                note!("{} could not connect: {why}", T::ID);
-                self.link = Link::Failed(why);
-                (Action::None, None)
-            }
-        }
+                format!("To show your {title} sessions here, Marbles adds a few lines to its settings. It backs them up first."),
+                format!("Connect {title}"),
+            ]
+        });
+        let chat = self.chat.offer(CONNECT_CHAT, self.face.mark(), || {
+            [
+                "Marbles from chats".to_string(),
+                format!("To let a chat in {} make marbles for you, Marbles adds itself to its settings. It backs them up first.", T::CHAT),
+                format!("Connect {}", T::CHAT),
+            ]
+        });
+        tool.into_iter().chain(chat).collect()
     }
 }
 
@@ -964,7 +998,7 @@ impl<T: Tool> Integration for Agents<T> {
     }
 
     fn idle(&self, _: Instant) -> Status {
-        if self.link != Link::Heard {
+        if self.door.link != Link::Heard {
             return Status::new(Tone::Calm, vec![self.face.mark(), Part::Title("Connect".into())]);
         }
         if self.stale(clock::epoch()) {
@@ -990,7 +1024,7 @@ impl<T: Tool> Integration for Agents<T> {
 
     fn sections(&self, now: Instant) -> Vec<Section> {
         let mut rows = self.items(now);
-        rows.extend(self.offer());
+        rows.extend(self.offers());
         let mut sections = vec![Section::Rows(rows)];
         let meters: Vec<Meter> = self
             .live_windows()
@@ -1013,7 +1047,7 @@ impl<T: Tool> Integration for Agents<T> {
     }
 
     fn front(&self) -> Option<u32> {
-        if self.link != Link::Heard {
+        if self.door.link != Link::Heard {
             return None;
         }
         let last = self
@@ -1046,7 +1080,11 @@ impl<T: Tool> Integration for Agents<T> {
 
     fn seen(&mut self, key: &str, _: Instant) {
         if key == CONNECT {
-            self.recheck();
+            self.door.recheck(T::hooked);
+            return;
+        }
+        if key == CONNECT_CHAT {
+            self.chat.recheck(T::chat_hooked);
             return;
         }
         let Some(session) = self.sessions.get_mut(key) else {
@@ -1061,7 +1099,13 @@ impl<T: Tool> Integration for Agents<T> {
     fn answer(&mut self, key: &str, index: usize, _: Instant) -> (Action, Option<Outcome>) {
         if key == CONNECT {
             return match index {
-                0 => self.connect(),
+                0 => (Action::None, self.door.connect(&self.face.title, T::hook)),
+                _ => (Action::None, None),
+            };
+        }
+        if key == CONNECT_CHAT {
+            return match index {
+                0 => (Action::None, self.chat.connect(T::CHAT, T::hook_chat)),
                 _ => (Action::None, None),
             };
         }
@@ -1253,9 +1297,19 @@ mod tests {
         const APPS: &'static [&'static str] = &[];
         const SOURCES: &'static [&'static str] = &["App"];
         const INK: Rgba = Rgba(1.0, 1.0, 1.0, 1.0);
+        const CHAT: &'static str = "Dummy Chat";
 
         fn logo() -> Arc<Icon> {
             Icon::built("M0 0H10V10Z", Rule::NonZero)
+        }
+
+        fn chat_hooked(dir: &Path, _: u16) -> Option<bool> {
+            Some(dir.join("chat-hooked").exists())
+        }
+
+        fn hook_chat(dir: &Path, _: u16) -> Result<String, String> {
+            std::fs::write(dir.join("chat-hooked"), "").map_err(|error| error.to_string())?;
+            Ok("Reopen it".into())
         }
 
         fn hear(agents: &mut Agents<Self>, route: &str, _: &str, input: &Value, reply: Reply, now: Instant) {
@@ -1302,10 +1356,14 @@ mod tests {
     }
 
     fn offer(agents: &Agents<DummyTool>, now: Instant) -> Option<Item> {
+        row(agents, CONNECT, now)
+    }
+
+    fn row(agents: &Agents<DummyTool>, key: &str, now: Instant) -> Option<Item> {
         let Some(Section::Rows(rows)) = agents.sections(now).into_iter().next() else {
             return None;
         };
-        rows.into_iter().find(|item| item.key == CONNECT)
+        rows.into_iter().find(|item| item.key == key)
     }
 
     fn reached(dir: &Path) -> Agents<DummyTool> {
@@ -1459,6 +1517,35 @@ mod tests {
         std::fs::write(temp.path().join("hooked"), "").unwrap();
         agents.seen(CONNECT, now);
         assert!(offer(&agents, now).is_none(), "connected some other way, the offer leaves once the card closes");
+    }
+
+    #[test]
+    fn a_chat_app_is_offered_on_the_card_and_never_takes_over_the_marble() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let now = Instant::now();
+        let mut agents = Agents::<DummyTool>::default();
+        agents.reach_chat(temp.path().to_path_buf(), 47821);
+        let ask = row(&agents, CONNECT_CHAT, now).and_then(|item| item.ask).expect("the card offers to connect the chat app");
+        assert_eq!(ask.options, ["Connect Dummy Chat"]);
+        assert!(ask.text.contains("backs them up first"), "{}", ask.text);
+        assert!(!ask.held, "a calm offer never raises the card by itself");
+        assert_eq!(agents.idle(now).summary(), "Calm []", "the marble keeps its logo while only the chat app is unconnected");
+        assert!(offer(&agents, now).is_none(), "the tool itself needs nothing");
+        send(&mut agents, "begin", json!({ "id": "s1", "cwd": "D:\\work\\my-app" }), now);
+        let Some(Section::Rows(rows)) = agents.sections(now).into_iter().next() else {
+            panic!("the card has rows");
+        };
+        let keys: Vec<&str> = rows.iter().map(|item| item.key.as_str()).collect();
+        assert_eq!(keys, ["s1", CONNECT_CHAT]);
+        assert_eq!(agents.answer(CONNECT_CHAT, 1, now), (Action::None, None));
+        assert!(!temp.path().join("chat-hooked").exists(), "only the Connect button connects");
+        let (_, outcome) = agents.answer(CONNECT_CHAT, 0, now);
+        assert_eq!(outcome, Some(Outcome::new(true, "Dummy Chat connected", "Reopen it")));
+        assert!(row(&agents, CONNECT_CHAT, now).is_none());
+        assert_eq!(agents.answer(CONNECT_CHAT, 0, now), (Action::None, None), "a connected chat app is not set up again");
+        std::fs::remove_file(temp.path().join("chat-hooked")).unwrap();
+        agents.seen(CONNECT_CHAT, now);
+        assert!(row(&agents, CONNECT_CHAT, now).is_some(), "a chat app that lost the setting is offered again once its row is seen");
     }
 
     #[test]
