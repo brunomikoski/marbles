@@ -14,7 +14,7 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SetWindowPos,
-    GW_HWNDPREV, PBT_APMRESUMEAUTOMATIC, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_APP, WM_POWERBROADCAST,
+    GW_HWNDPREV, PBT_APMRESUMEAUTOMATIC, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_APP, WM_DISPLAYCHANGE, WM_POWERBROADCAST,
 };
 
 const PORTS: std::ops::RangeInclusive<u16> = 47831..=47850;
@@ -1312,6 +1312,25 @@ fn a_failed_fetch_is_tried_again_when_the_pc_wakes_or_gets_back_online() {
     let failed = asked_again(&asked, failed, "the PC getting back online");
     unsafe { PostMessageW(Some(window), WM_POWERBROADCAST, WPARAM(PBT_APMRESUMEAUTOMATIC as usize), LPARAM(0)) }.unwrap();
     asked_again(&asked, failed, "the PC waking from sleep");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn display_changes_that_keep_coming_never_hold_back_the_layout() {
+    let dock = Dock::start();
+    let log = std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.log"));
+    let layouts = || {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        text.lines().filter(|line| line.trim_start().split_once(' ').is_some_and(|(_, note)| note.starts_with("layout "))).count()
+    };
+    let before = layouts();
+    let window = main_window(dock.island.id());
+    let flood = Instant::now();
+    while flood.elapsed() < Duration::from_secs(2) {
+        unsafe { PostMessageW(Some(window), WM_DISPLAYCHANGE, WPARAM(0), LPARAM(0)) }.unwrap();
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(layouts() > before, "the dock lays itself out while display changes keep coming");
 }
 
 #[test]

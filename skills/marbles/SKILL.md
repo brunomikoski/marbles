@@ -30,7 +30,6 @@ Take the first one that fits.
    | Calendar | `calendar` | Which calendars show, iCal links (Google, Outlook, iCloud), the heads-up time |
    | Claude Code, Codex, Antigravity | `claude`, `codex`, `antigravity` | Usage limits when idle, the current step |
    | Now playing | `media` | Nothing to set |
-   | Quick settings | `quick` | Nothing to set |
 
    `marbles-cli settings markets` prints the fields, every choice and the current values. A field that takes several choices takes the whole list, so start from the current values. To swap the euro for the dollar while the user watches `["btc","eur-brl"]`: `marbles-cli settings markets '{"watch":["btc","usd-brl"]}'`. Then make sure the marble shows (see "Show it" below). If no choice fits, take road 2.
 2. **The data comes from the web and changes by itself** (a commodity price, a rate Markets lacks, headlines, a web dashboard): a package kept fresh by a refresher on this PC. See "Build a data marble" below.

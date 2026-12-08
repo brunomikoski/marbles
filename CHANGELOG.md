@@ -4,16 +4,13 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
-### Added
-
-- Quick settings, a new marble: one click keeps the PC from sleeping (the screens still turn off), and one click picks where sound plays and which microphone listens. The marble names the speakers or headphones in use, and says "Awake" while the PC stays awake. Add it in Marbles Settings.
-
 ### Changed
 
 - Marbles tells marbles.bar its version when it signs in and checks in, and the server keeps which days Marbles ran for 90 days, so we can see how often the beta gets used. The privacy policy says so.
 
 ### Fixed
 
+- Turning a screen off or unplugging it no longer leaves Marbles busy for minutes, using a lot of CPU: it settles on the screens that are left within a moment.
 - Marbles no longer hide as if a game were running when a Windows shell window, such as Start or Search, covers the screen.
 - Connecting Antigravity no longer overrides Auto mode by forcing permission prompts on every basic tool call; Marbles scopes its `PreToolUse` hook to questions and plan tools and keeps the Antigravity marble yellow when an artifact plan asks for your feedback.
 - An app button that keeps changing width on the taskbar, such as a browser tab whose title blinks while taskbar labels are on, costs Marbles a third of what it did, and the marbles beside it no longer slide back and forth: they move into space a button gave up once it has stayed free for 4 seconds.

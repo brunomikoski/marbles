@@ -50,26 +50,25 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 | Markets, BTC and EUR/BRL | 26 to 28 | 463 to 481 | 12.3 to 12.4 MB |
 | Now playing, nothing playing | 2.0 | 53 to 70 | 10.1 MB |
 | Weather, animated badge | 1.9 to 2.1 | 79 to 80 | 11.8 to 12.0 MB |
-| Quick settings, three audio devices | 1.7 (12.6 once) | 64 to 71 | 10.7 MB |
 | Calendar, no Google account | 1.6 | 60 to 64 | 10.9 MB |
 | Feedback | 1.7 | 61 | 9.6 MB |
 | Claude Code, no session | 1.7 | 56 to 67 | 9.9 MB |
 | Codex and Antigravity, not running, so hidden | 0.5 (29 once) | 7 to 25 | 6.3 to 6.4 MB |
 
-| All nine marbles | CPU, ms per minute | Wakeups per minute | Private bytes |
+| All eight marbles, and Quick settings (since removed) | CPU, ms per minute | Wakeups per minute | Private bytes |
 |---|---|---|---|
 | Awake | 136 | 1,665 | 13.9 MB |
 | Economy mode, the game behind | 2.3 | 100 | 12.8 MB |
 | The game in front | 2.2 | 69 | 12.8 MB |
 | First 30 s after the game closes | 116 | 1,359 | 13.8 MB |
 
-- Quick settings' 12.6 and Antigravity's 29 were each one burst inside a single scheduler tick, with no wakeups behind them; the other run read 1.7 and 0.5.
+- Antigravity's 29 was one burst inside a single scheduler tick, with no wakeups behind it; the other run read 0.5. Quick settings, an audio-device and keep-awake marble removed on 2026-12-08, read 1.7 alone, the same as the plain dock, with the same kind of burst once.
 - Clocks redraws its text on WARP at every 5 s swap: about 8 ms and 110 wakeups a swap, about 70% of the awake dock. Economy mode stops the swap, which is most of its saving.
 - A Claude Code session working, a tool call every 5 s: 15 ms per minute. Finished, showing "done": 6.
 - One weather card open (rise, 6 s linger, sink): 121 to 132 ms CPU. Private bytes peak at 14.0 to 14.7 MB and fall back to 10.8 MB.
 - The real dock on the founder's PC for 3 minutes (Claude Code with Codex and Antigravity, Clocks with Calendar, Weather, Markets, a package marble, Now playing, Quick settings): 50 ms per minute, 537 wakeups, 16.1 MB private bytes.
 - A taskbar button that keeps changing width, 2026-12-07, `bench.ps1 -Parts alone -Marbles clocks`: a window shown and hidden every 2.5 s under its own app ID stood in for a blinking label, since labels are off on the founder's PC. `taskbar_changes` counts the bench dock's `free space on` lines in each row. Before: 76 to 84 ms and 2,600 to 3,000 wakeups a change, 1.3 to 1.9 s per minute at 14 to 25 changes, most of it the whole-taskbar scan asking the dock's own windows about themselves (`MISTAKES.md`). After scanning only the buttons' XAML content and taking freed space once it has stayed free 4 s: 24 to 25 ms and 830 to 960 wakeups a change, 0.6 to 0.8 s per minute at 24 changes, and the marbles beside the button stay still.
-- A screen that leaves Windows can make the dock spin, 2026-12-07 23:17: the 4K main screen went off with the bench holding the display on, so it was turned off or slept by itself, and Windows dropped it. The dock kept the dead taskbar (`Invalid window handle`) and flipped between "resting: fullscreen" and "awake after resting" about 30 times a second, on the real dock and on every test dock started meanwhile: 10 to 11 s of CPU and 200,000 wakeups a minute, for almost 5 minutes, until the bench's stand-in game made the dock rebuild its taskbars. Not fixed yet.
+- A screen that leaves Windows can make the dock spin, 2026-12-07 23:17: the 4K main screen went off with the bench holding the display on, so it was turned off or slept by itself, and Windows dropped it. The dock kept the dead taskbar (`Invalid window handle`) and flipped between "resting: fullscreen" and "awake after resting" about 30 times a second, on the real dock and on every test dock started meanwhile: 10 to 11 s of CPU and 200,000 wakeups a minute, for almost 5 minutes, until the bench's stand-in game made the dock rebuild its taskbars. Fixed 2026-12-08: every hide and show asked for a layout and pushed the one already waiting back by 300 ms, so the layout that drops the dead taskbar never came. A layout already due now keeps its time, and `display_changes_that_keep_coming_never_hold_back_the_layout` in `tests/dock.rs` fails without that.
 
 ## Gotchas
 

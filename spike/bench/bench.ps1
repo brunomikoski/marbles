@@ -4,7 +4,7 @@ param(
     [int]$Warmup = 20,
     [int]$Window = 60,
     [string[]]$Parts = @('alone', 'economy', 'busy', 'real'),
-    [string[]]$Marbles = @('clocks', 'calendar', 'weather', 'markets', 'media', 'quick', 'claude', 'codex', 'antigravity', 'feedback'),
+    [string[]]$Marbles = @('clocks', 'calendar', 'weather', 'markets', 'media', 'claude', 'codex', 'antigravity', 'feedback'),
     [string]$Out
 )
 
@@ -17,7 +17,7 @@ if (-not $Out) {
     $Out = Join-Path $dir "bench-$(Get-Date -Format yyyyMMdd-HHmm).jsonl"
 }
 $mhz = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0', '~MHz', 0)
-$native = 'clocks', 'calendar', 'weather', 'markets', 'media', 'quick', 'claude', 'codex', 'antigravity'
+$native = 'clocks', 'calendar', 'weather', 'markets', 'media', 'claude', 'codex', 'antigravity'
 $gameTitle = 'Marbles bench fullscreen'
 
 function Get-State([int]$On = $Port) {
