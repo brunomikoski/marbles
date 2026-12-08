@@ -12,7 +12,7 @@ use crate::process;
 use crate::settings::Field;
 
 pub const TEXT_LIMIT: usize = 18;
-const ROOMY_LIMIT: usize = 22;
+pub const ROOMY_LIMIT: usize = 22;
 const MAX_PARTS: usize = 4;
 const MAX_TEXTS: usize = 2;
 pub const MAX_SEGMENTS: usize = 6;

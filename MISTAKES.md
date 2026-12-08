@@ -34,6 +34,10 @@ Windows' Now Playing service (`NPSMSvc_<luid>`) once hung for days, and `Request
 
 Windows raises no event when the taskbar moves above the dock. Check the window that draws, not only the one that takes the pointer, and start the quick z-order check when the menu or settings popup hands focus back (`take_handed_back`). Test it with real input (`SendInput`): `marbles-cli menu open` never gets focus, so it cannot show this.
 
+## GW_OWNER reads empty while Start is open
+
+A repair that owned the dock's windows again whenever `GW_OWNER` read empty fired the moment Start opened, and the marbles were gone once Start closed. While Start is open, Windows lifts the windows the taskbar owns out of the desktop's list and `GW_OWNER` returns nothing; ask `GetAncestor(GA_ROOTOWNER)` instead (`rail.rs`).
+
 ## Debug the real thing, not the fake
 
 Unit and parity tests feed the dock events directly, so they passed while real tools broke it: Codex appends that Windows reports only as size changes, an Antigravity hook answer that approved every tool call. Before an integration or hook ships, run the real tool once (`codex exec`, `agy -p`, Windows PowerShell) and check that a listening hook changes nothing.

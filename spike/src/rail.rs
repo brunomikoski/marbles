@@ -8,8 +8,9 @@ use windows::Win32::Graphics::Gdi::PtInRect;
 use windows::Win32::UI::Accessibility::UnhookWinEvent;
 use windows::Win32::UI::Shell::{ABM_NEW, ABM_REMOVE, NIM_MODIFY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetWindow, SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, GW_HWNDPREV, HWND_TOPMOST, LWA_ALPHA,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    DestroyWindow, GetAncestor, GetWindow, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, GA_ROOTOWNER,
+    GWLP_HWNDPARENT, GW_HWNDPREV, HWND_TOPMOST, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
 };
 use windows::UI::Composition::Compositor;
 
@@ -135,6 +136,22 @@ impl Rail {
             return true;
         }
         below(self.hwnd, self.bar.hwnd)
+    }
+
+    fn disowned(&self) -> bool {
+        if !self.shown {
+            return false;
+        }
+        if !owned_by(self.stage.hwnd(), self.bar.hwnd) {
+            return true;
+        }
+        !owned_by(self.hwnd, self.bar.hwnd)
+    }
+
+    fn own(&self) {
+        for window in [self.hwnd, self.stage.hwnd()] {
+            unsafe { SetWindowLongPtrW(window, GWLP_HWNDPARENT, self.bar.hwnd.0 as isize) };
+        }
     }
 
     fn reading(&self) -> bool {
@@ -910,6 +927,11 @@ impl App {
     }
 
     pub(crate) fn lift(&mut self, check: &str) -> Result<()> {
+        // A running dock has been seen with its windows no longer owned by the taskbar, and Start then covers them.
+        for rail in self.rails.iter().filter(|rail| rail.disowned()) {
+            note!("{} lost its taskbar as owner: owned again ({check})", rail.bar.id);
+            rail.own();
+        }
         if !self.rails.iter().any(Rail::dropped) {
             return Ok(());
         }
@@ -938,6 +960,13 @@ fn next_check(after: u32) -> u32 {
         return TOP_SOON_MS;
     }
     TOP_FALLBACK_MS
+}
+
+// While Start is open GW_OWNER reads empty even on a window the taskbar owns, and owning it again then loses it; the
+// root owner stays the taskbar.
+fn owned_by(window: HWND, bar: HWND) -> bool {
+    let root = unsafe { GetAncestor(window, GA_ROOTOWNER) };
+    root == bar
 }
 
 fn below(window: HWND, bar: HWND) -> bool {

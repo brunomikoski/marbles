@@ -127,7 +127,7 @@ use quiet::Quiet;
 use rail::Rail;
 use sheet::{SettingsSheet, Tab};
 use spot::Spot;
-use status::{Action, Button, Integration, Item, Outcome, Part, Section, Status, Tone};
+use status::{Action, Button, Integration, Item, Outcome, Part, Section, Status, Tone, ROOMY_LIMIT};
 use taskbar::Taskbar;
 use tray::TRAY_MSG;
 
@@ -402,11 +402,8 @@ impl App {
         for &index in members {
             let source = &self.sources[index];
             if source.widget() {
-                let pages = source.pages(now);
-                if pages.len() > 1 {
-                    rotating = true;
-                }
-                let page = pages.get(self.turn % pages.len().max(1)).cloned().unwrap_or_else(|| source.idle(now));
+                let (page, turning) = page(source.as_ref(), now, self.turn);
+                rotating |= turning;
                 statuses.push(page);
                 keys.push(None);
                 continue;
@@ -465,11 +462,8 @@ impl App {
                     asking.push(ask_key);
                 }
                 if source.widget() {
-                    let pages = source.pages(now);
-                    if pages.len() > 1 {
-                        rotating = true;
-                    }
-                    let page = pages.get(self.turn % pages.len().max(1)).cloned().unwrap_or_else(|| source.idle(now));
+                    let (page, turning) = page(source.as_ref(), now, self.turn);
+                    rotating |= turning;
                     statuses.push(page);
                     keys.push(None);
                     continue;
@@ -1399,6 +1393,12 @@ struct Pick {
     status: Status,
     key: Option<String>,
     rotating: bool,
+}
+
+fn page(source: &dyn Integration, now: Instant, turn: usize) -> (Status, bool) {
+    let pages = source.pages(now);
+    let page = pages.get(turn % pages.len().max(1)).cloned().unwrap_or_else(|| source.idle(now));
+    (page.clipped(ROOMY_LIMIT), pages.len() > 1)
 }
 
 fn choose(items: &[Item], idle: Status, turn: usize) -> Pick {
@@ -2393,6 +2393,27 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_widget_puts_no_more_text_on_the_taskbar_than_a_busy_marble() {
+        let mut media = Media::new(None);
+        let now = Instant::now();
+        let title = "Single Women Are ERUPTING In RECORD NUMBERS As Men REFUSE To Date Or Marry Them!";
+        let song = serde_json::json!({ "app": "chrome.exe", "title": title, "artist": "Darius M", "playing": true, "position": 27_000, "length": 1_623_000, "age": 0 });
+        let (reply, _answer) = inbox::reply();
+        media.receive("now", song.to_string().as_bytes(), reply, now);
+        let (status, _) = page(&media, now, 0);
+        let texts: Vec<&String> = status
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Title(text) | Part::Detail(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|text| text.starts_with("Single Women")), "the song still shows: {texts:?}");
+        assert!(texts.iter().all(|text| text.chars().count() <= ROOMY_LIMIT), "a long title is cut: {texts:?}");
+    }
 
     #[test]
     fn the_docs_state_the_dock_timings() {

@@ -4,6 +4,15 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.8] - 2026-12-08
+
+### Highlights
+
+- Marbles always move aside when an app's button appears on the taskbar.
+- Opening Start or Search no longer hides your marbles.
+- A long song or video title no longer stretches Now playing across the taskbar.
+- Turning off or unplugging a screen no longer keeps Marbles busy.
+
 ### Changed
 
 - Marbles tells marbles.bar its version when it signs in and checks in, and the server keeps which days Marbles ran for 90 days, so we can see how often the beta gets used. The privacy policy says so.
@@ -12,6 +21,8 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 - Turning a screen off or unplugging it no longer leaves Marbles busy for minutes, using a lot of CPU: it settles on the screens that are left within a moment.
 - Marbles no longer hide as if a game were running when a Windows shell window, such as Start or Search, covers the screen.
+- Marbles stay on the taskbar while Start is open. Before, after a while Windows could stop carrying them up with the taskbar, and Start covered them until Marbles restarted.
+- Now playing, Calendar and the other built-in widgets show at most 22 characters of each text on the taskbar, like a busy AI marble. Before, a long video title or meeting name stretched the marble, and its card, across the screen.
 - Connecting Antigravity no longer overrides Auto mode by forcing permission prompts on every basic tool call; Marbles scopes its `PreToolUse` hook to questions and plan tools and keeps the Antigravity marble yellow when an artifact plan asks for your feedback.
 - An app button that keeps changing width on the taskbar, such as a browser tab whose title blinks while taskbar labels are on, costs Marbles a third of what it did, and the marbles beside it no longer slide back and forth: they move into space a button gave up once it has stayed free for 4 seconds.
 - Marbles make room every time an app's button appears on or leaves the taskbar. Before, about one time in three they missed it and could sit over the new button until something else moved the taskbar.
