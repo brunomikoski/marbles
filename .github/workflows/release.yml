@@ -39,6 +39,16 @@ jobs:
         if: github.ref_type == 'tag'
         run: git merge-base --is-ancestor HEAD origin/main
 
+      - name: Install Rust
+        working-directory: spike
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: spike
+          shared-key: release
+          save-if: false
+
       - name: Build and test
         working-directory: spike
         env:
@@ -48,7 +58,6 @@ jobs:
             echo "::error::Add the GOOGLE_DESKTOP_CLIENT_SECRET repository secret, or the release cannot sign in."
             exit 1
           fi
-          rustup toolchain install
           cargo fmt --check
           cargo build --release --locked
           cargo clippy --all-targets --locked -- -D warnings

@@ -1,0 +1,41 @@
+name: Release cache
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'spike/Cargo.lock'
+      - 'spike/rust-toolchain.toml'
+      - '.github/workflows/cache.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cache
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: spike
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: spike
+          shared-key: release
+
+      - name: Build what the release builds
+        run: |
+          cargo build --release --locked
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked --no-run

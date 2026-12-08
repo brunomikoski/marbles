@@ -24,6 +24,7 @@ Whoever can publish a release can run code on every user's PC, so:
 - The tag push is the approval. GitHub's required reviewers work only on public repos on our plan, and the source repo is private.
 - `RELEASES_TOKEN` is a fine-grained token that can write to the releases repo only.
 - Third-party actions stay pinned to a commit SHA, not a tag.
+- The release build restores the Rust cache that `cache.yml` saves from `main` whenever `Cargo.lock` or the toolchain changes, and saves none itself. A tag can read only `main`'s caches, so no pull request's build can reach a release.
 - Two-factor sign-in on the GitHub account.
 
 ## Online services

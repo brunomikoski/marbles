@@ -11,6 +11,7 @@ on:
       - 'design-concepts/**'
       - '.github/workflows/server.yml'
       - '.github/workflows/release.yml'
+      - '.github/workflows/cache.yml'
       - '.github/scripts/**'
       - 'spike/NOTES.md'
       - 'CLAUDE.md'
