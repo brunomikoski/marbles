@@ -79,7 +79,7 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - While Explorer restarts, the dock logs `Invalid window handle` for the dead taskbar until Windows announces the new one with `TaskbarCreated` (about 1.5 s), and the shell may report the dock itself as a fullscreen app for a moment. Both are harmless; judge a restart by what follows the new taskbar.
 - Opening Start lifts the taskbar above every topmost window. The dock's windows are owned by their taskbar so they rise with it (`Rail::open`). Windows then shares the dock's input with the taskbar's thread (`shell.ps1` checks it), and every Explorer restart gives the dock new windows (`relayout`).
 - PowerShell passes `$null` to a .NET string parameter as an empty string: give `FindWindow` `[NullString]::Value` for "any title".
-- Antigravity's `PreToolUse` hook must answer `{"decision":"ask"}` (`setup.rs`): `{}` denies the tool, and `allow` would approve every tool unasked.
+- Antigravity's `PreToolUse` hook denies on `{}`, forces prompts over Auto mode on `{"decision":"ask"}`, and auto-allows on `{"decision":"allow"}`, so `setup.rs` scopes `PreToolUse` (`allow`) to non-privileged UI/question/plan/subagent tools (`ANTIGRAVITY_PRE_MATCHER`) and keeps `PostToolUse` (`{}`) on `*`.
 
 ## Codex approvals (parked)
 

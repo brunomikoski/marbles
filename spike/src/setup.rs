@@ -21,6 +21,8 @@ const QUERY: &str =
 const ABSENT: &str = "Claude Code isn't on this PC yet. Install it, then run this setup again.";
 const ANTIGRAVITY: &str = "marbles";
 const ANTIGRAVITY_EVENTS: [&str; 6] = ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "PostInvocation", "Stop"];
+const ANTIGRAVITY_PRE_MATCHER: &str =
+    "^(default_api:)?(ask_question|ask_user_question|notify_user|update_steps|update_focus|task_boundary|exit_plan_mode|invoke_subagent|swarm)$";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StatusLine {
@@ -164,7 +166,18 @@ fn antigravity_hooked(hooks: &Value, port: u16) -> bool {
     }
     ANTIGRAVITY_EVENTS.iter().all(|event| {
         let command = antigravity_command(event, port);
-        commands_of(&ours[*event]).any(|said| said == command)
+        match *event {
+            "PreToolUse" => matches_tool_hook(&ours[*event], ANTIGRAVITY_PRE_MATCHER, &command),
+            "PostToolUse" => matches_tool_hook(&ours[*event], "*", &command),
+            _ => commands_of(&ours[*event]).any(|said| said == command),
+        }
+    })
+}
+
+fn matches_tool_hook(handlers: &Value, matcher: &str, command: &str) -> bool {
+    handlers.as_array().into_iter().flatten().any(|group| {
+        group["matcher"].as_str() == Some(matcher)
+            && group["hooks"].as_array().into_iter().flatten().any(|hook| hook["command"].as_str() == Some(command))
     })
 }
 
@@ -195,7 +208,8 @@ fn antigravity_spec(port: u16) -> Value {
     for event in ANTIGRAVITY_EVENTS {
         let hook = json!({ "type": "command", "command": antigravity_command(event, port), "timeout": 5 });
         let handlers = match event {
-            "PreToolUse" | "PostToolUse" => json!([{ "matcher": "*", "hooks": [hook] }]),
+            "PreToolUse" => json!([{ "matcher": ANTIGRAVITY_PRE_MATCHER, "hooks": [hook] }]),
+            "PostToolUse" => json!([{ "matcher": "*", "hooks": [hook] }]),
             _ => json!([hook]),
         };
         spec.insert(event.into(), handlers);
@@ -204,9 +218,9 @@ fn antigravity_spec(port: u16) -> Value {
 }
 
 fn antigravity_command(event: &str, port: u16) -> String {
-    // Antigravity denies a tool when this answer is empty and approves it unasked on "allow"; "ask" keeps its own permission rules.
+    // Antigravity denies on {}, forces prompts over Auto mode on "ask", and auto-allows on "allow"; PreToolUse matches only UI/question tools.
     let answer = match event {
-        "PreToolUse" => r#"{"decision":"ask"}"#,
+        "PreToolUse" => r#"{"decision":"allow"}"#,
         _ => "{}",
     };
     format!("curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:{port}/antigravity/event\" >NUL 2>NUL & echo {answer}")
@@ -573,8 +587,8 @@ mod tests {
 
     const AGY_EVENT: &str =
         "curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:47821/antigravity/event\" >NUL 2>NUL & echo {}";
-    const AGY_PRE: &str = "curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:47821/antigravity/event\" >NUL 2>NUL & echo {\"decision\":\"ask\"}";
-    const AGY_ALLOW: &str = "curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:47821/antigravity/event\" >NUL 2>NUL & echo {\"decision\":\"allow\"}";
+    const AGY_PRE: &str = "curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:47821/antigravity/event\" >NUL 2>NUL & echo {\"decision\":\"allow\"}";
+    const AGY_ASK: &str = "curl.exe -s --connect-timeout 1 -m 1 -H \"Expect:\" --data-binary @- \"http://127.0.0.1:47821/antigravity/event\" >NUL 2>NUL & echo {\"decision\":\"ask\"}";
 
     fn antigravity_commands(hooks: &Value, name: &str, event: &str) -> Vec<String> {
         commands_of(&hooks[name][event]).map(str::to_string).collect()
@@ -592,7 +606,7 @@ mod tests {
             };
             assert_eq!(antigravity_commands(&hooks, ANTIGRAVITY, event), [expected], "{event}");
         }
-        assert_eq!(hooks[ANTIGRAVITY]["PreToolUse"][0]["matcher"], "*");
+        assert_eq!(hooks[ANTIGRAVITY]["PreToolUse"][0]["matcher"], ANTIGRAVITY_PRE_MATCHER);
         assert_eq!(hooks[ANTIGRAVITY]["PostToolUse"][0]["matcher"], "*");
         assert!(hooks[ANTIGRAVITY]["Stop"][0]["matcher"].is_null(), "lifecycle events take handlers directly");
         assert!(antigravity_hooked(&hooks, PORT));
@@ -612,7 +626,7 @@ mod tests {
         let mut hooks = json!({
             "smart-dock": {
                 "Stop": [{ "type": "command", "command": AGY_EVENT, "timeout": 5 }],
-                "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": AGY_ALLOW, "timeout": 5 }] }]
+                "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": AGY_ASK, "timeout": 5 }] }]
             },
             "lint-checker": { "PostToolUse": [{ "matcher": "run_command", "hooks": [{ "command": "./lint.sh" }] }] },
             "test-dock": { "Stop": [{ "command": "curl.exe --data-binary @- http://127.0.0.1:47831/antigravity/event & echo {}" }] },
@@ -623,15 +637,27 @@ mod tests {
         assert_eq!(antigravity_commands(&hooks, "lint-checker", "PostToolUse"), ["./lint.sh"]);
         assert_eq!(hooks["test-dock"]["Stop"].as_array().map(Vec::len), Some(1), "another dock's port is not ours");
         assert_eq!(antigravity_commands(&hooks, "mixed", "Stop"), [AGY_EVENT, "notify.cmd"], "a hook of the user's own is never cut");
+        assert_ne!(hooks[ANTIGRAVITY]["PreToolUse"][0]["matcher"], "*");
         let every: Vec<&str> =
             hooks.as_object().unwrap().values().flat_map(|spec| spec.as_object().unwrap().values()).flat_map(commands_of).collect();
-        assert!(!every.contains(&AGY_ALLOW), "no hook of ours approves a tool for the user");
+        assert!(!every.contains(&AGY_ASK), "no hook of ours forces prompts over Auto mode");
     }
 
     #[test]
     fn antigravity_counts_as_connected_only_with_every_event_of_ours_turned_on() {
-        let old = json!({ "smart-dock": { "Stop": [{ "command": AGY_EVENT }], "PreToolUse": [{ "matcher": "*", "hooks": [{ "command": AGY_ALLOW }] }] } });
-        assert!(!antigravity_hooked(&old, PORT), "the hand-written hooks that approved every tool count as missing");
+        let old = json!({ "smart-dock": { "Stop": [{ "command": AGY_EVENT }], "PreToolUse": [{ "matcher": "*", "hooks": [{ "command": AGY_PRE }] }] } });
+        assert!(!antigravity_hooked(&old, PORT), "the hand-written hooks that matched every tool count as missing");
+        let old_ask = json!({
+            "marbles": {
+                "SessionStart": [{ "command": AGY_EVENT }],
+                "PreInvocation": [{ "command": AGY_EVENT }],
+                "PreToolUse": [{ "matcher": "*", "hooks": [{ "command": AGY_ASK }] }],
+                "PostToolUse": [{ "matcher": "*", "hooks": [{ "command": AGY_EVENT }] }],
+                "PostInvocation": [{ "command": AGY_EVENT }],
+                "Stop": [{ "command": AGY_EVENT }]
+            }
+        });
+        assert!(!antigravity_hooked(&old_ask, PORT), "old PreToolUse matcher * / ask hooks count as missing");
         for hooks in [json!(null), json!([]), json!({}), json!({ "marbles": [] })] {
             assert!(!antigravity_hooked(&hooks, PORT), "{hooks}");
         }

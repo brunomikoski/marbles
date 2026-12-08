@@ -80,6 +80,7 @@ pub struct Artifacts {
     checked_parent: bool,
     own_focus: Option<String>,
     handing_off: bool,
+    feedback_prompt: Option<String>,
     children: BTreeMap<String, Child>,
     pending_roles: VecDeque<String>,
 }
@@ -413,7 +414,7 @@ fn parse_sender(text: &str, self_id: &str) -> Option<String> {
 }
 
 fn detect_parent(event: &Value, id: &str, transcript: &str) -> ParentCheck {
-    for key in ["parentConversationId", "parentId"] {
+    for key in ["parentConversationId", "parentId", "rootConversationId"] {
         let parent = text(event, key).trim();
         if safe_id(parent) && parent != id {
             return ParentCheck::Child(parent.to_string());
@@ -562,7 +563,7 @@ fn hook_child(agy: &mut Antigravity, parent_id: &str, child_id: &str, event: &Va
         }
         "PreToolUse" => {
             parent.busy(now);
-            if let Some(prompt) = asking_prompt(child_id, tool, args) {
+            if let Some(prompt) = asking_prompt(child_id, tool, args, event) {
                 parent.prompt(prompt);
             } else if tool == "update_focus" {
                 let focus = text(args, "focus").trim();
@@ -598,8 +599,18 @@ fn hook_child(agy: &mut Antigravity, parent_id: &str, child_id: &str, event: &Va
             sync_subagent_activity(parent, Some(child_id));
         }
         "PostToolUse" => {
-            if is_asking_tool(tool, args) {
+            let was_pending = parent.pending.as_ref().is_some_and(|p| p.agent == child_id && p.tool == tool);
+            if was_pending || is_asking_tool(tool, args) {
                 parent.answered(child_id, tool);
+            }
+            if !parent.asking.contains(child_id) {
+                parent.busy(now);
+                if let Some(doing) = current(tool, args) {
+                    if let Some(child) = parent.data.children.get_mut(child_id) {
+                        child.doing = Some(doing);
+                    }
+                }
+                sync_subagent_activity(parent, Some(child_id));
             }
         }
         "PostInvocation" => clear_agent_asking(parent, child_id),
@@ -660,10 +671,12 @@ fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
             session.failed = None;
             session.unasked();
             session.data.handing_off = false;
+            session.data.feedback_prompt = None;
         }
         "PreInvocation" => {
             session.data.handing_off = false;
             if session.prompted.is_none() {
+                session.data.feedback_prompt = None;
                 session.turn(now);
                 session.data.own_focus = None;
                 session.data.pending_roles.clear();
@@ -678,7 +691,10 @@ fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
         "PreToolUse" => {
             session.busy(now);
             session.data.handing_off = tool == "exit_plan_mode";
-            if let Some(prompt) = asking_prompt("", tool, args) {
+            if is_feedback_tool(tool) && requests_feedback(args) {
+                session.data.feedback_prompt = Some(feedback_label(args));
+            }
+            if let Some(prompt) = asking_prompt("", tool, args, event) {
                 session.prompt(prompt);
             } else {
                 match tool {
@@ -733,8 +749,18 @@ fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
                     }
                 }
             }
-            if is_asking_tool(tool, args) {
+            if is_feedback_tool(tool) && requests_feedback(args) {
+                session.data.feedback_prompt = Some(feedback_label(args));
+            }
+            let was_pending = session.pending.as_ref().is_some_and(|p| p.agent.is_empty() && p.tool == tool);
+            if was_pending || is_asking_tool(tool, args) {
                 session.answered("", tool);
+            }
+            if session.asking.is_empty() {
+                session.busy(now);
+                if let Some(doing) = current(tool, args) {
+                    session.doing = Some(doing);
+                }
             }
         }
         "PostInvocation" => clear_agent_asking(session, ""),
@@ -748,21 +774,25 @@ fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
                 session.data.pending_roles.clear();
                 session.data.own_focus = None;
                 session.data.handing_off = false;
+                session.data.feedback_prompt = None;
                 session.stop(None);
             } else if reason == "ERROR" || has_error {
                 session.data.children.clear();
                 session.data.pending_roles.clear();
                 session.data.own_focus = None;
                 session.data.handing_off = false;
+                session.data.feedback_prompt = None;
                 session.stop(Some("failed"));
             } else if LIMIT_REASONS.contains(&reason) {
                 session.data.children.clear();
                 session.data.pending_roles.clear();
                 session.data.own_focus = None;
                 session.data.handing_off = false;
+                session.data.feedback_prompt = None;
                 session.stop(Some("limit reached"));
             } else if session.data.handing_off {
                 session.data.handing_off = false;
+                session.data.feedback_prompt = None;
                 clear_agent_asking(session, "");
                 session.busy(now);
             } else if fully_idle == Some(false) || (fully_idle.is_none() && !session.data.children.is_empty()) {
@@ -779,7 +809,11 @@ fn hook(agy: &mut Antigravity, event: &Value, pid: u32, now: Instant) {
                 session.data.own_focus = None;
                 session.data.handing_off = false;
                 let said = closing_message(event, &session.transcript);
+                let review = session.data.feedback_prompt.take();
                 session.finish(now, said.as_deref());
+                if session.question.is_none() {
+                    session.question = review;
+                }
             }
         }
         _ => {}
@@ -798,39 +832,129 @@ fn strip_prefix(tool: &str) -> &str {
     tool.rsplit_once(':').map_or(tool, |(_, name)| name)
 }
 
-fn requests_feedback(args: &Value) -> bool {
-    args["ArtifactMetadata"]["RequestFeedback"].as_bool().unwrap_or(false)
+fn bool_arg(args: &Value, key: &str) -> bool {
+    args[key].as_bool() == Some(true) || args[key].as_str().is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
 }
 
-fn target_file(args: &Value) -> String {
+fn parse_nested(value: &Value) -> Option<Value> {
+    match value {
+        Value::Null => None,
+        Value::String(raw) => serde_json::from_str(raw).ok(),
+        other => Some(other.clone()),
+    }
+}
+
+fn requests_feedback(args: &Value) -> bool {
+    parse_nested(&args["ArtifactMetadata"]).is_some_and(|meta| bool_arg(&meta, "RequestFeedback"))
+}
+
+fn raw_target_path(args: &Value) -> String {
     for key in ["Path", "TargetFile"] {
         let path = text(args, key).trim();
         if !path.is_empty() {
-            return folder(path);
+            return path.to_string();
         }
     }
     String::new()
+}
+
+fn target_file(args: &Value) -> String {
+    let path = raw_target_path(args);
+    if path.is_empty() {
+        return String::new();
+    }
+    folder(&path)
+}
+
+fn feedback_label(args: &Value) -> String {
+    let file = target_file(args);
+    match file.is_empty() {
+        true => "Waiting for your feedback".to_string(),
+        false => format!("Review {file}"),
+    }
+}
+
+fn normalize_path(path: &str) -> String {
+    path.trim().replace('\\', "/").trim_end_matches('/').to_ascii_lowercase()
+}
+
+fn under_root(path: &str, root: &str) -> bool {
+    if root.is_empty() {
+        return false;
+    }
+    path == root || path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn is_absolute_path(norm: &str) -> bool {
+    let bytes = norm.as_bytes();
+    norm.starts_with('/') || (bytes.first().is_some_and(u8::is_ascii_alphabetic) && bytes.get(1) == Some(&b':'))
+}
+
+fn outside_workspace(event: &Value, path: &str) -> bool {
+    let norm = normalize_path(path);
+    if !is_absolute_path(&norm) {
+        return false;
+    }
+    let workspaces: Vec<String> = event["workspacePaths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(normalize_path)
+        .filter(|root| !root.is_empty())
+        .collect();
+    if workspaces.is_empty() {
+        return false;
+    }
+    if workspaces.iter().any(|root| under_root(&norm, root)) {
+        return false;
+    }
+    let artifacts = normalize_path(text(event, "artifactDirectoryPath"));
+    !under_root(&norm, &artifacts)
+}
+
+fn command_code(args: &Value) -> Option<String> {
+    let cmd = text(args, "CommandLine").trim();
+    if !cmd.is_empty() {
+        return Some(cmd.to_string());
+    }
+    let summary = text(args, "toolSummary").trim();
+    (!summary.is_empty()).then(|| summary.to_string())
 }
 
 fn is_feedback_tool(tool: &str) -> bool {
     matches!(tool, "write_file" | "edit_file" | "write_to_file" | "replace_file_content" | "multi_replace_file_content")
 }
 
-fn asking_prompt(agent: &str, tool: &str, args: &Value) -> Option<Prompt> {
+fn asking_prompt(agent: &str, tool: &str, args: &Value, event: &Value) -> Option<Prompt> {
     match tool {
         "ask_question" | "ask_user_question" => Some(Prompt::shown(agent, tool, &question_prompt(args))),
-        "notify_user" if args["BlockedOnUser"].as_bool() == Some(true) => {
+        "notify_user" if bool_arg(args, "BlockedOnUser") => {
             let msg = text(args, "Message").trim();
             let prompt = if msg.is_empty() { "Antigravity is waiting for you" } else { msg };
             Some(Prompt::shown(agent, tool, prompt))
         }
-        _ if is_feedback_tool(tool) && requests_feedback(args) => {
-            let file = target_file(args);
-            let prompt = match file.is_empty() {
-                true => "Waiting for your feedback".to_string(),
-                false => format!("Review {file}"),
+        _ if is_feedback_tool(tool) && requests_feedback(args) => Some(Prompt::shown(agent, tool, &feedback_label(args))),
+        "run_command" if bool_arg(args, "BypassSandbox") => Some(Prompt {
+            agent: agent.to_string(),
+            tool: tool.to_string(),
+            text: "Antigravity wants to run".into(),
+            code: command_code(args),
+            ..Prompt::default()
+        }),
+        _ if is_feedback_tool(tool) && outside_workspace(event, &raw_target_path(args)) => {
+            let verb = match tool {
+                "write_file" | "write_to_file" => "write",
+                _ => "edit",
             };
-            Some(Prompt::shown(agent, tool, &prompt))
+            let file = target_file(args);
+            Some(Prompt {
+                agent: agent.to_string(),
+                tool: tool.to_string(),
+                text: format!("Antigravity wants to {verb}"),
+                code: (!file.is_empty()).then_some(file),
+                ..Prompt::default()
+            })
         }
         _ => None,
     }
@@ -915,8 +1039,10 @@ fn read_last_response(path: &str) -> Option<String> {
 }
 
 fn question_prompt(args: &Value) -> String {
-    let list: Vec<&str> = args["questions"]
-        .as_array()
+    let parsed = parse_nested(&args["questions"]);
+    let list: Vec<&str> = parsed
+        .as_ref()
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|q| q["question"].as_str())
@@ -1185,7 +1311,7 @@ mod tests {
             &mut agy,
             hook(
                 "PreToolUse",
-                json!({ "toolCall": { "name": "edit_file", "args": { "Path": "d:/Projects/Smart Dock/spike/src/morph.rs" } } }),
+                json!({ "toolCall": { "name": "edit_file", "args": { "Path": "d:/Projects/Personal/Smart Dock/spike/src/morph.rs" } } }),
             ),
             now,
         );
@@ -1307,7 +1433,7 @@ mod tests {
                 json!({
                     "conversationId": id,
                     "transcriptPath": transcript.to_string_lossy(),
-                    "toolCall": { "name": "edit_file", "args": { "Path": "d:/Projects/Smart Dock/spike/src/card.rs" } }
+                    "toolCall": { "name": "edit_file", "args": { "Path": "d:/Projects/Personal/Smart Dock/spike/src/card.rs" } }
                 }),
             ),
             now,
@@ -1710,6 +1836,187 @@ mod tests {
             now,
         );
         assert_eq!(only(&agy, now).ask.as_ref().map(|a| a.text.as_str()), Some("First? (+1 more)"));
+    }
+
+    #[test]
+    fn bypass_sandbox_and_outside_workspace_turns_attention_until_post_tool_use() {
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        send(&mut agy, hook("PreInvocation", json!({})), now);
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "toolCall": { "name": "run_command", "args": { "CommandLine": "cargo test", "BypassSandbox": false } } }),
+            ),
+            now,
+        );
+        assert_eq!(only(&agy, now).status.tone, Tone::Calm);
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "toolCall": { "name": "run_command", "args": { "CommandLine": "git push origin main", "BypassSandbox": true } } }),
+            ),
+            now,
+        );
+        let item = only(&agy, now);
+        assert_eq!(item.status.tone, Tone::Attention);
+        assert_eq!(texts(&item), ["Smart Dock", "needs you"]);
+        let ask = item.ask.unwrap();
+        assert_eq!(ask.text, "Antigravity wants to run");
+        assert_eq!(ask.code.as_deref(), Some("git push origin main"));
+
+        send(&mut agy, hook("PostToolUse", json!({ "toolCall": { "name": "run_command", "args": {} } })), now);
+        assert_eq!(only(&agy, now).status.tone, Tone::Calm);
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({ "toolCall": { "name": "run_command", "args": { "CommandLine": "npm publish", "BypassSandbox": "true" } } }),
+            ),
+            now,
+        );
+        assert_eq!(only(&agy, now).status.tone, Tone::Attention);
+        send(&mut agy, hook("PostToolUse", json!({ "toolCall": { "name": "run_command", "args": {} } })), now);
+        assert_eq!(only(&agy, now).status.tone, Tone::Calm);
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({
+                    "artifactDirectoryPath": "C:/Users/test/.gemini/antigravity/brain/test-conv-1",
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": { "Path": "C:/Users/test/.gemini/antigravity/brain/test-conv-1/plan.md" }
+                    }
+                }),
+            ),
+            now,
+        );
+        assert_eq!(only(&agy, now).status.tone, Tone::Calm);
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({
+                    "artifactDirectoryPath": "C:/Users/test/.gemini/antigravity/brain/test-conv-1",
+                    "toolCall": { "name": "edit_file", "args": { "Path": "C:/Users/test/.gemini/config/hooks.json" } }
+                }),
+            ),
+            now,
+        );
+        let item = only(&agy, now);
+        assert_eq!(item.status.tone, Tone::Attention);
+        let ask = item.ask.unwrap();
+        assert_eq!(ask.text, "Antigravity wants to edit");
+        assert_eq!(ask.code.as_deref(), Some("hooks.json"));
+
+        send(&mut agy, hook("PostToolUse", json!({ "toolCall": { "name": "edit_file", "args": {} } })), now);
+        assert_eq!(only(&agy, now).status.tone, Tone::Calm);
+    }
+
+    #[test]
+    fn request_feedback_artifact_waits_after_stop_until_next_invocation_and_ignores_unrelated_post_tool_use() {
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        send(&mut agy, hook("PreInvocation", json!({})), now);
+
+        send(
+            &mut agy,
+            hook(
+                "PostToolUse",
+                json!({
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": {
+                            "Path": "C:/Users/test/brain/plan.md",
+                            "ArtifactMetadata": "{\"RequestFeedback\":true}"
+                        }
+                    }
+                }),
+            ),
+            now,
+        );
+        send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })), now);
+        let item = only(&agy, now);
+        assert_eq!(item.status.tone, Tone::Attention);
+        assert_eq!(texts(&item), ["Smart Dock", "waiting for you"]);
+        assert_eq!(item.ask.as_ref().map(|a| a.text.as_str()), Some("Review plan.md"));
+
+        send(&mut agy, hook("PreInvocation", json!({})), now + Duration::from_secs(5));
+        assert_eq!(only(&agy, now + Duration::from_secs(5)).status.tone, Tone::Calm);
+
+        send(
+            &mut agy,
+            hook(
+                "PreToolUse",
+                json!({
+                    "toolCall": {
+                        "name": "ask_question",
+                        "args": { "questions": "[{\"question\":\"Pick one?\"}]" }
+                    }
+                }),
+            ),
+            now + Duration::from_secs(6),
+        );
+        assert_eq!(only(&agy, now + Duration::from_secs(6)).ask.as_ref().map(|a| a.text.as_str()), Some("Pick one?"));
+        send(
+            &mut agy,
+            hook(
+                "PostToolUse",
+                json!({ "toolCall": { "name": "read_file", "args": { "Path": "d:/Projects/Personal/Smart Dock/README.md" } } }),
+            ),
+            now + Duration::from_secs(6),
+        );
+        assert_eq!(only(&agy, now + Duration::from_secs(6)).status.tone, Tone::Attention);
+        send(&mut agy, hook("PostToolUse", json!({ "toolCall": { "name": "ask_question", "args": {} } })), now + Duration::from_secs(6));
+        assert_eq!(only(&agy, now + Duration::from_secs(6)).status.tone, Tone::Calm);
+    }
+
+    #[test]
+    fn root_conversation_id_folds_subagent_and_post_tool_use_updates_doing() {
+        let mut agy = Antigravity::default();
+        let now = Instant::now();
+        send(&mut agy, hook("PreInvocation", json!({ "conversationId": "parent-1", "rootConversationId": "parent-1" })), now);
+        send(
+            &mut agy,
+            hook(
+                "PostToolUse",
+                json!({
+                    "conversationId": "parent-1",
+                    "toolCall": { "name": "edit_file", "args": { "Path": "d:/Projects/Personal/Smart Dock/spike/src/setup.rs" } }
+                }),
+            ),
+            now,
+        );
+        assert_eq!(only(&agy, now).activity.as_deref(), Some("Editing setup.rs"));
+
+        send(
+            &mut agy,
+            hook("PreInvocation", json!({ "conversationId": "child-9", "rootConversationId": "parent-1", "transcriptPath": "" })),
+            now,
+        );
+        send(
+            &mut agy,
+            hook(
+                "PostToolUse",
+                json!({
+                    "conversationId": "child-9",
+                    "rootConversationId": "parent-1",
+                    "toolCall": { "name": "read_file", "args": { "Path": "d:/Projects/Personal/Smart Dock/spike/NOTES.md" } }
+                }),
+            ),
+            now,
+        );
+        let item = only(&agy, now);
+        assert_eq!(item.key, "parent-1");
+        assert_eq!(item.activity.as_deref(), Some("Subagent \u{b7} Reading NOTES.md"));
     }
 
     #[test]
