@@ -26,6 +26,12 @@ pub const GAME_MSG: u32 = WM_APP + 8;
 const SENSE_AGAIN_MS: u32 = 1000;
 const NAME_LIMIT: usize = 32;
 const DESKTOP: [&str; 2] = ["Progman", "WorkerW"];
+const SHELL_HOSTS: [&str; 5] =
+    ["explorer.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "searchhost.exe", "shellhost.exe"];
+
+fn shell_window(image: &str) -> bool {
+    SHELL_HOSTS.iter().any(|host| image.eq_ignore_ascii_case(host))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rest {
@@ -94,7 +100,7 @@ impl Game {
         }
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        if process::image(pid).is_some_and(|image| crate::capture_overlay(&image)) {
+        if process::image(pid).is_some_and(|image| crate::capture_overlay(&image) || shell_window(&image)) {
             return None;
         }
         let exit = presence::on_exit(owner, pid, Some(ended))?;
@@ -366,5 +372,14 @@ mod tests {
         assert!(fills(&RECT { left: -1, top: -1, right: 3841, bottom: 2161 }, &screen));
         let maximized = RECT { left: -8, top: -8, right: 3848, bottom: 2108 };
         assert!(!fills(&maximized, &screen), "a maximized window stops at the taskbar");
+    }
+
+    #[test]
+    fn windows_shell_hosts_never_count_as_a_fullscreen_game() {
+        assert!(shell_window("explorer.exe"));
+        assert!(shell_window("StartMenuExperienceHost.exe"));
+        assert!(shell_window("ShellExperienceHost.exe"));
+        assert!(shell_window("SearchHost.exe"));
+        assert!(!shell_window("dota2.exe"));
     }
 }

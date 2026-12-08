@@ -10,8 +10,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1DeviceContext, ID2D1Factory1, ID2D1PathGeometry1, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
-    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1CreateFactory, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, ID2D1PathGeometry1, ID2D1StrokeStyle, D2D1_ARC_SEGMENT,
+    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
     D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_QUADRATIC_BEZIER_SEGMENT, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES1, D2D1_STROKE_TRANSFORM_TYPE_NORMAL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
@@ -24,7 +24,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
 };
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIDevice3};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
     WICBitmapInterpolationModeHighQualityCubic, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand,
@@ -94,7 +94,6 @@ pub enum Item {
     Big(String, Rgba),
     Small(String, Rgba),
     SmallBold(String, Rgba),
-    Micro(String, Rgba),
     Slot(f32),
     Buttons(Vec<(Symbol, Rgba)>),
 }
@@ -128,7 +127,6 @@ impl Item {
             Item::Big(text, color) => Item::Big(text, fade(color)),
             Item::Small(text, color) => Item::Small(text, fade(color)),
             Item::SmallBold(text, color) => Item::SmallBold(text, fade(color)),
-            Item::Micro(text, color) => Item::Micro(text, fade(color)),
             Item::Slot(width) => Item::Slot(width),
             Item::Buttons(buttons) => Item::Buttons(buttons.into_iter().map(|(symbol, color)| (symbol, fade(color))).collect()),
         }
@@ -149,8 +147,24 @@ fn buttons_width(count: usize) -> f32 {
     count as f32 * ICON + count.saturating_sub(1) as f32 * BUTTON_GAP
 }
 
+#[derive(Clone, Copy)]
+pub enum Style {
+    Bold,
+    Small,
+    SmallBold,
+    Micro,
+}
+
+pub struct TextLayout {
+    layout: IDWriteTextLayout,
+    pub width: f32,
+    pub height: f32,
+}
+
 pub struct Painter {
     factory: ID2D1Factory1,
+    d2d: ID2D1Device,
+    dxgi: IDXGIDevice,
     dwrite: IDWriteFactory,
     device: CompositionGraphicsDevice,
     regular: IDWriteTextFormat,
@@ -186,8 +200,8 @@ impl Painter {
             )?;
             let dxgi: IDXGIDevice = d3d.unwrap().cast()?;
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let d2d = factory.CreateDevice(&dxgi)?;
-            let device = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&d2d)?;
+            let d2d_device = factory.CreateDevice(&dxgi)?;
+            let device = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&d2d_device)?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let format = |family: PCWSTR, weight: DWRITE_FONT_WEIGHT, size: f32| {
                 dwrite.CreateTextFormat(
@@ -226,6 +240,8 @@ impl Painter {
             )?;
             Ok(Self {
                 factory,
+                d2d: d2d_device,
+                dxgi,
                 dwrite,
                 device,
                 regular,
@@ -281,10 +297,6 @@ impl Painter {
                 }
                 Item::SmallBold(text, _) => {
                     let (layout, width, h) = self.layout(text, &self.small_bold)?;
-                    (width, Some((layout, h)))
-                }
-                Item::Micro(text, _) => {
-                    let (layout, width, h) = self.layout(text, &self.micro)?;
                     (width, Some((layout, h)))
                 }
                 Item::WeatherSlot(_) => (WEATHER_BADGE * s, None),
@@ -383,11 +395,7 @@ impl Painter {
                     Item::Plus(c) => self.plus(dc, x, mid, *c)?,
                     Item::Rule(c) => self.rule(dc, x, mid, *c)?,
                     Item::Ring { value, track, fill } => self.ring(dc, x, mid, *value, *track, *fill)?,
-                    Item::Text { color, .. }
-                    | Item::Big(_, color)
-                    | Item::Small(_, color)
-                    | Item::SmallBold(_, color)
-                    | Item::Micro(_, color) => {
+                    Item::Text { color, .. } | Item::Big(_, color) | Item::Small(_, color) | Item::SmallBold(_, color) => {
                         let (layout, h) = layout.as_ref().unwrap();
                         let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
                         dc.DrawTextLayout(Vector2::new(x, (mid - h / 2.0).round()), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
@@ -428,24 +436,6 @@ impl Painter {
         Ok(Line { surface, width, height, slot_x: 0.0 })
     }
 
-    pub fn weather_icon(&self, sky: Sky, size: f32, color: Rgba, colored: bool, light: bool) -> Result<Line> {
-        let side = size.ceil();
-        let pad = (side - size) / 2.0;
-        let surface = self.paint(side, side, |dc| unsafe {
-            crate::weather_art::draw_glyph(&self.factory, dc, &self.round, sky, Vector2::new(pad, pad), size, color, colored, light)
-        })?;
-        Ok(Line { surface, width: side, height: side, slot_x: 0.0 })
-    }
-
-    pub fn temp_curve(&self, temps: &[f32], width: f32, height: f32, accent: Rgba, light: bool) -> Result<Line> {
-        let w = width.ceil().max(1.0);
-        let h = height.ceil().max(1.0);
-        let surface = self.paint(w, h, |dc| unsafe {
-            crate::weather_art::draw_temp_curve(&self.factory, dc, &self.round, temps, w, h, self.scale, accent, light)
-        })?;
-        Ok(Line { surface, width: w, height: h, slot_x: 0.0 })
-    }
-
     pub fn sparkline(&self, values: &[f32], width: f32, height: f32, accent: Rgba, light: bool) -> Result<Line> {
         let w = width.ceil().max(1.0);
         let h = height.ceil().max(1.0);
@@ -453,6 +443,36 @@ impl Painter {
         let surface =
             self.paint(w, h, |dc| unsafe { draw_sparkline(&self.factory, dc, &self.round, &fractions, w, h, self.scale, accent, light) })?;
         Ok(Line { surface, width: w, height: h, slot_x: 0.0 })
+    }
+
+    pub fn trim(&self) {
+        unsafe {
+            self.d2d.ClearResources(0);
+            if let Ok(dxgi3) = self.dxgi.cast::<IDXGIDevice3>() {
+                dxgi3.Trim();
+            }
+        }
+    }
+
+    fn text_format(&self, style: Style) -> &IDWriteTextFormat {
+        match style {
+            Style::Bold => &self.bold,
+            Style::Small => &self.small,
+            Style::SmallBold => &self.small_bold,
+            Style::Micro => &self.micro,
+        }
+    }
+
+    pub fn layout_text(&self, style: Style, text: &str) -> Result<TextLayout> {
+        let (layout, width, height) = self.layout(text, self.text_format(style))?;
+        Ok(TextLayout { layout, width, height })
+    }
+
+    pub unsafe fn draw_text_at(&self, dc: &ID2D1DeviceContext, text: &TextLayout, x: f32, y: f32, box_h: f32, color: Rgba) -> Result<()> {
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        let top = y.round() + ((box_h - text.height) / 2.0).round();
+        dc.DrawTextLayout(Vector2::new(x.round(), top), &text.layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+        Ok(())
     }
 
     pub fn custom_surface(

@@ -92,6 +92,7 @@ pub struct Island {
     painted: Status,
     tally: Option<(Tally, Instant)>,
     sizes: RefCell<Vec<(Status, Vec<f32>)>>,
+    lines: RefCell<Vec<(Status, bool, crate::draw::Line)>>,
     arc: Option<ArcRing>,
     updating: bool,
     asleep: bool,
@@ -136,6 +137,7 @@ impl Island {
             face,
             tally: None,
             sizes: RefCell::new(Vec::new()),
+            lines: RefCell::new(Vec::new()),
             arc: None,
             updating: false,
             asleep: false,
@@ -532,8 +534,7 @@ impl Island {
     }
 
     fn paint(&self, view: &View) -> Result<()> {
-        let list = items(&self.painted, self.painted.parts.len(), self.light);
-        let line = self.painter.line(&list, self.line_h)?;
+        let line = self.cached_line()?;
         let room = (BLUR_ROOM * self.scale).ceil();
         let size = Vector2::new(line.width + room * 2.0, line.height + room * 2.0);
         view.holder.SetSize(size)?;
@@ -542,7 +543,7 @@ impl Island {
         view.brush.SetSurface(&line.surface)?;
         view.sprite.SetSize(Vector2::new(line.width, line.height))?;
         view.sprite.SetOffset(Vector3::new(room, room, 0.0))?;
-        self.paint_weather_badges(view, &list, &line, room)?;
+        self.paint_weather_badges(view, &line, room)?;
         let Some(dot) = &view.dot else {
             return Ok(());
         };
@@ -550,11 +551,30 @@ impl Island {
         dot.SetOffset(Vector3::new((room + line.slot_x).round(), room + ((line.height - r * 2.0) / 2.0).round(), 0.0))
     }
 
-    fn paint_weather_badges(&self, view: &View, list: &[Item], line: &crate::draw::Line, room: f32) -> Result<()> {
+    fn cached_line(&self) -> Result<crate::draw::Line> {
+        let mut cache = self.lines.borrow_mut();
+        if let Some(at) = cache.iter().position(|(status, light, _)| *light == self.light && *status == self.painted) {
+            let last = cache.len() - 1;
+            cache.swap(at, last);
+            return Ok(cache[last].2.clone());
+        }
+        let list = items(&self.painted, self.painted.parts.len(), self.light);
+        let line = self.painter.line(&list, self.line_h)?;
+        if cache.len() == 8 {
+            cache.remove(0);
+        }
+        cache.push((self.painted.clone(), self.light, line.clone()));
+        Ok(line)
+    }
+
+    fn paint_weather_badges(&self, view: &View, line: &crate::draw::Line, room: f32) -> Result<()> {
+        let has_weather =
+            self.painted.tone == Tone::Calm && self.painted.parts.iter().any(|part| matches!(part, Part::Glyph(Glyph::Weather(..), _)));
         let mut desired: Vec<(Sky, bool, bool, Vector3)> = Vec::new();
-        if self.painted.tone == Tone::Calm {
+        if has_weather {
+            let list = items(&self.painted, self.painted.parts.len(), self.light);
             let badge_size = (18.0 * self.scale).round();
-            let spans = self.painter.spans(list)?;
+            let spans = self.painter.spans(&list)?;
             let mut segment = 0usize;
             for (idx, part) in self.painted.parts.iter().enumerate() {
                 if *part == Part::Divider {

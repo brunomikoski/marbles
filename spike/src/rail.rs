@@ -9,7 +9,7 @@ use windows::Win32::UI::Accessibility::UnhookWinEvent;
 use windows::Win32::UI::Shell::{ABM_NEW, ABM_REMOVE, NIM_MODIFY};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetWindow, SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, GW_HWNDPREV, HWND_TOPMOST, LWA_ALPHA,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
 };
 use windows::UI::Composition::Compositor;
 
@@ -44,6 +44,7 @@ pub(crate) struct Rail {
     sliding: bool,
     since: Option<Instant>,
     failures: u32,
+    confirm: u8,
     pub hit_rects: Vec<RECT>,
     pub shown: bool,
     pub fullscreen: bool,
@@ -78,6 +79,7 @@ impl Rail {
             sliding: false,
             since: None,
             failures: 0,
+            confirm: 0,
             hit_rects: Vec::new(),
             shown: false,
             fullscreen: false,
@@ -106,8 +108,16 @@ impl Rail {
         self.capsule = capsule;
         self.painter = Rc::new(Painter::new(comp, self.bar.scale)?);
         self.stage.rebuild(self.bar.scale, capsule, self.bar.theme)?;
+        self.reset_scan();
         note!("rebuilt the dock on {}: scale={} theme={:?} capsule={capsule} px", self.bar.id, self.bar.scale, self.bar.theme);
         Ok(true)
+    }
+
+    fn reset_scan(&mut self) {
+        self.sliding = false;
+        self.since = None;
+        self.failures = 0;
+        self.confirm = 0;
     }
 
     fn ask(&self, scanner: &Scanner) -> Result<()> {
@@ -368,6 +378,7 @@ impl App {
         for r in 0..self.rails.len() {
             let bar = &self.rails[r].bar;
             note!("layout {} edge={:?} autohide={}", bar.id, bar.edge, bar.autohide);
+            self.rails[r].reset_scan();
             self.look(r);
         }
         self.place(self.statuses())
@@ -663,6 +674,9 @@ impl App {
             self.hide(r, &rect)?;
             return self.rails[r].stage.retire();
         }
+        let rail = &mut self.rails[r];
+        rail.stage.place(&rail.bar, &rect)?;
+        let rail = &self.rails[r];
         unsafe {
             SetWindowPos(
                 rail.hwnd,
@@ -671,7 +685,7 @@ impl App {
                 rect.top,
                 rect.right - rect.left,
                 rect.bottom - rect.top,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
             )?;
         }
         let rects = seat_rects(&seats, rail.bar.thickness(&rect), rail.bar.horizontal());
@@ -680,7 +694,6 @@ impl App {
             crate::apply_hit_region(rail.hwnd, &rects);
             rail.hit_rects = rects;
         }
-        rail.stage.place(&rail.bar, &rect)?;
         if self.card.open && self.card_rail == r {
             let landing = rail.stage.landing(self.card.size());
             self.card.open_at(landing)?;
@@ -749,7 +762,7 @@ impl App {
             if rail.fullscreen {
                 continue;
             }
-            let used = rail.sliding || self.grab.is_some() || self.lanes.iter().any(|lane| lane.rail == r);
+            let used = rail.sliding || rail.confirm > 0 || self.grab.is_some() || self.lanes.iter().any(|lane| lane.rail == r);
             if !used {
                 continue;
             }
@@ -798,10 +811,20 @@ impl App {
             let reading = gap::settle(&mut rail.settled, &mut rail.seen, gaps, waited >= WATCH_SETTLE_MAX);
             rail.sliding = reading == Reading::Sliding;
             if rail.sliding {
+                rail.confirm = 0;
                 waits.push(WATCH_SETTLE_MS);
                 continue;
             }
             rail.since = None;
+            if reading == Reading::Forced {
+                rail.confirm = 2;
+                waits.push(WATCH_SETTLE_MS * 3);
+            } else if rail.confirm > 0 {
+                rail.confirm -= 1;
+                if rail.confirm > 0 {
+                    waits.push(WATCH_SETTLE_MS * 3);
+                }
+            }
             if !rail.read {
                 rail.read = true;
                 rail.free.clone_from(&rail.settled);
@@ -812,9 +835,10 @@ impl App {
             }
             let room = gap::room(&mut rail.free, &rail.settled, &mut rail.freed, now, ROOM_HOLD);
             let took = found.took.as_millis();
+            let how = if reading == Reading::Forced { "forced" } else { "settled" };
             let held = if room == Room::Held { ", islands wait for it to stay free" } else { "" };
             note!(
-                "free space on {} changed: {:?} (scan {took} ms, settled after {} ms){held}",
+                "free space on {} changed: {:?} (scan {took} ms, {how} after {} ms){held}",
                 rail.bar.id,
                 rail.settled,
                 waited.as_millis()
@@ -897,7 +921,9 @@ impl App {
     pub(crate) fn raise(&self) -> Result<()> {
         for rail in self.rails.iter().filter(|rail| rail.shown) {
             rail.stage.raise()?;
-            unsafe { SetWindowPos(rail.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)? };
+            unsafe {
+                SetWindowPos(rail.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)?;
+            }
         }
         Ok(())
     }

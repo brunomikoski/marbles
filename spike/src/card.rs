@@ -11,7 +11,7 @@ use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionColorBrush, CompositionObject, CompositionRoundedRectangleGeometry, CompositionSpriteShape,
     CompositionStrokeCap, Compositor, ContainerVisual, ShapeVisual, SpriteVisual,
 };
-use windows_numerics::{Vector2, Vector3};
+use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
 use crate::draw::{self, Painter, Rgba, Symbol};
 use crate::glass::{argb, color, ms, Motion, Shared};
@@ -404,24 +404,24 @@ struct PlannedStrip {
 }
 
 struct PlannedMetric {
-    label: draw::Line,
-    value: draw::Line,
-    note: Option<draw::Line>,
+    label: draw::TextLayout,
+    value: draw::TextLayout,
+    note: Option<draw::TextLayout>,
 }
 
 struct PlannedHour {
-    label: draw::Line,
-    icon: draw::Line,
-    temp: draw::Line,
-    rain: Option<draw::Line>,
+    label: draw::TextLayout,
+    sky: Sky,
+    temp: draw::TextLayout,
+    rain: Option<draw::TextLayout>,
 }
 
 struct PlannedDay {
-    label: draw::Line,
-    icon: draw::Line,
-    rain: Option<draw::Line>,
-    low: draw::Line,
-    high: draw::Line,
+    label: draw::TextLayout,
+    sky: Sky,
+    rain: Option<draw::TextLayout>,
+    low: draw::TextLayout,
+    high: draw::TextLayout,
     low_c: f32,
     high_c: f32,
     today: bool,
@@ -431,13 +431,14 @@ struct PlannedWeather {
     key: String,
     sky: Sky,
     animate: bool,
+    line_h: f32,
     temp: Figure,
-    condition: draw::Line,
-    feels_range: Option<draw::Line>,
+    condition: draw::TextLayout,
+    feels_range: Option<draw::TextLayout>,
     metrics: Vec<PlannedMetric>,
     hourly: Vec<PlannedHour>,
     hourly_temps: Vec<f32>,
-    daily_heading: draw::Line,
+    daily_heading: draw::TextLayout,
     daily: Vec<PlannedDay>,
     current_c: f32,
     week_min_c: f32,
@@ -738,6 +739,7 @@ impl Card {
             return Ok(());
         }
         if let Some(sheet) = self.sheet.take() {
+            let _ = sheet.Children().and_then(|children| children.RemoveAll());
             self.holder.Children()?.Remove(&sheet)?;
         }
         self.glow.SetOpacity(0.0)?;
@@ -758,6 +760,7 @@ impl Card {
         self.field = None;
         self.typing = None;
         self.landed = false;
+        self.painter.trim();
         Ok(())
     }
 
@@ -912,6 +915,7 @@ impl Card {
     ) -> Result<()> {
         let children = self.holder.Children()?;
         if let Some(old) = self.sheet.take() {
+            let _ = old.Children().and_then(|c| c.RemoveAll());
             children.Remove(&old)?;
         }
         children.InsertAtTop(&sheet)?;
@@ -2555,11 +2559,8 @@ impl Card {
     fn plan_weather(&self, weather: &WeatherCard, line_h: f32) -> Result<PlannedWeather> {
         let s = self.scale;
         let p = self.palette;
-        let small = (TILE_SMALL * s).ceil();
-        let micro_h = (13.0 * s).ceil();
-        let icon_s = (16.0 * s).round();
         let temp = self.plan_figure(format!("{}|temp", weather.key), clip(&weather.temp, 10), Face::HeroBig, p.ink, (42.0 * s).round())?;
-        let condition = self.painter.line(&[draw::Item::Text { text: clip(&weather.condition, 24), bold: true, color: p.ink }], line_h)?;
+        let condition = self.painter.layout_text(draw::Style::Bold, &clip(&weather.condition, 24))?;
         let feels_text = match (weather.feels_like.is_empty(), weather.range.is_empty()) {
             (false, false) => format!("{} \u{b7} {}", weather.feels_like, weather.range),
             (false, true) => weather.feels_like.clone(),
@@ -2568,59 +2569,51 @@ impl Card {
         };
         let feels_range = match feels_text.is_empty() {
             true => None,
-            false => Some(self.painter.line(&[draw::Item::Small(clip(&feels_text, 28), p.ink2)], small)?),
+            false => Some(self.painter.layout_text(draw::Style::Small, &clip(&feels_text, 28))?),
         };
         let mut metrics = Vec::with_capacity(weather.metrics.len());
         for metric in weather.metrics.iter().take(4) {
-            let label = self.painter.line(&[draw::Item::Micro(clip(&metric.label, 12), p.ink2)], micro_h)?;
-            let value = self.painter.line(&[draw::Item::SmallBold(clip(&metric.value, 14), p.ink)], small)?;
+            let label = self.painter.layout_text(draw::Style::Micro, &clip(&metric.label, 12))?;
+            let value = self.painter.layout_text(draw::Style::SmallBold, &clip(&metric.value, 14))?;
             let note = match metric.note.is_empty() {
                 true => None,
-                false => Some(self.painter.line(&[draw::Item::Micro(clip(&metric.note, 14), p.ink3)], micro_h)?),
+                false => Some(self.painter.layout_text(draw::Style::Micro, &clip(&metric.note, 14))?),
             };
             metrics.push(PlannedMetric { label, value, note });
         }
-        let rain_ink = weather_art::sky_accent(Sky::Rain, p.light);
         let mut hourly = Vec::with_capacity(weather.hourly.len().min(6));
         let mut hourly_temps = Vec::with_capacity(weather.hourly.len().min(6));
         for (i, pt) in weather.hourly.iter().take(6).enumerate() {
-            let label = if i == 0 {
-                self.painter.line(&[draw::Item::SmallBold(clip(&pt.label, 8), p.ink)], small)?
-            } else {
-                self.painter.line(&[draw::Item::Micro(clip(&pt.label, 8), p.ink2)], micro_h)?
-            };
-            let icon = self.painter.weather_icon(pt.sky, icon_s, p.ink, true, p.light)?;
-            let temp_line = self.painter.line(&[draw::Item::SmallBold(clip(&pt.temp, 8), p.ink)], small)?;
+            let style = if i == 0 { draw::Style::SmallBold } else { draw::Style::Micro };
+            let label = self.painter.layout_text(style, &clip(&pt.label, 8))?;
+            let temp_line = self.painter.layout_text(draw::Style::SmallBold, &clip(&pt.temp, 8))?;
             let rain = pt
                 .rain_pct
                 .filter(|&pct| pct >= 10)
-                .map(|pct| self.painter.line(&[draw::Item::Micro(format!("{pct}%"), rain_ink)], micro_h))
+                .map(|pct| self.painter.layout_text(draw::Style::Micro, &format!("{pct}%")))
                 .transpose()?;
-            hourly.push(PlannedHour { label, icon, temp: temp_line, rain });
+            hourly.push(PlannedHour { label, sky: pt.sky, temp: temp_line, rain });
             hourly_temps.push(pt.temp_c);
         }
-        let daily_heading = self.painter.line(&[draw::Item::SmallBold("5-day forecast".into(), p.ink2)], small)?;
+        let daily_heading = self.painter.layout_text(draw::Style::SmallBold, "5-day forecast")?;
         let mut daily = Vec::with_capacity(weather.daily.len().min(5));
         for day in weather.daily.iter().take(5) {
-            let label = if day.today {
-                self.painter.line(&[draw::Item::SmallBold(clip(&day.label, 12), p.ink)], small)?
-            } else {
-                self.painter.line(&[draw::Item::Small(clip(&day.label, 12), p.ink)], small)?
-            };
-            let icon = self.painter.weather_icon(day.sky, icon_s, p.ink, true, p.light)?;
+            let style = if day.today { draw::Style::SmallBold } else { draw::Style::Small };
+            let label = self.painter.layout_text(style, &clip(&day.label, 12))?;
             let rain = day
                 .rain_pct
                 .filter(|&pct| pct >= 15)
-                .map(|pct| self.painter.line(&[draw::Item::Micro(format!("{pct}%"), rain_ink)], micro_h))
+                .map(|pct| self.painter.layout_text(draw::Style::Micro, &format!("{pct}%")))
                 .transpose()?;
-            let low = self.painter.line(&[draw::Item::Small(clip(&day.low, 8), p.ink2)], small)?;
-            let high = self.painter.line(&[draw::Item::SmallBold(clip(&day.high, 8), p.ink)], small)?;
-            daily.push(PlannedDay { label, icon, rain, low, high, low_c: day.low_c, high_c: day.high_c, today: day.today });
+            let low = self.painter.layout_text(draw::Style::Small, &clip(&day.low, 8))?;
+            let high = self.painter.layout_text(draw::Style::SmallBold, &clip(&day.high, 8))?;
+            daily.push(PlannedDay { label, sky: day.sky, rain, low, high, low_c: day.low_c, high_c: day.high_c, today: day.today });
         }
         Ok(PlannedWeather {
             key: weather.key.clone(),
             sky: weather.sky,
             animate: weather.animate,
+            line_h,
             temp,
             condition,
             feels_range,
@@ -2648,10 +2641,19 @@ impl Card {
     ) -> Result<f32> {
         let s = self.scale;
         let p = self.palette;
+        let small = (TILE_SMALL * s).ceil();
+        let micro_h = (13.0 * s).ceil();
+        let icon_s = (16.0 * s).round();
+        let icon_side = icon_s.ceil();
+        let rain_ink = weather_art::sky_accent(Sky::Rain, p.light);
         let pad = (PAD * s).round();
         let inset = (INSET * s).round();
         let inner_w = (width - pad * 2.0).max(120.0);
         let mut y = top + (4.0 * s).round();
+
+        let mut texts: Vec<(draw::TextLayout, f32, f32, f32, Rgba)> = Vec::new();
+        let mut icons: Vec<(Sky, f32, f32)> = Vec::new();
+        let mut curve: Option<(f32, f32, f32, f32, Rgba)> = None;
 
         let banner_h = (HERO_BANNER_H * s).round();
         let banner_r = (HERO_RADIUS * s).round();
@@ -2678,9 +2680,9 @@ impl Card {
         let temp_y = y + (10.0 * s).round();
         let cond_y = temp_y + weather.temp.line.height + (2.0 * s).round();
         self.figure(body, weather.temp, Vector2::new(text_x, temp_y), counters)?;
-        self.put(body, &weather.condition, text_x, cond_y)?;
-        if let Some(feels) = &weather.feels_range {
-            self.put(body, feels, text_x, cond_y + weather.condition.height + (1.0 * s).round())?;
+        texts.push((weather.condition, text_x, cond_y - top, weather.line_h, p.ink));
+        if let Some(feels) = weather.feels_range {
+            texts.push((feels, text_x, cond_y + weather.line_h + (1.0 * s).round() - top, small, p.ink2));
         }
         if weather.clickable {
             spots.push(Spot { left: pad, top: y, width: inner_w, height: banner_h, hit: Some(Hit::Open(weather.key.clone())) });
@@ -2695,15 +2697,15 @@ impl Card {
             let tile_h = (METRIC_H * s).round();
             let tile_r = (TILE_RADIUS * s).round();
             let tile_pad = (6.0 * s).round();
-            for (idx, metric) in weather.metrics.iter().enumerate() {
+            for (idx, metric) in weather.metrics.into_iter().enumerate() {
                 let tx = pad + idx as f32 * (tile_w + gap);
                 self.plate(body, Vector2::new(tx, y), Vector2::new(tile_w, tile_h), tile_r, p.well, Some(p.well_edge))?;
                 let inner_x = tx + (8.0 * s).round();
-                self.put(body, &metric.label, inner_x, y + tile_pad)?;
-                let val_y = y + tile_pad + metric.label.height + (1.0 * s).round();
-                self.put(body, &metric.value, inner_x, val_y)?;
-                if let Some(note) = &metric.note {
-                    self.put(body, note, inner_x, val_y + metric.value.height + (1.0 * s).round())?;
+                texts.push((metric.label, inner_x, y + tile_pad - top, micro_h, p.ink2));
+                let val_y = y + tile_pad + micro_h + (1.0 * s).round();
+                texts.push((metric.value, inner_x, val_y - top, small, p.ink));
+                if let Some(note) = metric.note {
+                    texts.push((note, inner_x, val_y + small + (1.0 * s).round() - top, micro_h, p.ink3));
                 }
             }
             y += tile_h;
@@ -2718,19 +2720,22 @@ impl Card {
             let box_r = (14.0 * s).round();
             self.plate(body, Vector2::new(pad, y), Vector2::new(inner_w, box_h), box_r, p.well, Some(p.well_edge))?;
             let col_w = inner_w / weather.hourly.len() as f32;
-            for (idx, pt) in weather.hourly.iter().enumerate() {
+            for (idx, pt) in weather.hourly.into_iter().enumerate() {
                 let cx = pad + col_w * (idx as f32 + 0.5);
-                self.put(body, &pt.label, cx - pt.label.width / 2.0, y + (7.0 * s).round())?;
-                self.put(body, &pt.icon, cx - pt.icon.width / 2.0, y + (23.0 * s).round())?;
-                self.put(body, &pt.temp, cx - pt.temp.width / 2.0, y + (42.0 * s).round())?;
-                if let Some(rain) = &pt.rain {
-                    self.put(body, rain, cx - rain.width / 2.0, y + (58.0 * s).round())?;
+                let (label_h, label_color) = if idx == 0 { (small, p.ink) } else { (micro_h, p.ink2) };
+                let label_w = pt.label.width.ceil().max(1.0);
+                texts.push((pt.label, cx - label_w / 2.0, y + (7.0 * s).round() - top, label_h, label_color));
+                icons.push((pt.sky, cx - icon_side / 2.0, y + (23.0 * s).round() - top));
+                let temp_w = pt.temp.width.ceil().max(1.0);
+                texts.push((pt.temp, cx - temp_w / 2.0, y + (42.0 * s).round() - top, small, p.ink));
+                if let Some(rain) = pt.rain {
+                    let rain_w = rain.width.ceil().max(1.0);
+                    texts.push((rain, cx - rain_w / 2.0, y + (58.0 * s).round() - top, micro_h, rain_ink));
                 }
             }
             if curve_h > 0.0 {
                 let accent = weather_art::sky_accent(weather.sky, p.light);
-                let curve = self.painter.temp_curve(&weather.hourly_temps, inner_w, curve_h, accent, p.light)?;
-                self.put(body, &curve, pad, y + head_h)?;
+                curve = Some((pad, y + head_h - top, inner_w.ceil().max(1.0), curve_h.ceil().max(1.0), accent));
             }
             y += box_h;
         }
@@ -2740,27 +2745,28 @@ impl Card {
             let hair = s.max(1.0).round();
             self.rule(body, pad, y + gap, inner_w)?;
             y += gap * 2.0 + hair;
-            self.put(body, &weather.daily_heading, pad, y)?;
-            y += weather.daily_heading.height + (6.0 * s).round();
+            texts.push((weather.daily_heading, pad, y - top, small, p.ink2));
+            y += small + (6.0 * s).round();
 
             let forecast_top = y;
             let row_h = (FORECAST_ROW_H * s).round();
             let bar_w = (88.0 * s).round();
             let bar_h = (5.0 * s).round().max(3.0);
-            let temp_slot = self.painter.measure(&[draw::Item::SmallBold("100\u{b0}".into(), p.ink)])?.max((30.0 * s).round());
+            let temp_slot = self.painter.layout_text(draw::Style::SmallBold, "100\u{b0}")?.width.ceil().max((30.0 * s).round());
             let bar_right = width - pad - temp_slot - (6.0 * s).round();
             let bar_left = bar_right - bar_w;
             let dot_ring = if p.light { WEATHER_DOT_RING_LIGHT } else { WEATHER_DOT_RING_DARK };
 
-            for day in &weather.daily {
+            for day in weather.daily {
                 let mid = y + row_h / 2.0;
-                self.put(body, &day.label, pad, (mid - day.label.height / 2.0).round())?;
+                texts.push((day.label, pad, (mid - small / 2.0).round() - top, small, p.ink));
                 let icon_x = pad + (58.0 * s).round();
-                self.put(body, &day.icon, icon_x, (mid - day.icon.height / 2.0).round())?;
-                if let Some(rain) = &day.rain {
-                    self.put(body, rain, icon_x + day.icon.width + (4.0 * s).round(), (mid - rain.height / 2.0).round())?;
+                icons.push((day.sky, icon_x, (mid - icon_side / 2.0).round() - top));
+                if let Some(rain) = day.rain {
+                    texts.push((rain, icon_x + icon_side + (4.0 * s).round(), (mid - micro_h / 2.0).round() - top, micro_h, rain_ink));
                 }
-                self.put(body, &day.low, bar_left - (7.0 * s).round() - day.low.width, (mid - day.low.height / 2.0).round())?;
+                let low_w = day.low.width.ceil().max(1.0);
+                texts.push((day.low, bar_left - (7.0 * s).round() - low_w, (mid - small / 2.0).round() - top, small, p.ink2));
                 let bar = weather_art::build_temp_bar(
                     &self.comp,
                     bar_w,
@@ -2777,7 +2783,8 @@ impl Card {
                 let bar_sz = bar.Size()?;
                 bar.SetOffset(Vector3::new(bar_left, (mid - bar_sz.Y / 2.0).round(), 0.0))?;
                 body.Children()?.InsertAtTop(&bar)?;
-                self.put(body, &day.high, width - pad - day.high.width, (mid - day.high.height / 2.0).round())?;
+                let high_w = day.high.width.ceil().max(1.0);
+                texts.push((day.high, width - pad - high_w, (mid - small / 2.0).round() - top, small, p.ink));
                 y += row_h;
             }
             if weather.clickable {
@@ -2790,6 +2797,48 @@ impl Card {
                 });
             }
         }
+
+        let surf_w = width.ceil().max(1.0);
+        let surf_h = (y - top).ceil().max(1.0);
+        let icon_pad = (icon_side - icon_s) / 2.0;
+        let hourly_temps = weather.hourly_temps;
+        let light = p.light;
+        let ink = p.ink;
+        let surface = self.painter.custom_surface(surf_w, surf_h, |factory, dc, round| unsafe {
+            for (layout, x, ty, box_h, col) in &texts {
+                self.painter.draw_text_at(dc, layout, *x, *ty, *box_h, *col)?;
+            }
+            for &(sky, x, iy) in &icons {
+                weather_art::draw_glyph(
+                    factory,
+                    dc,
+                    round,
+                    sky,
+                    Vector2::new(x.round() + icon_pad, iy.round() + icon_pad),
+                    icon_s,
+                    ink,
+                    true,
+                    light,
+                )?;
+            }
+            if let Some((cx, cy, cw, ch, accent)) = curve {
+                let mut base = Matrix3x2::default();
+                dc.GetTransform(&mut base);
+                let mut shifted = base;
+                shifted.M31 += cx.round();
+                shifted.M32 += cy.round();
+                dc.SetTransform(&shifted);
+                let drawn = weather_art::draw_temp_curve(factory, dc, round, &hourly_temps, cw, ch, s, accent, light);
+                dc.SetTransform(&base);
+                drawn?;
+            }
+            Ok(())
+        })?;
+        let sprite = self.comp.CreateSpriteVisual()?;
+        sprite.SetBrush(&self.comp.CreateSurfaceBrushWithSurface(&surface)?)?;
+        sprite.SetSize(Vector2::new(surf_w, surf_h))?;
+        sprite.SetOffset(Vector3::new(0.0, top, 0.0))?;
+        body.Children()?.InsertAtTop(&sprite)?;
         Ok(y)
     }
 

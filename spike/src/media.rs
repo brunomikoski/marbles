@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -31,6 +32,85 @@ const ART_LIMIT: u64 = 4 << 20;
 const TICKS_PER_MS: i64 = 10_000;
 const UNIX_TO_1601_MS: i64 = 11_644_473_600_000;
 const RETRY: Duration = Duration::from_secs(30);
+
+struct Counters {
+    level: AtomicU32,
+    dev_state: AtomicU32,
+    dev_added: AtomicU32,
+    dev_removed: AtomicU32,
+    dev_default: AtomicU32,
+    dev_prop: AtomicU32,
+    created: AtomicU32,
+    cap_name: AtomicU32,
+    cap_icon: AtomicU32,
+    cap_vol: AtomicU32,
+    cap_chan: AtomicU32,
+    cap_group: AtomicU32,
+    cap_state: AtomicU32,
+    cap_disc: AtomicU32,
+    winrt_sessions: AtomicU32,
+    winrt_current: AtomicU32,
+    winrt_props: AtomicU32,
+    winrt_playback: AtomicU32,
+    winrt_timeline: AtomicU32,
+    publish: AtomicU32,
+    last_log_ms: AtomicU64,
+}
+
+static COUNTS: Counters = Counters {
+    level: AtomicU32::new(0),
+    dev_state: AtomicU32::new(0),
+    dev_added: AtomicU32::new(0),
+    dev_removed: AtomicU32::new(0),
+    dev_default: AtomicU32::new(0),
+    dev_prop: AtomicU32::new(0),
+    created: AtomicU32::new(0),
+    cap_name: AtomicU32::new(0),
+    cap_icon: AtomicU32::new(0),
+    cap_vol: AtomicU32::new(0),
+    cap_chan: AtomicU32::new(0),
+    cap_group: AtomicU32::new(0),
+    cap_state: AtomicU32::new(0),
+    cap_disc: AtomicU32::new(0),
+    winrt_sessions: AtomicU32::new(0),
+    winrt_current: AtomicU32::new(0),
+    winrt_props: AtomicU32::new(0),
+    winrt_playback: AtomicU32::new(0),
+    winrt_timeline: AtomicU32::new(0),
+    publish: AtomicU32::new(0),
+    last_log_ms: AtomicU64::new(0),
+};
+
+fn bump(counter: &AtomicU32) {
+    counter.fetch_add(1, Ordering::Relaxed);
+    let now = wall_ms() as u64;
+    let prev = COUNTS.last_log_ms.load(Ordering::Relaxed);
+    if now.saturating_sub(prev) >= 10_000 && COUNTS.last_log_ms.compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+        note!(
+            "media wakeups/10s: level={} dev(s/a/r/d/p)={}/{}/{}/{}/{} created={} cap(n/i/v/c/g/s/d)={}/{}/{}/{}/{}/{}/{} winrt(ses/cur/prp/pbk/tml)={}/{}/{}/{}/{} pub={}",
+            COUNTS.level.swap(0, Ordering::Relaxed),
+            COUNTS.dev_state.swap(0, Ordering::Relaxed),
+            COUNTS.dev_added.swap(0, Ordering::Relaxed),
+            COUNTS.dev_removed.swap(0, Ordering::Relaxed),
+            COUNTS.dev_default.swap(0, Ordering::Relaxed),
+            COUNTS.dev_prop.swap(0, Ordering::Relaxed),
+            COUNTS.created.swap(0, Ordering::Relaxed),
+            COUNTS.cap_name.swap(0, Ordering::Relaxed),
+            COUNTS.cap_icon.swap(0, Ordering::Relaxed),
+            COUNTS.cap_vol.swap(0, Ordering::Relaxed),
+            COUNTS.cap_chan.swap(0, Ordering::Relaxed),
+            COUNTS.cap_group.swap(0, Ordering::Relaxed),
+            COUNTS.cap_state.swap(0, Ordering::Relaxed),
+            COUNTS.cap_disc.swap(0, Ordering::Relaxed),
+            COUNTS.winrt_sessions.swap(0, Ordering::Relaxed),
+            COUNTS.winrt_current.swap(0, Ordering::Relaxed),
+            COUNTS.winrt_props.swap(0, Ordering::Relaxed),
+            COUNTS.winrt_playback.swap(0, Ordering::Relaxed),
+            COUNTS.winrt_timeline.swap(0, Ordering::Relaxed),
+            COUNTS.publish.swap(0, Ordering::Relaxed),
+        );
+    }
+}
 
 pub enum Order {
     Toggle,
@@ -100,6 +180,7 @@ struct Level(Sender<Note>);
 
 impl IAudioEndpointVolumeCallback_Impl for Level_Impl {
     fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+        bump(&COUNTS.level);
         let _ = self.0.send(Note::Changed);
         Ok(())
     }
@@ -136,21 +217,25 @@ struct Devices(Sender<Note>);
 
 impl IMMNotificationClient_Impl for Devices_Impl {
     fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> Result<()> {
+        bump(&COUNTS.dev_state);
         let _ = self.0.send(Note::Mics);
         Ok(())
     }
 
     fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> {
+        bump(&COUNTS.dev_added);
         let _ = self.0.send(Note::Mics);
         Ok(())
     }
 
     fn OnDeviceRemoved(&self, _: &PCWSTR) -> Result<()> {
+        bump(&COUNTS.dev_removed);
         let _ = self.0.send(Note::Mics);
         Ok(())
     }
 
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> Result<()> {
+        bump(&COUNTS.dev_default);
         if flow == eRender && role == eConsole {
             let _ = self.0.send(Note::Device);
         }
@@ -158,6 +243,7 @@ impl IMMNotificationClient_Impl for Devices_Impl {
     }
 
     fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> {
+        bump(&COUNTS.dev_prop);
         Ok(())
     }
 }
@@ -206,6 +292,7 @@ struct Created(Sender<Note>);
 
 impl IAudioSessionNotification_Impl for Created_Impl {
     fn OnSessionCreated(&self, _: Ref<'_, IAudioSessionControl>) -> Result<()> {
+        bump(&COUNTS.created);
         let _ = self.0.send(Note::Mics);
         Ok(())
     }
@@ -216,31 +303,38 @@ struct Capture(Sender<Note>);
 
 impl IAudioSessionEvents_Impl for Capture_Impl {
     fn OnDisplayNameChanged(&self, _: &PCWSTR, _: *const GUID) -> Result<()> {
+        bump(&COUNTS.cap_name);
         Ok(())
     }
 
     fn OnIconPathChanged(&self, _: &PCWSTR, _: *const GUID) -> Result<()> {
+        bump(&COUNTS.cap_icon);
         Ok(())
     }
 
     fn OnSimpleVolumeChanged(&self, _: f32, _: BOOL, _: *const GUID) -> Result<()> {
+        bump(&COUNTS.cap_vol);
         Ok(())
     }
 
     fn OnChannelVolumeChanged(&self, _: u32, _: *const f32, _: u32, _: *const GUID) -> Result<()> {
+        bump(&COUNTS.cap_chan);
         Ok(())
     }
 
     fn OnGroupingParamChanged(&self, _: *const GUID, _: *const GUID) -> Result<()> {
+        bump(&COUNTS.cap_group);
         Ok(())
     }
 
     fn OnStateChanged(&self, _: AudioSessionState) -> Result<()> {
+        bump(&COUNTS.cap_state);
         let _ = self.0.send(Note::Changed);
         Ok(())
     }
 
     fn OnSessionDisconnected(&self, _: AudioSessionDisconnectReason) -> Result<()> {
+        bump(&COUNTS.cap_disc);
         let _ = self.0.send(Note::Mics);
         Ok(())
     }
@@ -451,6 +545,7 @@ impl Watcher {
     }
 
     fn publish(&mut self, post: &Post, track: bool) {
+        bump(&COUNTS.publish);
         self.observe(Instant::now());
         self.shown = self.pick();
         let mut now = read(self.shown.as_ref(), self.sound.as_ref());
@@ -520,11 +615,13 @@ fn ask(sender: &Sender<Note>) -> Option<IAsyncOperation<Manager>> {
 fn follow(manager: &Manager, sender: &Sender<Note>) -> Result<()> {
     let wake = sender.clone();
     manager.SessionsChanged(&TypedEventHandler::new(move |_, _| {
+        bump(&COUNTS.winrt_sessions);
         let _ = wake.send(Note::Sessions);
         Ok(())
     }))?;
     let wake = sender.clone();
     manager.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+        bump(&COUNTS.winrt_current);
         let _ = wake.send(Note::Sessions);
         Ok(())
     }))?;
@@ -535,14 +632,17 @@ fn listen(session: &Session, sender: &Sender<Note>) -> Result<[i64; 3]> {
     let (track, info, line) = (sender.clone(), sender.clone(), sender.clone());
     Ok([
         session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+            bump(&COUNTS.winrt_props);
             let _ = track.send(Note::Track);
             Ok(())
         }))?,
         session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+            bump(&COUNTS.winrt_playback);
             let _ = info.send(Note::Changed);
             Ok(())
         }))?,
         session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+            bump(&COUNTS.winrt_timeline);
             let _ = line.send(Note::Changed);
             Ok(())
         }))?,

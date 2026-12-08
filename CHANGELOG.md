@@ -10,6 +10,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Marbles no longer hide as if a game were running when a Windows shell window, such as Start or Search, covers the screen.
 - Connecting Antigravity no longer overrides Auto mode by forcing permission prompts on every basic tool call; Marbles scopes its `PreToolUse` hook to questions and plan tools and keeps the Antigravity marble yellow when an artifact plan asks for your feedback.
 - An app button that keeps changing width on the taskbar, such as a browser tab whose title blinks while taskbar labels are on, costs Marbles a third of what it did, and the marbles beside it no longer slide back and forth: they move into space a button gave up once it has stayed free for 4 seconds.
 - Marbles make room every time an app's button appears on or leaves the taskbar. Before, about one time in three they missed it and could sit over the new button until something else moved the taskbar.

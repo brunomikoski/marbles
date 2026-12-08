@@ -1173,27 +1173,65 @@ pub(crate) enum Piece {
     Loops(Vec<Vec<Vector2>>),
 }
 
+#[derive(Clone, Copy)]
+struct EdgeNode {
+    id: u32,
+    pos: Vector2,
+    links: [u32; 2],
+}
+
 #[derive(Default)]
 struct Scratch {
     grouped: Vec<Shape>,
     spans: Vec<(usize, usize)>,
-    values: Vec<f32>,
-    vert_stamp: Vec<u32>,
-    stamp: u32,
-    links: Vec<[u32; 2]>,
+    nodes: Vec<EdgeNode>,
+    buckets: Vec<u32>,
+    order: Vec<u32>,
     seen: Vec<bool>,
-    active_edges: Vec<u32>,
 }
 
 impl Scratch {
     fn shrink(&mut self) {
-        self.values = Vec::new();
-        self.vert_stamp = Vec::new();
-        self.stamp = 0;
-        self.links = Vec::new();
+        self.nodes = Vec::new();
+        self.buckets = Vec::new();
+        self.order = Vec::new();
         self.seen = Vec::new();
-        self.active_edges = Vec::new();
     }
+}
+
+fn edge_slot(buckets: &[u32], nodes: &[EdgeNode], id: u32) -> (usize, bool) {
+    let mask = buckets.len() - 1;
+    let mut slot = (id.wrapping_mul(0x9E37_79B1) as usize) & mask;
+    loop {
+        let entry = buckets[slot];
+        if entry == u32::MAX {
+            return (slot, false);
+        }
+        if nodes[entry as usize].id == id {
+            return (slot, true);
+        }
+        slot = (slot + 1) & mask;
+    }
+}
+
+fn intern_edge(nodes: &mut Vec<EdgeNode>, buckets: &mut Vec<u32>, id: u32, pos: Vector2) -> u32 {
+    if (nodes.len() + 1) * 2 >= buckets.len() {
+        let next = (buckets.len() * 2).max(1024);
+        buckets.clear();
+        buckets.resize(next, u32::MAX);
+        for (idx, node) in nodes.iter().enumerate() {
+            let (slot, _) = edge_slot(buckets, nodes, node.id);
+            buckets[slot] = idx as u32;
+        }
+    }
+    let (slot, hit) = edge_slot(buckets, nodes, id);
+    if hit {
+        return buckets[slot];
+    }
+    let idx = nodes.len() as u32;
+    nodes.push(EdgeNode { id, pos, links: [u32::MAX; 2] });
+    buckets[slot] = idx;
+    idx
 }
 
 // Marching squares over the same smooth-union field the mock's shader draws, so the outline
@@ -1249,7 +1287,7 @@ impl Tracer {
             };
             next.push((cluster, piece));
         }
-        if !multi && self.scratch.links.capacity() > 16_384 {
+        if !multi && self.scratch.buckets.capacity() > 16_384 {
             self.scratch.shrink();
         }
         self.traced = next;
@@ -1320,40 +1358,32 @@ fn outline_fast(shapes: &[Shape], scale: f32, scratch: &mut Scratch) -> Vec<Vec<
     }
 
     group_shapes(shapes, &mut scratch.grouped, &mut scratch.spans);
-    let vlen = w * h;
-    let elen = vlen * 2;
     let none = u32::MAX;
-    if scratch.values.len() < vlen {
-        scratch.values.resize(vlen, 0.0);
-        scratch.vert_stamp.resize(vlen, 0);
-    }
-    if scratch.links.len() < elen {
-        scratch.links.resize(elen, [none; 2]);
-        scratch.seen.resize(elen, false);
-    }
-    scratch.stamp = scratch.stamp.wrapping_add(1);
-    if scratch.stamp == 0 {
-        scratch.vert_stamp.fill(0);
-        scratch.stamp = 1;
-    }
-    let stamp = scratch.stamp;
+    let init_buckets = ((w + h) * 4).next_power_of_two().clamp(256, 8192);
+    let size = scratch.buckets.len().max(init_buckets);
+    scratch.buckets.clear();
+    scratch.buckets.resize(size, none);
+    scratch.nodes.clear();
+
     let h_step = cell / scale;
     let grouped = &scratch.grouped;
     let spans = &scratch.spans;
-    let values = &mut scratch.values;
-    let vert_stamp = &mut scratch.vert_stamp;
-    let links = &mut scratch.links;
-    let active_edges = &mut scratch.active_edges;
-    active_edges.clear();
+    let nodes = &mut scratch.nodes;
+    let buckets = &mut scratch.buckets;
 
-    let mut link = |a: usize, b: usize| {
+    let cross = |ci: usize, cj: usize, dx: f32, dy: f32, v0: f32, v1: f32| -> Vector2 {
+        let t = v0 / (v0 - v1);
+        Vector2::new(x0 + (ci as f32 + t * dx) * cell, y0 + (cj as f32 + t * dy) * cell)
+    };
+    let mut link = |id_a: u32, pos_a: Vector2, id_b: u32, pos_b: Vector2| {
+        let a = intern_edge(nodes, buckets, id_a, pos_a);
+        let b = intern_edge(nodes, buckets, id_b, pos_b);
         for (from, to) in [(a, b), (b, a)] {
-            let slot = &mut links[from];
+            let slot = &mut nodes[from as usize].links;
             if slot[0] == none {
-                slot[0] = to as u32;
-                active_edges.push(from as u32);
+                slot[0] = to;
             } else {
-                slot[1] = to as u32;
+                slot[1] = to;
             }
         }
     };
@@ -1370,49 +1400,57 @@ fn outline_fast(shapes: &[Shape], scale: f32, scratch: &mut Scratch) -> Vec<Vec<
             if field_grouped(grouped, spans, cx, cy).abs() > bound {
                 continue;
             }
-            for j in j0..=j1 {
-                let y = (y0 + j as f32 * cell) / scale;
-                let row = j * w;
-                for i in i0..=i1 {
-                    let v = row + i;
-                    if vert_stamp[v] != stamp {
-                        vert_stamp[v] = stamp;
-                        values[v] = field_grouped(grouped, spans, (x0 + i as f32 * cell) / scale, y);
-                    }
+            let bw = i1 - i0 + 1;
+            let bh = j1 - j0 + 1;
+            let mut vals = [0.0f32; (BLOCK + 1) * (BLOCK + 1)];
+            for lj in 0..bh {
+                let y = (y0 + (j0 + lj) as f32 * cell) / scale;
+                for li in 0..bw {
+                    vals[lj * 9 + li] = field_grouped(grouped, spans, (x0 + (i0 + li) as f32 * cell) / scale, y);
                 }
             }
-            for j in j0..j1 {
-                for i in i0..i1 {
-                    let at = j * w + i;
-                    let (a, b, c, d) = (values[at], values[at + 1], values[at + w + 1], values[at + w]);
+            for lj in 0..(bh - 1) {
+                let j = j0 + lj;
+                for li in 0..(bw - 1) {
+                    let i = i0 + li;
+                    let k = lj * 9 + li;
+                    let (a, b, c, d) = (vals[k], vals[k + 1], vals[k + 10], vals[k + 9]);
                     let case = (((a < 0.0) as u8) << 3) | (((b < 0.0) as u8) << 2) | (((c < 0.0) as u8) << 1) | (d < 0.0) as u8;
                     if case == 0 || case == 15 {
                         continue;
                     }
-                    let (t, r, bo, l) = (at * 2, (at + 1) * 2 + 1, (at + w) * 2, at * 2 + 1);
+                    let at = j * w + i;
+                    let t_id = (at * 2) as u32;
+                    let r_id = ((at + 1) * 2 + 1) as u32;
+                    let bo_id = ((at + w) * 2) as u32;
+                    let l_id = (at * 2 + 1) as u32;
+                    let t_pos = || cross(i, j, 1.0, 0.0, a, b);
+                    let r_pos = || cross(i + 1, j, 0.0, 1.0, b, c);
+                    let bo_pos = || cross(i, j + 1, 1.0, 0.0, d, c);
+                    let l_pos = || cross(i, j, 0.0, 1.0, a, d);
                     let centre = (a + b + c + d) < 0.0;
                     match case {
-                        1 | 14 => link(l, bo),
-                        2 | 13 => link(bo, r),
-                        3 | 12 => link(l, r),
-                        4 | 11 => link(t, r),
-                        6 | 9 => link(t, bo),
-                        7 | 8 => link(t, l),
+                        1 | 14 => link(l_id, l_pos(), bo_id, bo_pos()),
+                        2 | 13 => link(bo_id, bo_pos(), r_id, r_pos()),
+                        3 | 12 => link(l_id, l_pos(), r_id, r_pos()),
+                        4 | 11 => link(t_id, t_pos(), r_id, r_pos()),
+                        6 | 9 => link(t_id, t_pos(), bo_id, bo_pos()),
+                        7 | 8 => link(t_id, t_pos(), l_id, l_pos()),
                         5 if centre => {
-                            link(t, l);
-                            link(r, bo);
+                            link(t_id, t_pos(), l_id, l_pos());
+                            link(r_id, r_pos(), bo_id, bo_pos());
                         }
                         5 => {
-                            link(t, r);
-                            link(l, bo);
+                            link(t_id, t_pos(), r_id, r_pos());
+                            link(l_id, l_pos(), bo_id, bo_pos());
                         }
                         10 if centre => {
-                            link(t, r);
-                            link(l, bo);
+                            link(t_id, t_pos(), r_id, r_pos());
+                            link(l_id, l_pos(), bo_id, bo_pos());
                         }
                         10 => {
-                            link(t, l);
-                            link(r, bo);
+                            link(t_id, t_pos(), l_id, l_pos());
+                            link(r_id, r_pos(), bo_id, bo_pos());
                         }
                         _ => {}
                     }
@@ -1421,40 +1459,37 @@ fn outline_fast(shapes: &[Shape], scale: f32, scratch: &mut Scratch) -> Vec<Vec<
         }
     }
 
-    let seen = &mut scratch.seen;
     let mut loops = Vec::new();
-    if !active_edges.is_empty() {
-        active_edges.sort_unstable();
-        for &start_u32 in active_edges.iter() {
-            let start = start_u32 as usize;
-            if seen[start] || links[start][0] == none {
+    if !nodes.is_empty() {
+        let order = &mut scratch.order;
+        order.clear();
+        order.extend(0..nodes.len() as u32);
+        order.sort_unstable_by_key(|&idx| nodes[idx as usize].id);
+        let seen = &mut scratch.seen;
+        seen.clear();
+        seen.resize(nodes.len(), false);
+        for &start in order.iter() {
+            let s_idx = start as usize;
+            if seen[s_idx] || nodes[s_idx].links[0] == none {
                 continue;
             }
             let mut points = Vec::new();
             let (mut previous, mut at) = (none, start);
             loop {
-                seen[at] = true;
-                let vertex = at / 2;
-                let (i, j) = ((vertex % w) as f32, (vertex / w) as f32);
-                let v0 = values[vertex];
-                let (v1, dx, dy) = if at.is_multiple_of(2) { (values[vertex + 1], 1.0, 0.0) } else { (values[vertex + w], 0.0, 1.0) };
-                let t = v0 / (v0 - v1);
-                points.push(Vector2::new(x0 + (i + t * dx) * cell, y0 + (j + t * dy) * cell));
-                let [p, q] = links[at];
+                let node = &nodes[at as usize];
+                seen[at as usize] = true;
+                points.push(node.pos);
+                let [p, q] = node.links;
                 let next = if p != previous { p } else { q };
                 if next == none || seen[next as usize] {
                     break;
                 }
-                previous = at as u32;
-                at = next as usize;
+                previous = at;
+                at = next;
             }
             if points.len() > 2 {
                 loops.push(points);
             }
-        }
-        for &e in active_edges.iter() {
-            links[e as usize] = [none; 2];
-            seen[e as usize] = false;
         }
     }
     loops
@@ -1654,7 +1689,11 @@ fn build(factory: &ID2D1Factory, contours: &[Contour], fill: D2D1_FILL_MODE) -> 
 fn top_edge(loops: &[Vec<Vector2>], lip: f32) -> Vec<Contour> {
     let mut bands = Vec::new();
     for (at, points) in loops.iter().enumerate() {
-        let depth = loops.iter().enumerate().filter(|&(other, around)| other != at && contains(around, points[0])).count();
+        let depth = if loops.len() <= 1 {
+            0
+        } else {
+            loops.iter().enumerate().filter(|&(other, around)| other != at && contains(around, points[0])).count()
+        };
         let mut outward = area(points).signum();
         if depth % 2 == 1 {
             outward = -outward;
@@ -2899,6 +2938,21 @@ mod tests {
             let moving = Shape { cx, cy: 40.0, hw, hh: 16.0, r: 16.0, group: 1, k: K };
             assert_eq!(tracer.trace(&[still, moving], scale), trace(&[still, moving], scale), "at {cx} {hw} {scale}");
         }
+    }
+
+    #[test]
+    fn a_tracer_that_traced_a_small_island_traces_a_bigger_card_like_a_fresh_one() {
+        let mut tracer = Tracer::default();
+        let island = [
+            Shape { cx: 100.0, cy: 40.0, hw: 40.0, hh: 16.0, r: 16.0, group: 0, k: K },
+            Shape { cx: 150.0, cy: 40.0, hw: 30.0, hh: 16.0, r: 16.0, group: 0, k: K },
+        ];
+        tracer.trace(&island, 1.0);
+        let card = [
+            Shape { cx: 200.0, cy: 100.0, hw: 188.0, hh: 78.0, r: 24.0, group: 0, k: K },
+            Shape { cx: 200.0, cy: 190.0, hw: 60.0, hh: 16.0, r: 16.0, group: 0, k: K },
+        ];
+        assert_eq!(tracer.trace(&card, 1.5), trace(&card, 1.5));
     }
 
     #[test]

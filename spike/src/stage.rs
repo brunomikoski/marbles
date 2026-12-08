@@ -3,7 +3,7 @@ use std::time::Instant;
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{CompositionEffectBrush, CompositionRectangleGeometry, Compositor, ContainerVisual, InsetClip, LayerVisual};
@@ -53,6 +53,7 @@ pub struct Stage {
     morph: Morph,
     frame: Frame,
     card: LayerVisual,
+    card_blurred: bool,
     blur: CompositionEffectBrush,
     clip: InsetClip,
     rect: RECT,
@@ -88,6 +89,7 @@ impl Stage {
             morph: Morph::new(look.stem / look.scale),
             frame: Frame { edge: Edge::Bottom, depth: 0.0 },
             card: comp.CreateLayerVisual()?,
+            card_blurred: false,
             blur: shared.blur.brush(0.0)?,
             clip: comp.CreateInsetClip()?,
             rect: RECT::default(),
@@ -187,7 +189,7 @@ impl Stage {
                 stage.top,
                 stage.right - stage.left,
                 stage.bottom - stage.top,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
             )
         }
     }
@@ -217,7 +219,7 @@ impl Stage {
         if !self.shown {
             return Ok(());
         }
-        unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
+        unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) }
     }
 
     pub fn fit(&mut self, seats: &[(String, f32, f32)]) {
@@ -410,6 +412,11 @@ impl Stage {
         let head = &self.morph.head;
         layer.SetIsVisible(head.on)?;
         if !head.on {
+            if self.card_blurred {
+                layer.SetEffect(None)?;
+                self.card_blurred = false;
+            }
+            layer.SetSize(Vector2::new(0.0, 0.0))?;
             return Ok(());
         }
         let Some(card) = card else {
@@ -425,11 +432,17 @@ impl Stage {
         layer.SetCenterPoint(Vector3::new(size.X / 2.0, size.Y / 2.0, 0.0))?;
         layer.SetScale(Vector3::new(grow, grow, 1.0))?;
         layer.SetOpacity(f)?;
-        if f > SHARP {
-            layer.SetEffect(None)?;
+        if f > SHARP || f <= 0.001 {
+            if self.card_blurred {
+                layer.SetEffect(None)?;
+                self.card_blurred = false;
+            }
         } else {
             self.blur.Properties()?.InsertScalar(BLUR_AMOUNT, (1.0 - f) * RISE_BLUR * s)?;
-            layer.SetEffect(&self.blur)?;
+            if !self.card_blurred {
+                layer.SetEffect(&self.blur)?;
+                self.card_blurred = true;
+            }
         }
         let now = self.frame.size(Vector2::new(head.w.x * s, head.h.x * s));
         let ix = ((size.X - now.X / grow) / 2.0).max(0.0);

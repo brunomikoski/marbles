@@ -25,20 +25,25 @@ pub enum Reading {
     Same,
     Sliding,
     Moved,
+    Forced,
 }
 
 // The taskbar's buttons slide and spring for up to 700 ms after the event that announces a change, so a reading
 // counts only once the next one agrees with it, or once there is no time left to wait.
 pub fn settle(free: &mut Vec<Gap>, seen: &mut Vec<Gap>, gaps: Vec<Gap>, last: bool) -> Reading {
-    let agreed = gaps == *seen || last;
+    let agreed = gaps == *seen;
+    let forced = !agreed && last;
     *seen = gaps;
-    if !agreed {
+    if !agreed && !forced {
         return Reading::Sliding;
     }
     if seen == free {
         return Reading::Same;
     }
     free.clone_from(seen);
+    if forced {
+        return Reading::Forced;
+    }
     Reading::Moved
 }
 
@@ -247,8 +252,9 @@ mod tests {
         assert_eq!(settle(&mut free, &mut seen, after.clone(), false), Reading::Moved);
         assert_eq!(free, after);
         assert_eq!(settle(&mut free, &mut seen, after.clone(), false), Reading::Same);
-        assert_eq!(settle(&mut free, &mut seen, sliding.clone(), true), Reading::Moved, "out of time, the last reading counts");
+        assert_eq!(settle(&mut free, &mut seen, sliding.clone(), true), Reading::Forced, "out of time, the last reading counts");
         assert_eq!(free, sliding);
+        assert_eq!(settle(&mut free, &mut seen, sliding.clone(), true), Reading::Same);
     }
 
     #[test]

@@ -1639,7 +1639,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
         paste::front(pid);
         with_app_soon(move |app| {
             app.check_top(TOP_RISE_MS);
-            app.raise()?;
+            app.lift("foreground")?;
             app.sense(true)?;
             if app.card.open {
                 note!("{} came to the front: the card closes unless the pointer is on it", process::image(pid).unwrap_or_default());
