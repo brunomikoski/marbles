@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- Hover highlights inside expanded cards align evenly around wrapped notes and multi-line rows and match the rounded corners of tiles, chips, and controls.
+
 ## [0.1.0-dev.9] - 2026-12-08
 
 ### Highlights

@@ -50,6 +50,7 @@ const HINT_GAP: f32 = 8.0;
 const PRESS: f32 = 0.93;
 const CODE_PAD: Vector2 = Vector2 { X: 10.0, Y: 6.0 };
 const CODE_RADIUS: f32 = 10.0;
+const ROW_RADIUS: f32 = 10.0;
 const TILE_RADIUS: f32 = 12.0;
 const LABEL_LIMIT: usize = 24;
 const NAME_LIMIT: usize = 32;
@@ -142,7 +143,7 @@ const NAV_BOX: f32 = 28.0;
 const NAV_REACH: f32 = 10.0;
 const NOTICE_WIDTH: f32 = 300.0;
 const NOTES_WIDTH: f32 = 360.0;
-const NOTE_GAP: f32 = 6.0;
+const NOTE_PAD_Y: f32 = 5.0;
 const BULLET: f32 = 14.0;
 const NOTICE_GAP: f32 = 8.0;
 const SLIDE: f32 = 16.0;
@@ -363,6 +364,7 @@ struct Spot {
     top: f32,
     width: f32,
     height: f32,
+    radius: f32,
     hit: Option<Hit>,
 }
 
@@ -1292,7 +1294,7 @@ impl Card {
         let arrows = [(&nav.back, inset, nav.pager.back, -1), (&nav.forward, width - inset - size, nav.pager.forward, 1)];
         for (line, left, on, step) in arrows {
             self.put(sheet, line, left + ((size - line.width) / 2.0).round(), line_y)?;
-            spots.push(Spot { left, top: box_top, width: size, height: size, hit: on.then_some(Hit::Turn(step)) });
+            spots.push(Spot { left, top: box_top, width: size, height: size, radius: size / 2.0, hit: on.then_some(Hit::Turn(step)) });
         }
         let left = ((width - nav.label.width) / 2.0).round();
         self.put(body, &nav.label, left, line_y)?;
@@ -1301,6 +1303,7 @@ impl Card {
             top: box_top,
             width: nav.label.width + reach * 2.0,
             height: size,
+            radius: size / 2.0,
             hit: nav.pager.away.then_some(Hit::Turn(0)),
         });
         Ok(top + row_h)
@@ -1328,7 +1331,14 @@ impl Card {
             if let Some(note) = &slot.note {
                 self.put(body, note, width - pad - note.width, line_y)?;
             }
-            spots.push(Spot { left: inset, top: y, width: width - inset * 2.0, height: row_h, hit: Some(Hit::Open(slot.key)) });
+            spots.push(Spot {
+                left: inset,
+                top: y,
+                width: width - inset * 2.0,
+                height: row_h,
+                radius: (ROW_RADIUS * s).round(),
+                hit: Some(Hit::Open(slot.key)),
+            });
             y += row_h;
         }
         if let Some(more) = &more {
@@ -1361,7 +1371,7 @@ impl Card {
         for (day, w) in days.into_iter().zip(widths).take(shown) {
             let w = w.min(room);
             chip(&day.line, x, w)?;
-            spots.push(Spot { left: x, top: chip_top, width: w, height: chip_h, hit: Some(Hit::Open(day.key)) });
+            spots.push(Spot { left: x, top: chip_top, width: w, height: chip_h, radius: chip_h / 2.0, hit: Some(Hit::Open(day.key)) });
             x += w + gap;
         }
         if hidden > 0 {
@@ -1464,22 +1474,23 @@ impl Card {
         let pad = (PAD * s).round();
         let inset = (INSET * s).round();
         let indent = (BULLET * s).round();
-        let gap = (NOTE_GAP * s).round();
+        let pad_y = (NOTE_PAD_Y * s).round();
+        let row_radius = (ROW_RADIUS * s).round();
         let mut y = top;
         for (at, note) in notes.into_iter().enumerate() {
-            if note.heading && at > 0 {
-                y += gap;
-            }
-            let height = note.line.height + gap;
-            match note.heading {
-                true => self.put(body, &note.line, pad, y)?,
-                false => {
-                    self.put(body, dot, pad, y)?;
-                    self.put(body, &note.line, pad + indent, y)?;
+            if note.heading {
+                if at > 0 {
+                    y += pad_y;
                 }
+                self.put(body, &note.line, pad, y)?;
+                y += note.line.height;
+                continue;
             }
+            let (text_y, height) = note_band(y, note.line.height, pad_y);
+            self.put(body, dot, pad, text_y)?;
+            self.put(body, &note.line, pad + indent, text_y)?;
             if let Some(key) = note.key {
-                spots.push(Spot { left: inset, top: y, width: width - inset * 2.0, height, hit: Some(Hit::Open(key)) });
+                spots.push(Spot { left: inset, top: y, width: width - inset * 2.0, height, radius: row_radius, hit: Some(Hit::Open(key)) });
             }
             y += height;
         }
@@ -1523,6 +1534,7 @@ impl Card {
             top: inset,
             width: width - inset * 2.0,
             height: height - inset * 2.0,
+            radius: ((RADIUS - INSET) * s).round(),
             hit: Some(Hit::Open(noted.key.clone())),
         });
         Ok(Vector2::new(width, height))
@@ -1570,6 +1582,7 @@ impl Card {
             top: inset,
             width: width - inset * 2.0,
             height: below + top - inset * 2.0,
+            radius: ((RADIUS - INSET) * s).round(),
             hit: Some(Hit::Open(asked.key.clone())),
         });
         let body = below + (QUESTION_GAP * s).round();
@@ -1939,7 +1952,7 @@ impl Card {
             self.progress(sheet, Vector2::new(pad, y), Vector2::new(span, bar), timeline, player.playing)?;
             if player.seek {
                 let hit = Some(Hit::Slide(key("seek"), 0.0));
-                spots.push(Spot { left: pad, top: y - reach, width: span, height: bar + reach * 2.0, hit });
+                spots.push(Spot { left: pad, top: y - reach, width: span, height: bar + reach * 2.0, radius: 0.0, hit });
             }
             y += bar + (TIME_GAP * s).round();
             let holder = self.comp.CreateContainerVisual()?;
@@ -2009,7 +2022,14 @@ impl Card {
         let mid = y + row / 2.0;
         self.put(sheet, &planned.speaker, pad, (mid - planned.speaker.height / 2.0).round())?;
         let hit = Some(Hit::Press(key("mute")));
-        spots.push(Spot { left: speaker_left, top: (mid - speaker / 2.0).round(), width: speaker, height: speaker, hit });
+        spots.push(Spot {
+            left: speaker_left,
+            top: (mid - speaker / 2.0).round(),
+            width: speaker,
+            height: speaker,
+            radius: speaker / 2.0,
+            hit,
+        });
         let gap = (METER_GAP * s).round();
         let bar_left = pad + planned.speaker.width + gap;
         let bar_w = (width - pad - planned.level_room - gap - bar_left).max(bar * 2.0);
@@ -2036,7 +2056,7 @@ impl Card {
             Some(p.hair),
         )?;
         let hit = Some(Hit::Slide(key("volume"), 0.0));
-        spots.push(Spot { left: bar_left, top: y, width: bar_w, height: row, hit });
+        spots.push(Spot { left: bar_left, top: y, width: bar_w, height: row, radius: 0.0, hit });
         if let Some(line) = &planned.level {
             self.put(sheet, line, width - pad - line.width, (mid - line.height / 2.0).round())?;
         }
@@ -2137,12 +2157,13 @@ impl Card {
         }
 
         if hero.clickable {
-            let hit_pad = (SPACE * s).round() / 2.0;
+            let hit_pad = (SPACE * s / 2.0).round();
             spots.push(Spot {
                 left: inset,
                 top: top - hit_pad,
                 width: width - inset * 2.0,
                 height: block_h + hit_pad * 2.0,
+                radius: (ROW_RADIUS * s).round(),
                 hit: Some(Hit::Open(hero.key)),
             });
         }
@@ -2205,12 +2226,13 @@ impl Card {
                 y += bar_h;
             }
             if row.clickable {
-                let hit_pad = (SPACE * s).round() / 2.0;
+                let hit_pad = (BAR_ROW_GAP * s / 2.0).round();
                 spots.push(Spot {
                     left: inset,
                     top: row_start - hit_pad,
                     width: width - inset * 2.0,
                     height: y - row_start + hit_pad * 2.0,
+                    radius: (ROW_RADIUS * s).round(),
                     hit: Some(Hit::Open(row.key)),
                 });
             }
@@ -2235,11 +2257,15 @@ impl Card {
         let inset = (INSET * s).round();
         let line_h = self.painter.line_height();
         let row_h = (ROW * s).round();
+        let sub_h = (SUB * s).round();
+        let sub_gap = (SUB_GAP * s).round();
+        let row_radius = (ROW_RADIUS * s).round();
         let text_left = pad + ((DOT_SLOT + TEXT_GAP) * s).round();
         let mut y = top;
         for row in rows {
             let start = y;
-            let line_y = (start + (row_h - line_h) / 2.0).round();
+            let height = if row.sub.is_some() { row_h + sub_h } else { row_h };
+            let line_y = row_line_y(start, height, line_h, row.sub.as_ref().map(|_| sub_gap));
             self.put(sheet, &row.left, pad, line_y)?;
             if let Some(right) = &row.right {
                 self.put(sheet, right, width - pad - right.width, line_y)?;
@@ -2249,17 +2275,22 @@ impl Card {
                 (Some((tone, breathe)), None) => self.dot(sheet, pad + row.left.slot_x, line_y + line_h / 2.0, tone, breathe)?,
                 _ => {}
             }
-            let mut height = row_h;
             if let Some(sub) = &row.sub {
-                self.put(sheet, sub, text_left, line_y + line_h + (SUB_GAP * s).round())?;
-                height += (SUB * s).round();
+                self.put(sheet, sub, text_left, line_y + line_h + sub_gap)?;
             }
             y += height;
             if let (Some(ask), Some(key)) = (&row.ask, &row.key) {
                 let lift = (ASK_LIFT * s).round();
                 y = self.ask(sheet, ask, key, (text_left, width - pad), y - lift, buttons)? + (ASK_FOOT * s).round();
             }
-            spots.push(Spot { left: inset, top: start, width: width - inset * 2.0, height: y - start, hit: row.key.map(Hit::Open) });
+            spots.push(Spot {
+                left: inset,
+                top: start,
+                width: width - inset * 2.0,
+                height: y - start,
+                radius: row_radius,
+                hit: row.key.map(Hit::Open),
+            });
         }
         Ok(y)
     }
@@ -2307,7 +2338,7 @@ impl Card {
                 self.figure(sheet, note, Vector2::new(x, y + tile_pad + small + big), counters)?;
             }
             if tile.clickable {
-                spots.push(Spot { left, top: y, width: column, height, hit: Some(Hit::Open(tile.key)) });
+                spots.push(Spot { left, top: y, width: column, height, radius: (TILE_RADIUS * s).round(), hit: Some(Hit::Open(tile.key)) });
             }
         }
         Ok(y + height)
@@ -2369,12 +2400,13 @@ impl Card {
             y += footer_h;
         }
         if strip.clickable {
-            let hit_pad = (SPACE * s).round() / 2.0;
+            let hit_pad = (SPACE * s / 2.0).round();
             spots.push(Spot {
                 left: inset,
                 top: top - hit_pad,
                 width: width - inset * 2.0,
                 height: (y - top) + hit_pad * 2.0,
+                radius: (ROW_RADIUS * s).round(),
                 hit: Some(Hit::Open(strip.key)),
             });
         }
@@ -2614,12 +2646,13 @@ impl Card {
         let Some(index) = hot else {
             return self.motion.fade(&glow, 0.0, 140, 0);
         };
-        let hair = self.scale.max(1.0).round();
         let spot = &self.spots[index];
-        let size = Vector2::new(spot.width, spot.height - hair * 2.0);
-        let (left, top) = (spot.left, spot.top + hair);
+        let size = Vector2::new(spot.width, spot.height);
+        let (left, top) = (spot.left, spot.top);
+        let radius = glow_radius(spot.radius, size.X, size.Y);
         self.glow.SetSize(size)?;
         self.glow_shape.SetSize(size)?;
+        self.glow_shape.SetCornerRadius(Vector2::new(radius, radius))?;
         if was.is_some() {
             self.motion.spring(&glow, h!("Offset.X"), left, 0.32, 0.86)?;
             return self.motion.spring(&glow, h!("Offset.Y"), top, 0.32, 0.86);
@@ -2871,7 +2904,14 @@ impl Card {
             texts.push((feels, text_x, cond_y + weather.line_h + (1.0 * s).round() - top, small, p.ink2));
         }
         if weather.clickable {
-            spots.push(Spot { left: pad, top: y, width: inner_w, height: banner_h, hit: Some(Hit::Open(weather.key.clone())) });
+            spots.push(Spot {
+                left: pad,
+                top: y,
+                width: inner_w,
+                height: banner_h,
+                radius: banner_r,
+                hit: Some(Hit::Open(weather.key.clone())),
+            });
         }
         y += banner_h;
 
@@ -2979,6 +3019,7 @@ impl Card {
                     top: forecast_top,
                     width: width - inset * 2.0,
                     height: y - forecast_top,
+                    radius: (ROW_RADIUS * s).round(),
                     hit: Some(Hit::Open(weather.key)),
                 });
             }
@@ -3259,7 +3300,7 @@ impl Card {
             let key = Some(note.key.clone()).filter(|key| !key.is_empty());
             planned.push(PlannedNote { line, heading: note.heading, key });
         }
-        let dot = self.painter.line(&[draw::Item::Text { text: "\u{2022}".into(), bold: false, color: p.ink3 }], line_h)?;
+        let dot = self.painter.block("\u{2022}", false, p.ink3, (BULLET * self.scale).round())?;
         Ok(Block::Notes(planned, dot))
     }
 
@@ -3475,7 +3516,7 @@ impl Card {
         holder.Children()?.InsertAtTop(&caret)?;
         match writing {
             true => {
-                spots.push(Spot { left: pad, top: y, width: size.X, height: size.Y, hit: Some(Hit::Field(compose.key.clone())) });
+                spots.push(Spot { left: pad, top: y, width: size.X, height: size.Y, radius, hit: Some(Hit::Field(compose.key.clone())) });
                 *field = Some(Field { key: compose.key.clone(), edge, caret });
             }
             false => {
@@ -3502,6 +3543,7 @@ impl Card {
                     top: y,
                     width: width - inset_x * 2.0,
                     height: row,
+                    radius: (ROW_RADIUS * s).round(),
                     hit: Some(Hit::Press(check.key.clone())),
                 });
             }
@@ -3985,10 +4027,25 @@ fn accent_colors(accent: Option<Rgba>, p: &Palette) -> (Rgba, Color, Color) {
     (badge_ink, badge_bg, color(bar_rgba))
 }
 
+fn glow_radius(radius: f32, width: f32, height: f32) -> f32 {
+    radius.max(0.0).min(width / 2.0).min(height / 2.0)
+}
+
+fn note_band(y: f32, text_height: f32, pad_y: f32) -> (f32, f32) {
+    (y + pad_y, text_height + pad_y * 2.0)
+}
+
+fn row_line_y(start: f32, height: f32, line_h: f32, sub_gap: Option<f32>) -> f32 {
+    match sub_gap {
+        Some(gap) => (start + (height - line_h * 2.0 - gap) / 2.0).round(),
+        None => (start + (height - line_h) / 2.0).round(),
+    }
+}
+
 fn dress(comp: &Compositor, scale: f32, tint: Color) -> Result<(ContainerVisual, ShapeVisual, CompositionRoundedRectangleGeometry)> {
     let holder = comp.CreateContainerVisual()?;
     let shape = comp.CreateRoundedRectangleGeometry()?;
-    let r = ((RADIUS - INSET) * scale).round();
+    let r = (ROW_RADIUS * scale).round();
     shape.SetCornerRadius(Vector2::new(r, r))?;
     let fill = comp.CreateSpriteShapeWithGeometry(&shape)?;
     fill.SetFillBrush(&comp.CreateColorBrushWithColor(tint)?)?;
@@ -4346,5 +4403,33 @@ mod tests {
         let mut seen = Vec::new();
         record_seen(&[], Some(&content), &mut seen);
         assert_eq!(seen, ["news|sample-hero"]);
+    }
+
+    #[test]
+    fn note_band_keeps_equal_vertical_padding_around_text() {
+        let (text_y, height) = note_band(40.0, 36.0, 5.0);
+        assert_eq!(text_y, 45.0);
+        assert_eq!(height, 46.0);
+        assert_eq!(text_y - 40.0, (40.0 + height) - (text_y + 36.0));
+    }
+
+    #[test]
+    fn row_line_y_centers_one_and_two_line_rows_symmetrically() {
+        assert_eq!(row_line_y(0.0, 34.0, 20.0, None), 7.0);
+        let two = row_line_y(0.0, 52.0, 20.0, Some(1.0));
+        assert_eq!(two, 6.0);
+        let bottom = 52.0 - (two + 20.0 + 1.0 + 20.0);
+        assert!((two - bottom).abs() <= 1.0);
+        let even = row_line_y(0.0, 52.0, 20.0, Some(2.0));
+        assert_eq!(even, 5.0);
+        assert_eq!(even, 52.0 - (even + 20.0 + 2.0 + 20.0));
+    }
+
+    #[test]
+    fn glow_radius_clamps_to_half_the_shorter_side() {
+        assert_eq!(glow_radius(10.0, 200.0, 46.0), 10.0);
+        assert_eq!(glow_radius(22.0, 28.0, 28.0), 14.0);
+        assert_eq!(glow_radius(16.0, 100.0, 24.0), 12.0);
+        assert_eq!(glow_radius(-4.0, 100.0, 24.0), 0.0);
     }
 }
