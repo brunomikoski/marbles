@@ -45,12 +45,14 @@ const APPS: [(&str, &str); 25] = [
     ("skype", "Skype"),
     ("whatsapp", "WhatsApp"),
 ];
+const BROWSERS: [&str; 6] = ["Edge", "Chrome", "Firefox", "Opera", "Brave", "Vivaldi"];
 
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Now {
     app: String,
     title: String,
     artist: String,
+    album: String,
     playing: bool,
     back: bool,
     toggle: bool,
@@ -65,8 +67,18 @@ impl Now {
         self.paused.is_some_and(|since| at.saturating_duration_since(since) >= LINGER)
     }
 
+    fn video(&self) -> bool {
+        if !BROWSERS.contains(&self.app.as_str()) {
+            return false;
+        }
+        self.album.is_empty()
+    }
+
     fn buttons(&self) -> Option<Part> {
         if !self.back && !self.toggle && !self.forward {
+            return None;
+        }
+        if self.video() {
             return None;
         }
         let toggle = match self.playing {
@@ -141,6 +153,7 @@ impl Media {
             app,
             title,
             artist,
+            album: text(body, "album"),
             playing,
             back: flag("back"),
             toggle: flag("toggle"),
@@ -394,7 +407,7 @@ impl Integration for Media {
 
     fn fields(&self) -> Vec<Field> {
         vec![Field::new("buttons", "Buttons on the marble", Kind::Toggle)
-            .with_description("Back, play or pause and next on the taskbar, for any app that plays")]
+            .with_description("Back, play or pause and next on the taskbar, for music, not for a video in a browser")]
     }
 
     fn settings(&self) -> Value {
@@ -673,6 +686,33 @@ mod tests {
         }
         post(&mut media, "now", bare, at);
         assert!(buttons(&media, at).is_empty(), "an app with no controls gets no buttons");
+    }
+
+    #[test]
+    fn a_video_in_a_browser_keeps_its_buttons_in_the_card_only() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        for app in ["chrome.exe", "MSEdge", "308046B0AF4A39CB"] {
+            let mut video = song();
+            video["app"] = json!(app);
+            post(&mut media, "now", video, at);
+            assert!(buttons(&media, at).is_empty(), "{app} gets no marble buttons");
+            let card = player(&media, at);
+            assert!(card.back && card.toggle && card.forward, "{app} keeps them in the card");
+        }
+    }
+
+    #[test]
+    fn music_keeps_its_marble_buttons_in_a_browser_or_without_an_album() {
+        let mut media = Media::new(None);
+        let at = Instant::now();
+        let mut web = song();
+        web["app"] = json!("Chrome");
+        web["album"] = json!("Mezzanine");
+        post(&mut media, "now", web, at);
+        assert_eq!(buttons(&media, at).len(), 3, "music on the web names its album");
+        post(&mut media, "now", song(), at);
+        assert_eq!(buttons(&media, at).len(), 3, "a player gets them with no album");
     }
 
     #[test]
