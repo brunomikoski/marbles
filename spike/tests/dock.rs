@@ -181,7 +181,7 @@ impl Dock {
         }
         std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
         let mut command = Command::new(env!("CARGO_BIN_EXE_Marbles"));
-        command.env("SMART_DOCK_PORT", PORT.as_str()).env("APPDATA", app_data());
+        command.env("SMART_DOCK_PORT", PORT.as_str()).env("APPDATA", app_data()).env("LOCALAPPDATA", app_data());
         if let Some(phases) = phases {
             command.env("MARBLES_PHASES", phases);
         }
@@ -363,6 +363,7 @@ fn starting_marbles_again_shows_the_running_dock_instead_of_a_second_copy() {
     let mut again = Command::new(env!("CARGO_BIN_EXE_Marbles"))
         .env("SMART_DOCK_PORT", PORT.as_str())
         .env("APPDATA", app_data())
+        .env("LOCALAPPDATA", app_data())
         .spawn()
         .expect("start Marbles a second time");
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -1098,6 +1099,57 @@ fn the_claude_card_connects_claude_code_in_one_click_after_a_backup() {
             let _ = std::fs::remove_file(file);
         }
     }
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_claude_gear_disconnects_claude_code_and_puts_its_settings_back() {
+    let folder = claude_folder("disconnect");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("settings.json"), "{ \"model\": \"opus\" }").unwrap();
+    let dock = Dock::with_claude(json!({ "lanes": [["claude"]] }), &folder);
+    dock.wait_for("the Claude marble asking to connect", |s| texts_of(s, "claude") == ["Connect"]);
+    dock.run(&["press", "claude|connect", "0"]);
+    dock.run(&["card", "close"]);
+    let picked = dock.run(&["pick", "do:claude:disconnect"]);
+    assert_eq!(picked.code, 0, "{}", picked.err);
+    dock.wait_for("the Claude marble asking to connect again", |s| texts_of(s, "claude") == ["Connect"]);
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(saved, json!({ "model": "opus" }), "the settings are as they were before Marbles connected");
+    assert!(!folder.join("skills").join("marbles").exists(), "the Marbles skill goes too");
+    assert!(folder.join("settings.json.bak-smartdock2").exists(), "the connected settings are backed up first");
+    drop(dock);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn marbles_cli_disconnect_undoes_setup_without_a_running_dock() {
+    let home = tempfile::TempDir::new().unwrap();
+    let config = home.path().join(".claude");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("settings.json"), "{ \"model\": \"opus\" }").unwrap();
+    let cli = |verb: &str| {
+        Command::new(env!("CARGO_BIN_EXE_marbles-cli"))
+            .arg(verb)
+            .env("SMART_DOCK_PORT", IDLE_PORT)
+            .env("CLAUDE_CONFIG_DIR", &config)
+            .env("USERPROFILE", home.path())
+            .env("APPDATA", home.path())
+            .env("LOCALAPPDATA", home.path())
+            .output()
+            .unwrap()
+    };
+    assert!(cli("setup").status.success());
+    let ran = cli("disconnect");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success(), "{said}");
+    assert!(said.contains("Claude Code: disconnected") && said.contains("skill is removed"), "{said}");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(config.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(saved, json!({ "model": "opus" }));
+    assert!(!config.join("skills").join("marbles").exists());
+    let again = cli("disconnect");
+    assert!(String::from_utf8_lossy(&again.stdout).contains("Claude Code: nothing of Marbles' was left to remove."));
 }
 
 #[test]
@@ -3383,7 +3435,15 @@ fn the_claude_card_connects_claude_desktop_so_its_chats_can_make_marbles() {
     dock.within("the card to close on its own", Duration::from_secs(5), |s| s["card"]["open"] == false);
     let reopened: Value = serde_json::from_str(&dock.run(&["card", "open", "claude"]).out).unwrap();
     assert_eq!(reopened["sections"][0]["rows"], json!([]), "{reopened}");
+    dock.run(&["card", "close"]);
+    let picked = dock.run(&["pick", "do:claude:disconnect-chat"]);
+    assert_eq!(picked.code, 0, "{}", picked.err);
+    let undone: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+    assert_eq!(undone, theirs, "Claude Desktop's settings are as they were before Marbles connected");
+    let offered: Value = serde_json::from_str(&dock.run(&["card", "open", "claude"]).out).unwrap();
+    assert_eq!(offered["sections"][0]["rows"], json!(["claude|connect-chat"]), "{offered}");
     drop(dock);
     let _ = std::fs::remove_file(&config);
     let _ = std::fs::remove_file(&backup);
+    let _ = std::fs::remove_file(desktop.join("claude_desktop_config.json.bak-smartdock2"));
 }

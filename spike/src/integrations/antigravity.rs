@@ -144,6 +144,10 @@ impl Tool for Hooks {
             Saved::Already => Ok("It was already connected".into()),
         }
     }
+
+    fn unhook(dir: &Path, port: u16) -> Result<String, String> {
+        Ok(format!("{:?}", setup::antigravity_disconnect(dir, port)?))
+    }
 }
 
 fn target_pid(session: &Session<Hooks>) -> Option<u32> {

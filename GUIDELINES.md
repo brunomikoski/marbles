@@ -500,3 +500,7 @@ try { Invoke-RestMethod http://127.0.0.1:47821/agent/event -Method Post -Content
 ### Stopped reporting
 
 A tool's hooks change between versions. When the tool's `app` runs and nothing has reached its marble for 2 hours, the marble says "Stopped reporting", and its card offers "Fix it", which copies a prompt for the user's AI. If that prompt reaches you: check the adapter against the tool's current docs and version, fix it, and run one real turn to confirm.
+
+### Remove the adapter
+
+Disconnect in a marble's gear, `marbles-cli disconnect` and uninstalling Marbles take out only what Marbles itself added to Claude Code, Claude Desktop and Antigravity. An adapter you wrote stays. When the user asks to disconnect the tool or to remove Marbles, delete the adapter and put back the tool's settings from your `.bak-marbles` backup, keeping any change the user made since.

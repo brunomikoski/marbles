@@ -218,6 +218,15 @@ impl Tool for Hooks {
             _ => Ok("Quit Claude by the clock, then reopen it".into()),
         }
     }
+
+    fn unhook(dir: &Path, port: u16) -> Result<String, String> {
+        let (saved, unskilled) = setup::claude_disconnect(dir, port)?;
+        Ok(format!("{saved:?}, skill removed: {unskilled}"))
+    }
+
+    fn unhook_chat(dir: &Path, _: u16) -> Result<String, String> {
+        Ok(format!("{:?}", setup::desktop_disconnect(dir)?))
+    }
 }
 
 fn learn(session: &mut Session<Hooks>, input: &Value, meta: &Meta) {

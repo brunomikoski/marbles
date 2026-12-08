@@ -384,20 +384,128 @@ fn save(file: &Path, value: &Value) -> std::io::Result<()> {
     std::fs::rename(&staged, file)
 }
 
-pub fn connect(settings: &mut Value, port: u16) -> Option<StatusLine> {
-    let inbox = format!("127.0.0.1:{port}/claude/");
-    let settings = settings.as_object_mut()?;
-    let hooks = settings.entry("hooks").or_insert_with(|| json!({})).as_object_mut()?;
+fn strip(hooks: &mut serde_json::Map<String, Value>, inbox: &str) -> Option<()> {
     for groups in hooks.values_mut() {
         let list = groups.as_array_mut()?;
         for group in list.iter_mut() {
             if let Some(commands) = group.get_mut("hooks").and_then(Value::as_array_mut) {
-                commands.retain(|hook| !hook["command"].as_str().is_some_and(|command| command.contains(&inbox)));
+                commands.retain(|hook| !hook["command"].as_str().is_some_and(|command| command.contains(inbox)));
             }
         }
         list.retain(|group| !group.get("hooks").and_then(Value::as_array).is_some_and(Vec::is_empty));
     }
     hooks.retain(|_, groups| groups.as_array().is_some_and(|list| !list.is_empty()));
+    Some(())
+}
+
+fn drop_status_line(settings: &mut serde_json::Map<String, Value>, inbox: &str) {
+    let ours = settings.get("statusLine").and_then(|line| line["command"].as_str()).is_some_and(|command| command.contains(inbox));
+    if ours {
+        settings.remove("statusLine");
+    }
+}
+
+fn disconnect(settings: &mut Value, port: u16) -> Option<()> {
+    let inbox = format!("127.0.0.1:{port}/claude/");
+    let settings = settings.as_object_mut()?;
+    if let Some(hooks) = settings.get_mut("hooks") {
+        let before = hooks.clone();
+        strip(hooks.as_object_mut()?, &inbox)?;
+        if *hooks != before && hooks.as_object().is_some_and(serde_json::Map::is_empty) {
+            settings.remove("hooks");
+        }
+    }
+    drop_status_line(settings, &inbox);
+    Some(())
+}
+
+fn undo(dir: &Path, name: &str, tool: &str, change: impl FnOnce(&mut Value) -> Option<()>) -> Result<Saved, String> {
+    if !dir.join(name).is_file() {
+        return Ok(Saved::Already);
+    }
+    rewrite(dir, name, tool, "Marbles stays connected to it", change).map(|(saved, _)| saved)
+}
+
+pub fn claude_disconnect(dir: &Path, port: u16) -> Result<(Saved, bool), String> {
+    let saved = undo(dir, "settings.json", "Claude Code", |settings| disconnect(settings, port))?;
+    let folder = dir.join("skills").join("marbles");
+    let unskilled = std::fs::remove_file(folder.join("SKILL.md")).is_ok();
+    let _ = std::fs::remove_dir(&folder);
+    let _ = std::fs::remove_dir(dir.join("skills"));
+    Ok((saved, unskilled))
+}
+
+pub fn desktop_disconnect(dir: &Path) -> Result<Saved, String> {
+    undo(dir, DESKTOP_CONFIG, "Claude Desktop", |config| {
+        let config = config.as_object_mut()?;
+        let Some(servers) = config.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+            return Some(());
+        };
+        let ours = servers.get(DESKTOP_SERVER).is_some_and(|entry| {
+            entry["args"] == json!(["mcp"]) && entry["command"].as_str().is_some_and(|command| command.ends_with("marbles-cli.exe"))
+        });
+        if !ours {
+            return Some(());
+        }
+        servers.remove(DESKTOP_SERVER);
+        if servers.is_empty() {
+            config.remove("mcpServers");
+        }
+        Some(())
+    })
+}
+
+pub fn antigravity_disconnect(dir: &Path, port: u16) -> Result<Saved, String> {
+    let inbox = format!("127.0.0.1:{port}/antigravity/");
+    let hooks_saved = undo(dir, "hooks.json", "Antigravity", |hooks| {
+        hooks.as_object_mut()?.retain(|_, spec| !only_ours(spec, &inbox));
+        Some(())
+    })?;
+    let Some(cli) = antigravity_cli_folder(dir) else {
+        return Ok(hooks_saved);
+    };
+    let cli_saved = undo(&cli, "settings.json", "Antigravity CLI", |settings| {
+        drop_status_line(settings.as_object_mut()?, &inbox);
+        Some(())
+    })?;
+    if hooks_saved == Saved::Already {
+        return Ok(cli_saved);
+    }
+    Ok(hooks_saved)
+}
+
+pub fn disconnect_all(port: u16) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(dir) = folder().filter(|dir| dir.is_dir()) {
+        lines.push(match claude_disconnect(&dir, port) {
+            Err(why) => why,
+            Ok((saved, true)) => undone("Claude Code", saved, " The Marbles skill is removed."),
+            Ok((saved, false)) => undone("Claude Code", saved, ""),
+        });
+    }
+    if let Some(dir) = desktop_folder() {
+        lines.push(desktop_disconnect(&dir).map_or_else(|why| why, |saved| undone("Claude Desktop", saved, "")));
+    }
+    if let Some(dir) = antigravity_folder().filter(|dir| dir.is_dir()) {
+        lines.push(antigravity_disconnect(&dir, port).map_or_else(|why| why, |saved| undone("Antigravity", saved, "")));
+    }
+    lines
+}
+
+fn undone(tool: &str, saved: Saved, more: &str) -> String {
+    match saved {
+        Saved::Already if more.is_empty() => format!("{tool}: nothing of Marbles' was left to remove."),
+        Saved::Already => format!("{tool}:{more}"),
+        Saved::Fresh => format!("{tool}: disconnected.{more}"),
+        Saved::Backed(backup) => format!("{tool}: disconnected. Its settings from before are saved as {backup}.{more}"),
+    }
+}
+
+pub fn connect(settings: &mut Value, port: u16) -> Option<StatusLine> {
+    let inbox = format!("127.0.0.1:{port}/claude/");
+    let settings = settings.as_object_mut()?;
+    let hooks = settings.entry("hooks").or_insert_with(|| json!({})).as_object_mut()?;
+    strip(hooks, &inbox)?;
     for event in EVENTS {
         let list = hooks.entry(event).or_insert_with(|| json!([])).as_array_mut()?;
         if event == "PreToolUse" {
@@ -816,6 +924,88 @@ mod tests {
         desktop(&dir, 47831).unwrap();
         let config: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(DESKTOP_CONFIG)).unwrap()).unwrap();
         assert_eq!(config["mcpServers"][DESKTOP_SERVER]["env"], json!({ "SMART_DOCK_PORT": "47831" }));
+    }
+
+    fn saved(file: &Path) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn disconnecting_claude_code_takes_out_only_what_marbles_added() {
+        let temp = home();
+        let dir = temp.path().join(".claude");
+        std::fs::create_dir_all(&dir).unwrap();
+        let theirs = json!({ "model": "opus", "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": GALLEON }] }] } });
+        std::fs::write(dir.join("settings.json"), theirs.to_string()).unwrap();
+        claude(&dir, PORT);
+        assert!(!missing(&dir, PORT));
+        assert_eq!(claude_disconnect(&dir, PORT), Ok((Saved::Backed("settings.json.bak-smartdock2".into()), true)));
+        assert_eq!(saved(&dir.join("settings.json")), theirs, "the settings are as they were before Marbles connected");
+        assert!(!dir.join("skills").join("marbles").exists(), "the skill goes too");
+        assert!(missing(&dir, PORT));
+        assert_eq!(claude_disconnect(&dir, PORT), Ok((Saved::Already, false)), "a second disconnect changes nothing");
+    }
+
+    #[test]
+    fn disconnecting_claude_code_keeps_a_status_line_of_their_own_and_writes_nothing_it_does_not_need() {
+        let temp = home();
+        let dir = temp.path().join(".claude");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(claude_disconnect(&dir, PORT), Ok((Saved::Already, false)));
+        assert!(!dir.join("settings.json").exists(), "nothing to undo writes no file");
+        let theirs = json!({ "statusLine": { "type": "command", "command": "my-status" }, "hooks": {} });
+        std::fs::write(dir.join("settings.json"), theirs.to_string()).unwrap();
+        assert_eq!(claude_disconnect(&dir, PORT), Ok((Saved::Already, false)), "an empty hooks list of their own stays");
+        claude(&dir, PORT);
+        claude_disconnect(&dir, PORT).unwrap();
+        assert_eq!(saved(&dir.join("settings.json"))["statusLine"], theirs["statusLine"]);
+        std::fs::write(dir.join("settings.json"), "{ broken").unwrap();
+        let failed = claude_disconnect(&dir, PORT).unwrap_err();
+        assert!(failed.contains("left as it was"), "{failed}");
+    }
+
+    #[test]
+    fn disconnecting_claude_desktop_takes_out_the_marbles_server_and_keeps_its_own() {
+        let temp = home();
+        let dir = temp.path().join("Claude");
+        std::fs::create_dir(&dir).unwrap();
+        let theirs = json!({ "mcpServers": { "tavily": { "command": "npx" } }, "preferences": { "sidebarMode": "chat" } });
+        std::fs::write(dir.join(DESKTOP_CONFIG), theirs.to_string()).unwrap();
+        desktop(&dir, PORT).unwrap();
+        assert_eq!(desktop_disconnect(&dir), Ok(Saved::Backed(format!("{DESKTOP_CONFIG}.bak-smartdock2"))));
+        assert_eq!(saved(&dir.join(DESKTOP_CONFIG)), theirs);
+        assert!(desktop_missing(&dir, PORT));
+        assert_eq!(desktop_disconnect(&dir), Ok(Saved::Already));
+
+        let alone = json!({ "preferences": {} });
+        std::fs::write(dir.join(DESKTOP_CONFIG), alone.to_string()).unwrap();
+        desktop(&dir, 47831).unwrap();
+        desktop_disconnect(&dir).unwrap();
+        assert_eq!(saved(&dir.join(DESKTOP_CONFIG)), alone, "the server list Marbles started goes with it, whatever its port");
+
+        let other = json!({ "mcpServers": { "marbles": { "command": "node", "args": ["server.js"] } } });
+        std::fs::write(dir.join(DESKTOP_CONFIG), other.to_string()).unwrap();
+        assert_eq!(desktop_disconnect(&dir), Ok(Saved::Already), "another server that happens to be named marbles stays");
+    }
+
+    #[test]
+    fn disconnecting_antigravity_takes_out_its_hooks_and_status_line_and_keeps_theirs() {
+        let temp = home();
+        let dir = temp.path().join(".gemini").join("config");
+        let cli = temp.path().join(".gemini").join("antigravity-cli");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&cli).unwrap();
+        let theirs = json!({ "tavola": { "Stop": [{ "type": "command", "command": "tavola" }] } });
+        std::fs::write(dir.join("hooks.json"), theirs.to_string()).unwrap();
+        antigravity(&dir, PORT).unwrap();
+        assert!(!antigravity_missing(&dir, PORT));
+        assert_eq!(antigravity_disconnect(&dir, PORT), Ok(Saved::Backed("hooks.json.bak-smartdock2".into())));
+        assert_eq!(saved(&dir.join("hooks.json")), theirs);
+        assert_eq!(saved(&cli.join("settings.json")), json!({}));
+        assert!(antigravity_missing(&dir, PORT));
+        assert_eq!(antigravity_disconnect(&dir, PORT), Ok(Saved::Already));
+        std::fs::write(cli.join("settings.json"), r#"{"statusLine":{"command":"my-status"}}"#).unwrap();
+        assert_eq!(antigravity_disconnect(&dir, PORT), Ok(Saved::Already), "a status line of their own stays");
     }
 
     #[test]

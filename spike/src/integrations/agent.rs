@@ -10,7 +10,7 @@ use crate::draw::Rgba;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::process;
-use crate::status::{Action, Ask, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone};
+use crate::status::{Action, Ask, Command, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone};
 
 pub(crate) static ROUTINE_ICON: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(ROUTINE_PATH, Rule::NonZero));
 const ROUTINE_PATH: &str = "M18.364 5.636A9 9 0 1 1 12 3L12 1L15.5 4L12 7L12 5A7 7 0 1 0 16.95 7.05ZM11.1 7.5H12.9V11.1H15.5V12.9H11.1Z";
@@ -33,6 +33,8 @@ const NEXT: &str = "Next";
 const SEND: &str = "Send";
 pub(crate) const CONNECT: &str = "connect";
 pub(crate) const CONNECT_CHAT: &str = "connect-chat";
+pub(crate) const DISCONNECT: &str = "disconnect";
+pub(crate) const DISCONNECT_CHAT: &str = "disconnect-chat";
 
 pub trait Data: Default {
     fn save(&self) -> Value {
@@ -88,6 +90,14 @@ pub trait Tool: Sized {
     fn hook_chat(_: &Path, _: u16) -> Result<String, String> {
         Err(format!("Marbles can't connect {} by itself yet.", Self::CHAT))
     }
+
+    fn unhook(_: &Path, _: u16) -> Result<String, String> {
+        Err(format!("Marbles can't disconnect {} by itself yet.", Self::TITLE))
+    }
+
+    fn unhook_chat(_: &Path, _: u16) -> Result<String, String> {
+        Err(format!("Marbles can't disconnect {} by itself yet.", Self::CHAT))
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -133,6 +143,26 @@ impl Door {
             activity: None,
             ask: Some(Ask { text, options: vec![button], ..Ask::default() }),
         })
+    }
+
+    fn hooked(&self, hooked: fn(&Path, u16) -> Option<bool>) -> bool {
+        let Some((dir, port)) = &self.reach else {
+            return false;
+        };
+        hooked(dir, *port) == Some(true)
+    }
+
+    fn disconnect(&mut self, name: &str, unhook: fn(&Path, u16) -> Result<String, String>) {
+        let Some((dir, port)) = self.reach.clone() else {
+            return;
+        };
+        match unhook(&dir, port) {
+            Ok(said) => {
+                note!("{name} disconnected from its gear: {said}");
+                self.link = Link::Missing;
+            }
+            Err(why) => note!("{name} could not disconnect: {why}"),
+        }
     }
 
     fn connect(&mut self, name: &str, hook: fn(&Path, u16) -> Result<String, String>) -> Option<Outcome> {
@@ -1096,6 +1126,27 @@ impl<T: Tool> Integration for Agents<T> {
         session.finished = None;
     }
 
+    fn commands(&self) -> Vec<Command> {
+        let mut commands = Vec::new();
+        if self.door.hooked(T::hooked) {
+            commands.push(Command { key: DISCONNECT.into(), label: format!("Disconnect {}", self.face.title) });
+        }
+        if self.chat.hooked(T::chat_hooked) {
+            commands.push(Command { key: DISCONNECT_CHAT.into(), label: format!("Disconnect {}", T::CHAT) });
+        }
+        commands
+    }
+
+    fn command(&mut self, key: &str, _: Instant) -> Action {
+        if key == DISCONNECT {
+            self.door.disconnect(&self.face.title, T::unhook);
+        }
+        if key == DISCONNECT_CHAT {
+            self.chat.disconnect(T::CHAT, T::unhook_chat);
+        }
+        Action::None
+    }
+
     fn answer(&mut self, key: &str, index: usize, _: Instant) -> (Action, Option<Outcome>) {
         if key == CONNECT {
             return match index {
@@ -1353,6 +1404,16 @@ mod tests {
             std::fs::write(dir.join("hooked"), "").map_err(|error| error.to_string())?;
             Ok("New sessions show here".into())
         }
+
+        fn unhook(dir: &Path, _: u16) -> Result<String, String> {
+            std::fs::remove_file(dir.join("hooked")).map_err(|error| error.to_string())?;
+            Ok("Removed".into())
+        }
+
+        fn unhook_chat(dir: &Path, _: u16) -> Result<String, String> {
+            std::fs::remove_file(dir.join("chat-hooked")).map_err(|error| error.to_string())?;
+            Ok("Removed".into())
+        }
     }
 
     fn offer(agents: &Agents<DummyTool>, now: Instant) -> Option<Item> {
@@ -1517,6 +1578,29 @@ mod tests {
         std::fs::write(temp.path().join("hooked"), "").unwrap();
         agents.seen(CONNECT, now);
         assert!(offer(&agents, now).is_none(), "connected some other way, the offer leaves once the card closes");
+    }
+
+    #[test]
+    fn the_gear_disconnects_a_connected_tool_and_its_card_offers_to_connect_again() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let now = Instant::now();
+        let mut agents = reached(temp.path());
+        agents.reach_chat(temp.path().to_path_buf(), 47821);
+        let labels = |agents: &Agents<DummyTool>| agents.commands().into_iter().map(|command| command.label).collect::<Vec<_>>();
+        assert!(labels(&agents).is_empty(), "nothing to disconnect before it is connected");
+        agents.answer(CONNECT, 0, now);
+        agents.answer(CONNECT_CHAT, 0, now);
+        assert_eq!(labels(&agents), ["Disconnect Dummy", "Disconnect Dummy Chat"]);
+        assert_eq!(agents.command(DISCONNECT, now), Action::None);
+        assert!(!temp.path().join("hooked").exists());
+        assert!(offer(&agents, now).is_some(), "the card offers to connect again");
+        assert!(agents.idle(now).parts.contains(&Part::Title("Connect".into())), "the marble says it is not connected");
+        assert_eq!(labels(&agents), ["Disconnect Dummy Chat"]);
+        agents.command(DISCONNECT_CHAT, now);
+        assert!(row(&agents, CONNECT_CHAT, now).is_some());
+        assert!(labels(&agents).is_empty());
+        agents.command(DISCONNECT, now);
+        assert!(offer(&agents, now).is_some(), "a second disconnect that finds nothing leaves the offer as it was");
     }
 
     #[test]

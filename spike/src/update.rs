@@ -13,7 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINF
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetTimer, WM_CLOSE};
 
 use crate::status::Note;
-use crate::{login, App};
+use crate::{inbox, login, setup, App};
 
 pub const CHANGELOG: &str = include_str!("../../CHANGELOG.md");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -31,7 +31,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub fn hook() {
     VelopackApp::build()
         .on_after_install_fast_callback(|_| login::installed())
-        .on_before_uninstall_fast_callback(|_| login::uninstalled())
+        .on_before_uninstall_fast_callback(|_| {
+            login::uninstalled();
+            setup::disconnect_all(inbox::port());
+        })
         .run();
 }
 

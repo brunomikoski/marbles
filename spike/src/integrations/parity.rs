@@ -6,7 +6,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use crate::inbox;
-use crate::integrations::agent::{Agents, Tool, BACKGROUND, CONNECT, CONNECT_CHAT, WAITING};
+use crate::integrations::agent::{Agents, Tool, BACKGROUND, CONNECT, CONNECT_CHAT, DISCONNECT, DISCONNECT_CHAT, WAITING};
 use crate::integrations::{antigravity, claude, codex, connected};
 use crate::status::{Action, Integration, Item, Part, Section, Tone};
 
@@ -393,8 +393,45 @@ fn connects_its_chat_app_without_powershell<S: Script>() -> Option<()> {
     Some(())
 }
 
+fn labels<T: Tool>(island: &Agents<T>) -> Vec<String> {
+    island.commands().into_iter().map(|command| command.label).collect()
+}
+
+fn disconnects_from_the_gear<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    let dir = run.temp.path().join("config");
+    std::fs::create_dir_all(&dir).ok()?;
+    if S::T::hooked(&dir, PORT)? {
+        return Some(());
+    }
+    run.island.reach(dir.clone(), PORT);
+    run.island.answer(CONNECT, 0, run.now);
+    assert_eq!(labels(&run.island), [format!("Disconnect {}", S::T::TITLE)], "{}", S::T::TITLE);
+    run.island.command(DISCONNECT, run.now);
+    assert_eq!(S::T::hooked(&dir, PORT), Some(false), "{}: disconnected", S::T::TITLE);
+    assert!(run.offer().is_some(), "{}: the card offers to connect again", S::T::TITLE);
+    assert!(labels(&run.island).is_empty(), "{}: nothing left to disconnect", S::T::TITLE);
+    Some(())
+}
+
+fn disconnects_its_chat_app_from_the_gear<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    let dir = run.temp.path().join("chat");
+    std::fs::create_dir_all(&dir).ok()?;
+    if S::T::chat_hooked(&dir, PORT)? {
+        return Some(());
+    }
+    run.island.reach_chat(dir.clone(), PORT);
+    run.island.answer(CONNECT_CHAT, 0, run.now);
+    assert_eq!(labels(&run.island), [format!("Disconnect {}", S::T::CHAT)], "{}", S::T::TITLE);
+    run.island.command(DISCONNECT_CHAT, run.now);
+    assert_eq!(S::T::chat_hooked(&dir, PORT), Some(false), "{}: the chat app is disconnected", S::T::TITLE);
+    assert!(run.row(CONNECT_CHAT).is_some(), "{}: the card offers to connect the chat app again", S::T::TITLE);
+    Some(())
+}
+
 fn gaps<S: Script>() -> Vec<&'static str> {
-    let scenarios: [(&str, Scenario); 23] = [
+    let scenarios: [(&str, Scenario); 25] = [
         ("works then finishes", works_then_finishes::<S>),
         ("background work keeps it busy until it ends", background_work_keeps_it_busy_until_it_ends::<S>),
         ("background work never heard from again lets it rest", background_work_never_heard_from_again_lets_it_rest::<S>),
@@ -421,6 +458,8 @@ fn gaps<S: Script>() -> Vec<&'static str> {
         ("a resting click brings the session forward", a_resting_click_brings_the_session_forward::<S>),
         ("connects without PowerShell", connects_without_powershell::<S>),
         ("connects its chat app without PowerShell", connects_its_chat_app_without_powershell::<S>),
+        ("disconnects from the gear", disconnects_from_the_gear::<S>),
+        ("disconnects its chat app from the gear", disconnects_its_chat_app_from_the_gear::<S>),
     ];
     scenarios.into_iter().filter(|(_, scenario)| scenario().is_none()).map(|(name, _)| name).collect()
 }
@@ -723,7 +762,8 @@ fn antigravity_matches_claude_code_but_for_its_gaps() {
             "a question is answered from the island",
             "several questions and a multi-select are answered from the island",
             "a permission is answered from the island",
-            "connects its chat app without PowerShell"
+            "connects its chat app without PowerShell",
+            "disconnects its chat app from the gear"
         ]
     );
 }
@@ -742,12 +782,21 @@ fn codex_matches_claude_code_but_for_its_gaps() {
             "several questions and a multi-select are answered from the island",
             "a permission is answered from the island",
             "a failure shows red",
-            "connects its chat app without PowerShell"
+            "connects its chat app without PowerShell",
+            "disconnects its chat app from the gear"
         ]
     );
 }
 
 #[test]
 fn an_agent_connected_through_the_route_matches_claude_code_but_for_connecting() {
-    assert_eq!(gaps::<RouteScript>(), ["connects without PowerShell", "connects its chat app without PowerShell"]);
+    assert_eq!(
+        gaps::<RouteScript>(),
+        [
+            "connects without PowerShell",
+            "connects its chat app without PowerShell",
+            "disconnects from the gear",
+            "disconnects its chat app from the gear"
+        ]
+    );
 }

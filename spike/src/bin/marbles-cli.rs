@@ -104,6 +104,10 @@ usage:
                                      add the Marbles MCP server to Claude Desktop (after a backup of
                                      its claude_desktop_config.json). Needs no running dock; safe
                                      to run again
+  marbles-cli disconnect             undo what Marbles added to Claude Code, Claude Desktop and
+                                     Antigravity (hooks, status line, skill, MCP server), after a
+                                     backup of each file it changes. Uninstalling Marbles does the
+                                     same. Needs no running dock
   marbles-cli mcp                    serve the dock to an AI app as an MCP server over stdin and
                                      stdout, for apps that cannot run commands, such as Claude
                                      Desktop's chat. `setup` adds it to Claude Desktop
@@ -159,6 +163,7 @@ fn main() -> ExitCode {
         ["quit"] => post("dock/quit", b"").map(|_| String::new()),
         ["update"] => update(),
         ["setup"] => setup(),
+        ["disconnect"] => Ok(setup::disconnect_all(port()).join("\n")),
         ["mcp"] => mcp::serve(GUIDE, &post),
         ["help" | "--help" | "-h"] => {
             print!("{USAGE}");

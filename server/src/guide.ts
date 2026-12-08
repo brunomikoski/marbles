@@ -216,6 +216,16 @@ ${command(suggest)}
 </ul>
 </div></section>
 
+<section class="band" id="remove"><div class="wrap">
+<h2>Disconnect or uninstall</h2>
+<ul class="facts">
+<li><b>Disconnect one AI tool.</b> Hover its marble, click the gear and pick <b>Disconnect Claude Code</b>, <b>Disconnect Claude Desktop</b> or <b>Disconnect Antigravity</b>. Marbles backs up that tool's settings, then takes out only what it added. The marble says <b>Connect</b> until you connect it again.</li>
+<li><b>Uninstall Marbles.</b> Open Windows <b>Settings</b>, <b>Apps</b>, <b>Installed apps</b>, click the three dots next to Marbles and pick <b>Uninstall</b>. It disconnects Claude Code, Claude Desktop and Antigravity the same way and stops Marbles starting with Windows. If %LOCALAPPDATA%\\Marbles is still there afterwards, delete it to remove your settings and your own marbles too.</li>
+<li><b>An agent your AI connected,</b> such as OpenCode or Aider, keeps what your AI added to it. Ask your AI to remove it.</li>
+<li><b>The backups</b> stay beside each tool's settings, named like settings.json.bak-smartdock1. Delete them once you no longer need them.</li>
+</ul>
+</div></section>
+
 <footer><div class="wrap note"><a href="/">Marbles</a> · <a href="/privacy">Privacy policy</a></div></footer>
 ${copy}
 </body>

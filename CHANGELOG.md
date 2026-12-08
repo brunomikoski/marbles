@@ -7,6 +7,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Added
 
 - A chat in the Claude Desktop app can now make marbles for you, as Claude Code can. Hover the Claude marble and pick Connect Claude Desktop, or run the install line: Marbles adds itself to Claude Desktop after a backup of its settings. Then quit Claude Desktop from its icon by the clock and open it again.
+- Disconnect Claude Code, Claude Desktop or Antigravity from the gear of its marble: Marbles backs up that tool's settings and takes out only what it added. Uninstalling Marbles now does the same for all three, and `marbles-cli disconnect` does it from the command line.
 
 ### Changed
 

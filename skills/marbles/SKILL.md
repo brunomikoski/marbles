@@ -130,6 +130,7 @@ Then check the room. A new marble joins the group by the tray when that stretch 
 
 - **Change:** write the package again (steps 3 to 5). Settings the marble declares (the guide's "Settings for your island") keep the user's choices across rewrites.
 - **Remove:** delete `<id>.json` from the packages folder, which also stops its refresher, and its `<id>.ps1`. With the user's yes, remove its AI task too.
+- **Disconnect an AI tool, or remove Marbles:** the gear of the Claude or Antigravity marble has Disconnect, `marbles-cli disconnect` undoes every Connect at once, and uninstalling Marbles from Windows Settings, Apps does the same. Each backs up the file it changes. An agent you connected yourself keeps its adapter: see the guide's "Remove the adapter".
 
 ## Pitfalls
 
