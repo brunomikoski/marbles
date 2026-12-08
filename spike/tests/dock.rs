@@ -1037,14 +1037,14 @@ fn entry(menu: &Value, id: &str) -> Option<Value> {
     None
 }
 
-fn claude_folder() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.claude"))
+fn claude_folder(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.{name}.claude"))
 }
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn the_claude_card_connects_claude_code_in_one_click_after_a_backup() {
-    let folder = claude_folder();
+    let folder = claude_folder("connect");
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("settings.json"), "{ \"model\": \"opus\" }").unwrap();
@@ -1087,7 +1087,7 @@ fn the_claude_card_connects_claude_code_in_one_click_after_a_backup() {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_connected_claude_code_gets_the_marbles_skill_back_when_the_dock_starts() {
-    let folder = claude_folder();
+    let folder = claude_folder("skill");
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     let setup = Command::new(env!("CARGO_BIN_EXE_marbles-cli"))
