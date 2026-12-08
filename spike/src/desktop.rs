@@ -12,7 +12,7 @@ use windows::Win32::Storage::FileSystem::{
 
 use crate::inbox::Post;
 
-const FOLDER: [&str; 2] = ["Claude", "claude-code-sessions"];
+const SESSIONS: &str = "claude-code-sessions";
 const PREFIX: &str = "local_";
 const USAGE: &str = "plan-usage-history.json";
 const BUFFER: usize = 64 << 10;
@@ -20,11 +20,11 @@ const TRIES: usize = 4;
 const RETRY: Duration = Duration::from_millis(60);
 
 pub fn watch(post: Post) {
-    let Some(appdata) = std::env::var_os("APPDATA") else {
+    let Some(claude) = crate::setup::desktop_data() else {
+        note!("claude desktop off: no Claude Desktop folder");
         return;
     };
-    let claude = PathBuf::from(appdata).join(FOLDER[0]);
-    let root = claude.join(FOLDER[1]);
+    let root = claude.join(SESSIONS);
     let usage_post = post.clone();
     std::thread::spawn(move || {
         if let Err(e) = run(&root, &post) {

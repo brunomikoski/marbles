@@ -21,6 +21,7 @@ const QUERY: &str =
 const ABSENT: &str = "Claude Code isn't on this PC yet. Install it, then run this setup again.";
 const DESKTOP_CONFIG: &str = "claude_desktop_config.json";
 const DESKTOP_SERVER: &str = "marbles";
+const DESKTOP_PACKAGE: &str = "Claude_";
 const DEFAULT_PORT: u16 = 47821;
 const ANTIGRAVITY: &str = "marbles";
 const ANTIGRAVITY_EVENTS: [&str; 6] = ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "PostInvocation", "Stop"];
@@ -85,11 +86,34 @@ pub fn refresh_skill(dir: &Path, port: u16) -> Option<String> {
     Some(skill(dir))
 }
 
-pub fn desktop_folder() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os("APPDATA")?).join("Claude");
-    if !dir.is_dir() {
+pub fn desktop_data() -> Option<PathBuf> {
+    let env = |key: &str| std::env::var_os(key).map(PathBuf::from);
+    desktop_data_in(env("APPDATA"), env("LOCALAPPDATA"))
+}
+
+fn desktop_data_in(appdata: Option<PathBuf>, local: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(store) = local.and_then(|local| store_data(&local.join("Packages"))) {
+        return Some(store);
+    }
+    let roaming = appdata?.join("Claude");
+    if !roaming.is_dir() {
         return None;
     }
+    Some(roaming)
+}
+
+// The Microsoft Store build keeps a folder it created in the package's own copy of AppData, but writes in place to one that was there before it.
+fn store_data(packages: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(packages)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(DESKTOP_PACKAGE))
+        .map(|entry| entry.path().join("LocalCache").join("Roaming").join("Claude"))
+        .find(|dir| dir.is_dir())
+}
+
+pub fn desktop_folder() -> Option<PathBuf> {
+    let dir = desktop_data()?;
     if std::env::var_os("SMART_DOCK_PORT").is_none() {
         return Some(dir);
     }
@@ -792,6 +816,24 @@ mod tests {
         desktop(&dir, 47831).unwrap();
         let config: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(DESKTOP_CONFIG)).unwrap()).unwrap();
         assert_eq!(config["mcpServers"][DESKTOP_SERVER]["env"], json!({ "SMART_DOCK_PORT": "47831" }));
+    }
+
+    #[test]
+    fn claude_desktop_from_the_store_is_found_in_its_package() {
+        let temp = home();
+        let appdata = temp.path().join("Roaming");
+        let local = temp.path().join("Local");
+        let packages = local.join("Packages");
+        std::fs::create_dir_all(packages.join("Claude-3p_x1").join("LocalCache").join("Roaming").join("Claude")).unwrap();
+        assert_eq!(desktop_data_in(Some(appdata.clone()), Some(local.clone())), None, "no Claude Desktop, nothing found");
+
+        std::fs::create_dir_all(appdata.join("Claude")).unwrap();
+        assert_eq!(desktop_data_in(Some(appdata.clone()), Some(local.clone())), Some(appdata.join("Claude")));
+
+        let store = packages.join("Claude_pzs8sxrjxfjjc").join("LocalCache").join("Roaming").join("Claude");
+        std::fs::create_dir_all(&store).unwrap();
+        assert_eq!(desktop_data_in(Some(appdata.clone()), Some(local.clone())), Some(store.clone()), "the Store's own copy wins");
+        assert_eq!(desktop_data_in(None, Some(local)), Some(store));
     }
 
     #[test]

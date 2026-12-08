@@ -164,7 +164,7 @@ ${command(prompt)}
 <h2>Use your marbles</h2>
 <ul class="facts">
 <li><b>Hover</b> a marble and its card rises with more: every city, the day's meetings, your Claude and Codex chats, a player for what's playing.</li>
-<li><b>Click</b> to open what it shows: the meeting's link, the Claude session, the price page. With nothing to show, a click on Claude, Codex or Antigravity brings that app to the front.</li>
+<li><b>Click</b> to open what it shows: the meeting's link, the Claude session, the price page. With nothing to show, a click on Claude, OpenAI's Codex or Google's Antigravity brings that app to the front.</li>
 <li><b>Drag</b> a marble along the taskbar to move it, even to another screen. Drop it on another marble to merge the two; a click on either half opens that one, and pressing and holding a merged one for half a second pulls one back out. Pull a marble up off the taskbar and let go to take it off; right-click, Show brings it back.</li>
 <li><b>The gear</b> at the top right of a card holds that marble's settings: the cities, the coins and currencies, which calendars show, and another Google account for its calendars.</li>
 <li><b>Now playing</b> follows any app that plays: Spotify, a YouTube tab, VLC. While Meet, Teams, Zoom or any other app has your microphone on, it shows "On a call" instead.</li>
@@ -195,7 +195,7 @@ ${command(prompt)}
 </ul>
 <p class="say" style="margin-top:18px">Not sure what to ask for? Paste this and your AI suggests marbles for your day. The Make it yours marble copies the same kind of sentence.</p>
 ${command(suggest)}
-<p class="say" style="margin-top:18px">Your AI first checks whether a marble you already have can do it. It asks you before it sets up anything that runs on a schedule, and <b>Keep up to date</b> under the marble's gear turns that on or off. A marble your AI refreshes itself uses a little of your AI plan each time it runs.</p>
+<p class="say" style="margin-top:18px">Your AI first checks whether a marble you already have can do it. It asks you before it sets up anything that runs on a schedule, and <b>Keep up to date</b> under the marble's gear turns that on or off. Most marbles, like a price or a feed, are kept up to date by a small script that uses no AI at all. Only a marble your AI rewrites itself on a schedule, to pick the day's headlines or read a messy page, uses a little of your AI plan each time it runs, and your AI tells you before it sets one up.</p>
 <p class="note">Claude Code learns about Marbles when you connect it from the Claude marble. The Claude Desktop app learns when the install line connects it, or when you hover the Claude marble and pick <b>Connect Claude Desktop</b>: then quit Claude from its icon by the clock and open it again. Codex and Antigravity learn from the sentence above, so start with it.</p>
 <p class="say" style="margin-top:18px">Use another AI agent, such as OpenCode or Aider? Ask your AI to "connect OpenCode to Marbles". It gets a marble that works like Claude's, as far as the tool reports: working and done for most, and answer buttons on the taskbar when the tool can wait for your answer.</p>
 </div></section>
@@ -204,13 +204,14 @@ ${command(suggest)}
 <h2>If something looks wrong</h2>
 <ul class="facts">
 <li><b>No marbles on the taskbar.</b> Close any fullscreen app or game. If they're still missing, open Marbles from the Start menu: if it's already running, a card rises to show where it is.</li>
-<li><b>The marbles turned into small circles.</b> Every stretch of the taskbar ran out of room. Close a few apps, or pull a marble you don't need up off the taskbar.</li>
+<li><b>The marbles turned into small circles.</b> The stretch of taskbar they sit in ran out of room. Marbles never jump to another stretch by themselves, so drag one to an empty stretch, pull one you don't need up off the taskbar, or close a few apps.</li>
 <li><b>"isn't on the list yet" when you sign in.</b> That email wasn't invited. Pick Switch account and use the email your invite went to.</li>
 <li><b>Forgot your password.</b> Pick Forgot your password on the sign-in page, or open <a href="/forgot">marbles.bar/forgot</a>, and we email you a link to set a new one.</li>
 <li><b>A new password, or one for email sign-in.</b> On <a href="/account">your account</a>, pick Change password. Only used Google so far? Pick Set a password.</li>
 <li><b>An old PC still signed in.</b> <a href="/account">Your account</a> lists every PC signed in to Marbles, with when each was last seen. Pick Sign out this PC.</li>
 <li><b>The Claude marble stays empty while Claude Code works.</b> Hover it and pick <b>Connect Claude Code</b>. No button? Claude Code came after Marbles started: right-click the Marbles icon by the clock, pick Quit Marbles, and open Marbles again from the Start menu.</li>
 <li><b>The Antigravity marble stays empty while Antigravity works.</b> Hover it and pick <b>Connect Antigravity</b>. Marbles saves a backup of Antigravity's hooks first, and Antigravity keeps asking for permission as before.</li>
+<li><b>Where Marbles keeps its files.</b> The app is in %LOCALAPPDATA%\\Marbles\\current. Your settings, your own marbles and Marbles' log are in %LOCALAPPDATA%\\Marbles\\data; Marbles Settings, Browse has Open packages folder for your marbles.</li>
 <li><b>Anything else.</b> Click the speech bubble on your taskbar, or right-click the Marbles icon by the clock and pick Send feedback, and tell us what happened. It sends your setup and Marbles' log with it, unless you untick the log, and never your calendar.</li>
 </ul>
 </div></section>

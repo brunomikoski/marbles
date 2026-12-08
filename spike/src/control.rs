@@ -32,10 +32,6 @@ impl App {
                     self.stroke(stroke)?;
                 }
             }
-            "card/open" => match param(query, "island").and_then(|id| self.lane_of(&id)) {
-                Some(lane) => self.summon(lane)?,
-                None => self.open_card()?,
-            },
             "card/close" => self.close_card()?,
             "hello" => {
                 if self.lanes.get(self.focus).is_some() {
@@ -68,12 +64,28 @@ impl App {
         let outcome = match command {
             "move" => self.move_island(query)?,
             "pointer" => self.pointer(query)?,
+            "card/open" => self.open_card_of(query)?,
             _ => return Ok(None),
         };
         match outcome {
             Ok(()) => Ok(Some(Answer::State)),
             Err(reason) => Ok(Some(Answer::Now(json!({ "error": reason }).to_string()))),
         }
+    }
+
+    fn open_card_of(&mut self, query: &str) -> Result<std::result::Result<(), String>> {
+        let Some(id) = param(query, "island") else {
+            self.open_card()?;
+            return Ok(Ok(()));
+        };
+        if self.index(&id).is_none() {
+            return Ok(Err(format!("there is no island \"{id}\"")));
+        }
+        let Some(lane) = self.lane_of(&id) else {
+            return Ok(Err(format!("\"{id}\" is not on the taskbar: tick it under Show first (marbles-cli pick show:{id})")));
+        };
+        self.summon(lane)?;
+        Ok(Ok(()))
     }
 
     fn bar_named(&self, name: &str) -> Option<usize> {

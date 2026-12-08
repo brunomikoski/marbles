@@ -297,6 +297,8 @@ fn package_body(id: &str, manifest: &Value) -> Result<Value, String> {
     let Some(map) = manifest.as_object() else {
         return Err("a package is one JSON object, such as {\"title\": \"Site visitors\", \"parts\": [...]}".into());
     };
+    let fields: Vec<&str> = custom::ISLAND_FIELDS.iter().chain(PACKAGE_ONLY.iter()).copied().collect();
+    custom::known(map, &fields, "the package")?;
     if let Some(named) = map.get("id") {
         let named = named.as_str().unwrap_or_default();
         if named != id {
@@ -374,6 +376,16 @@ mod tests {
         assert_eq!(sources[0].fields().len(), 1);
         let sections = sources[0].sections(now);
         assert!(matches!(&sections[..], [crate::status::Section::Tiles(tiles)] if tiles[0].value == "4 rounds"));
+    }
+
+    #[test]
+    fn a_package_s_unknown_field_is_named_with_the_fields_a_package_takes() {
+        let typo = json!({ "title": "Visitors", "parts": [["glyph", "chart"]], "colour": "#ff0000" });
+        let refused = package_body("visitors", &typo).unwrap_err();
+        assert!(refused.starts_with("the package: unknown field \"colour\""), "{refused}");
+        for field in ["show_for", "id", "version", "author", "refresh"] {
+            assert!(refused.contains(field), "{field} is missing from {refused}");
+        }
     }
 
     #[test]

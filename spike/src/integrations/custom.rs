@@ -25,7 +25,7 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-const ISLAND_FIELDS: [&str; 21] = [
+pub(crate) const ISLAND_FIELDS: [&str; 21] = [
     "kind",
     "title",
     "summary",

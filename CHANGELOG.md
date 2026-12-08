@@ -12,6 +12,13 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 - The calendar card puts all-day events such as holidays in one row of chips at the top and draws your next 3 hours as a strip that unrolls as the card opens, with your next meeting in white, so a busy holiday no longer hides what comes next. A package can do the same with `all_day`, `start` and `end` on its agenda lines.
 - Now playing shows back, play or pause and next on the marble for music from the start, also where they were never turned on. A video in a browser tab, such as YouTube, keeps them in the card only. Turn them off with "Buttons on the marble" under the Now playing gear.
+- The guide tells your AI to keep a script's API key encrypted for your Windows account, never in the marble's files, and never to colour a marble in the yellow, green or red that mean needs you, failed and finished, so a rising number no longer shows green.
+
+### Fixed
+
+- Claude Desktop installed from the Microsoft Store is found: its Code sessions answer from the taskbar, its usage limits show on the Claude marble, and Connect Claude Desktop works. Before, Marbles looked only where the downloaded Claude Desktop keeps its files.
+- `marbles-cli card open` for a marble that isn't on the taskbar says so and how to show it, instead of opening another marble's card.
+- A package file with an unknown field lists every field a package takes, `id`, `version`, `author` and `refresh` included.
 
 ## [0.1.0-dev.8] - 2026-12-08
 

@@ -608,6 +608,22 @@ fn a_pushed_success_leaves_once_the_card_has_shown_it() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn opening_the_card_of_a_marble_off_the_taskbar_is_refused() {
+    let dock = Dock::start();
+    dock.send("island/dollar", json!({ "kind": "widget", "title": "Dollar", "parts": [["glyph", "chart"], ["title", "R$ 5.40"]] }));
+    dock.wait_for("the waiting widget", |s| s["sources"].as_array().is_some_and(|ids| ids.contains(&json!("island/dollar"))));
+    let waiting = dock.run(&["card", "open", "island/dollar"]);
+    assert_eq!(waiting.code, 1);
+    assert!(waiting.err.contains("pick show:island/dollar"), "{}", waiting.err);
+    let state: Value = serde_json::from_str(&dock.run(&["state"]).out).unwrap();
+    assert_eq!(state["card"]["open"], false, "no other marble's card opens in its place");
+    let unknown = dock.run(&["card", "open", "island/nothing"]);
+    assert_eq!(unknown.code, 1);
+    assert!(unknown.err.contains("no island"), "{}", unknown.err);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_closing_question_waits_until_the_next_prompt() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));

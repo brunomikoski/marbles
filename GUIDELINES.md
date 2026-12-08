@@ -5,7 +5,7 @@ These are the rules every island follows. An island never draws its own pixels: 
 ## Words
 
 - **Integration:** a module that knows one source (Claude Code, Unity, a price feed). It reports statuses and never touches a window.
-- **Island:** one glass capsule in the taskbar gap.
+- **Island:** one glass capsule in the taskbar gap. The app and marbles.bar call it a **marble**; this guide says island.
 - **Widget:** a calm island that never needs the user (a world clock, a price). Widgets stand alone or merge into one island.
 - **Status:** what an integration wants shown right now: one tone and up to four parts, or four between each divider.
 - **Presentation:** how much of an island shows: Minimal, Compact or Expanded.
@@ -138,7 +138,7 @@ An AI app that cannot run commands, such as a chat in the Claude Desktop app, re
 | `title` | The island's name, shown in the card header and the tray menu. |
 | `summary` | Optional. One line under the island's name in Marbles Settings, up to 120 characters. |
 | `app` | Optional. The program the island belongs to, as its file name: `"blender.exe"`. The island then shows only while that program runs, unless it has a live item or the user keeps it (see "Islands follow their app"). Up to 64 characters of letters, digits, `.`, `_` and `-`, ending in `.exe`. |
-| `accent` | Optional glyph colour on calm glass, `"#rrggbb"`. |
+| `accent` | Optional glyph colour on calm glass, `"#rrggbb"`. It also colours the hero's badge and chart, so never pick a tone's yellow, green or red: a number going up is not a success. |
 | `icon` | Optional. The island's own flat icon, such as your app's logo: the `d` text of an SVG path, up to 8,192 characters. Show it with `["glyph", "icon"]`. See "Your own icon" below. |
 | `tone`, `parts` | The island's status. `tone` is `calm` (the default), `attention`, `success` or `alert`. |
 | `items` | Several things at once, for an `own` or `activity` island. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
@@ -204,7 +204,7 @@ An own island: its status is what it shows at rest; an item that needs the user 
 A widget: calm values, no items. `hero` and `bars` carry a live headline, sparkline and ranked breakdown to the card (while `tiles` carry side-by-side figures).
 
 ```json
-{ "kind": "widget", "title": "Website sales", "accent": "#30D158",
+{ "kind": "widget", "title": "Website sales", "accent": "#64D2FF",
   "parts": [["glyph", "chart"], ["detail", "Sales"], ["title", "$4,486"]],
   "hero": { "value": "$4,486", "note": "68 orders today", "badge": "+21.6%",
             "series": [36, 52, 44, 68, 58, 76, 70, 96], "open": "https://shop.example.com/stats" },
@@ -236,7 +236,7 @@ A widget with uptime/activity history and quota meters: `strip` shows 14 days at
 A multi-page widget: `pages` lets the user switch between periods or accounts with the header arrows or scroll wheel.
 
 ```json
-{ "kind": "widget", "title": "Traffic", "accent": "#30D158",
+{ "kind": "widget", "title": "Traffic", "accent": "#5E5CE6",
   "parts": [["glyph", "chart"], ["title", "1,420"], ["detail", "today"]],
   "pages": [
     { "title": "Today", "detail": "Live",
@@ -370,6 +370,7 @@ A package can name the script that rewrites it, and the dock runs that script on
 - One script runs at a time, with no window, at below-normal priority, in Windows' efficiency mode and held to 10% of the processor. A run longer than 2 minutes is stopped, along with anything it started. When the dock quits, a running script stops too.
 - A run that fails (an exit code other than 0, or a missing file) waits twice as long before the next try each time, up to a day, and the island's card says what failed.
 - The script starts in its own folder and gets the island's name in `MARBLES_ISLAND` (`visitors` for `island/visitors`), so one script can serve several islands. What it prints goes to `refresh\<name>.log` beside the dock's `packages` folder, replaced at each run.
+- A key or password the script needs stays out of the package, the script and what the script prints. Ask the user to save it once, encrypted by Windows for their account only: `Read-Host -AsSecureString | ConvertFrom-SecureString | Set-Content "$env:LOCALAPPDATA\Marbles\data\packages\visitors.key"`. The script reads it with `[Net.NetworkCredential]::new('', (Get-Content visitors.key | ConvertTo-SecureString)).Password`. A copy of the file is useless on another PC or account.
 - The script writes the package as any job would and ends with `marbles-cli send package/<id> '{}'`. Writing the same `refresh` back keeps the user's yes and interval.
 
 ### Rules the dock enforces
