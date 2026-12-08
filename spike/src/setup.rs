@@ -91,10 +91,12 @@ fn antigravity_cli_folder(dir: &Path) -> Option<PathBuf> {
 }
 
 pub fn antigravity(dir: &Path, port: u16) -> Result<Saved, String> {
-    let (hooks_saved, _) = rewrite(dir, "hooks.json", "Antigravity", "Antigravity", |hooks| antigravity_connect(hooks, port))?;
+    let (hooks_saved, _) =
+        rewrite(dir, "hooks.json", "Antigravity", "the Antigravity marble stays empty", |hooks| antigravity_connect(hooks, port))?;
     if let Some(cli) = antigravity_cli_folder(dir) {
-        let (cli_saved, _) =
-            rewrite(&cli, "settings.json", "Antigravity CLI", "Antigravity", |settings| antigravity_status_connect(settings, port))?;
+        let (cli_saved, _) = rewrite(&cli, "settings.json", "Antigravity CLI", "the Antigravity marble stays empty", |settings| {
+            antigravity_status_connect(settings, port)
+        })?;
         if hooks_saved == Saved::Already {
             return Ok(cli_saved);
         }
@@ -275,14 +277,14 @@ fn said(hooks: &Result<(Saved, StatusLine), String>) -> String {
 }
 
 fn hook(dir: &Path, port: u16) -> Result<(Saved, StatusLine), String> {
-    rewrite(dir, "settings.json", "Claude Code", "Claude", |settings| connect(settings, port))
+    rewrite(dir, "settings.json", "Claude Code", "the Claude marble stays empty", |settings| connect(settings, port))
 }
 
-fn rewrite<T>(
+pub fn rewrite<T>(
     dir: &Path,
     name: &str,
     tool: &str,
-    marble: &str,
+    otherwise: &str,
     change: impl FnOnce(&mut Value) -> Option<T>,
 ) -> Result<(Saved, T), String> {
     let file = dir.join(name);
@@ -290,13 +292,11 @@ fn rewrite<T>(
     let mut value: Value = match text.as_deref().map(|text| serde_json::from_str(text.trim_start_matches('\u{feff}'))) {
         None => json!({}),
         Some(Ok(value)) => value,
-        Some(Err(_)) => {
-            return Err(format!("{tool}'s {name} couldn't be read, so it is left as it was and the {marble} marble stays empty."))
-        }
+        Some(Err(_)) => return Err(format!("{tool}'s {name} couldn't be read, so it is left as it was and {otherwise}.")),
     };
     let original = value.clone();
     let Some(changed) = change(&mut value) else {
-        return Err(format!("{tool}'s {name} has an unexpected shape, so it is left as it was and the {marble} marble stays empty."));
+        return Err(format!("{tool}'s {name} has an unexpected shape, so it is left as it was and {otherwise}."));
     };
     let unsaved = |error: std::io::Error| format!("{tool}'s settings couldn't be saved to {}: {error}", file.display());
     let Some(before) = text else {

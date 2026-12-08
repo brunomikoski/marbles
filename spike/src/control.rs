@@ -241,6 +241,7 @@ impl App {
             "quiet": crate::quiet::Quiet::read().quiet(),
             "resting": self.rest.map(crate::rest::Rest::word),
             "refresh": self.refreshers.describe(Instant::now()),
+            "packages_folder": crate::catalog::packages_dir().map(|dir| dir.display().to_string()),
             "bars": self.bars(),
             "held": self.grab.as_ref().filter(|grab| grab.moved).map(|grab| grab.key.clone()),
             "floating": self.grab.as_ref().is_some_and(|grab| grab.moved && !grab.out && grab.slot.is_none() && grab.onto.is_none()),

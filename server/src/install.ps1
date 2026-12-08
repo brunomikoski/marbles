@@ -35,8 +35,10 @@
         Write-Host "Marbles didn't finish installing. Paste this line again, or reply to your invite for help."
         return
     }
-    if (Test-Path (Join-Path $env:USERPROFILE '.claude')) {
-        Write-Host 'Connecting Claude Code...'
+    $code = Test-Path (Join-Path $env:USERPROFILE '.claude')
+    $desktop = Test-Path (Join-Path $env:APPDATA 'Claude')
+    if ($code -or $desktop) {
+        Write-Host 'Connecting Claude...'
         & $cli setup
     }
     Write-Host ''

@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- A chat in the Claude Desktop app can now make marbles for you, as Claude Code can. The install line adds Marbles to Claude Desktop, after a backup of its settings: quit Claude Desktop from its icon by the clock and open it again to use it.
+
 ### Changed
 
 - Now playing shows back, play or pause and next on the marble for music from the start, also where they were never turned on. A video in a browser tab, such as YouTube, keeps them in the card only. Turn them off with "Buttons on the marble" under the Now playing gear.

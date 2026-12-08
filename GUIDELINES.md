@@ -117,6 +117,19 @@ A pushed activity or own island joins the taskbar by itself. A pushed widget wai
 
 A new island joins the group before the tray when that stretch has room for every island's text. Otherwise it lands in the nearest stretch that has room, beside the group there without moving it, and stays (`placed` turns true). Only when no stretch has room do they all go round, the user's own islands too, and a text that grows later can still crowd a stretch. Check `marbles-cli state` after your island arrives: if any island shows `"round": true`, tell the user, and offer to shorten your island's text or to move it with `marbles-cli move island/<id> <x>` (`bars` lists the free stretches). Never move the user's own islands.
 
+### Apps that cannot run commands
+
+An AI app that cannot run commands, such as a chat in the Claude Desktop app, reaches the dock through `marbles-cli mcp`: a local MCP server over stdin and stdout, held to the same rules as the inbox. `marbles-cli setup` adds it to Claude Desktop, which picks it up once it is quit and opened again. Its tools:
+
+| Tool | What it does |
+|---|---|
+| `read_guide` | Returns this guide, or the section under one heading. |
+| `show_island` | Posts a body to `/island/<id>`, and ticks a widget under "Show" while it is not on the taskbar. |
+| `save_package` | Writes a package and, optionally, its refresh script, then checks it as `marbles-cli send package/<id> '{}'` does. A refused package leaves the packages folder as it was. A `.ps1` is saved with a byte order mark. |
+| `remove_island` | Clears `/island/<id>` and deletes its package file; its script stays. |
+| `island_settings` | Reads an island's settings, or changes them first. |
+| `get_state` | What `marbles-cli state` prints. |
+
 ### Body
 
 | Field | What it is |
@@ -328,7 +341,7 @@ The reply is `{"island": "island/render", "fields": [...], "values": {"notify": 
 
 A package is an island kept as a file. Write the file and the island shows; write it again and it changes; delete it and the island leaves. It is back after the dock restarts, with no program of yours running.
 
-- The file is `<id>.json` in the dock's `packages` folder: `%LOCALAPPDATA%\Marbles\data\packages\` for an installed Marbles. Marbles Settings, Browse has "Open packages folder". The file name is the island's id, so `visitors.json` is `island/visitors`: `a-z`, `0-9` and `-` only.
+- The file is `<id>.json` in the dock's `packages` folder: `%LOCALAPPDATA%\Marbles\data\packages\` for an installed Marbles. Marbles Settings, Browse has "Open packages folder", and `marbles-cli state` gives it as `packages_folder`. The file name is the island's id, so `visitors.json` is `island/visitors`: `a-z`, `0-9` and `-` only.
 - It holds the body fields above, and optionally `version`, `author` and `refresh` (below). `kind` is `widget` when left out. An `id` field may be left out; when given it must match the file name.
 - The dock watches the folder and checks each file as it checks a post. A file it refuses (bad JSON, a broken rule) leaves the island as it was, and the log ("Open log" in Marbles Settings) says why.
 - To learn whether the dock took your file, run `marbles-cli send package/<id> '{}'` right after writing it. It reads the file again and prints `ok`, or prints the reason and exits 1, so a scheduled job can report a refusal instead of failing quietly.

@@ -1,3 +1,5 @@
+#[path = "../mcp.rs"]
+mod mcp;
 #[allow(dead_code)]
 #[path = "../setup.rs"]
 mod setup;
@@ -98,8 +100,13 @@ usage:
   marbles-cli update                 check for a new Marbles and download it; the dock applies it
                                      at the next quiet moment. Says so when Marbles is not installed
   marbles-cli setup                  connect Claude Code to Marbles (its hooks, after a backup of
-                                     its settings.json) and install the Marbles skill for Claude.
-                                     Needs no running dock; safe to run again
+                                     its settings.json), install the Marbles skill for Claude, and
+                                     add the Marbles MCP server to Claude Desktop (after a backup of
+                                     its claude_desktop_config.json). Needs no running dock; safe
+                                     to run again
+  marbles-cli mcp                    serve the dock to an AI app as an MCP server over stdin and
+                                     stdout, for apps that cannot run commands, such as Claude
+                                     Desktop's chat. `setup` adds it to Claude Desktop
 
 SMART_DOCK_PORT picks another port (default 47821), for a test dock beside the real one.
 exit codes: 0 done, 1 the dock is not running or failed, 2 bad usage
@@ -152,6 +159,7 @@ fn main() -> ExitCode {
         ["quit"] => post("dock/quit", b"").map(|_| String::new()),
         ["update"] => update(),
         ["setup"] => setup(),
+        ["mcp"] => mcp::serve(GUIDE, &post),
         ["help" | "--help" | "-h"] => {
             print!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -181,7 +189,10 @@ fn port() -> u16 {
 
 fn setup() -> Result<String, String> {
     let dir = setup::folder().ok_or("USERPROFILE is not set, so there is no home folder to set up")?;
-    Ok(setup::claude(&dir, port()).lines().join("\n"))
+    let mut lines = setup::claude(&dir, port()).lines();
+    let exe = std::env::current_exe().map_err(|e| format!("couldn't find marbles-cli.exe itself: {e}"))?;
+    lines.push(mcp::register(&exe, port()));
+    Ok(lines.join("\n"))
 }
 
 fn post(path: &str, body: &[u8]) -> Result<String, String> {

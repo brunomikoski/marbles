@@ -3281,3 +3281,49 @@ fn a_marble_menu_leaves_moving_to_the_drag_and_the_tray_keeps_the_app() {
     dock.run(&["pick", "news"]);
     dock.wait_for("What's new brought back with its card open", |s| s["source"] == "news" && s["card"]["open"] == true);
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn an_app_with_no_shell_makes_and_removes_marbles_through_mcp() {
+    let folder = std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.packages"));
+    let _ = std::fs::remove_file(folder.join("mcp-rate.json"));
+    let _ = std::fs::remove_file(folder.join("mcp-rate.ps1"));
+    let dock = Dock::start();
+    let call = |id: u32, name: &str, arguments: Value| {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": arguments } }).to_string()
+    };
+    let mcp = |lines: &[String]| {
+        let run = crate::dock(PORT.as_str(), &["mcp"], Some(&(lines.join("\n") + "\n")));
+        assert_eq!(run.code, 0, "{}", run.err);
+        run.out.lines().map(|line| serde_json::from_str(line).expect("every reply is one JSON line")).collect::<Vec<Value>>()
+    };
+    let rate = json!({ "title": "Dollar", "refresh": { "script": "mcp-rate.ps1", "every": 60 },
+                       "parts": [["glyph", "chart"], ["title", "R$ 5.42"]] });
+    let job = json!({ "kind": "activity", "title": "Export", "parts": [["progress", 0.4], ["title", "Shot 12"]] });
+    let loud = json!({ "kind": "widget", "title": "Export", "tone": "alert", "parts": [["title", "Shot 12"]] });
+    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let replies = mcp(&[
+        hello.to_string(),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string(),
+        call(2, "save_package", json!({ "id": "mcp-rate", "package": rate, "script": { "file": "mcp-rate.ps1", "text": "exit 0" } })),
+        call(3, "show_island", json!({ "id": "mcp-job", "island": job })),
+        call(4, "show_island", json!({ "id": "mcp-job", "island": loud })),
+    ]);
+    let ids: Vec<Value> = replies.iter().map(|reply| reply["id"].clone()).collect();
+    assert_eq!(ids, [1, 2, 3, 4], "every request is answered once and the notification never");
+    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "marbles");
+    assert_eq!(replies[1]["result"]["isError"], false, "{}", replies[1]);
+    assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
+    assert_eq!(replies[3]["result"]["isError"], true, "the dock's refusal reaches the app: {}", replies[3]);
+    assert!(replies[3]["result"]["content"][0]["text"].as_str().unwrap().contains("always calm"), "{}", replies[3]);
+    assert!(folder.join("mcp-rate.json").exists());
+    dock.wait_for("both marbles on the taskbar", |s| {
+        texts_of(s, "island/mcp-rate").contains(&"R$ 5.42".to_string()) && texts_of(s, "island/mcp-job").contains(&"Shot 12".to_string())
+    });
+    let replies = mcp(&[call(5, "remove_island", json!({ "id": "mcp-rate" })), call(6, "remove_island", json!({ "id": "mcp-job" }))]);
+    assert!(replies.iter().all(|reply| reply["result"]["isError"] == false), "{replies:?}");
+    assert!(!folder.join("mcp-rate.json").exists());
+    dock.wait_for("both marbles gone", |s| island(s, "island/mcp-rate").is_null() && island(s, "island/mcp-job").is_null());
+    let _ = std::fs::remove_file(folder.join("mcp-rate.ps1"));
+}

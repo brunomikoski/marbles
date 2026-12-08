@@ -146,7 +146,7 @@ ${desk}
 <section class="band alt" id="install"><div class="wrap">
 <h2>Install</h2>
 <p class="say">You need Windows 11, the email your invite went to, and some free room on the taskbar beside your app icons. Marbles never covers them.</p>
-<p class="say">Press the Windows key, type PowerShell and press Enter. Paste this line and press Enter: it installs Marbles, and connects Claude Code if you use it. It's safe to run again, and you can <a href="/install.ps1">read what it runs</a>.</p>
+<p class="say">Press the Windows key, type PowerShell and press Enter. Paste this line and press Enter: it installs Marbles, and connects Claude Code and the Claude Desktop app if you use them. It's safe to run again, and you can <a href="/install.ps1">read what it runs</a>.</p>
 ${command(line)}
 <ol class="steps">
 <li>When it's done, the <b>Sign in to Marbles</b> card rises from your taskbar. Pick <b>Sign in with Google</b> and allow calendar access to see your meetings, or <b>Sign in with email</b> and use the password you set from your invite's link. In Do Not Disturb or Focus the card waits: click the Sign in to Marbles marble.</li>
@@ -187,7 +187,7 @@ ${command(prompt)}
 
 <section class="band" id="claude"><div class="wrap">
 <h2>Ask your AI for a new marble</h2>
-<p class="say">Want the dollar in reais instead of the euro, a price you follow for work, or the day's top AI stories? Ask in your own words, in Claude Code (or the Code tab of the Claude Desktop app), Codex or Antigravity. A chat on claude.ai or chatgpt.com can't reach your PC.</p>
+<p class="say">Want the dollar in reais instead of the euro, a price you follow for work, or the day's top AI stories? Ask in your own words, in a chat in the Claude Desktop app, in Claude Code, Codex or Antigravity. A chat on claude.ai in the browser or on chatgpt.com can't reach your PC.</p>
 <ul class="ask">
 <li>"Show the dollar in reais on my taskbar instead of the euro."</li>
 <li>"Every evening, show me the price of the arroba do boi and whether it went up or down."</li>
@@ -196,7 +196,7 @@ ${command(prompt)}
 <p class="say" style="margin-top:18px">Not sure what to ask for? Paste this and your AI suggests marbles for your day. The Make it yours marble copies the same kind of sentence.</p>
 ${command(suggest)}
 <p class="say" style="margin-top:18px">Your AI first checks whether a marble you already have can do it. It asks you before it sets up anything that runs on a schedule, and <b>Keep up to date</b> under the marble's gear turns that on or off. A marble your AI refreshes itself uses a little of your AI plan each time it runs.</p>
-<p class="note">Claude Code learns about Marbles when you connect it from the Claude marble. Codex and Antigravity learn from the sentence above, so start with it.</p>
+<p class="note">Claude Code learns about Marbles when you connect it from the Claude marble. The Claude Desktop app learns when the install line connects it: quit Claude from its icon by the clock and open it again. Installed from the download? Paste the install line too: it's safe to run again. Codex and Antigravity learn from the sentence above, so start with it.</p>
 <p class="say" style="margin-top:18px">Use another AI agent, such as OpenCode or Aider? Ask your AI to "connect OpenCode to Marbles". It gets a marble that works like Claude's, as far as the tool reports: working and done for most, and answer buttons on the taskbar when the tool can wait for your answer.</p>
 </div></section>
 
