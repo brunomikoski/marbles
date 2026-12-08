@@ -105,6 +105,8 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - Taskbar size Small on the founder's PC (build 26300).
 - Connecting and disconnecting a real Remote Desktop client. Remote Desktop is off on the founder's PC, and the Sandbox session never disconnects.
 - A real update over an installed build.
+- A real uninstall: does it disconnect Claude Code, Claude Desktop and Antigravity and leave their settings as before Marbles?
+- Claude Desktop installed fresh from the Microsoft Store, which keeps its files in its package. The founder's Store build writes to the old `%APPDATA%\Claude`.
 - Real calls; apps that always hold a mic (OBS, Voicemeeter) would read as a call that never ends.
 - A refresher's 2-minute stop and CPU cap under load.
 - Whether an open Antigravity App reads a changed `hooks.json` before it restarts.

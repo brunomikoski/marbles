@@ -4,6 +4,15 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.9] - 2026-12-08
+
+### Highlights
+
+- A chat in Claude Desktop can make marbles for you, like Claude Code.
+- Disconnect Claude Code, Claude Desktop or Antigravity from its marble's gear.
+- The calendar card shows holidays as chips and your next 3 hours as a strip.
+- Claude Desktop from the Microsoft Store now works with Marbles.
+
 ### Added
 
 - A chat in the Claude Desktop app can now make marbles for you, as Claude Code can. Hover the Claude marble and pick Connect Claude Desktop, or run the install line: Marbles adds itself to Claude Desktop after a backup of its settings. Then quit Claude Desktop from its icon by the clock and open it again.

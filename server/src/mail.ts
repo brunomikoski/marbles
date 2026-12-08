@@ -300,7 +300,7 @@ function desk(marble: string): string {
 }
 
 const OPEN = "Press the Windows key, type PowerShell and press Enter. Paste this line and press Enter:";
-const FINE = "For Windows 11. It installs for you alone, with no admin rights, and connects Claude Code if you use it.";
+const FINE = "For Windows 11. It installs for you alone, with no admin rights, and connects Claude Code and the Claude Desktop app if you use them.";
 
 function install(origin: string): string {
 	const script = `${origin}/install.ps1`;

@@ -3,6 +3,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -11,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::System::Threading::WaitForInputIdle;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SetWindowPos,
     GW_HWNDPREV, PBT_APMRESUMEAUTOMATIC, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_APP, WM_DISPLAYCHANGE, WM_POWERBROADCAST,
@@ -252,7 +254,9 @@ struct App(Child);
 
 impl App {
     fn start(exe: &str) -> Self {
-        Self(Command::new(exe).spawn().unwrap_or_else(|error| panic!("start {exe}: {error}")))
+        let child = Command::new(exe).spawn().unwrap_or_else(|error| panic!("start {exe}: {error}"));
+        unsafe { WaitForInputIdle(HANDLE(child.as_raw_handle()), 5000) };
+        Self(child)
     }
 
     fn id(&self) -> u32 {
@@ -879,8 +883,8 @@ fn an_app_island_waits_for_its_app_unless_kept() {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_click_on_a_resting_app_island_brings_its_app_forward_instead_of_the_card() {
-    let mut app = App::start("charmap.exe");
     let dock = Dock::start();
+    let mut app = App::start("charmap.exe");
     let body = json!({ "kind": "own", "title": "Map", "app": "charmap.exe",
         "tone": "calm", "parts": [["glyph", "spark"], ["title", "Map"]] });
     let run = dock.send("island/map", body);
@@ -898,9 +902,9 @@ fn a_click_on_a_resting_app_island_brings_its_app_forward_instead_of_the_card() 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_click_on_either_side_of_a_merged_island_goes_to_that_side_and_its_card_is_as_wide() {
+    let dock = Dock::start();
     let mut map = App::start("charmap.exe");
     let mut about = App::start("winver.exe");
-    let dock = Dock::start();
     for (id, title, app) in [("map", "Map", "charmap.exe"), ("about", "About", "winver.exe")] {
         let body = json!({ "kind": "own", "title": title, "app": app, "tone": "calm",
             "parts": [["glyph", "spark"], ["title", title], ["detail", "a longer note"]] });
