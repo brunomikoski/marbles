@@ -2924,8 +2924,6 @@ fn now_playing_buttons_sit_on_the_marble_and_a_click_between_them_still_opens_th
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     let run = dock.run(&["pick", "show:media"]);
     assert_eq!(run.code, 0, "{}", run.err);
-    let run = dock.run(&["settings", "media", r#"{"controls":true}"#]);
-    assert_eq!(run.code, 0, "{}", run.err);
     let song = json!({
         "app": "Spotify.exe", "title": "Teardrop", "artist": "Massive Attack", "playing": true,
         "back": true, "forward": false, "toggle": true, "seek": true,

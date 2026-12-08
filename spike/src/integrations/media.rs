@@ -90,12 +90,12 @@ pub struct Media {
     call: Option<String>,
     meeting: Option<String>,
     blind: bool,
-    controls: bool,
+    buttons: bool,
 }
 
 impl Media {
     pub fn new(remote: Option<Remote>) -> Self {
-        Self { remote, now: None, art: None, volume: None, muted: false, call: None, meeting: None, blind: false, controls: false }
+        Self { remote, now: None, art: None, volume: None, muted: false, call: None, meeting: None, blind: false, buttons: true }
     }
 
     fn send(&self, order: Order) {
@@ -339,7 +339,7 @@ impl Integration for Media {
             return Status::new(Tone::Calm, vec![glyph]);
         };
         let mut parts = vec![glyph];
-        if self.controls {
+        if self.buttons {
             parts.extend(now.buttons());
         }
         if now.rested(at) {
@@ -393,17 +393,17 @@ impl Integration for Media {
     }
 
     fn fields(&self) -> Vec<Field> {
-        vec![Field::new("controls", "Buttons on the marble", Kind::Toggle)
+        vec![Field::new("buttons", "Buttons on the marble", Kind::Toggle)
             .with_description("Back, play or pause and next on the taskbar, for any app that plays")]
     }
 
     fn settings(&self) -> Value {
-        json!({ "controls": self.controls })
+        json!({ "buttons": self.buttons })
     }
 
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
         match key {
-            "controls" => self.controls = settings::toggle(value)?,
+            "buttons" => self.buttons = settings::toggle(value)?,
             _ => return Err(format!("Now playing has no setting \"{key}\"")),
         }
         Ok(())
@@ -428,6 +428,10 @@ mod tests {
             "back": true, "forward": true, "toggle": true, "seek": true,
             "position": 30_000, "length": 330_000, "age": 2_000, "volume": 0.62, "muted": false
         })
+    }
+
+    fn shown(media: &Media, at: Instant) -> Vec<Part> {
+        media.idle(at).parts.into_iter().filter(|part| !matches!(part, Part::Buttons(_))).collect()
     }
 
     fn player(media: &Media, at: Instant) -> Player {
@@ -468,7 +472,7 @@ mod tests {
         let mut media = Media::new(None);
         let at = Instant::now();
         post(&mut media, "now", song(), at);
-        let parts = media.idle(at).parts;
+        let parts = shown(&media, at);
         assert_eq!(parts[1], Part::Title("Teardrop".into()));
         assert_eq!(parts[2], Part::Detail("Massive Attack".into()));
         assert_eq!(media.header(at), [Part::Detail("Spotify".into())]);
@@ -483,7 +487,7 @@ mod tests {
         let mut paused = song();
         paused["playing"] = json!(false);
         post(&mut media, "now", paused, at);
-        assert_eq!(media.idle(at).parts[2], Part::Detail("Paused".into()));
+        assert_eq!(shown(&media, at)[2], Part::Detail("Paused".into()));
         let line = player(&media, at).timeline.unwrap();
         assert_eq!(line.at(at + Duration::from_secs(9), false), Duration::from_secs(30));
     }
@@ -499,10 +503,10 @@ mod tests {
         paused["age"] = json!(900_000);
         let later = at + Duration::from_secs(5);
         post(&mut media, "now", paused, later);
-        assert_eq!(media.idle(later).parts[2], Part::Detail("Paused".into()));
+        assert_eq!(shown(&media, later)[2], Part::Detail("Paused".into()));
         assert_eq!(media.wake(later), Some(LINGER));
         let rested = later + LINGER;
-        assert_eq!(media.idle(rested).parts, [Part::Glyph(Glyph::Music, INK)]);
+        assert_eq!(shown(&media, rested), [Part::Glyph(Glyph::Music, INK)]);
         assert_eq!(media.wake(rested), None);
         let player = player(&media, rested);
         assert_eq!(player.title, "Teardrop");
@@ -517,7 +521,7 @@ mod tests {
         old["playing"] = json!(false);
         old["age"] = json!(900_000);
         post(&mut media, "now", old, at);
-        assert_eq!(media.idle(at).parts, [Part::Glyph(Glyph::Music, INK)]);
+        assert_eq!(shown(&media, at), [Part::Glyph(Glyph::Music, INK)]);
         assert_eq!(player(&media, at).title, "Teardrop");
     }
 
@@ -532,7 +536,7 @@ mod tests {
         paused["playing"] = json!(false);
         post(&mut media, "now", paused, at + Duration::from_secs(20));
         assert_eq!(media.wake(at + Duration::from_secs(20)), Some(Duration::from_secs(10)));
-        assert_eq!(media.idle(at + LINGER).parts, [Part::Glyph(Glyph::Music, INK)]);
+        assert_eq!(shown(&media, at + LINGER), [Part::Glyph(Glyph::Music, INK)]);
     }
 
     #[test]
@@ -552,7 +556,7 @@ mod tests {
         assert_eq!(card.volume, Some(0.62), "the speaker volume stays in reach");
         assert_eq!(media.header(at), [Part::Detail("Chrome".into())]);
         post(&mut media, "now", song(), at);
-        assert_eq!(media.idle(at).parts[1], Part::Title("Teardrop".into()), "the song comes back when the call ends");
+        assert_eq!(shown(&media, at)[1], Part::Title("Teardrop".into()), "the song comes back when the call ends");
         assert_eq!(player(&media, at).title, "Teardrop");
     }
 
@@ -629,18 +633,12 @@ mod tests {
         found.unwrap_or_default()
     }
 
-    fn controls(media: &mut Media) {
-        media.set("controls", &json!(true)).unwrap();
-    }
-
     #[test]
-    fn buttons_show_on_the_marble_only_when_asked_for() {
+    fn buttons_show_on_the_marble_until_turned_off() {
         let mut media = Media::new(None);
         let at = Instant::now();
         post(&mut media, "now", song(), at);
-        assert!(buttons(&media, at).is_empty());
-        assert_eq!(media.settings(), json!({ "controls": false }));
-        controls(&mut media);
+        assert_eq!(media.settings(), json!({ "buttons": true }));
         let parts = media.idle(at).parts;
         assert_eq!(parts[0], Part::Glyph(Glyph::Music, INK), "the note stays first, so a round marble is still the note");
         assert_eq!(parts[2..], [Part::Title("Teardrop".into()), Part::Detail("Massive Attack".into())]);
@@ -648,13 +646,22 @@ mod tests {
         let expected = [("back", Symbol::Previous), ("toggle", Symbol::Pause), ("forward", Symbol::Next)]
             .map(|(key, symbol)| (key.to_string(), symbol));
         assert_eq!(keys, expected);
+        media.set("buttons", &json!(false)).unwrap();
+        assert!(buttons(&media, at).is_empty());
+        assert_eq!(media.idle(at).parts[1..], [Part::Title("Teardrop".into()), Part::Detail("Massive Attack".into())]);
+    }
+
+    #[test]
+    fn a_dock_that_saved_the_old_off_default_gets_the_buttons() {
+        let mut sources: Vec<Box<dyn Integration>> = vec![Box::new(Media::new(None))];
+        settings::apply(sources.iter_mut(), &json!({ "media": { "controls": false } }));
+        assert_eq!(sources[0].settings(), json!({ "buttons": true }));
     }
 
     #[test]
     fn a_marble_button_the_app_does_not_offer_is_shown_dead() {
         let mut media = Media::new(None);
         let at = Instant::now();
-        controls(&mut media);
         let mut single = song();
         single["forward"] = json!(false);
         post(&mut media, "now", single, at);
@@ -673,7 +680,6 @@ mod tests {
         let (remote, _listener) = media::channel();
         let mut media = Media::new(Some(remote));
         let at = Instant::now();
-        controls(&mut media);
         post(&mut media, "now", song(), at);
         media.press("toggle", None, at);
         assert_eq!(buttons(&media, at)[1].symbol, Symbol::Play);
@@ -688,7 +694,6 @@ mod tests {
     fn a_call_or_silence_has_no_marble_buttons() {
         let mut media = Media::new(None);
         let at = Instant::now();
-        controls(&mut media);
         post(&mut media, "now", json!({ "volume": 0.3 }), at);
         assert_eq!(media.idle(at).parts, [Part::Glyph(Glyph::Music, INK)]);
         let mut calling = song();
@@ -700,9 +705,9 @@ mod tests {
     #[test]
     fn the_buttons_setting_takes_only_on_or_off() {
         let mut media = Media::new(None);
-        assert!(media.set("controls", &json!("yes")).is_err());
+        assert!(media.set("buttons", &json!("yes")).is_err());
         assert!(media.set("loud", &json!(true)).is_err());
-        assert_eq!(media.fields()[0].key, "controls");
+        assert_eq!(media.fields()[0].key, "buttons");
     }
 
     #[test]

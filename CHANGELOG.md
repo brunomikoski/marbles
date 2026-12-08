@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Changed
+
+- Now playing shows back, play or pause and next on the marble from the start, also where they were never turned on. Turn them off with "Buttons on the marble" under the Now playing gear.
+
 ## [0.1.0-dev.8] - 2026-12-08
 
 ### Highlights
