@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Quick settings, a new marble: one click keeps the PC from sleeping (the screens still turn off), and one click picks where sound plays and which microphone listens. The marble names the speakers or headphones in use, and says "Awake" while the PC stays awake. Add it in Marbles Settings.
+
 ### Changed
 
 - Marbles tells marbles.bar its version when it signs in and checks in, and the server keeps which days Marbles ran for 90 days, so we can see how often the beta gets used. The privacy policy says so.

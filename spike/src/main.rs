@@ -35,6 +35,7 @@ mod paste;
 mod popup;
 mod presence;
 mod process;
+mod quick;
 mod quiet;
 mod rail;
 mod refresh;
@@ -115,6 +116,7 @@ use integrations::feedback::Feedback;
 use integrations::markets::Markets;
 use integrations::media::Media;
 use integrations::news::News;
+use integrations::quick::Quick;
 use integrations::report::Report;
 use integrations::signin::SignIn;
 use integrations::sim::Sim;
@@ -272,6 +274,7 @@ fn write_note(text: String) {
 pub(crate) struct Watchers {
     post: Option<inbox::Post>,
     media: Option<media::Listener>,
+    quick: Option<quick::Listener>,
     claude: bool,
     codex: bool,
 }
@@ -288,6 +291,9 @@ impl Watchers {
         if !self.codex && group::of(plan, "codex").is_some() {
             self.codex = true;
             codex_watch::watch(post.clone());
+        }
+        if let Some(listener) = self.quick.take_if(|_| group::of(plan, Quick::ID).is_some()) {
+            quick::watch(listener, post.clone());
         }
         if group::of(plan, "media").is_none() {
             return;
@@ -2100,6 +2106,7 @@ fn run() -> Result<()> {
     let saved = settings::load();
     let mut offered = group::offered(&saved);
     let offering = offered.len();
+    let (quick_remote, quick_listener) = quick::channel();
     let (mut sources, packages, updated, mut plan, media_listener) = match gated {
         true => {
             note!("signed out: only the sign-in marble runs");
@@ -2129,6 +2136,7 @@ fn run() -> Result<()> {
                 Box::new(Weather::new()),
                 Box::new(Markets::new()),
                 Box::new(Media::new(Some(remote))),
+                Box::new(Quick::new(Some(quick_remote))),
                 Box::new(Demo::new()),
                 Box::new(Sim::default()),
                 Box::new(Feedback::new(post.clone())),
@@ -2161,7 +2169,13 @@ fn run() -> Result<()> {
             (sources, packages, updated, plan, Some(listener))
         }
     };
-    let watchers = Watchers { post: (!gated).then(|| post.clone()).flatten(), media: media_listener, claude: false, codex: false };
+    let watchers = Watchers {
+        post: (!gated).then(|| post.clone()).flatten(),
+        media: media_listener,
+        quick: Some(quick_listener),
+        claude: false,
+        codex: false,
+    };
     let watched = watched(&sources);
     let auto_detect = saved[settings::DOCK]["auto_detect"].as_bool().unwrap_or(true);
     if let Some(id) = pick_start().filter(|_| !gated) {

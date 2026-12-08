@@ -13,6 +13,7 @@ pub mod media;
 pub mod news;
 #[cfg(test)]
 mod parity;
+pub mod quick;
 pub mod report;
 pub mod signin;
 pub mod sim;

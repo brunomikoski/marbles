@@ -150,7 +150,7 @@ ${desk}
 ${command(line)}
 <ol class="steps">
 <li>When it's done, the <b>Sign in to Marbles</b> card rises from your taskbar. Pick <b>Sign in with Google</b> and allow calendar access to see your meetings, or <b>Sign in with email</b> and use the password you set from your invite's link. In Do Not Disturb or Focus the card waits: click the Sign in to Marbles marble.</li>
-<li>Your first marbles grow in: the AI tools found on your PC, your calendar, what's playing, Feedback and <b>Make it yours</b>. Add World clock, Weather and Markets in <b>Marbles Settings</b>: click the Marbles icon by the clock, or right-click any marble.</li>
+<li>Your first marbles grow in: the AI tools found on your PC, your calendar, what's playing, Feedback and <b>Make it yours</b>. Add World clock, Weather, Markets and Quick settings in <b>Marbles Settings</b>: click the Marbles icon by the clock, or right-click any marble.</li>
 </ol>
 <p class="say">Rather download it? <a href="/download">Download the installer</a> and run <b>Marbles-win-Setup.exe</b>. If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>: Marbles isn't signed with a certificate yet during the beta.</p>
 <h3>Use Claude Code?</h3>
@@ -168,6 +168,7 @@ ${command(prompt)}
 <li><b>Drag</b> a marble along the taskbar to move it, even to another screen. Drop it on another marble to merge the two; a click on either half opens that one, and pressing and holding a merged one for half a second pulls one back out. Pull a marble up off the taskbar and let go to take it off; right-click, Show brings it back.</li>
 <li><b>The gear</b> at the top right of a card holds that marble's settings: the cities, the coins and currencies, which calendars show, and another Google account for its calendars.</li>
 <li><b>Now playing</b> follows any app that plays: Spotify, a YouTube tab, VLC. While Meet, Teams, Zoom or any other app has your microphone on, it shows "On a call" instead.</li>
+<li><b>Quick settings</b> keeps your PC from sleeping with one click, while the screens still turn off, and switches between your speakers, headphones and microphones.</li>
 <li><b>The speech bubble</b> is Feedback: click it, write what happened or what you'd like Marbles to do, and press Enter to send it to us.</li>
 <li><b>Right-click</b> a marble for its Settings, Pause alerts and Marbles Settings, where you add or hide marbles. Right-click the Marbles icon by the clock (it may sit under the ^ arrow) for What's new, How Marbles works (this page), Send feedback, Sign out and Quit.</li>
 <li><b>The Marbles icon</b> next to the clock opens Marbles Settings, with every marble Marbles has.</li>
