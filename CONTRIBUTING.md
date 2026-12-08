@@ -26,7 +26,7 @@ A stable release ships only when the founder says so. `.github/workflows/release
 1. Set `version` in `spike/Cargo.toml`. In `CHANGELOG.md`, move Unreleased under that version and start it with `### Highlights`: two to four short lines in the words a tester would use ("A new weather marble."). What's new, the release emails and marbles.bar/changelog show those first and link the rest.
 2. Check that section against the getting-started page (`server/src/guide.ts`) and the showcase (`showcase/index.html`). Preview the emails with `./server/mail.ps1 X.Y.Z`.
 3. On a Windows desktop, `cargo test --release -- --include-ignored` passes.
-4. Install the run's `Marbles-X.Y.Z` artifact in Windows Sandbox and walk the "Still to test" items in `spike/NOTES.md` that this release touches.
+4. Install the run's `Marbles-X.Y.Z` artifact in Windows Sandbox and walk the "Still to test" items in `spike/NOTES.md` that this release touches. `spike/sandbox/install.wsb` installs it, connects and disconnects Claude Code and Claude Desktop, and uninstalls it on its own ("Run it" in `spike/NOTES.md`).
 5. Deploy the Worker (`npx wrangler deploy` in `server/`), then merge into `main`, tag and push the tag.
 
 ## Versions

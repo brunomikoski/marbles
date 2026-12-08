@@ -8,6 +8,7 @@
 - `fake-claude.sh <step>` posts fake Claude Code hooks to the real dock (usage on its second line).
 - Windows Sandbox tries taskbar layouts without touching the PC: build, then `Start-Process spike\sandbox\island.wsb` and keep its window visible. `run.ps1` walks each layout, saves shots to `sandbox\out\` and shuts the Sandbox down; `sheet.ps1 -Dir spike\sandbox\out -Out spike\sandbox\out\sheet.png` joins them. Sandbox reports quiet time, so nothing pulses there.
 - `shell.wsb` runs `shell.ps1` on the debug build (`cargo build` first): a test dock through three Explorer restarts, Win+D and back, Start open and closed, every option of Settings' smaller-icons and Taskbar size settings, and a taskbar filled with 40 windows. Each restart also checks that the marbles leave while there is no taskbar. Each check needs the island placed on the taskbar, its window above the taskbar and its pixels on the screen; each size step also checks the marbles' size against the taskbar's and that each shows something inside; PASS and FAIL lines, shots and the dock's log land in `sandbox\out\shell\`. The Sandbox runs Windows 11 build 26100, not the host's, and is a Remote Desktop session.
+- `install.wsb` runs `install.ps1` on a release's installer: put the run's artifact in `spike\target\sandbox-install` (`gh run download <run> -n Marbles-X.Y.Z -D spike/target/sandbox-install`) first. It fakes Claude Code settings and a Microsoft Store Claude Desktop, installs with `Setup.exe --silent`, connects both from the card, disconnects Claude Desktop from the gear and connects it again, then uninstalls with Windows' own uninstall command and compares every settings file with what was there before. Results and shots land in `sandbox\out\install\`. It sets `SMART_DOCK_PORT` to the default port to skip sign-in, so the paths stay a real install's.
 
 ## Measured
 
@@ -38,6 +39,7 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 | "Show smaller app icons" set to Always, When taskbar is full, Never and Always again, Windows Sandbox (`shell.wsb`) | the taskbar stays 60 px and only its buttons move; the marbles follow the new free space within 0.1 s, drawn with their text. 0.1.0-dev.3 passed this too | 2026-12-05 |
 | "Taskbar size" Small and back to Default, Windows Sandbox (`shell.wsb`), 125% | the taskbar goes from 60 to 40 px and the marbles from 40 to 30 px within 0.1 s, drawn with their text, and back. On 0.1.0-dev.3 the marble stayed an empty bubble even after Default, until the dock restarted (the shell fix of 2026-12-05) | 2026-12-05 |
 | 40 windows that never combine, "When taskbar is full", Windows Sandbox (`shell.wsb`) | the taskbar stays 60 px and overflows into its `...` button; the clock marble goes round in the last 45 px beside the tray, and is back with its text when the windows close | 2026-12-05 |
+| Install, connect and uninstall 0.1.0-dev.9, Windows Sandbox (`install.wsb`), Claude Desktop faked in a Store package folder | Setup.exe in 0.9 s, the dock answers 0.6 s after it starts; the card offers Connect Claude Code and Connect Claude Desktop, both connect, the gear's Disconnect Claude Desktop puts its settings back as they were; uninstall stops the dock and removes it in 0.5 s, then Claude Code's and Claude Desktop's settings match what was there before Marbles and the skill is gone. Velopack then shows "The application has been successfully removed" with OK | 2026-12-08 |
 | Real dock 3 h after start, 0.1.0-dev.7, eight marbles and three custom ones | 100 to 114 ms CPU per minute; 20.6 MB private bytes (peak 26.1), 15.6 MB private working set, 7.7 MB GPU committed, all WARP | 2026-12-07 |
 
 ### Cost per marble
@@ -105,8 +107,8 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - Taskbar size Small on the founder's PC (build 26300).
 - Connecting and disconnecting a real Remote Desktop client. Remote Desktop is off on the founder's PC, and the Sandbox session never disconnects.
 - A real update over an installed build.
-- A real uninstall: does it disconnect Claude Code, Claude Desktop and Antigravity and leave their settings as before Marbles?
-- Claude Desktop installed fresh from the Microsoft Store, which keeps its files in its package. The founder's Store build writes to the old `%APPDATA%\Claude`.
+- An uninstall that disconnects Antigravity. The Sandbox run covers Claude Code and Claude Desktop only.
+- Claude Desktop installed fresh from the Microsoft Store, which keeps its files in its package. The founder's Store build writes to the old `%APPDATA%\Claude`, and the Sandbox, which has no Store, only fakes the package folder.
 - Real calls; apps that always hold a mic (OBS, Voicemeeter) would read as a call that never ends.
 - A refresher's 2-minute stop and CPU cap under load.
 - Whether an open Antigravity App reads a changed `hooks.json` before it restarts.
