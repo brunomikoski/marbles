@@ -10,6 +10,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- The calendar card shows what runs or starts in the next 3 hours first. All-day events such as holidays come after those, and later events after the all-day ones, so a busy holiday no longer hides your next meeting.
 - Now playing shows back, play or pause and next on the marble for music from the start, also where they were never turned on. A video in a browser tab, such as YouTube, keeps them in the card only. Turn them off with "Buttons on the marble" under the Now playing gear.
 
 ## [0.1.0-dev.8] - 2026-12-08

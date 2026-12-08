@@ -22,6 +22,7 @@ const SOON: i64 = 15 * 60;
 const HOT: i64 = 5 * 60;
 const LATE: i64 = 60;
 const HOUR: i64 = 3600;
+const WINDOW: i64 = 3 * HOUR;
 const MINUTE: i64 = 60;
 const BACK: i64 = 30;
 const FORWARD: i64 = 90;
@@ -228,6 +229,15 @@ fn bounds(day: i64) -> Option<(i64, i64)> {
     Some((midnight(day)?, midnight(day + 1)?))
 }
 
+fn ranked(mut events: Vec<&Event>, until: i64) -> Vec<&Event> {
+    events.sort_by_key(|event| match (event.all_day, event.start < until) {
+        (false, true) => 0,
+        (true, _) => 1,
+        (false, false) => 2,
+    });
+    events
+}
+
 fn date(day: i64) -> String {
     let (_, month, date) = civil_from_days(day);
     format!("{} {date} {}", DAYS[weekday(day) as usize], MONTHS[month as usize - 1])
@@ -410,12 +420,13 @@ impl Calendar {
 
     fn listed(&self, now: i64) -> Vec<&Event> {
         if self.shown.is_some() {
-            return self.page.iter().collect();
+            return ranked(self.page.iter().collect(), i64::MAX);
         }
         let Some((from, to)) = today(now).and_then(bounds) else {
             return Vec::new();
         };
-        self.near.iter().filter(|event| event.start < to && event.over() > from && event.over() > now).collect()
+        let left = self.near.iter().filter(|event| event.start < to && event.over() > from && event.over() > now).collect();
+        ranked(left, now + WINDOW)
     }
 
     fn next(&self, now: i64) -> Option<&Event> {
@@ -1997,6 +2008,33 @@ mod tests {
         calendar.flip(0, now);
         assert_eq!(calendar.pages(now).unwrap().title, "Today");
         assert_eq!(names(&calendar).len(), 2);
+    }
+
+    #[test]
+    fn the_next_three_hours_come_before_all_day_events_and_later_ones_after() {
+        let now = noon();
+        let day = today(now).unwrap();
+        let whole = |day: i64, name: &str| {
+            let (year, month, date) = civil_from_days(day);
+            format!("BEGIN:VEVENT\r\nUID:{name}\r\nSUMMARY:{name}\r\nDTSTART;VALUE=DATE:{year:04}{month:02}{date:02}\r\nEND:VEVENT\r\n")
+        };
+        let events = [
+            whole(day, "Holiday"),
+            whole(day, "Home"),
+            meeting_at(now - 10 * MINUTE, "Running", ""),
+            meeting_at(now + 4 * HOUR, "Dinner", ""),
+            meeting_at(now + 2 * HOUR, "Photos", ""),
+            whole(day, "Feast"),
+            whole(day + 1, "Trip"),
+            meeting_at(now + DAY + 6 * HOUR, "Flight", ""),
+        ]
+        .concat();
+        let mut calendar = calendar(now, &events);
+        let names = |calendar: &Calendar| calendar.slots(now).into_iter().map(|slot| slot.name).collect::<Vec<_>>();
+        assert_eq!(names(&calendar), ["Running", "Photos", "Feast", "Holiday", "Home", "Dinner"]);
+        assert_eq!(calendar.target("ev-1", now).unwrap().name, "Photos", "a row's key opens the event it shows");
+        calendar.flip(1, now);
+        assert_eq!(names(&calendar), ["Flight", "Trip"], "another day puts every timed event first");
     }
 
     #[test]
