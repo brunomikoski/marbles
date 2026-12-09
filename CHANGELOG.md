@@ -4,6 +4,14 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Hover the Markets marble to see a small chart of each price: one bar per day for the last 7 days, with how much it moved that week. The arrows at the top step back a week at a time, up to a year.
+
+### Changed
+
+- Bar charts on a card are wider when they have few bars, and the earlier bars are easier to see, so a marble's week reads at a glance.
+
 ### Fixed
 
 - Hover highlights inside expanded cards align evenly around wrapped notes and multi-line rows and match the rounded corners of tiles, chips, and controls.

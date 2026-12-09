@@ -75,6 +75,9 @@ const METER_WARN: f32 = 0.8;
 const HERO_MIN_WIDTH: f32 = 340.0;
 const HERO_GAP: f32 = 14.0;
 const SPARK_BAR_W: f32 = 5.0;
+const SPARK_BAR_MAX_W: f32 = 10.0;
+const SPARK_W: f32 = 84.0;
+const SPARK_PAST: f32 = 0.38;
 const SPARK_GAP: f32 = 3.0;
 const SPARK_H: f32 = 24.0;
 const SPARK_MIN_H: f32 = 3.0;
@@ -1803,7 +1806,7 @@ impl Card {
                         let n = hero.fractions.len();
                         match n {
                             0 => 0.0,
-                            n => n as f32 * (SPARK_BAR_W * s).round() + n.saturating_sub(1) as f32 * (SPARK_GAP * s).round(),
+                            n => n as f32 * spark_bar_w(n, s) + n.saturating_sub(1) as f32 * (SPARK_GAP * s).round(),
                         }
                     }
                 };
@@ -2132,19 +2135,20 @@ impl Card {
             let curve_top = right_y + badge_h + right_gap;
             self.put(body, curve, curve_left, curve_top)?;
         } else if !hero.fractions.is_empty() {
-            let bar_w = (SPARK_BAR_W * s).round();
+            let n = hero.fractions.len();
+            let bar_w = spark_bar_w(n, s);
             let gap = (SPARK_GAP * s).round();
             let min_h = (SPARK_MIN_H * s).round();
             let radius = (SPARK_RADIUS * s).round().min(bar_w / 2.0);
-            let n = hero.fractions.len();
             let total_w = n as f32 * bar_w + n.saturating_sub(1) as f32 * gap;
             let spark_left = width - pad - total_w;
             let spark_bottom = right_y + badge_h + right_gap + spark_h;
+            let past = Color { A: (bar_fill.A as f32 * SPARK_PAST).round() as u8, ..bar_fill };
             let prev = if self.open { self.sparks.iter().find(|(key, _)| *key == hero.key).map(|(_, f)| f.as_slice()) } else { None };
             for (i, &frac) in hero.fractions.iter().enumerate() {
                 let h = (min_h + (spark_h - min_h) * frac.clamp(0.0, 1.0)).round();
                 let x = spark_left + i as f32 * (bar_w + gap);
-                let fill = if i + 1 == n { bar_fill } else { p.bar_track };
+                let fill = if i + 1 == n { bar_fill } else { past };
                 let (bar, _) = self.plate(body, Vector2::new(x, spark_bottom - h), Vector2::new(bar_w, h), radius, fill, None)?;
                 if let Some(old_h) = prev.and_then(|list| (list.len() == n).then(|| list[i])) {
                     let old_px = (min_h + (spark_h - min_h) * old_h.clamp(0.0, 1.0)).round();
@@ -4025,6 +4029,11 @@ fn accent_colors(accent: Option<Rgba>, p: &Palette) -> (Rgba, Color, Color) {
     };
     let badge_bg = tinted(c, if p.light { 0.16 } else { 0.18 });
     (badge_ink, badge_bg, color(bar_rgba))
+}
+
+fn spark_bar_w(n: usize, s: f32) -> f32 {
+    let room = SPARK_W - SPARK_GAP * n.saturating_sub(1) as f32;
+    ((room / n.max(1) as f32).clamp(SPARK_BAR_W, SPARK_BAR_MAX_W) * s).round()
 }
 
 fn glow_radius(radius: f32, width: f32, height: f32) -> f32 {

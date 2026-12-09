@@ -765,12 +765,12 @@ fn widgets_show_tiles_alone_and_stacked_in_one_merged_card() {
     assert_eq!(labels(&alone, 0), ["Lisbon", "Tokyo"]);
     dock.run(&["card", "open", "markets"]);
     let handed = dock.wait_for("the markets card", |s| s["source"] == "markets" && s["card"]["open"] == true);
-    assert_eq!(handed["sections"][0]["tiles"][0]["key"], "markets|btc");
+    assert_eq!(handed["sections"][0]["hero"]["key"], "markets|btc");
     dock.run(&["pick", "merge:clocks:markets"]);
     dock.wait_for("the merged island", |s| s["lanes"].as_array().is_some_and(|l| l.contains(&json!(["clocks", "markets"]))));
     let merged: Value = serde_json::from_str(&dock.run(&["card", "open", "clocks"]).out).unwrap();
     assert_eq!(labels(&merged, 0), ["Lisbon", "Tokyo"]);
-    assert_eq!(merged["sections"][1]["tiles"][0]["key"], "markets|btc");
+    assert_eq!(merged["sections"][1]["hero"]["key"], "markets|btc");
     let gear: Value = serde_json::from_str(&dock.run(&["gear", "open", "clocks"]).out).unwrap();
     assert_eq!(gear["settings"]["open"], true);
     assert_eq!(gear["settings"]["mode"], "island");
@@ -781,6 +781,33 @@ fn widgets_show_tiles_alone_and_stacked_in_one_merged_card() {
     assert_eq!(app["settings"]["mode"], "app");
     assert_eq!(app["settings"]["target"], "integrations");
     dock.run(&["settings", "close"]);
+}
+
+fn days_charted(state: &Value, at: usize) -> usize {
+    state["sections"][at]["hero"]["series"].as_array().map_or(0, Vec::len)
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_markets_card_charts_each_price_by_day_and_steps_back_a_week_at_a_time() {
+    let dock = Dock::start();
+    dock.run(&["pick", "show:markets"]);
+    dock.run(&["card", "open", "markets"]);
+    let week = dock.wait_for("the last 7 days charted", |s| {
+        s["card"]["page"]["title"] == "Last 7 days" && days_charted(s, 0) == 7 && days_charted(s, 1) == 7
+    });
+    assert_eq!(week["sections"][0]["hero"]["key"], "markets|btc");
+    assert_eq!(week["card"]["page"]["forward"], false);
+    assert_eq!(week["card"]["page"]["back"], true);
+    let before: Value = serde_json::from_str(&dock.run(&["card", "prev"]).out).unwrap();
+    assert_ne!(before["card"]["page"]["title"], "Last 7 days");
+    assert_eq!(before["card"]["page"]["forward"], true);
+    assert_eq!(days_charted(&before, 0), 7);
+    assert_ne!(before["sections"][0]["hero"]["value"], week["sections"][0]["hero"]["value"]);
+    dock.run(&["card", "close"]);
+    dock.wait_for("the card closed", |s| s["card"]["open"] == false);
+    let again: Value = serde_json::from_str(&dock.run(&["card", "open", "markets"]).out).unwrap();
+    assert_eq!(again["card"]["page"]["title"], "Last 7 days");
 }
 
 fn scroll_of(state: &Value) -> f64 {

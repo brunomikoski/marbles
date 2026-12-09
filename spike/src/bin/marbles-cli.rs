@@ -57,8 +57,8 @@ usage:
   marbles-cli card open|close        open or close the card
   marbles-cli card open <island>     open the card of the island named, handing over from the
                                      card that is open
-  marbles-cli card next|prev|today   step the open card to the next or the previous day, or back
-                                     to today (a card with days, such as the calendar)
+  marbles-cli card next|prev|today   step the open card to its next or previous page, or back to
+                                     the first (the calendar's days, the markets' weeks)
   marbles-cli press <key> [answer]   open a row, or answer its prompt (answers count from 0)
   marbles-cli slide <key> <value>    set a slider on the open card, from 0 to 1: media|volume 0.4
   marbles-cli type <text>            type into the text box of the open card, such as Feedback's

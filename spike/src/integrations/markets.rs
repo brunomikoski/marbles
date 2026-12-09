@@ -3,20 +3,29 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::clock::epoch;
 use crate::draw::Rgba;
 use crate::fetch::Fetch;
 use crate::inbox::Reply;
 use crate::settings::{self, Choice, Field, Kind};
-use crate::status::{Action, Glyph, Integration, Item, Part, Section, Status, Tile, Tone};
+use crate::status::{Action, Glyph, Hero, Integration, Item, Pager, Part, Section, SeriesStyle, Status, Tone};
+use crate::zone::{self, civil_from_days};
 
 const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 const ON_ISLAND: usize = 2;
 const FLAT: f64 = 0.05;
 const EVERY: Duration = Duration::from_secs(60);
+const HISTORY_EVERY: Duration = Duration::from_secs(60 * 60);
+const WEEK: i64 = 7;
+const WEEKS_BACK: i64 = 51;
+const FLOOR_BAR: f32 = 0.15;
 const CRYPTO: &str = "Crypto";
 const CURRENCIES: &str = "Currencies";
 const COINS_URL: &str = "https://api.coingecko.com/api/v3/simple/price";
 const PAIRS_URL: &str = "https://economia.awesomeapi.com.br/json/last/";
+const COIN_HISTORY_URL: &str = "https://api.coingecko.com/api/v3/coins/";
+const PAIR_HISTORY_URL: &str = "https://economia.awesomeapi.com.br/json/daily/";
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DEFAULT: [&str; 2] = ["btc", "eur-brl"];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -68,12 +77,76 @@ pub struct Markets {
     watch: Vec<&'static str>,
     money: &'static str,
     quotes: HashMap<&'static str, Quote>,
+    history: HashMap<&'static str, Vec<(i64, f64)>>,
+    back: i64,
     failed: bool,
 }
 
 impl Markets {
     pub fn new() -> Self {
-        Self { watch: DEFAULT.to_vec(), money: "usd", quotes: HashMap::new(), failed: false }
+        Self { watch: DEFAULT.to_vec(), money: "usd", quotes: HashMap::new(), history: HashMap::new(), back: 0, failed: false }
+    }
+
+    fn history_url(&self, asset: &Asset) -> String {
+        match asset.source {
+            Source::Coin(id) => format!("{COIN_HISTORY_URL}{id}/market_chart?vs_currency={}&days=365&interval=daily", self.money),
+            Source::Pair(from, to) => format!("{PAIR_HISTORY_URL}{from}-{to}/365"),
+        }
+    }
+
+    fn symbol(&self, asset: &Asset) -> &'static str {
+        match asset.source {
+            Source::Coin(_) => currency(self.money),
+            Source::Pair(_, to) => currency(&to.to_ascii_lowercase()),
+        }
+    }
+
+    fn ends(&self, now: i64) -> Vec<i64> {
+        let Some(wall) = zone::wall(None, now) else {
+            return Vec::new();
+        };
+        let last = wall.days() - WEEK * self.back;
+        let midnight = |day: i64| {
+            let (year, month, date) = civil_from_days(day);
+            zone::utc(None, year, month, date, 0, 0, 0)
+        };
+        (last - WEEK..=last).filter_map(|day| midnight(day + 1)).collect()
+    }
+
+    fn hero(&self, asset: &Asset, ends: &[i64]) -> Hero {
+        let mut closes = match self.history.get(asset.id) {
+            Some(points) => closes(points, ends),
+            None => vec![None; ends.len()],
+        };
+        let quote = self.quotes.get(asset.id).filter(|_| self.back == 0);
+        if let (Some(last), Some(quote)) = (closes.last_mut(), quote) {
+            *last = Some(quote.value);
+        }
+        let days = closes.get(1..).unwrap_or_default();
+        let shown = days.last().copied().flatten();
+        let value = match shown {
+            Some(value) => money(value, self.symbol(asset)),
+            None => "\u{2026}".to_string(),
+        };
+        let change = match (closes.first().copied().flatten(), shown) {
+            (Some(base), Some(last)) if base != 0.0 => Some((last - base) / base * 100.0),
+            _ => quote.map(|quote| quote.change),
+        };
+        let badge = match change {
+            Some(change) => movement(change),
+            None if self.failed => "offline".to_string(),
+            None => String::new(),
+        };
+        Hero {
+            key: asset.id.into(),
+            value,
+            note: asset.name.into(),
+            badge,
+            series: heights(days),
+            style: SeriesStyle::Bars,
+            accent: None,
+            clickable: true,
+        }
     }
 
     fn watched(&self) -> impl Iterator<Item = &'static Asset> + '_ {
@@ -160,6 +233,59 @@ impl Markets {
         }
         Status::new(Tone::Calm, parts)
     }
+}
+
+fn history(source: Source, body: &str) -> Option<Vec<(i64, f64)>> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    let mut points: Vec<(i64, f64)> = match source {
+        Source::Coin(_) => {
+            value["prices"].as_array()?.iter().filter_map(|point| Some((point[0].as_f64()? as i64 / 1000, point[1].as_f64()?))).collect()
+        }
+        Source::Pair(..) => {
+            value.as_array()?.iter().filter_map(|day| Some((number(&day["timestamp"])? as i64, number(&day["bid"])?))).collect()
+        }
+    };
+    points.sort_by_key(|(at, _)| *at);
+    Some(points)
+}
+
+fn closes(points: &[(i64, f64)], ends: &[i64]) -> Vec<Option<f64>> {
+    ends.iter().map(|end| points.partition_point(|(at, _)| at <= end).checked_sub(1).map(|at| points[at].1)).collect()
+}
+
+fn heights(days: &[Option<f64>]) -> Vec<f32> {
+    let known: Vec<f64> = days.iter().flatten().copied().collect();
+    if known.len() < 2 {
+        return Vec::new();
+    }
+    let low = known.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = known.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    days.iter()
+        .map(|day| match day {
+            None => 0.0,
+            Some(_) if high <= low => 1.0,
+            Some(value) => FLOOR_BAR + (1.0 - FLOOR_BAR) * ((value - low) / (high - low)) as f32,
+        })
+        .collect()
+}
+
+fn span(first: i64, last: i64, today: i64) -> String {
+    let (from_year, from_month, from_day) = civil_from_days(first);
+    let (to_year, to_month, to_day) = civil_from_days(last);
+    let (this_year, _, _) = civil_from_days(today);
+    let year = |year: i32| match year == this_year {
+        true => String::new(),
+        false => format!(" {year}"),
+    };
+    let from_name = MONTHS[from_month as usize - 1];
+    let to_name = MONTHS[to_month as usize - 1];
+    if from_year == to_year && from_month == to_month {
+        return format!("{from_day} \u{2013} {to_day} {to_name}{}", year(to_year));
+    }
+    if from_year == to_year {
+        return format!("{from_day} {from_name} \u{2013} {to_day} {to_name}{}", year(to_year));
+    }
+    format!("{from_day} {from_name}{} \u{2013} {to_day} {to_name}{}", year(from_year), year(to_year))
 }
 
 fn number(value: &Value) -> Option<f64> {
@@ -279,21 +405,33 @@ impl Integration for Markets {
     }
 
     fn sections(&self, now: Instant) -> Vec<Section> {
-        let tiles: Vec<Tile> = self
-            .watched()
-            .map(|asset| {
-                let (value, note) = match self.quotes.get(asset.id) {
-                    Some(quote) => (money(quote.value, quote.currency), movement(quote.change)),
-                    None if self.failed => ("\u{2026}".to_string(), "offline".to_string()),
-                    None => ("\u{2026}".to_string(), "loading".to_string()),
-                };
-                Tile { key: asset.id.into(), label: asset.name.into(), value, note, tone: Tone::Calm, clickable: true }
-            })
-            .collect();
-        if tiles.is_empty() {
+        if self.watch.is_empty() {
             return vec![Section::Rows(self.items(now))];
         }
-        vec![Section::Tiles(tiles)]
+        let ends = self.ends(epoch() as i64);
+        self.watched().map(|asset| Section::Hero(Box::new(self.hero(asset, &ends)))).collect()
+    }
+
+    fn pager(&self, _: Instant) -> Option<Pager> {
+        if self.watch.is_empty() {
+            return None;
+        }
+        let today = zone::wall(None, epoch() as i64)?.days();
+        let last = today - WEEK * self.back;
+        let dates = span(last - WEEK + 1, last, today);
+        let (title, detail) = match self.back {
+            0 => ("Last 7 days".to_string(), dates),
+            _ => (dates, String::new()),
+        };
+        Some(Pager { title, detail, back: self.back < WEEKS_BACK, forward: self.back > 0, away: self.back > 0 })
+    }
+
+    fn turn(&mut self, step: i32, _: Instant) {
+        if step == 0 {
+            self.back = 0;
+            return;
+        }
+        self.back = (self.back - step as i64).clamp(0, WEEKS_BACK);
     }
 
     fn idle(&self, _: Instant) -> Status {
@@ -354,7 +492,9 @@ impl Integration for Markets {
             "money" => {
                 let money = settings::one(&MONEY.map(|(value, _)| value), value)?;
                 if money != self.money {
-                    self.quotes.retain(|id, _| ASSETS.iter().any(|a| a.id == *id && matches!(a.source, Source::Pair(..))));
+                    let pair = |id: &&str| ASSETS.iter().any(|a| a.id == *id && matches!(a.source, Source::Pair(..)));
+                    self.quotes.retain(|id, _| pair(id));
+                    self.history.retain(|id, _| pair(id));
                 }
                 self.money = money;
             }
@@ -364,10 +504,19 @@ impl Integration for Markets {
     }
 
     fn fetches(&self) -> Vec<Fetch> {
-        [self.coins_url(), self.pairs_url()].into_iter().flatten().map(|url| Fetch { url, every: EVERY }).collect()
+        let prices = [self.coins_url(), self.pairs_url()].into_iter().flatten().map(|url| Fetch { url, every: EVERY });
+        let history = self.watched().map(|asset| Fetch { url: self.history_url(asset), every: HISTORY_EVERY });
+        prices.chain(history).collect()
     }
 
     fn fetched(&mut self, url: &str, body: Option<&str>, _: Instant) {
+        let found = self.watched().find(|asset| self.history_url(asset) == url);
+        if let Some(asset) = found {
+            if let Some(points) = body.and_then(|body| history(asset.source, body)) {
+                self.history.insert(asset.id, points);
+            }
+            return;
+        }
         let Some(body) = body else {
             self.failed = true;
             return;
@@ -407,14 +556,85 @@ mod tests {
     }
 
     #[test]
-    fn one_call_per_source_for_everything_watched() {
+    fn one_price_call_per_source_and_one_hourly_history_call_per_asset() {
         let mut markets = Markets::new();
         markets.set("watch", &json!(["btc", "eth", "eur-brl", "usd-brl"])).unwrap();
-        let urls: Vec<String> = markets.fetches().into_iter().map(|f| f.url).collect();
+        let fetches = markets.fetches();
+        let urls: Vec<String> = fetches.iter().map(|f| f.url.clone()).collect();
         assert_eq!(
             urls,
-            [format!("{COINS_URL}?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true"), format!("{PAIRS_URL}EUR-BRL,USD-BRL"),]
+            [
+                format!("{COINS_URL}?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true"),
+                format!("{PAIRS_URL}EUR-BRL,USD-BRL"),
+                format!("{COIN_HISTORY_URL}bitcoin/market_chart?vs_currency=usd&days=365&interval=daily"),
+                format!("{COIN_HISTORY_URL}ethereum/market_chart?vs_currency=usd&days=365&interval=daily"),
+                format!("{PAIR_HISTORY_URL}EUR-BRL/365"),
+                format!("{PAIR_HISTORY_URL}USD-BRL/365"),
+            ]
         );
+        assert!(fetches[2..].iter().all(|f| f.every == HISTORY_EVERY));
+    }
+
+    #[test]
+    fn history_reads_both_sources_oldest_first() {
+        let coins = history(Source::Coin("bitcoin"), r#"{"prices":[[86400000,10.0],[172800000,12.5]]}"#);
+        assert_eq!(coins, Some(vec![(86400, 10.0), (172800, 12.5)]));
+        let body = r#"[{"bid":"6.20","timestamp":"300"},{"bid":"6.10","timestamp":"200"},{"bid":"x","timestamp":"100"}]"#;
+        assert_eq!(history(Source::Pair("EUR", "BRL"), body), Some(vec![(200, 6.10), (300, 6.20)]));
+        assert_eq!(history(Source::Coin("bitcoin"), "oops"), None);
+    }
+
+    #[test]
+    fn each_day_closes_on_its_last_price_and_a_quiet_day_keeps_the_one_before() {
+        let points = [(100, 1.0), (150, 2.0), (300, 3.0)];
+        assert_eq!(closes(&points, &[50, 100, 200, 250, 300]), [None, Some(1.0), Some(2.0), Some(2.0), Some(3.0)]);
+    }
+
+    #[test]
+    fn bars_span_the_week_s_low_to_its_high_above_a_floor() {
+        assert_eq!(heights(&[Some(10.0), Some(15.0), Some(20.0)]), [FLOOR_BAR, FLOOR_BAR + (1.0 - FLOOR_BAR) / 2.0, 1.0]);
+        assert_eq!(heights(&[None, Some(5.0), Some(5.0)]), [0.0, 1.0, 1.0]);
+        assert!(heights(&[None, None, Some(5.0)]).is_empty());
+    }
+
+    #[test]
+    fn the_shown_week_ends_on_the_live_price_and_moves_from_the_close_before_it() {
+        let mut markets = Markets::new();
+        let url = markets.history_url(&ASSETS[0]);
+        markets.fetched(&url, Some(r#"{"prices":[[1000000,100.0],[2000000,110.0],[3000000,120.0]]}"#), Instant::now());
+        let ends = [1000, 2000, 3000];
+        let past = markets.hero(&ASSETS[0], &ends);
+        assert_eq!((past.value.as_str(), past.badge.as_str()), ("$120.00", "\u{25b2} 20.0%"));
+        assert_eq!(past.series.len(), 2);
+        let coins = format!("{COINS_URL}?ids=bitcoin");
+        markets.fetched(&coins, Some(r#"{"bitcoin":{"usd":90.0,"usd_24h_change":-1.0}}"#), Instant::now());
+        let live = markets.hero(&ASSETS[0], &ends);
+        assert_eq!((live.value.as_str(), live.badge.as_str()), ("$90.00", "\u{25bc} 10.0%"));
+        markets.turn(-1, Instant::now());
+        assert_eq!(markets.hero(&ASSETS[0], &ends).value, "$120.00");
+    }
+
+    #[test]
+    fn pages_step_a_week_back_up_to_a_year_and_rest_on_the_last_7_days() {
+        let mut markets = Markets::new();
+        markets.turn(1, Instant::now());
+        assert_eq!(markets.back, 0);
+        for _ in 0..60 {
+            markets.turn(-1, Instant::now());
+        }
+        assert_eq!(markets.back, WEEKS_BACK);
+        markets.turn(0, Instant::now());
+        assert_eq!(markets.back, 0);
+    }
+
+    #[test]
+    fn week_names_carry_the_month_once_and_the_year_only_when_it_is_not_this_one() {
+        let day = |year, month, date| zone::days_from_civil(year, month, date);
+        let today = day(2026, 12, 9);
+        assert_eq!(span(day(2026, 12, 3), day(2026, 12, 9), today), "3 \u{2013} 9 Dec");
+        assert_eq!(span(day(2026, 11, 26), day(2026, 12, 2), today), "26 Nov \u{2013} 2 Dec");
+        assert_eq!(span(day(2025, 12, 29), day(2026, 1, 4), today), "29 Dec 2025 \u{2013} 4 Jan");
+        assert_eq!(span(day(2025, 12, 10), day(2025, 12, 16), today), "10 \u{2013} 16 Dec 2025");
     }
 
     #[test]

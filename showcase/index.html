@@ -291,6 +291,11 @@ footer a:hover{color:var(--ink)}
 .spark{display:flex;align-items:flex-end;gap:3px;height:26px}
 .spark i{width:5px;border-radius:2px;background:rgba(255,255,255,.22)}
 .spark i:last-child{background:#5ac8fa}
+.mkt{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.mkt .badge{background:rgba(0,0,0,.32);color:#fff}
+.mkt .spark{height:24px}
+.mkt .spark i{width:9px;background:rgba(255,255,255,.34)}
+.mkt .spark i:last-child{background:#fff}
 .bars{display:flex;flex-direction:column;gap:7px;margin-top:8px}
 .bh{font-size:11px;color:rgba(235,235,245,.6);margin-bottom:2px}
 .brow{display:flex;flex-direction:column;gap:3px;font-size:12px}
@@ -839,6 +844,7 @@ const HUE={sales:'#5ac8fa',up:'#7fb3ff'};
 const tile=(label,value,note,bad)=>`<div class="tile${bad?' bad':''}"${bad?' data-act="tile"':''}><small>${label}</small><b>${value}</b><small>${note}</small></div>`;
 const mtr=(label,pct,note)=>`<div class="mtr"><span class="muted">${label}</span><span class="pb${pct>=80?' warn':''}"><i style="width:${pct}%"></i></span><b>${pct}%</b><span class="muted">${note}</span></div>`;
 const spark=xs=>`<div class="spark">${xs.map(v=>`<i style="height:${Math.max(4,Math.round(v*26))}px"></i>`).join('')}</div>`;
+const mkt=(v,name,move,xs)=>`<div class="hkpi"><div><div class="hkpi-v">${v}</div><div class="muted">${name}</div></div><div class="mkt"><span class="badge">${move}</span>${spark(xs)}</div></div>`;
 const brow=(label,det,val,fill)=>`<div class="brow"><div class="brow-t"><b>${label}</b><span class="muted">${det}</span><span class="grow"></span><b>${val}</b></div><div class="brow-f"><i style="width:${Math.round(fill*100)}%"></i></div></div>`;
 const strip14=cells=>`<div class="strip"><div class="strip-h"><span>Last 14 days</span><b>99.4%</b></div><div class="strip-c">${cells.map(c=>`<i${c?' class="bad"':''}></i>`).join('')}</div></div>`;
 const HV={
@@ -851,7 +857,7 @@ const HC={
   codex:pct=>({w:320,html:`<div class="row">${codex('rgba(235,235,245,.9)')}<span class="title">Codex</span><span class="grow"></span><span class="muted">1 session</span></div><div class="rws"><div class="rw"><i class="dot"></i><b>auth-fix</b><span class="muted">done in 2m</span><span class="sub">Updated token refresh check</span></div></div><div class="hr"></div><div class="mtrs">${mtr('5-hour',pct,'resets 22:30')}</div>`}),
   day:()=>({w:340,html:`<div class="row">${G.clock}<span class="title">World clock · Calendar</span></div><div class="tiles">${tile('London',hm(),'+0h')}${tile('San Francisco',sf.format(new Date()),'-8h')}${tile('Tokyo',tok.format(new Date()),'+9h')}</div><div class="hr"></div><div class="ag"><div class="ag-r"><span class="muted">14:00</span><b>Standup</b><b>in 12m</b></div><div class="ag-r"><span class="muted">15:30</span><b>Design sync</b><span class="muted">Room 4</span></div></div>`}),
   wx:()=>({w:330,html:`<div class="row">${G.wx}<span class="title">Weather · London</span></div><div class="wx-hero"><div><div class="wx-t">21°</div><div class="muted">Partly cloudy</div></div><div class="muted" style="text-align:right">Feels 20°<br>H:24° L:15°</div></div><div class="wx-m"><div><small>Wind</small><b>14 km/h</b></div><div><small>Humidity</small><b>54%</b></div><div><small>Rain</small><b>0 mm</b></div><div><small>UV</small><b>4 Mod</b></div></div><svg class="wx-cv" viewBox="0 0 300 38"><defs><linearGradient id="wxf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD45C" stop-opacity=".35"/><stop offset="1" stop-color="#FFD45C" stop-opacity="0"/></linearGradient></defs><path d="M8 22 C58 10,98 8,148 14 C198 20,248 26,292 28 L292 38 L8 38Z" fill="url(#wxf)"/><path d="M8 22 C58 10,98 8,148 14 C198 20,248 26,292 28" fill="none" stroke="#FFD45C" stroke-width="2" stroke-linecap="round"/><circle cx="8" cy="22" r="3" fill="#FFD45C"/></svg>`}),
-  btc:p=>({w:330,html:`<div class="row">${G.btc}<span class="title">Markets</span></div><div class="tiles">${tile('BTC',p,'▲ 2.4%')}${tile('ETH','$3,410','▲ 1.8%')}${tile('USD/BRL','5.82','▼ 0.3%')}</div>`}),
+  btc:p=>({w:330,html:`<div class="row">${G.btc}<span class="title">Markets</span></div><div class="pager"><span class="arr">‹</span><span><b>Last 7 days</b> 3 – 9 Dec</span><span class="arr dim">›</span></div>${mkt(p,'Bitcoin','▲ 2.4%',[.42,.3,.55,.48,.7,.82,1])}<div class="hr"></div>${mkt('R$ 5,82','Dollar in reais','▼ 0.3%',[.9,1,.84,.7,.76,.62,.58])}`}),
   sales:()=>({w:360,html:`<div class="row">${tint(G.chart,HUE.sales)}<span class="title">Shop sales</span><span class="grow"></span><span class="badge">+21.6%</span></div><div class="hkpi"><div><div class="hkpi-v">$4,612</div><div class="muted">69 orders today</div></div>${spark([.38,.52,.44,.68,.58,.76,.7,.96])}</div><div class="hr"></div><div class="bars"><div class="bh">Top sellers</div>${brow('Studio Desk Mat','27 sold','$1,620',.92)}${brow('Aluminum Keycap Set','20 sold','$1,340',.76)}</div>`}),
   server:()=>({w:360,html:`<div class="row">${tint(own(RACK),HUE.up)}<span class="title">Servers</span></div>${strip14([0,0,0,0,0,0,0,0,0,0,0,0,0,1])}<div class="tiles">${tile('api-eu','Down','502s for 3 min',1)}${tile('web','Up','99.98%')}${tile('database','Up','12 ms')}</div>`}),
 };
