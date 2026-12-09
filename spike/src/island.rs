@@ -32,6 +32,8 @@ const ARC_INSET: f32 = 3.0;
 const ARC_WEIGHT: f32 = 1.5;
 const ARC_LENGTH: f32 = 0.28;
 const ARC_OPACITY: f32 = 0.5;
+const DETERMINATE_OPACITY: f32 = 0.85;
+const DETERMINATE_MIN: f32 = 0.06;
 pub(crate) const ARC_TURN_MS: u32 = 1100;
 
 pub const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
@@ -76,6 +78,8 @@ struct ArcRing {
     tone: Tone,
     asleep: bool,
     quiet: bool,
+    determinate: Option<f32>,
+    warn: bool,
 }
 
 pub struct Island {
@@ -267,7 +271,7 @@ impl Island {
     }
 
     pub fn spinning(&self) -> bool {
-        self.arc.is_some()
+        self.arc.as_ref().is_some_and(|arc| arc.determinate.is_none())
     }
 
     pub fn updating(&self) -> bool {
@@ -299,8 +303,23 @@ impl Island {
         }
     }
 
+    fn determinate(&self) -> Option<(f32, bool)> {
+        if self.updating || self.count != 1 {
+            return None;
+        }
+        if !matches!(self.status.parts.first(), Some(Part::Glyph(..))) {
+            return None;
+        }
+        self.status.parts.iter().find_map(|part| match part {
+            Part::Progress(value) => Some((value.clamp(0.0, 1.0), false)),
+            Part::Usage(value) => Some((value.clamp(0.0, 1.0), true)),
+            _ => None,
+        })
+    }
+
     fn sync_arc(&mut self) -> Result<()> {
-        let on = self.updating || (self.status.busy && self.status.tone == Tone::Calm && self.count == 1);
+        let det = self.determinate();
+        let on = self.updating || (self.count == 1 && ((self.status.busy && self.status.tone == Tone::Calm) || det.is_some()));
         if !on {
             let Some(arc) = self.arc.take() else {
                 return Ok(());
@@ -321,9 +340,11 @@ impl Island {
         let w = (width - inset * 2.0).max(1.0);
         let h = (self.height - inset * 2.0).max(1.0);
         let r = w.min(h) / 2.0;
-        let ink = self.arc_color();
+        let warn = det.is_some_and(|(v, is_usage)| is_usage && self.status.tone == Tone::Calm && v >= USAGE_WARN);
+        let ink = if warn { LIMIT_RED } else { self.arc_color() };
+        let det_val = det.map(|(v, _)| v.clamp(DETERMINATE_MIN, 1.0));
         let Some(arc) = self.arc.as_mut() else {
-            return self.start_arc(width, w, h, r, inset, ink);
+            return self.start_arc(width, w, h, r, inset, ink, det_val, warn);
         };
         let resized = (arc.width - width).abs() > 0.5;
         if resized {
@@ -333,13 +354,43 @@ impl Island {
             arc.geometry.SetSize(Vector2::new(w, h))?;
             arc.geometry.SetCornerRadius(Vector2::new(r, r))?;
         }
-        if arc.tone != self.status.tone || arc.asleep != self.asleep {
+        if arc.tone != self.status.tone || arc.asleep != self.asleep || arc.warn != warn {
             arc.tone = self.status.tone;
             arc.asleep = self.asleep;
+            arc.warn = warn;
             arc.brush.SetColor(color(ink))?;
         }
-        if arc.quiet != self.quiet {
-            arc.quiet = self.quiet;
+        let mode_changed = arc.determinate.is_some() != det_val.is_some();
+        let val_changed = match (arc.determinate, det_val) {
+            (Some(a), Some(b)) => (a - b).abs() > 0.002,
+            _ => false,
+        };
+        let quiet_changed = arc.quiet != self.quiet;
+        arc.determinate = det_val;
+        arc.quiet = self.quiet;
+        if let Some(target) = det_val {
+            if mode_changed || quiet_changed {
+                arc.geometry.StopAnimation(h!("TrimOffset"))?;
+                arc.geometry.SetTrimStart(0.0)?;
+                arc.geometry.SetTrimOffset(0.0)?;
+                arc.visual.SetOpacity(DETERMINATE_OPACITY)?;
+            }
+            if mode_changed || val_changed || quiet_changed {
+                if self.quiet {
+                    arc.geometry.StopAnimation(h!("TrimEnd"))?;
+                    arc.geometry.SetTrimEnd(target)?;
+                } else {
+                    self.motion.glide(&arc.geometry.clone().cast()?, h!("TrimEnd"), target, 360, 0)?;
+                }
+            }
+            return Ok(());
+        }
+        if mode_changed {
+            arc.geometry.StopAnimation(h!("TrimEnd"))?;
+            arc.geometry.SetTrimEnd(ARC_LENGTH)?;
+            arc.visual.SetOpacity(ARC_OPACITY)?;
+        }
+        if quiet_changed || mode_changed {
             if self.quiet {
                 arc.geometry.StopAnimation(h!("TrimOffset"))?;
                 arc.geometry.SetTrimOffset(0.0)?;
@@ -352,13 +403,14 @@ impl Island {
         Ok(())
     }
 
-    fn start_arc(&mut self, width: f32, w: f32, h: f32, r: f32, inset: f32, ink: Rgba) -> Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    fn start_arc(&mut self, width: f32, w: f32, h: f32, r: f32, inset: f32, ink: Rgba, determinate: Option<f32>, warn: bool) -> Result<()> {
         let geometry = self.comp.CreateRoundedRectangleGeometry()?;
         geometry.SetOffset(Vector2::new(inset, inset))?;
         geometry.SetSize(Vector2::new(w, h))?;
         geometry.SetCornerRadius(Vector2::new(r, r))?;
         geometry.SetTrimStart(0.0)?;
-        geometry.SetTrimEnd(ARC_LENGTH)?;
+        geometry.SetTrimEnd(determinate.unwrap_or(ARC_LENGTH))?;
         let brush = self.comp.CreateColorBrushWithColor(color(ink))?;
         let stroke = self.comp.CreateSpriteShapeWithGeometry(&geometry)?;
         stroke.SetStrokeBrush(&brush)?;
@@ -371,11 +423,22 @@ impl Island {
         visual.Shapes()?.Append(&stroke)?;
         visual.SetOpacity(0.0)?;
         self.content.Children()?.InsertAtTop(&visual)?;
-        self.motion.fade(&visual.clone().cast()?, ARC_OPACITY, 220, 0)?;
-        if !self.quiet {
+        let target_opacity = if determinate.is_some() { DETERMINATE_OPACITY } else { ARC_OPACITY };
+        self.motion.fade(&visual.clone().cast()?, target_opacity, 220, 0)?;
+        if determinate.is_none() && !self.quiet {
             animate_arc(&self.comp, &geometry, arc_turn_ms(width, self.height))?;
         }
-        self.arc = Some(ArcRing { visual, geometry, brush, width, tone: self.status.tone, asleep: self.asleep, quiet: self.quiet });
+        self.arc = Some(ArcRing {
+            visual,
+            geometry,
+            brush,
+            width,
+            tone: self.status.tone,
+            asleep: self.asleep,
+            quiet: self.quiet,
+            determinate,
+            warn,
+        });
         Ok(())
     }
 

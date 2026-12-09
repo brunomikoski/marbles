@@ -7,8 +7,12 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Added
 
 - Hover the Markets marble to see a small chart of each price: one bar per day for the last 7 days, with how much it moved that week. The arrows at the top step back a week at a time, up to a year.
+- AI coding agents (Claude Code, Antigravity, and connected agents) now display their live step plan as an interactive checklist inside the card when active.
+- Custom islands gain `phases` (multi-stage progress with badge stacks and action pills), `checklist` (task rows with active spinners, done strikethrough, and tags), `callout` (accent-bordered artifact/summary blocks), and dual-segment `pending` meters.
 
 ### Changed
+
+- Changing numbers on open cards roll only their changed digits smoothly on the GPU, active status labels carry a subtle specular shimmer, Now Playing shows a live equalizer while playing, and round minimal marbles with a glyph + meter show determinate progress around their icon.
 
 - Bar charts on a card are wider when they have few bars, and the earlier bars are easier to see, so a marble's week reads at a glance.
 

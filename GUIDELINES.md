@@ -58,15 +58,18 @@ The card rises above the island on hover, on a click on an island that shows no 
 - **Hero:** your `hero`: one large metric (`value`), an optional quiet `note`, an optional right-side `badge` (`+21.6%`), and an optional `series` mini chart (2 to 16 non-negative numbers, scaled automatically by the dock) with optional `style`: `"bars"` (default, latest bar in `accent`) or `"line"` (smooth curve with gradient fill and latest point dot). Clicking opens `open` when given.
 - **Rows:** your `items`, most urgent first. Each row is a state dot, the name in bold, its status, and a quiet second line from `activity`. A click runs the row's `open` or `focus` and closes the card.
 - **Agenda:** your `agenda` lines. `all_day` lines come first, as one row of quiet chips. When a line with `start` and `end` falls in the next 3 hours, a strip of those hours follows, with a block for each such line, the first in full ink. Then the other lines in time order, in three columns: the time in quiet ink, the name, and a quiet note on the right that turns bold while the line is `hot`. A click on a chip or a line runs its `open` and closes the card.
+- **Phases:** your `phases`: multi-stage progress for deep research, pipelines, or builds (`label`, `steps` from 2 to 8, `current`, optional `progress` `0` to `1`, optional `detail`, `eta`, overlapping `badges` chips, and `action` pill with `open`).
+- **Checklist:** your `checklist`: up to 8 task rows (`key`, `label`, `state`: `"pending"`, `"active"`, `"done"`, or `"failed"`, optional `tag` and `open`) with optional `heading` and `detail`.
+- **Callout:** your `callout`: a recessed accent-bordered summary or artifact block (`eyebrow`, `title`, `text`, optional `badge`, `state`: `"calm"`, `"working"`, `"done"`, or `"alert"`, and `open`).
 - **Bars:** your `bars`: an optional `heading` (`Top sellers`) and 1 to 6 rows of `label`, optional `detail`, `value`, optional `fill` bar (`0` to `1`), and optional `open` link.
 - **Strip:** your `strip`: 2 to 30 rounded vertical pills (`cells`) for uptime history, streaks, build cadence, or activity intensity, with optional `label`, `value`, `start` and `end` edge labels, and `open` link.
 - **Tiles:** your `tiles`, up to three to a line (four arrange as a balanced 2×2 grid), each a small label, a large value and a small note. For values the user glances at more than acts on.
-- **Meters:** your `meters`: 1 to 6 quota or budget rows (`label`, `used` from `0` to `1`, `value`, and optional `note`). The bar turns red from 80%.
+- **Meters:** your `meters`: 1 to 6 quota or budget rows (`label`, `used` from `0` to `1`, optional `pending`, `value`, and optional `note`). The bar turns red from 80%.
 - **Notes:** your `notes`: up to 8 compact bullet lines (`text`, optional `heading`, optional `open` link) for headlines, digests or highlights.
 - **Pages:** your `pages`: 2 to 12 named views (`title`, optional `detail`, plus the card sections above) navigated with arrows or the mouse wheel, resetting to the first page on close. Use `pages` instead of top-level card sections; a merged island shows page 1.
 - **Heads-up:** your `notice`: a small calm card with your glyph, the name, a chip and one quiet line. It rises once for each `key`.
 
-Hero comes first, then rows or agenda, then bars, then strip, then tiles, then meters, then notes. A section with nothing in it is left out, so a card never shows an empty box. A merged island's card stacks each member's sections under one header, at most three rows, agenda lines or bar rows per member.
+Hero comes first, then rows or agenda, then phases, then checklist, then callout, then bars, then strip, then tiles, then meters, then notes. A section with nothing in it is left out, so a card never shows an empty box. A merged island's card stacks each member's sections under one header, at most three rows, agenda lines, checklist items or bar rows per member.
 
 ## Islands follow their app
 
@@ -144,16 +147,19 @@ An AI app that cannot run commands, such as a chat in the Claude Desktop app, re
 | `items` | Several things at once, for an `own` or `activity` island. Each item has `key` (letters, digits, `-`, `_`, `.`, unique), `name` (the card row), `tone`, `parts`, and optionally `activity` (the row's second line) and `open` (an `https://` link) or `focus` (a process id to bring forward). |
 | `hero` | Optional, for any kind. One featured KPI on the card: `value` (`"$4,486"`), optionally `note` (`"68 orders today"`), `badge` (`"+21.6%"`), `series` (2 to 16 non-negative numbers), `style` (`"bars"` default, or `"line"` for a smooth curve, requiring `series`), and `open` (an `https://` link). |
 | `agenda` | Optional. Lines at a time of day, shown on the card as an agenda under any rows. Each line has `key` (unique), `when` (the time column, up to 18 characters: `"14:00"`, `"all day"`), `name`, and optionally `note` (the right column: `"Room 4"`, `"in 12m"`), `hot` (`true` turns the note bold, for something about to start), `all_day` (`true` shows it as a chip at the top: a holiday, a trip), `start` and `end` (times with their offset, `"2026-12-08T15:00:00-03:00"`, which put it in the strip of the next 3 hours) and `open` (an `https://` link). |
+| `phases` | Optional, for any kind. Multi-stage progress bar with `label`, `steps` (2 to 8), `current` (0 to `steps`), optional `progress` (`0` to `1`), optional `detail`, `eta`, `badges` (up to 10 `{ label, color? }` chips), `action` (button label, requiring `open`), and `open` (`https://` link). |
+| `checklist` | Optional, for any kind. Task checklist with optional `heading`, `detail`, and `items` (1 to 8 objects with unique `key`, `label`, optional `state`: `"pending"`, `"active"`, `"done"`, or `"failed"`, optional `tag`, and optional `open`). |
+| `callout` | Optional, for any kind. Accent-bordered summary or artifact card with optional `eyebrow`, `title` (up to 120 chars), `text` (up to 240 chars), `badge`, `state` (`"calm"`, `"working"`, `"done"`, or `"alert"`), and `open` (`https://` link). |
 | `bars` | Optional, for any kind. Ranked breakdown or quota list: optional `heading` (up to 40 characters) and `rows` (1 to 6 objects with unique `key`, `label`, `value`, and optionally `detail`, `fill` from `0` to `1`, and `open`). |
 | `strip` | Optional, for any kind. Compact pill strip for uptime, streaks, build history, or activity intensity: `cells` (2 to 30 values: numbers `0` to `1` on any kind, or `"empty"`, `"calm"`, `"success"`, `"attention"`, `"alert"` on `own` or `activity` only), optionally `label` and `value` (up to 40 characters), `start` and `end` edge labels (up to 24 characters), and `open` (`https://` link). |
 | `tiles` | Optional, for any kind. Values shown on the card as tiles, up to three to a line (four form a 2×2 grid), after any rows, agenda, bars or strip. Each tile has `key` (unique), `label` (the small line on top: `"shop.example.com"`), `value` (the large one: `"1,284"`), and optionally `note` (the small line under it: `"today ▲ 12.5%"`), `tone` and `open` (an `https://` link a click opens). On an `own` island, `tone` marks the tile that needs the user: `attention` (the user must act) or `alert` (something is down or failed) puts that tone's dot in the tile's corner and tints the tile, so the card shows which one it is. Leave it out, or send `calm`, for the rest. |
-| `meters` | Optional, for any kind. 1 to 6 limit or budget rows: `label`, `used` (`0` to `1`), `value` (`"62%"`), and optionally `note` (`"resets 14:15"`). The bar turns red from `0.8`. |
+| `meters` | Optional, for any kind. 1 to 6 limit or budget rows: `label`, `used` (`0` to `1`), optional `pending` (`0` to `1`, with `used + pending <= 1`), `value` (`"62%"`), and optionally `note` (`"resets 14:15"`). The bar turns red from `0.8`. |
 | `notes` | Optional, for any kind. Up to 8 bullet lines on the card: each has unique `key`, `text`, and optionally `heading` (`true` for a section heading) and `open` (an `https://` link). |
-| `pages` | Optional, for any kind. 2 to 12 named views (`title` and optional `detail` up to 40 characters, plus at least one card section: `hero`, `agenda`, `bars`, `strip`, `tiles`, `meters` or `notes`). Cannot be combined with top-level card sections. |
+| `pages` | Optional, for any kind. 2 to 12 named views (`title` and optional `detail` up to 40 characters, plus at least one card section: `hero`, `agenda`, `phases`, `checklist`, `callout`, `bars`, `strip`, `tiles`, `meters` or `notes`). Cannot be combined with top-level card sections. |
 | `notice` | Optional. One heads-up: the card rises by itself once to say something is about to start. It has `key`, `name`, `chip` (up to 18 characters: `"in 2 min"`), `text` (one quiet line) and optionally `open` (an `https://` link). It takes no tone. |
 | `fields` | Optional. Settings the user changes under the island's gear. See "Settings for your island" below. |
 | `fresh_for` | Optional. How many minutes the value stays true, from 0.1 to 10080 (a week): `90` for a job that runs every hour and may run a little late. Once that long has passed since the last post or file write the dock took, the island shows as old: its marble dims to half strength and its card adds "Not updated since 14:00". It stays calm, with no colour and no pulse. The next post or write the dock takes brings it back. Leave it out for a value that never goes old. |
-| `show_for` | Optional. How many minutes the island stays on the dock after each post or file write the dock takes, from 0.1 to 10080 (a week): `10` puts an hourly visitors count on the taskbar for ten minutes after each check. When the time is up the island slides off the taskbar and rests, keeping its place; the next post or write slides it back in. Send `"seen"` instead of a number to keep it there until the user has seen it: once its card has risen and closed, it rests until the next post or write, also after the dock restarts. Such an island needs something on its card: `items`, `tiles`, `agenda`, `hero`, `bars`, `strip`, `meters`, `notes` or `pages`. It stays while it has a live item or needs the user, and the user can keep it with "Keep between updates". Leave it out for an island that stays. |
+| `show_for` | Optional. How many minutes the island stays on the dock after each post or file write the dock takes, from 0.1 to 10080 (a week): `10` puts an hourly visitors count on the taskbar for ten minutes after each check. When the time is up the island slides off the taskbar and rests, keeping its place; the next post or write slides it back in. Send `"seen"` instead of a number to keep it there until the user has seen it: once its card has risen and closed, it rests until the next post or write, also after the dock restarts. Such an island needs something on its card: `items`, `tiles`, `agenda`, `hero`, `phases`, `checklist`, `callout`, `bars`, `strip`, `meters`, `notes` or `pages`. It stays while it has a live item or needs the user, and the user can keep it with "Keep between updates". Leave it out for an island that stays. |
 
 A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`, `"music"`, `"mic"`, or `"icon"` for the island's own icon), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
 
@@ -168,7 +174,8 @@ A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"cal
 | Side-by-side numbers (sites, prices, rates, service health) | `widget` | `tiles` (prefer 2, 3, 4 or 6) |
 | Headlines, feeds, digests or recent highlights | `widget` | `notes` (or `agenda` when timed) |
 | Timed events, shifts or upcoming starts | `widget` | `agenda` (+ optional `notice`) |
-| Something that can need attention or fail (CI, uptime, deploys) | `own` | `items`, `tiles` (with `tone`), or `strip` (with tone cells) |
+| Multi-stage research, builds or pipelines | `activity` or `own` | `phases` + `checklist` + `callout` |
+| Something that can need attention or fail (CI, uptime, deploys) | `own` | `items`, `tiles` (with `tone`), `checklist`, or `strip` (with tone cells) |
 | A running job with a start and an end (render, build, export) | `activity` | `parts` (with `progress`) or `items` |
 
 ### One example per kind
@@ -218,7 +225,24 @@ A widget: calm values, no items. `hero` and `bars` carry a live headline, sparkl
                 "open": "https://shop.example.com/usb" } ] } }
 ```
 
-Clicking `hero`, any `bars` row, `strip`, any `tile`, any `agenda` line, or any `note` opens its own `open` link and closes the card; items without `open` stay static.
+Clicking `hero`, `phases`, any `checklist` item, `callout`, any `bars` row, `strip`, any `tile`, any `agenda` line, or any `note` opens its own `open` link and closes the card; items without `open` stay static.
+
+An activity with multi-stage `phases`, a `checklist`, and an artifact `callout`:
+
+```json
+{ "kind": "activity", "title": "Deep research", "accent": "#30D158",
+  "parts": [["glyph", "spark"], ["progress", 0.65], ["title", "EV batteries"], ["detail", "16 sources"]],
+  "phases": { "label": "Reading 12 pages", "detail": "16 sources", "eta": "~4m left",
+              "steps": 4, "current": 1, "progress": 0.65,
+              "badges": [{ "label": "V", "color": "#30D158" }, { "label": "A", "color": "#FF9F0A" }],
+              "action": "Open report ›", "open": "https://research.example.com/ev" },
+  "checklist": { "heading": "Steps", "detail": "1/3",
+                 "items": [
+                   { "key": "search", "label": "Gather primary sources", "state": "done" },
+                   { "key": "read", "label": "Compare recycling yields", "state": "active", "tag": "16 docs" },
+                   { "key": "write", "label": "Draft summary report", "state": "pending" } ] },
+  "callout": { "eyebrow": "Writing artifact", "title": "EV Battery Report", "state": "working" } }
+```
 
 A widget with uptime/activity history and quota meters: `strip` shows 14 days at a glance and `meters` warn at 80%.
 
@@ -379,14 +403,14 @@ The dock refuses a post that breaks one of these and says which:
 
 1. At most four parts, or four between each divider, and at most five dividers with parts on both sides. The first part is a glyph, usage or progress; a glyph only comes first; one meter, one title and one detail per segment.
 2. Meters are fractions from 0 to 1: 0.4 for 40%.
-3. Tones by kind: a widget is always calm; an activity is calm, success or alert; an own island may use all four. A beacon only with attention. A tile's `tone` is `calm`, `attention` or `alert`, and only an own island's tiles may be anything but calm. A `strip` on a widget accepts only numbers from `0` to `1`; string cell states (`"empty"`, `"calm"`, `"success"`, `"attention"`, `"alert"`) require `own` or `activity`.
-4. A widget shows its value in `parts` and has no `items`; put more on its card with `hero`, `bars`, `strip`, `tiles`, `meters`, `agenda`, `notes` or `pages`. An activity sends `parts` or `items`, not both. `pages` cannot be combined with top-level card sections.
-5. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both. Hero, bar rows, strip, agenda lines, tiles, notes and the notice take `open` only.
-6. Unknown fields are refused, so a typo shows up at once. At most 32 items, 32 agenda lines and 6 tiles per island, and 16 pushed islands. Also at most 6 rows in `bars` (heading up to 40 characters, `fill` from 0 to 1), 6 rows in `meters` (`used` from 0 to 1, `label` and `value` required, optional `note`), `strip` with 2 to 30 `cells` (`label`/`value` up to 40 characters, `start`/`end` up to 24), 8 lines in `notes`, 2 to 16 non-negative numbers in `hero.series` (`style` `"bars"` or `"line"`, requiring `series`), and 2 to 12 `pages` (`title`/`detail` up to 40 characters, each with at least one card section). Keys and choice values are at most 64 characters of letters, digits, `-`, `_` and `.`. Tile keys are unique; a tile's label, value and note are at most 120 characters.
+3. Tones by kind: a widget is always calm; an activity is calm, success or alert; an own island may use all four. A beacon only with attention. A tile's `tone` is `calm`, `attention` or `alert`, and only an own island's tiles may be anything but calm. A `strip` on a widget accepts only numbers from `0` to `1`; string cell states (`"empty"`, `"calm"`, `"success"`, `"attention"`, `"alert"`) require `own` or `activity`. A `widget`'s `checklist` cannot use `"failed"`, and its `callout` takes only `"calm"`.
+4. A widget shows its value in `parts` and has no `items`; put more on its card with `hero`, `phases`, `checklist`, `callout`, `bars`, `strip`, `tiles`, `meters`, `agenda`, `notes` or `pages`. An activity sends `parts` or `items`, not both. `pages` cannot be combined with top-level card sections.
+5. `open` takes only `https://` or `http://` links; `focus` takes a process id; never both. Hero, phases, checklist items, callout, bar rows, strip, agenda lines, tiles, notes and the notice take `open` only.
+6. Unknown fields are refused, so a typo shows up at once. At most 32 items, 32 agenda lines and 6 tiles per island, and 16 pushed islands. Also at most 6 rows in `bars` (heading up to 40 characters, `fill` from 0 to 1), 6 rows in `meters` (`used` from 0 to 1, `label` and `value` required, optional `note`), `strip` with 2 to 30 `cells` (`label`/`value` up to 40 characters, `start`/`end` up to 24), 8 lines in `notes`, 2 to 16 non-negative numbers in `hero.series` (`style` `"bars"` or `"line"`, requiring `series`), and 2 to 12 `pages` (`title`/`detail` up to 40 characters, each with at least one card section). In addition, `phases` takes 2 to 8 `steps`, `current` from `0` to `steps`, up to 10 `badges`, and `action` requires `open`; `checklist` holds 1 to 8 `items` with unique keys (`tag` up to 16 characters); `callout` requires `title` (up to 120 characters) or `text` (up to 240 characters); and `meters` optional `pending` requires `used + pending <= 1`. Keys and choice values are at most 64 characters of letters, digits, `-`, `_` and `.`. Tile keys are unique; a tile's label, value and note are at most 120 characters.
 7. At most 8 settings fields, each a `toggle`, `pick`, `link` or `links` with a unique key and a label of up to 40 characters. A pick has 1 to 40 choices with unique values. A `default` must be a value the field accepts.
 8. An `icon` is SVG path text of at most 8,192 characters that starts with `M` and uses only the path commands `M L H V C S Q T A Z`. `["glyph", "icon"]` needs the island to have an `icon`.
 9. A heads-up is calm: `notice` is one object and takes no `tone`, so it never tints or pulses. Agenda keys are unique; `when` and a notice's `chip` are at most 18 characters; names, notes and the notice's `text` at most 120. An agenda line's `start` and `end` come together, `end` after `start`, and an `all_day` line takes neither.
-10. `fresh_for` and `show_for` are numbers of minutes from 0.1 to 10080 (a week). `show_for` may be `"seen"` instead, and then the island needs `items`, `tiles`, `agenda`, `hero`, `bars`, `strip`, `meters`, `notes` or `pages`.
+10. `fresh_for` and `show_for` are numbers of minutes from 0.1 to 10080 (a week). `show_for` may be `"seen"` instead, and then the island needs `items`, `tiles`, `agenda`, `hero`, `phases`, `checklist`, `callout`, `bars`, `strip`, `meters`, `notes` or `pages`.
 11. `refresh` belongs in a package file only. Its `script` is a `.ps1`, `.cmd`, `.bat` or `.exe` file and its `every` a whole number of minutes from 5 to 10080; it takes no other field.
 
 ### What the dock does for you

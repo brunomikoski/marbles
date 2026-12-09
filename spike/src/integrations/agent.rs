@@ -10,7 +10,9 @@ use crate::draw::Rgba;
 use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::process;
-use crate::status::{Action, Ask, Command, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone};
+use crate::status::{
+    Action, Ask, CheckItem, CheckState, Checklist, Command, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone,
+};
 
 pub(crate) static ROUTINE_ICON: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(ROUTINE_PATH, Rule::NonZero));
 const ROUTINE_PATH: &str = "M18.364 5.636A9 9 0 1 1 12 3L12 1L15.5 4L12 7L12 5A7 7 0 1 0 16.95 7.05ZM11.1 7.5H12.9V11.1H15.5V12.9H11.1Z";
@@ -950,6 +952,37 @@ impl<T: Tool> Agents<T> {
         self.chat.recheck(T::chat_hooked);
     }
 
+    fn plan_checklist(&self, now: Instant) -> Option<Checklist> {
+        let session = self.sessions.values().filter(|s| s.shown() && session_active_plan(s)).max_by_key(|s| s.prompted)?;
+        let live = self.sessions.values().filter(|s| self.status(s, now).is_some()).count();
+        let heading = if live <= 1 { "Plan".to_string() } else { session.named(&self.face.title) };
+        let done = session.plan.iter().filter(|s| s.mark == Mark::Done).count();
+        let detail = format!("{done}/{}", session.plan.len());
+        let cap = 6usize;
+        let start = if session.plan.len() <= cap {
+            0
+        } else {
+            let focus = session.plan.iter().position(|s| s.mark == Mark::Active).unwrap_or(session.plan.len() - 1);
+            focus.saturating_sub(2).min(session.plan.len() - cap)
+        };
+        let items = session.plan[start..(start + cap).min(session.plan.len())]
+            .iter()
+            .enumerate()
+            .map(|(offset, step)| CheckItem {
+                key: format!("plan-{}", start + offset),
+                label: step.text.clone(),
+                state: match step.mark {
+                    Mark::Waiting => CheckState::Pending,
+                    Mark::Active => CheckState::Active,
+                    Mark::Done => CheckState::Done,
+                },
+                tag: String::new(),
+                clickable: false,
+            })
+            .collect();
+        Some(Checklist { heading, detail, items, accent: Some(self.face.ink) })
+    }
+
     fn offers(&self) -> Vec<Item> {
         let title = &self.face.title;
         let tool = self.door.offer(CONNECT, self.face.mark(), || {
@@ -1056,12 +1089,16 @@ impl<T: Tool> Integration for Agents<T> {
         let mut rows = self.items(now);
         rows.extend(self.offers());
         let mut sections = vec![Section::Rows(rows)];
+        if let Some(plan) = self.plan_checklist(now) {
+            sections.push(Section::Checklist(Box::new(plan)));
+        }
         let meters: Vec<Meter> = self
             .live_windows()
             .map(|w| Meter {
                 key: w.label(),
                 label: w.label(),
                 used: w.used / 100.0,
+                pending: None,
                 value: format!("{:.0}%", w.used),
                 note: self.note(&w),
             })
@@ -1260,6 +1297,10 @@ fn source<T: Tool>(tag: &str) -> &'static str {
         return ROUTINE;
     }
     T::SOURCES.iter().copied().find(|s| *s == tag).unwrap_or("")
+}
+
+fn session_active_plan<T: Tool>(s: &Session<T>) -> bool {
+    s.working() && s.asking.is_empty() && !s.plan.is_empty()
 }
 
 pub fn folder(path: &str) -> String {

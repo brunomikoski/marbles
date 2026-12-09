@@ -10,8 +10,8 @@ use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::settings::{Choice, Field, Kind as FieldKind};
 use crate::status::{
-    Action, BarList, BarRow, Cell, Glyph, Hero, Integration, Item, Meter, Note, Notice, Pager, Part, Section, SeriesStyle, Slot, Status,
-    Strip, Tile, Tone, LINGER, MAX_SEGMENTS, TEXT_LIMIT,
+    Action, BarList, BarRow, Callout, CalloutState, Cell, CheckItem, CheckState, Checklist, Glyph, Hero, Integration, Item, Meter, Note,
+    Notice, Pager, Part, PhaseBadge, Phases, Section, SeriesStyle, Slot, Status, Strip, Tile, Tone, LINGER, MAX_SEGMENTS, TEXT_LIMIT,
 };
 use crate::zone;
 
@@ -25,7 +25,7 @@ const ITEM_LIMIT: usize = 32;
 const PART_LIMIT: usize = 4;
 const ID_LIMIT: usize = 32;
 const KEY_LIMIT: usize = 64;
-pub(crate) const ISLAND_FIELDS: [&str; 21] = [
+pub(crate) const ISLAND_FIELDS: [&str; 24] = [
     "kind",
     "title",
     "summary",
@@ -37,6 +37,9 @@ pub(crate) const ISLAND_FIELDS: [&str; 21] = [
     "items",
     "hero",
     "agenda",
+    "phases",
+    "checklist",
+    "callout",
     "bars",
     "strip",
     "tiles",
@@ -53,6 +56,19 @@ const MOST_MINUTES: f64 = 7.0 * 24.0 * 60.0;
 const HERO_FIELDS: [&str; 6] = ["value", "note", "badge", "series", "style", "open"];
 const SERIES_MIN: usize = 2;
 const SERIES_LIMIT: usize = 16;
+const PHASES_FIELDS: [&str; 9] = ["label", "detail", "eta", "steps", "current", "progress", "badges", "action", "open"];
+const PHASE_BADGE_FIELDS: [&str; 2] = ["label", "color"];
+const PHASES_MIN: usize = 2;
+const PHASES_LIMIT: usize = 8;
+const BADGE_LIMIT: usize = 10;
+const BADGE_TEXT_LIMIT: usize = 3;
+const ACTION_LIMIT: usize = 24;
+const CHECKLIST_FIELDS: [&str; 3] = ["heading", "detail", "items"];
+const CHECK_ITEM_FIELDS: [&str; 5] = ["key", "label", "state", "tag", "open"];
+const CHECKLIST_LIMIT: usize = 8;
+const TAG_LIMIT: usize = 16;
+const CALLOUT_FIELDS: [&str; 6] = ["eyebrow", "title", "text", "badge", "state", "open"];
+const CALLOUT_TEXT_LIMIT: usize = 240;
 const BARS_FIELDS: [&str; 2] = ["heading", "rows"];
 const BAR_ROW_FIELDS: [&str; 6] = ["key", "label", "detail", "value", "fill", "open"];
 const BAR_LIMIT: usize = 6;
@@ -60,9 +76,10 @@ const STRIP_FIELDS: [&str; 6] = ["label", "value", "cells", "start", "end", "ope
 const STRIP_MIN: usize = 2;
 const STRIP_LIMIT: usize = 30;
 const STRIP_EDGE_LIMIT: usize = 24;
-const METER_FIELDS: [&str; 4] = ["label", "used", "value", "note"];
+const METER_FIELDS: [&str; 5] = ["label", "used", "pending", "value", "note"];
 const METER_LIMIT: usize = 6;
-const PAGE_FIELDS: [&str; 9] = ["title", "detail", "hero", "agenda", "bars", "strip", "tiles", "meters", "notes"];
+const PAGE_FIELDS: [&str; 12] =
+    ["title", "detail", "hero", "agenda", "phases", "checklist", "callout", "bars", "strip", "tiles", "meters", "notes"];
 const PAGE_MIN: usize = 2;
 const PAGE_LIMIT: usize = 12;
 const NOTE_FIELDS: [&str; 4] = ["key", "text", "heading", "open"];
@@ -165,11 +182,15 @@ struct Entry {
 }
 
 type BarSpec = (BarList, Vec<(String, Action)>);
+type ChecklistSpec = (Checklist, Vec<(String, Action)>);
 
 #[derive(Default)]
 struct CardBody {
     hero: Option<(Hero, Action)>,
     agenda: Vec<(Slot, Action)>,
+    phases: Option<(Phases, Action)>,
+    checklist: Option<ChecklistSpec>,
+    callout: Option<(Callout, Action)>,
     bars: Option<BarSpec>,
     strip: Option<(Strip, Action)>,
     tiles: Vec<(Tile, Action)>,
@@ -181,6 +202,9 @@ impl CardBody {
     fn is_empty(&self) -> bool {
         self.hero.is_none()
             && self.agenda.is_empty()
+            && self.phases.is_none()
+            && self.checklist.is_none()
+            && self.callout.is_none()
             && self.bars.is_none()
             && self.strip.is_none()
             && self.tiles.is_empty()
@@ -191,6 +215,9 @@ impl CardBody {
     fn line_count(&self) -> usize {
         usize::from(self.hero.is_some())
             + self.agenda.len()
+            + usize::from(self.phases.is_some())
+            + self.checklist.as_ref().map_or(0, |(c, _)| c.items.len())
+            + usize::from(self.callout.is_some())
             + self.bars.as_ref().map_or(0, |(b, _)| b.rows.len())
             + usize::from(self.strip.is_some())
             + self.tiles.len()
@@ -201,6 +228,9 @@ impl CardBody {
     fn clear(&mut self) {
         self.hero = None;
         self.agenda.clear();
+        self.phases = None;
+        self.checklist = None;
+        self.callout = None;
         self.bars = None;
         self.strip = None;
         self.tiles.clear();
@@ -212,6 +242,12 @@ impl CardBody {
         let linked = |action: &Action| !matches!(action, Action::None);
         let hero = self.hero.as_ref().filter(|(h, action)| h.key == key && linked(action)).map(|(_, action)| action);
         let slot = self.agenda.iter().find(|(slot, action)| slot.key == key && linked(action)).map(|(_, action)| action);
+        let phases = self.phases.as_ref().filter(|(p, action)| p.key == key && linked(action)).map(|(_, action)| action);
+        let check = self
+            .checklist
+            .as_ref()
+            .and_then(|(_, actions)| actions.iter().find(|(k, action)| k == key && linked(action)).map(|(_, action)| action));
+        let callout = self.callout.as_ref().filter(|(c, action)| c.key == key && linked(action)).map(|(_, action)| action);
         let bar = self
             .bars
             .as_ref()
@@ -219,7 +255,7 @@ impl CardBody {
         let strip = self.strip.as_ref().filter(|(st, action)| st.key == key && linked(action)).map(|(_, action)| action);
         let tile = self.tiles.iter().find(|(tile, action)| tile.key == key && linked(action)).map(|(_, action)| action);
         let note = self.notes.iter().find(|(note, action)| note.key == key && linked(action)).map(|(_, action)| action);
-        hero.or(slot).or(bar).or(strip).or(tile).or(note)
+        hero.or(slot).or(phases).or(check).or(callout).or(bar).or(strip).or(tile).or(note)
     }
 }
 
@@ -491,6 +527,15 @@ impl Integration for Custom {
         }
         shown.push(Section::Rows(self.items(now)));
         shown.push(Section::Agenda(body.agenda.iter().map(|(slot, _)| slot.clone()).collect()));
+        if let Some((phases, _)) = &body.phases {
+            shown.push(Section::Phases(Box::new(phases.clone())));
+        }
+        if let Some((checklist, _)) = &body.checklist {
+            shown.push(Section::Checklist(Box::new(checklist.clone())));
+        }
+        if let Some((callout, _)) = &body.callout {
+            shown.push(Section::Callout(Box::new(callout.clone())));
+        }
         if let Some((bars, _)) = &body.bars {
             shown.push(Section::Bars(bars.clone()));
         }
@@ -732,6 +777,9 @@ fn card_body(map: &Map<String, Value>, kind: Kind, accent: Option<Rgba>) -> Resu
     Ok(CardBody {
         hero: hero(map.get("hero"), accent)?,
         agenda: agenda(map.get("agenda"))?,
+        phases: phases(map.get("phases"), accent)?,
+        checklist: checklist(map.get("checklist"), kind, accent)?,
+        callout: callout(map.get("callout"), kind, accent)?,
         bars: bars(map.get("bars"), accent)?,
         strip: strip(map.get("strip"), kind, accent)?,
         tiles: tiles(map.get("tiles"), kind)?,
@@ -761,13 +809,14 @@ fn pages(value: Option<&Value>, kind: Kind, accent: Option<Rgba>) -> Result<Vec<
         let detail = optional_text(map.get("detail"), &place, "detail", LABEL_LIMIT)?;
         let body = card_body(map, kind, accent).map_err(|error| format!("{place}: {error}"))?;
         if body.is_empty() {
-            return Err(format!("{place} needs at least one section: hero, agenda, bars, strip, tiles, meters or notes"));
+            return Err(format!(
+                "{place} needs at least one section: hero, agenda, phases, checklist, callout, bars, strip, tiles, meters or notes"
+            ));
         }
         out.push(CardPage { title, detail, body });
     }
     Ok(out)
 }
-
 fn minutes(value: Option<&Value>, meaning: &str, example: u32) -> Result<Option<Duration>, String> {
     let Some(value) = value else {
         return Ok(None);
@@ -803,7 +852,7 @@ fn seen_needs_a_card(show: Show, lines: usize) -> Result<(), String> {
     if lines > 0 {
         return Ok(());
     }
-    Err("show_for \"seen\" keeps the marble until its card has been opened, so give the card something to show: items, tiles, agenda, hero, bars, strip, meters, notes or pages"
+    Err("show_for \"seen\" keeps the marble until its card has been opened, so give the card something to show: items, tiles, agenda, hero, phases, checklist, callout, bars, strip, meters, notes or pages"
         .into())
 }
 
@@ -855,6 +904,171 @@ fn series(value: Option<&Value>, place: &str) -> Result<Vec<f32>, String> {
         out.push(number as f32);
     }
     Ok(out)
+}
+
+fn phases(value: Option<&Value>, accent: Option<Rgba>) -> Result<Option<(Phases, Action)>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let place = "phases";
+    let Some(map) = value.as_object() else {
+        return Err("phases must be an object with label, steps and current".into());
+    };
+    known(map, &PHASES_FIELDS, place)?;
+    let label = words(map.get("label"), place, "label", "Reading 12 pages", DESC_LIMIT)?;
+    let detail = optional_text(map.get("detail"), place, "detail", LABEL_LIMIT)?;
+    let eta = optional_text(map.get("eta"), place, "eta", TEXT_LIMIT)?;
+    let steps = map
+        .get("steps")
+        .and_then(Value::as_u64)
+        .filter(|n| (*n as usize) >= PHASES_MIN && (*n as usize) <= PHASES_LIMIT)
+        .map(|n| n as u8)
+        .ok_or_else(|| format!("{place}: steps must be a whole number from {PHASES_MIN} to {PHASES_LIMIT}"))?;
+    let current = map
+        .get("current")
+        .and_then(Value::as_u64)
+        .filter(|n| *n <= u64::from(steps))
+        .map(|n| n as u8)
+        .ok_or_else(|| format!("{place}: current must be a whole number from 0 to {steps}"))?;
+    let progress = match map.get("progress") {
+        Some(v) => meter(Some(v), "progress").map_err(|error| format!("{place}: {error}"))?,
+        None => 0.0,
+    };
+    let progress = if current == steps { 1.0 } else { progress };
+    let badges = phase_badges(map.get("badges"), place)?;
+    let action_text = optional_text(map.get("action"), place, "action", ACTION_LIMIT)?;
+    let act = action(map, place)?;
+    if !action_text.is_empty() && matches!(act, Action::None) {
+        return Err(format!("{place}: action needs open"));
+    }
+    let clickable = !matches!(act, Action::None);
+    Ok(Some((
+        Phases { key: "phases".into(), label, detail, eta, steps, current, progress, badges, action: action_text, accent, clickable },
+        act,
+    )))
+}
+
+fn phase_badges(value: Option<&Value>, place: &str) -> Result<Vec<PhaseBadge>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = value.as_array() else {
+        return Err(format!("{place}: badges must be a list of up to {BADGE_LIMIT} objects with label"));
+    };
+    if list.len() > BADGE_LIMIT {
+        return Err(format!("{place}: {} badges; an island holds at most {BADGE_LIMIT}", list.len()));
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for (index, item) in list.iter().enumerate() {
+        let at = format!("{place}, badge {}", index + 1);
+        let Some(map) = item.as_object() else {
+            return Err(format!("{at} must be an object with label and optional color"));
+        };
+        known(map, &PHASE_BADGE_FIELDS, &at)?;
+        let label = words(map.get("label"), &at, "label", "V", BADGE_TEXT_LIMIT)?;
+        let color = map.contains_key("color").then(|| accent(map.get("color"))).transpose().map_err(|e| format!("{at}: {e}"))?;
+        out.push(PhaseBadge { label, color });
+    }
+    Ok(out)
+}
+
+fn checklist(value: Option<&Value>, kind: Kind, accent: Option<Rgba>) -> Result<Option<ChecklistSpec>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let place = "checklist";
+    let Some(map) = value.as_object() else {
+        return Err("checklist must be an object with items, and optionally heading and detail".into());
+    };
+    known(map, &CHECKLIST_FIELDS, place)?;
+    let heading = optional_text(map.get("heading"), place, "heading", LABEL_LIMIT)?;
+    let detail = optional_text(map.get("detail"), place, "detail", LABEL_LIMIT)?;
+    let Some(list) = map.get("items").and_then(Value::as_array) else {
+        return Err(format!("{place}: items must be a list of 1 to {CHECKLIST_LIMIT} objects with key and label"));
+    };
+    if list.is_empty() {
+        return Err(format!("{place}: items needs at least one item"));
+    }
+    if list.len() > CHECKLIST_LIMIT {
+        return Err(format!("{place}: {} items; an island holds at most {CHECKLIST_LIMIT}", list.len()));
+    }
+    let mut items = Vec::with_capacity(list.len());
+    let mut actions = Vec::new();
+    for (index, item) in list.iter().enumerate() {
+        let (row, act) = check_item(index, item, kind)?;
+        if items.iter().any(|other: &CheckItem| other.key == row.key) {
+            return Err(format!("checklist item {}: key \"{}\" is used twice; keys must be unique", index + 1, row.key));
+        }
+        if !matches!(act, Action::None) {
+            actions.push((row.key.clone(), act));
+        }
+        items.push(row);
+    }
+    Ok(Some((Checklist { heading, detail, items, accent }, actions)))
+}
+
+fn check_item(index: usize, value: &Value, kind: Kind) -> Result<(CheckItem, Action), String> {
+    let place = format!("checklist item {}", index + 1);
+    let Some(map) = value.as_object() else {
+        return Err(format!("{place} must be an object with key and label"));
+    };
+    let key = token(map.get("key"), &place, "key", "tests")?;
+    let place = format!("{place} ({key})");
+    known(map, &CHECK_ITEM_FIELDS, &place)?;
+    let label = words(map.get("label"), &place, "label", "Run the test suite", DESC_LIMIT)?;
+    let state = match map.get("state") {
+        None => CheckState::Pending,
+        Some(v) => match v.as_str() {
+            Some("pending") => CheckState::Pending,
+            Some("active") => CheckState::Active,
+            Some("done") => CheckState::Done,
+            Some("failed") => {
+                if kind == Kind::Widget {
+                    return Err(format!("{place}: a widget is always calm, so its checklist cannot use state \"failed\""));
+                }
+                CheckState::Failed
+            }
+            _ => return Err(format!("{place}: state must be \"pending\", \"active\", \"done\" or \"failed\"")),
+        },
+    };
+    let tag = optional_text(map.get("tag"), &place, "tag", TAG_LIMIT)?;
+    let act = action(map, &place)?;
+    let clickable = !matches!(act, Action::None);
+    Ok((CheckItem { key, label, state, tag, clickable }, act))
+}
+
+fn callout(value: Option<&Value>, kind: Kind, accent: Option<Rgba>) -> Result<Option<(Callout, Action)>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let place = "callout";
+    let Some(map) = value.as_object() else {
+        return Err("callout must be an object with title or text".into());
+    };
+    known(map, &CALLOUT_FIELDS, place)?;
+    let eyebrow = optional_text(map.get("eyebrow"), place, "eyebrow", LABEL_LIMIT)?;
+    let title_text = optional_text(map.get("title"), place, "title", DESC_LIMIT)?;
+    let body_text = optional_text(map.get("text"), place, "text", CALLOUT_TEXT_LIMIT)?;
+    if title_text.is_empty() && body_text.is_empty() {
+        return Err(format!("{place}: give title or text"));
+    }
+    let badge = optional_text(map.get("badge"), place, "badge", TEXT_LIMIT)?;
+    let state = match map.get("state") {
+        None => CalloutState::Calm,
+        Some(v) => match v.as_str() {
+            Some("calm") => CalloutState::Calm,
+            Some("working") => CalloutState::Working,
+            Some("done") => CalloutState::Done,
+            Some("alert") => CalloutState::Alert,
+            _ => return Err(format!("{place}: state must be \"calm\", \"working\", \"done\" or \"alert\"")),
+        },
+    };
+    if kind == Kind::Widget && state != CalloutState::Calm {
+        return Err(format!("{place}: a widget is always calm, so its callout takes only state \"calm\""));
+    }
+    let act = action(map, place)?;
+    let clickable = !matches!(act, Action::None);
+    Ok(Some((Callout { key: "callout".into(), eyebrow, title: title_text, text: body_text, badge, state, accent, clickable }, act)))
 }
 
 fn bars(value: Option<&Value>, accent: Option<Rgba>) -> Result<Option<BarSpec>, String> {
@@ -988,13 +1202,19 @@ fn meters(value: Option<&Value>) -> Result<Vec<Meter>, String> {
         known(map, &METER_FIELDS, &place)?;
         let label = words(map.get("label"), &place, "label", "Monthly budget", DESC_LIMIT)?;
         let used = meter(map.get("used"), "used").map_err(|error| format!("{place}: {error}"))?;
+        let pending = match map.get("pending") {
+            Some(v) => Some(meter(Some(v), "pending").map_err(|error| format!("{place}: {error}"))?),
+            None => None,
+        };
+        if pending.is_some_and(|p| used + p > 1.0 + 1e-4) {
+            return Err(format!("{place}: used plus pending cannot exceed 1"));
+        }
         let val = words(map.get("value"), &place, "value", "42%", DESC_LIMIT)?;
         let note = optional_text(map.get("note"), &place, "note", DESC_LIMIT)?;
-        out.push(Meter { key: format!("meter-{}", index + 1), label, used, value: val, note });
+        out.push(Meter { key: format!("meter-{}", index + 1), label, used, pending, value: val, note });
     }
     Ok(out)
 }
-
 fn notes(value: Option<&Value>) -> Result<Vec<(Note, Action)>, String> {
     let Some(value) = value else {
         return Ok(Vec::new());
@@ -1036,7 +1256,6 @@ fn notes(value: Option<&Value>) -> Result<Vec<(Note, Action)>, String> {
     }
     Ok(out)
 }
-
 fn agenda(value: Option<&Value>) -> Result<Vec<(Slot, Action)>, String> {
     let Some(value) = value else {
         return Ok(Vec::new());
@@ -1057,7 +1276,6 @@ fn agenda(value: Option<&Value>) -> Result<Vec<(Slot, Action)>, String> {
     }
     Ok(out)
 }
-
 fn slot(index: usize, value: &Value) -> Result<(Slot, Action), String> {
     let place = format!("agenda line {}", index + 1);
     let Some(map) = value.as_object() else {
@@ -1125,7 +1343,6 @@ fn tiles(value: Option<&Value>, kind: Kind) -> Result<Vec<(Tile, Action)>, Strin
     }
     Ok(out)
 }
-
 fn tile(index: usize, value: &Value, kind: Kind) -> Result<(Tile, Action), String> {
     let place = format!("tile {}", index + 1);
     let Some(map) = value.as_object() else {
@@ -1390,7 +1607,6 @@ fn declared(value: Option<&Value>) -> Result<Vec<(Field, Value)>, String> {
     }
     Ok(out)
 }
-
 fn setting(index: usize, value: &Value) -> Result<(Field, Value), String> {
     let place = format!("field {}", index + 1);
     let Some(map) = value.as_object() else {
@@ -1890,7 +2106,7 @@ mod tests {
             ),
             (
                 json!({ "kind": "own", "title": "a", "show_for": "seen", "parts": [["glyph", "spark"]] }),
-                "so give the card something to show: items, tiles, agenda, hero, bars, strip, meters, notes or pages",
+                "so give the card something to show: items, tiles, agenda, hero, phases, checklist, callout, bars, strip, meters, notes or pages",
             ),
             (json!({ "kind": "own", "title": "a", "show_for": 0.05, "parts": [["glyph", "spark"]] }), "show_for is how many minutes"),
             (json!({ "kind": "own", "title": "a", "show_for": 10081, "parts": [["glyph", "spark"]] }), "10080 (a week)"),
@@ -2422,7 +2638,7 @@ mod tests {
         let guide = include_str!("../../../GUIDELINES.md");
         let section = guide.split("## Build an island").nth(1).unwrap().split("## Connect an AI agent").next().unwrap();
         let blocks: Vec<&str> = section.split("```json").skip(1).filter_map(|block| block.split("```").next()).collect();
-        assert_eq!(blocks.len(), 10);
+        assert_eq!(blocks.len(), 11);
         for block in blocks {
             let value: Value = serde_json::from_str(block).unwrap();
             if let Err(error) = read("example", &value) {
@@ -2762,5 +2978,106 @@ mod tests {
         merge.drew(start);
         assert_eq!(merge.wait(start + Duration::from_millis(300)), Some(Duration::from_millis(700)));
         assert_eq!(merge.wait(start + MERGE), None);
+    }
+
+    #[test]
+    fn phases_checklist_callout_and_pending_meters_parse_and_validate() {
+        let now = Instant::now();
+        let body = json!({
+            "kind": "activity",
+            "title": "Deep research",
+            "accent": "#30D158",
+            "show_for": "seen",
+            "parts": [["glyph", "spark"], ["progress", 0.65], ["title", "EV batteries"]],
+            "phases": {
+                "label": "Reading 12 pages",
+                "detail": "16 sources",
+                "eta": "~4m left",
+                "steps": 4,
+                "current": 1,
+                "progress": 0.65,
+                "badges": [{ "label": "V", "color": "#30D158" }, { "label": "A" }],
+                "action": "Open report",
+                "open": "https://research.example.com/ev"
+            },
+            "checklist": {
+                "heading": "Plan",
+                "detail": "1/3",
+                "items": [
+                    { "key": "s1", "label": "Search sources", "state": "done" },
+                    { "key": "s2", "label": "Compare yields", "state": "active", "tag": "16 docs", "open": "https://research.example.com/s2" },
+                    { "key": "s3", "label": "Write report" }
+                ]
+            },
+            "callout": {
+                "eyebrow": "Writing artifact",
+                "title": "EV Battery Report",
+                "text": "Drafting summary findings.",
+                "badge": "Draft",
+                "state": "working",
+                "open": "https://research.example.com/doc"
+            },
+            "meters": [
+                { "label": "Tokens", "used": 0.4, "pending": 0.25, "value": "65%", "note": "active" }
+            ]
+        });
+        let mut custom = island(body, now);
+        let sections = custom.sections(now);
+        assert!(matches!(&sections[0], Section::Rows(_)));
+        assert!(matches!(&sections[1], Section::Phases(p) if p.steps == 4 && p.current == 1 && p.badges.len() == 2 && p.clickable));
+        assert!(
+            matches!(&sections[2], Section::Checklist(c) if c.items.len() == 3 && c.items[0].state == CheckState::Done && c.items[1].state == CheckState::Active && c.items[2].state == CheckState::Pending)
+        );
+        assert!(matches!(&sections[3], Section::Callout(c) if c.state == CalloutState::Working && c.clickable));
+        assert!(matches!(&sections[4], Section::Meters(m) if m[0].pending == Some(0.25)));
+        assert_eq!(custom.open("phases", now), Action::Open("https://research.example.com/ev".into()));
+        assert_eq!(custom.open("s2", now), Action::Open("https://research.example.com/s2".into()));
+        assert_eq!(custom.open("callout", now), Action::Open("https://research.example.com/doc".into()));
+
+        let paged = json!({
+            "kind": "widget",
+            "title": "Pipelines",
+            "parts": [["glyph", "chart"], ["title", "Live"]],
+            "pages": [
+                { "title": "Build", "phases": { "label": "Compiling", "steps": 3, "current": 1 } },
+                { "title": "Tasks", "checklist": { "items": [{ "key": "a", "label": "Lint", "state": "done" }] }, "callout": { "title": "Ready" } }
+            ]
+        });
+        let mut paged_island = island(paged, now);
+        assert!(matches!(&paged_island.sections(now)[0], Section::Phases(_)));
+        paged_island.turn(1, now);
+        assert!(matches!(&paged_island.sections(now)[0], Section::Checklist(_)));
+        assert!(matches!(&paged_island.sections(now)[1], Section::Callout(_)));
+    }
+
+    #[test]
+    fn phases_checklist_callout_and_pending_meter_refusals_use_plain_words() {
+        let base = |kind: &str, extra: Value| {
+            let mut body = json!({
+                "kind": kind,
+                "title": "Test",
+                "parts": [["glyph", "spark"], ["title", "OK"]]
+            });
+            body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            body
+        };
+        let too_many_badges: Vec<Value> = (0..11).map(|i| json!({ "label": format!("{i}") })).collect();
+        let too_many_check: Vec<Value> = (0..9).map(|i| json!({ "key": format!("k{i}"), "label": "Task" })).collect();
+        let cases = [
+            (base("activity", json!({ "phases": { "label": "Run", "steps": 1, "current": 0 } })), "2 to 8"),
+            (base("activity", json!({ "phases": { "label": "Run", "steps": 3, "current": 4 } })), "0 to 3"),
+            (base("activity", json!({ "phases": { "label": "Run", "steps": 3, "current": 1, "action": "Open" } })), "action needs open"),
+            (base("activity", json!({ "phases": { "label": "Run", "steps": 3, "current": 1, "badges": too_many_badges } })), "at most 10"),
+            (base("activity", json!({ "checklist": { "items": [] } })), "at least one item"),
+            (base("activity", json!({ "checklist": { "items": too_many_check } })), "at most 8"),
+            (base("widget", json!({ "checklist": { "items": [{ "key": "a", "label": "Fail", "state": "failed" }] } })), "always calm"),
+            (base("widget", json!({ "callout": { "title": "Work", "state": "working" } })), "always calm"),
+            (base("activity", json!({ "callout": { "eyebrow": "Only" } })), "give title or text"),
+            (base("widget", json!({ "meters": [{ "label": "Cap", "used": 0.7, "pending": 0.4, "value": "70%" }] })), "cannot exceed 1"),
+        ];
+        for (value, words) in cases {
+            let error = refusal(value);
+            assert!(error.contains(words), "expected \"{words}\" in: {error}");
+        }
     }
 }

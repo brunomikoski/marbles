@@ -224,8 +224,22 @@ fn preview_uptime_strip() -> Strip {
 
 fn preview_meters() -> Vec<Meter> {
     vec![
-        Meter { key: "preview-quota".into(), label: "API quota".into(), used: 0.42, value: "42%".into(), note: "resets 6h".into() },
-        Meter { key: "preview-budget".into(), label: "Storage".into(), used: 0.68, value: "68%".into(), note: "6.8 GB".into() },
+        Meter {
+            key: "preview-quota".into(),
+            label: "API quota".into(),
+            used: 0.42,
+            pending: None,
+            value: "42%".into(),
+            note: "resets 6h".into(),
+        },
+        Meter {
+            key: "preview-budget".into(),
+            label: "Storage".into(),
+            used: 0.68,
+            pending: None,
+            value: "68%".into(),
+            note: "6.8 GB".into(),
+        },
     ]
 }
 

@@ -85,7 +85,6 @@ impl Button {
 pub enum Part {
     Glyph(Glyph, Rgba),
     Usage(f32),
-    #[allow(dead_code)]
     Progress(f32),
     Title(String),
     Detail(String),
@@ -151,8 +150,77 @@ pub struct Meter {
     pub key: String,
     pub label: String,
     pub used: f32,
+    pub pending: Option<f32>,
     pub value: String,
     pub note: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct PhaseBadge {
+    pub label: String,
+    pub color: Option<Rgba>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Phases {
+    pub key: String,
+    pub label: String,
+    pub detail: String,
+    pub eta: String,
+    pub steps: u8,
+    pub current: u8,
+    pub progress: f32,
+    pub badges: Vec<PhaseBadge>,
+    pub action: String,
+    pub accent: Option<Rgba>,
+    pub clickable: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum CheckState {
+    #[default]
+    Pending,
+    Active,
+    Done,
+    Failed,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct CheckItem {
+    pub key: String,
+    pub label: String,
+    pub state: CheckState,
+    pub tag: String,
+    pub clickable: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Checklist {
+    pub heading: String,
+    pub detail: String,
+    pub items: Vec<CheckItem>,
+    pub accent: Option<Rgba>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum CalloutState {
+    #[default]
+    Calm,
+    Working,
+    Done,
+    Alert,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Callout {
+    pub key: String,
+    pub eyebrow: String,
+    pub title: String,
+    pub text: String,
+    pub badge: String,
+    pub state: CalloutState,
+    pub accent: Option<Rgba>,
+    pub clickable: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -369,6 +437,9 @@ pub enum Section {
     Weather(Box<WeatherCard>),
     Rows(Vec<Item>),
     Agenda(Vec<Slot>),
+    Phases(Box<Phases>),
+    Checklist(Box<Checklist>),
+    Callout(Box<Callout>),
     Bars(BarList),
     Strip(Box<Strip>),
     Tiles(Vec<Tile>),
@@ -386,6 +457,9 @@ impl Section {
             Section::Weather(_) => false,
             Section::Rows(items) => items.is_empty(),
             Section::Agenda(slots) => slots.is_empty(),
+            Section::Phases(phases) => phases.label.is_empty() && phases.steps == 0,
+            Section::Checklist(list) => list.items.is_empty(),
+            Section::Callout(callout) => callout.title.is_empty() && callout.text.is_empty(),
             Section::Bars(bars) => bars.rows.is_empty(),
             Section::Strip(strip) => strip.cells.is_empty(),
             Section::Tiles(tiles) => tiles.is_empty(),

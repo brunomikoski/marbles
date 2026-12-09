@@ -10,7 +10,7 @@ use crate::island::Island;
 use crate::presence;
 use crate::settings::{self, DOCK};
 use crate::spot::{self, Seat, Spot};
-use crate::status::{Ask, Glyph, Item, Part, Section, Tone};
+use crate::status::{Ask, CheckItem, CheckState, Glyph, Item, Part, Section, Tone};
 use crate::App;
 
 const ROWS_EACH: usize = 3;
@@ -162,6 +162,29 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
             }
             Section::Agenda(slots)
         }
+        Section::Phases(mut phases) => {
+            if !phases.key.is_empty() {
+                phases.key = own(&phases.key);
+            }
+            Section::Phases(phases)
+        }
+        Section::Checklist(mut list) => {
+            for item in &mut list.items {
+                if !item.key.is_empty() {
+                    item.key = own(&item.key);
+                }
+            }
+            if merged && list.items.len() > ROWS_EACH {
+                list.items = keep_checklist(&list.items, ROWS_EACH);
+            }
+            Section::Checklist(list)
+        }
+        Section::Callout(mut callout) => {
+            if !callout.key.is_empty() {
+                callout.key = own(&callout.key);
+            }
+            Section::Callout(callout)
+        }
         Section::Bars(mut bars) => {
             for row in &mut bars.rows {
                 if !row.key.is_empty() {
@@ -215,6 +238,26 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
             Section::Sample(sample)
         }
     }
+}
+
+fn keep_checklist(items: &[CheckItem], limit: usize) -> Vec<CheckItem> {
+    let mut ranked: Vec<(usize, u8)> = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let tier = match item.state {
+                CheckState::Failed => 0,
+                CheckState::Active => 1,
+                CheckState::Pending => 2,
+                CheckState::Done => 3,
+            };
+            (index, tier)
+        })
+        .collect();
+    ranked.sort_by_key(|&(index, tier)| (tier, index));
+    ranked.truncate(limit);
+    ranked.sort_by_key(|&(index, _)| index);
+    ranked.into_iter().map(|(index, _)| items[index].clone()).collect()
 }
 
 pub fn question(sections: &[Section], alert: bool) -> Option<(&Item, &Ask, usize)> {
@@ -816,5 +859,61 @@ mod tests {
         let old = json!({ "dock": { "groups": [["clocks", "markets"], ["calendar"]] } });
         assert_eq!(ids(&load(&old)), [vec!["claude"], vec!["clocks", "markets"]]);
         assert_eq!(ids(&load(&Value::Null)), [vec!["claude"]]);
+    }
+
+    #[test]
+    fn merged_checklist_prioritizes_failed_and_active_items_and_prefixes_section_keys() {
+        let item =
+            |key: &str, state: CheckState| CheckItem { key: key.into(), label: key.into(), state, tag: String::new(), clickable: true };
+        let list = crate::status::Checklist {
+            heading: "Plan".into(),
+            detail: "2/5".into(),
+            items: vec![
+                item("d1", CheckState::Done),
+                item("a1", CheckState::Active),
+                item("p1", CheckState::Pending),
+                item("f1", CheckState::Failed),
+                item("d2", CheckState::Done),
+            ],
+            accent: None,
+        };
+        let Section::Checklist(kept) = tidy(Section::Checklist(Box::new(list)), "ci", &[], true) else {
+            panic!("checklist stays checklist");
+        };
+        let kept_keys: Vec<&str> = kept.items.iter().map(|i| i.key.as_str()).collect();
+        assert_eq!(kept_keys, ["ci|a1", "ci|p1", "ci|f1"]);
+
+        let phases = crate::status::Phases {
+            key: "phases".into(),
+            label: "Build".into(),
+            detail: String::new(),
+            eta: String::new(),
+            steps: 3,
+            current: 1,
+            progress: 0.5,
+            badges: Vec::new(),
+            action: String::new(),
+            accent: None,
+            clickable: true,
+        };
+        let Section::Phases(p) = tidy(Section::Phases(Box::new(phases)), "ci", &[], true) else {
+            panic!("phases stay phases");
+        };
+        assert_eq!(p.key, "ci|phases");
+
+        let callout = crate::status::Callout {
+            key: "callout".into(),
+            eyebrow: String::new(),
+            title: "Report".into(),
+            text: String::new(),
+            badge: String::new(),
+            state: crate::status::CalloutState::Calm,
+            accent: None,
+            clickable: true,
+        };
+        let Section::Callout(c) = tidy(Section::Callout(Box::new(callout)), "ci", &[], true) else {
+            panic!("callout stays callout");
+        };
+        assert_eq!(c.key, "ci|callout");
     }
 }

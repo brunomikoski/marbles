@@ -3478,3 +3478,66 @@ fn the_claude_card_connects_claude_desktop_so_its_chats_can_make_marbles() {
     let _ = std::fs::remove_file(&backup);
     let _ = std::fs::remove_file(desktop.join("claude_desktop_config.json.bak-smartdock2"));
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn custom_phases_checklist_callout_and_pending_meters_render_and_update() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let make = |current: u8, progress: f64, sources: &str, used: f64, pending: f64| {
+        json!({
+            "kind": "activity",
+            "title": "Deep research",
+            "accent": "#30D158",
+            "parts": [["glyph", "spark"], ["progress", progress], ["title", "EV batteries"], ["detail", sources]],
+            "phases": {
+                "label": "Reading 12 pages",
+                "detail": sources,
+                "eta": "~4m left",
+                "steps": 4,
+                "current": current,
+                "progress": progress,
+                "badges": [{ "label": "V", "color": "#30D158" }, { "label": "A", "color": "#FF9F0A" }],
+                "action": "Open report",
+                "open": "https://research.example.com/ev"
+            },
+            "checklist": {
+                "heading": "Plan",
+                "detail": "1/3",
+                "items": [
+                    { "key": "s1", "label": "Search sources", "state": "done" },
+                    { "key": "s2", "label": "Compare yields", "state": "active", "tag": sources }
+                ]
+            },
+            "callout": {
+                "eyebrow": "Writing artifact",
+                "title": "EV Battery Report",
+                "text": "Drafting findings.",
+                "state": "working"
+            },
+            "meters": [
+                { "label": "Tokens", "used": used, "pending": pending, "value": "65%", "note": "active" }
+            ]
+        })
+    };
+    let run = dock.send("island/research", make(1, 0.4, "16 sources", 0.4, 0.25));
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.wait_for("research marble on taskbar", |s| shown(s, "island/research"));
+    dock.run(&["card", "open", "island/research"]);
+
+    let open = dock.wait_for("phases, checklist, callout and meters", |s| {
+        s["card"]["open"] == true && s["sections"].as_array().is_some_and(|a| a.len() >= 5)
+    });
+    assert_eq!(open["sections"][1]["phases"]["detail"], "16 sources", "{open}");
+    assert_eq!(open["sections"][2]["checklist"]["items"][1]["state"], "active", "{open}");
+    assert_eq!(open["sections"][3]["callout"]["state"], "working", "{open}");
+    assert_eq!(open["sections"][4]["meters"][0]["pending"], 0.25, "{open}");
+
+    let run = dock.send("island/research", make(2, 0.85, "31 sources", 0.55, 0.15));
+    assert_eq!(run.code, 0, "{}", run.err);
+    let updated = dock.wait_for("live phases and pending meter update", |s| {
+        s["sections"][1]["phases"]["detail"] == "31 sources" && s["sections"][4]["meters"][0]["pending"] == 0.15
+    });
+    assert_eq!(updated["sections"][1]["phases"]["current"], 2, "{updated}");
+    dock.run(&["card", "close"]);
+}

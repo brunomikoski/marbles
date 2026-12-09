@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use crate::inbox;
 use crate::integrations::agent::{Agents, Tool, BACKGROUND, CONNECT, CONNECT_CHAT, DISCONNECT, DISCONNECT_CHAT, WAITING};
 use crate::integrations::{antigravity, claude, codex, connected};
-use crate::status::{Action, Integration, Item, Part, Section, Tone};
+use crate::status::{Action, CheckState, Integration, Item, Part, Section, Tone};
 
 const QUESTION: &str = "Ship tonight?";
 const PLATFORMS: &str = "Which platforms?";
@@ -134,6 +134,15 @@ fn follows_the_plan<S: Script>() -> Option<()> {
     run.go(Move::Begin)?;
     run.go(Move::Plan)?;
     assert_eq!(run.shown().activity.as_deref(), Some("2/3 \u{b7} Write the fix"), "{}", S::T::TITLE);
+    let sections = run.island.sections(run.now);
+    let checklist = sections.iter().find_map(|section| match section {
+        Section::Checklist(list) => Some(list),
+        _ => None,
+    });
+    let list = checklist.unwrap_or_else(|| panic!("{}: plan should show a checklist section", S::T::TITLE));
+    assert_eq!(list.detail, "1/3", "{}", S::T::TITLE);
+    let states: Vec<CheckState> = list.items.iter().map(|item| item.state).collect();
+    assert_eq!(states, [CheckState::Done, CheckState::Active, CheckState::Pending], "{}", S::T::TITLE);
     Some(())
 }
 

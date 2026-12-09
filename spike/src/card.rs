@@ -1,15 +1,18 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use windows::core::{h, Interface, Result};
+use windows::core::{h, IInspectable, Interface, Result};
+use windows::Foundation::TypedEventHandler;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    AnimationIterationBehavior, CompositionColorBrush, CompositionObject, CompositionRoundedRectangleGeometry, CompositionSpriteShape,
-    CompositionStrokeCap, Compositor, ContainerVisual, InsetClip, ShapeVisual, SpriteVisual,
+    AnimationIterationBehavior, CompositionBatchCompletedEventArgs, CompositionBatchTypes, CompositionColorBrush, CompositionMappingMode,
+    CompositionObject, CompositionRoundedRectangleGeometry, CompositionSpriteShape, CompositionStrokeCap, Compositor, ContainerVisual,
+    InsetClip, ShapeVisual, SpriteVisual,
 };
 use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
@@ -19,10 +22,10 @@ use crate::glass::{argb, color, ms, Motion, Shared};
 use crate::icon::Icon;
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{
-    Ask, BarList, Cell, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome, Pager, Part, Player, Sample, Section, SeriesStyle, Sky,
-    Slot, Strip, Tile, Timeline, Tone, WeatherCard, AGENDA_WINDOW,
+    Ask, BarList, Callout, CalloutState, Cell, CheckState, Checklist, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome, Pager,
+    Part, Phases, Player, Sample, Section, SeriesStyle, Sky, Slot, Strip, Tile, Timeline, Tone, WeatherCard, AGENDA_WINDOW,
 };
-use crate::tally::{self, Digits};
+use crate::tally::{self, Digits, Odometer, Run};
 use crate::weather_art;
 use crate::zone;
 
@@ -97,6 +100,29 @@ const BAR_ROW_GAP: f32 = 8.0;
 const BAR_TRACK_H: f32 = 4.0;
 const BAR_TRACK_GAP: f32 = 4.0;
 const BAR_COL_GAP: f32 = 10.0;
+const ODO_ROLL_MS: u32 = 420;
+const ODO_STAGGER_MS: u32 = 18;
+const SHIMMER_MS: u32 = 2200;
+const PHASE_BADGE_D: f32 = 20.0;
+const PHASE_BADGE_STEP: f32 = 15.0;
+const PHASE_ROW_GAP: f32 = 7.0;
+const PHASE_ACTION_H: f32 = 20.0;
+const PHASE_ACTION_PAD: f32 = 8.0;
+const RIPPLE_MS: u32 = 420;
+const CHECKLIST_ROW_H: f32 = 24.0;
+const CHECKLIST_ICON: f32 = 12.0;
+const CHECKLIST_TAG_H: f32 = 18.0;
+const CHECKLIST_TAG_PAD: f32 = 7.0;
+const CALLOUT_ACCENT_W: f32 = 2.5;
+const CALLOUT_BAR_INSET: f32 = 10.0;
+const CALLOUT_PAD_Y: f32 = 10.0;
+const CALLOUT_PAD_X: f32 = 18.0;
+const CALLOUT_GAP: f32 = 4.0;
+const CALLOUT_EMBLEM: f32 = 16.0;
+const EQ_BARS: usize = 5;
+const EQ_BAR_W: f32 = 2.0;
+const EQ_BAR_GAP: f32 = 2.0;
+const EQ_BAR_H: f32 = 12.0;
 const SAMPLE_INSET: f32 = 10.0;
 const SAMPLE_BADGE_H: f32 = 18.0;
 const SAMPLE_BADGE_PAD: f32 = 8.0;
@@ -407,6 +433,7 @@ struct Planned {
     badge: Option<draw::Line>,
     key: Option<String>,
     ask: Option<Ask>,
+    busy: bool,
 }
 
 struct PlannedHero {
@@ -503,6 +530,52 @@ struct PlannedMeter {
     value: Figure,
     note: Figure,
     used: f32,
+    pending: Option<f32>,
+}
+
+struct PlannedPhaseBadge {
+    chip: draw::Line,
+    ripple_color: Rgba,
+}
+
+struct PlannedPhases {
+    key: String,
+    label: draw::Line,
+    detail: Option<Figure>,
+    eta: Option<draw::Line>,
+    steps: u8,
+    current: u8,
+    progress: f32,
+    badges: Vec<PlannedPhaseBadge>,
+    action: Option<draw::Line>,
+    accent: Option<Rgba>,
+    clickable: bool,
+}
+
+struct PlannedCheckItem {
+    key: String,
+    label: draw::Line,
+    state: CheckState,
+    tag: Option<draw::Line>,
+    clickable: bool,
+}
+
+struct PlannedChecklist {
+    heading: Option<draw::Line>,
+    detail: Option<Figure>,
+    items: Vec<PlannedCheckItem>,
+    accent: Option<Rgba>,
+}
+
+struct PlannedCallout {
+    key: String,
+    eyebrow: Option<draw::Line>,
+    title: Option<draw::Line>,
+    text: Option<draw::Line>,
+    badge: Option<draw::Line>,
+    state: CalloutState,
+    accent: Option<Rgba>,
+    clickable: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -522,6 +595,15 @@ impl Face {
             Face::Bold => painter.line(&[draw::Item::Text { text, bold: true, color }], height),
         }
     }
+
+    fn style(self) -> draw::Style {
+        match self {
+            Face::HeroBig => draw::Style::HeroBig,
+            Face::Big => draw::Style::Big,
+            Face::Small => draw::Style::Small,
+            Face::Bold => draw::Style::Bold,
+        }
+    }
 }
 
 struct Figure {
@@ -531,18 +613,15 @@ struct Figure {
     face: Face,
     color: Rgba,
     used: Option<f32>,
+    pending: Option<f32>,
 }
 
 struct Counter {
     key: String,
     shown: String,
     rolling: Option<(Digits, Instant)>,
-    face: Face,
-    color: Rgba,
-    height: f32,
-    at: Vector2,
-    holder: ContainerVisual,
     used: Option<f32>,
+    pending: Option<f32>,
 }
 
 struct PlannedNote {
@@ -655,6 +734,9 @@ enum Block {
     Weather(Box<PlannedWeather>),
     Rows(Vec<Planned>),
     Agenda(Box<PlannedAgenda>),
+    Phases(Box<PlannedPhases>),
+    Checklist(Box<PlannedChecklist>),
+    Callout(Box<PlannedCallout>),
     Bars(PlannedBarList),
     Strip(Box<PlannedStrip>),
     Tiles(Vec<PlannedTile>),
@@ -663,6 +745,18 @@ enum Block {
     Player(Box<PlannedPlayer>),
     Compose(Box<PlannedCompose>),
     Sample(Box<PlannedSample>),
+}
+
+struct RenderState<'a> {
+    spots: &'a mut Vec<Spot>,
+    buttons: &'a mut Vec<Button>,
+    clock: &'a mut Option<Clock>,
+    field: &'a mut Option<Field>,
+    counters: &'a mut Vec<Counter>,
+    sparks: &'a mut Vec<(String, Vec<f32>)>,
+    phases: &'a mut Vec<(String, u8, f32)>,
+    badges: &'a mut Vec<(String, usize)>,
+    roll_active: &'a Arc<AtomicBool>,
 }
 
 pub struct Card {
@@ -684,6 +778,9 @@ pub struct Card {
     clock: Option<Clock>,
     counters: Vec<Counter>,
     sparks: Vec<(String, Vec<f32>)>,
+    prev_phases: Vec<(String, u8, f32)>,
+    prev_badges: Vec<(String, usize)>,
+    roll_active: Arc<AtomicBool>,
     held: Option<Held>,
     art: RefCell<KnownArt>,
     lanes: RefCell<Vec<Unroll>>,
@@ -724,6 +821,9 @@ impl Card {
             clock: None,
             counters: Vec::new(),
             sparks: Vec::new(),
+            prev_phases: Vec::new(),
+            prev_badges: Vec::new(),
+            roll_active: Arc::new(AtomicBool::new(true)),
             held: None,
             art: RefCell::new(None),
             lanes: RefCell::new(Vec::new()),
@@ -774,6 +874,10 @@ impl Card {
         self.clock = None;
         self.counters.clear();
         self.sparks.clear();
+        self.prev_phases.clear();
+        self.prev_badges.clear();
+        self.roll_active.store(false, Ordering::Release);
+        self.roll_active = Arc::new(AtomicBool::new(true));
         self.held = None;
         self.art.replace(None);
         self.lanes.borrow_mut().clear();
@@ -813,6 +917,10 @@ impl Card {
         self.clock = None;
         self.counters.clear();
         self.sparks.clear();
+        self.prev_phases.clear();
+        self.prev_badges.clear();
+        self.roll_active.store(false, Ordering::Release);
+        self.roll_active = Arc::new(AtomicBool::new(true));
         self.lanes.borrow_mut().clear();
         self.held = None;
         self.hot = None;
@@ -853,6 +961,9 @@ impl Card {
         let mut field = None;
         let mut counters = Vec::new();
         let mut sparks = Vec::new();
+        let mut phases = Vec::new();
+        let mut badges = Vec::new();
+        let roll_active = Arc::new(AtomicBool::new(true));
         let size = match (&content.asked, &content.noted) {
             (Some(asked), _) => {
                 let (size, made) = self.question(&sheet, asked, content.floor, &mut spots, &mut buttons)?;
@@ -861,13 +972,28 @@ impl Card {
             }
             (None, Some(noted)) => self.notice(&sheet, noted, content.floor, &mut spots)?,
             (None, None) => {
-                self.list(&sheet, &content, slide, &mut spots, &mut buttons, &mut gear, &mut clock, &mut field, &mut counters, &mut sparks)?
+                let mut state = RenderState {
+                    spots: &mut spots,
+                    buttons: &mut buttons,
+                    clock: &mut clock,
+                    field: &mut field,
+                    counters: &mut counters,
+                    sparks: &mut sparks,
+                    phases: &mut phases,
+                    badges: &mut badges,
+                    roll_active: &roll_active,
+                };
+                self.list(&sheet, &content, slide, &mut gear, &mut state)?
             }
         };
         self.install(sheet, spots, buttons, gear, chip, size)?;
+        self.roll_active.store(false, Ordering::Release);
+        self.roll_active = roll_active;
         self.clock = clock;
         self.counters = counters;
         self.sparks = sparks;
+        self.prev_phases = phases;
+        self.prev_badges = badges;
         self.landed |= delivered(Some(&content)) && !delivered(self.content.as_ref());
         self.content = Some(content);
         self.field = field;
@@ -1045,19 +1171,13 @@ impl Card {
         self.content.as_ref().is_some_and(|content| content.asked.is_none() && content.noted.is_some())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn list(
         &self,
         sheet: &ContainerVisual,
         content: &Content,
         slide: Option<i32>,
-        spots: &mut Vec<Spot>,
-        buttons: &mut Vec<Button>,
         gear: &mut Option<GearSpot>,
-        clock: &mut Option<Clock>,
-        field: &mut Option<Field>,
-        counters: &mut Vec<Counter>,
-        sparks: &mut Vec<(String, Vec<f32>)>,
+        state: &mut RenderState<'_>,
     ) -> Result<Vector2> {
         let s = self.scale;
         let line_h = self.painter.line_height();
@@ -1111,7 +1231,7 @@ impl Card {
         sheet.Children()?.InsertAtTop(&body)?;
         let mut y = head_h + (SPACE * s).round();
         if let Some(nav) = nav {
-            y = self.nav(sheet, &body, nav, y, width, spots)?;
+            y = self.nav(sheet, &body, nav, y, width, state.spots)?;
         }
         for (at, block) in blocks.into_iter().enumerate() {
             if at > 0 {
@@ -1119,7 +1239,7 @@ impl Card {
                 self.rule(&body, pad, y + gap, width - pad * 2.0)?;
                 y += gap * 2.0 + hair;
             }
-            y = self.render_block(&body, block, y, width, spots, buttons, clock, field, counters, sparks)?;
+            y = self.render_block(&body, block, y, width, state)?;
         }
         if let Some(from) = slide {
             let target: CompositionObject = body.cast()?;
@@ -1131,50 +1251,27 @@ impl Card {
         Ok(Vector2::new(width, (y + (FOOT * s).round()).ceil()))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn render_block(
-        &self,
-        body: &ContainerVisual,
-        block: Block,
-        y: f32,
-        width: f32,
-        spots: &mut Vec<Spot>,
-        buttons: &mut Vec<Button>,
-        clock: &mut Option<Clock>,
-        field: &mut Option<Field>,
-        counters: &mut Vec<Counter>,
-        sparks: &mut Vec<(String, Vec<f32>)>,
-    ) -> Result<f32> {
+    fn render_block(&self, body: &ContainerVisual, block: Block, y: f32, width: f32, state: &mut RenderState<'_>) -> Result<f32> {
         match block {
-            Block::Hero(planned) => self.hero(body, *planned, y, width, spots, counters, sparks),
-            Block::Weather(planned) => self.weather(body, *planned, y, width, spots, counters),
-            Block::Rows(rows) => self.rows(body, rows, y, width, spots, buttons),
-            Block::Agenda(agenda) => self.agenda(body, *agenda, y, width, spots),
-            Block::Bars(planned) => self.bars(body, planned, y, width, spots, counters),
-            Block::Strip(planned) => self.strip(body, *planned, y, width, spots),
-            Block::Tiles(tiles) => self.tiles(body, tiles, y, width, spots, counters),
-            Block::Notes(notes, dot) => self.notes(body, notes, &dot, y, width, spots),
-            Block::Meters(meters) => self.meters(body, meters, y, width, counters),
-            Block::Player(player) => self.player(body, *player, y, width, spots, buttons, clock),
-            Block::Compose(planned) => self.compose(body, *planned, y, width, spots, buttons, field),
-            Block::Sample(planned) => self.sample(body, *planned, y, width, spots, buttons, clock, field, counters, sparks),
+            Block::Hero(planned) => self.hero(body, *planned, y, width, state.spots, state.counters, state.sparks, state.roll_active),
+            Block::Weather(planned) => self.weather(body, *planned, y, width, state.spots, state.counters, state.roll_active),
+            Block::Rows(rows) => self.rows(body, rows, y, width, state.spots, state.buttons),
+            Block::Agenda(agenda) => self.agenda(body, *agenda, y, width, state.spots),
+            Block::Phases(planned) => self.phases(body, *planned, y, width, state),
+            Block::Checklist(planned) => self.checklist(body, *planned, y, width, state),
+            Block::Callout(planned) => self.callout(body, *planned, y, width, state.spots),
+            Block::Bars(planned) => self.bars(body, planned, y, width, state.spots, state.counters, state.roll_active),
+            Block::Strip(planned) => self.strip(body, *planned, y, width, state.spots),
+            Block::Tiles(tiles) => self.tiles(body, tiles, y, width, state),
+            Block::Notes(notes, dot) => self.notes(body, notes, &dot, y, width, state.spots),
+            Block::Meters(meters) => self.meters(body, meters, y, width, state.counters, state.roll_active),
+            Block::Player(player) => self.player(body, *player, y, width, state.spots, state.buttons, state.clock),
+            Block::Compose(planned) => self.compose(body, *planned, y, width, state.spots, state.buttons, state.field),
+            Block::Sample(planned) => self.sample(body, *planned, y, width, state),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn sample(
-        &self,
-        body: &ContainerVisual,
-        sample: PlannedSample,
-        top: f32,
-        width: f32,
-        spots: &mut Vec<Spot>,
-        buttons: &mut Vec<Button>,
-        clock: &mut Option<Clock>,
-        field: &mut Option<Field>,
-        counters: &mut Vec<Counter>,
-        sparks: &mut Vec<(String, Vec<f32>)>,
-    ) -> Result<f32> {
+    fn sample(&self, body: &ContainerVisual, sample: PlannedSample, top: f32, width: f32, state: &mut RenderState<'_>) -> Result<f32> {
         let s = self.scale;
         let p = self.palette;
         let pad = (PAD * s).round();
@@ -1240,11 +1337,22 @@ impl Card {
                 iy += gap * 2.0 + hair;
             }
             let mut nested_spots = Vec::new();
-            iy = self.render_block(&content, block, iy, inner_w, &mut nested_spots, buttons, clock, field, counters, sparks)?;
+            let mut nested_state = RenderState {
+                spots: &mut nested_spots,
+                buttons: state.buttons,
+                clock: state.clock,
+                field: state.field,
+                counters: state.counters,
+                sparks: state.sparks,
+                phases: state.phases,
+                badges: state.badges,
+                roll_active: state.roll_active,
+            };
+            iy = self.render_block(&content, block, iy, inner_w, &mut nested_state)?;
             for mut spot in nested_spots {
                 spot.left += frame_x;
                 spot.top += frame_y;
-                spots.push(spot);
+                state.spots.push(spot);
             }
         }
         iy += pad_y;
@@ -1631,7 +1739,28 @@ impl Card {
         let text = elapsed(clock.timeline.at(now, clock.playing));
         let mut drawn = Ok(());
         if text != clock.text {
-            drawn = self.draw_elapsed(&clock.holder, &text, clock.left, clock.top);
+            let height = (TIME_H * self.scale).ceil();
+            let line = self.painter.line(&[draw::Item::Small(text.clone(), self.palette.ink2)], height)?;
+            if self.open && !self.quiet {
+                if let Some(odo) = Odometer::between(&clock.text, &text) {
+                    clock.holder.Children()?.RemoveAll()?;
+                    drawn = self.roll_text(
+                        &clock.holder,
+                        draw::Style::Small,
+                        &odo,
+                        self.palette.ink2,
+                        height,
+                        clock.left,
+                        clock.top,
+                        line,
+                        &self.roll_active,
+                    );
+                } else {
+                    drawn = self.draw_elapsed(&clock.holder, &text, clock.left, clock.top);
+                }
+            } else {
+                drawn = self.draw_elapsed(&clock.holder, &text, clock.left, clock.top);
+            }
             clock.text = text;
         }
         self.clock = Some(clock);
@@ -1651,9 +1780,7 @@ impl Card {
     }
 
     pub fn roll(&mut self, now: Instant) -> Result<()> {
-        let mut counters = std::mem::take(&mut self.counters);
-        let mut drawn = Ok(());
-        for counter in &mut counters {
+        for counter in &mut self.counters {
             let Some((digits, start)) = &counter.rolling else {
                 continue;
             };
@@ -1665,14 +1792,9 @@ impl Card {
             if progress >= 1.0 {
                 counter.rolling = None;
             }
-            if text == counter.shown {
-                continue;
-            }
             counter.shown = text;
-            drawn = drawn.and(self.draw_figure(counter));
         }
-        self.counters = counters;
-        drawn
+        Ok(())
     }
 
     fn shown(&self, key: &str) -> Option<&Counter> {
@@ -1682,37 +1804,175 @@ impl Card {
         self.counters.iter().find(|counter| counter.key == key)
     }
 
-    fn figure(&self, sheet: &ContainerVisual, figure: Figure, at: Vector2, counters: &mut Vec<Counter>) -> Result<()> {
+    fn figure(
+        &self,
+        sheet: &ContainerVisual,
+        figure: Figure,
+        at: Vector2,
+        counters: &mut Vec<Counter>,
+        roll_active: &Arc<AtomicBool>,
+    ) -> Result<()> {
         let holder = self.comp.CreateContainerVisual()?;
         sheet.Children()?.InsertAtTop(&holder)?;
-        let rolling = self.shown(&figure.key).and_then(|old| Digits::between(&old.shown, &figure.text));
-        let mut counter = Counter {
-            key: figure.key,
-            shown: figure.text,
-            rolling: None,
-            face: figure.face,
-            color: figure.color,
-            height: figure.line.height,
-            at,
-            holder,
-            used: figure.used,
-        };
-        match rolling {
-            None => self.put(&counter.holder, &figure.line, at.X, at.Y)?,
-            Some(digits) => {
-                counter.shown = digits.at(0.0);
-                counter.rolling = Some((digits, Instant::now()));
-                self.draw_figure(&counter)?;
+        let old_shown = self.shown(&figure.key).map(|old| old.shown.clone());
+        let rolling = old_shown.as_deref().and_then(|old| Digits::between(old, &figure.text));
+        let odo = (!self.quiet).then(|| old_shown.as_deref().and_then(|old| Odometer::between(old, &figure.text))).flatten();
+        let mut counter =
+            Counter { key: figure.key, shown: figure.text.clone(), rolling: None, used: figure.used, pending: figure.pending };
+        if let Some(digits) = rolling {
+            counter.shown = digits.at(0.0);
+            counter.rolling = Some((digits, Instant::now()));
+        }
+        match odo {
+            Some(odo) => {
+                self.roll_text(&holder, figure.face.style(), &odo, figure.color, figure.line.height, at.X, at.Y, figure.line, roll_active)?
             }
+            None => self.put(&holder, &figure.line, at.X, at.Y)?,
         }
         counters.push(counter);
         Ok(())
     }
 
-    fn draw_figure(&self, counter: &Counter) -> Result<()> {
-        counter.holder.Children()?.RemoveAll()?;
-        let line = counter.face.line(&self.painter, counter.shown.clone(), counter.color, counter.height)?;
-        self.put(&counter.holder, &line, counter.at.X, counter.at.Y)
+    #[allow(clippy::too_many_arguments)]
+    fn roll_text(
+        &self,
+        holder: &ContainerVisual,
+        style: draw::Style,
+        odo: &Odometer,
+        color: Rgba,
+        height: f32,
+        at_x: f32,
+        at_y: f32,
+        final_line: draw::Line,
+        active: &Arc<AtomicBool>,
+    ) -> Result<()> {
+        let roll_total = odo.runs().iter().filter(|r| matches!(r, Run::Roll { .. })).count();
+        let mut roll_idx = 0usize;
+        let mut x = at_x;
+        let batch = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
+        for run in odo.runs() {
+            match run {
+                Run::Static(text) => {
+                    let line = self.painter.text_run(style, text, color, height)?;
+                    self.put(holder, &line, x, at_y)?;
+                    x += line.width;
+                }
+                Run::Roll { wheels, up } => {
+                    let chars: Vec<char> = if *up { wheels.clone() } else { wheels.iter().copied().rev().collect() };
+                    let strip = self.painter.digit_strip(style, &chars, color, height)?;
+                    let clip_box = self.comp.CreateContainerVisual()?;
+                    clip_box.SetSize(Vector2::new(strip.width, strip.height))?;
+                    clip_box.SetOffset(Vector3::new(x.round(), at_y.round(), 0.0))?;
+                    clip_box.SetClip(&self.comp.CreateInsetClip()?)?;
+                    holder.Children()?.InsertAtTop(&clip_box)?;
+
+                    let sprite = self.comp.CreateSpriteVisual()?;
+                    let brush = self.comp.CreateSurfaceBrushWithSurface(&strip.surface)?;
+                    brush.SetSnapToPixels(true)?;
+                    sprite.SetBrush(&brush)?;
+                    sprite.SetSize(Vector2::new(strip.width, strip.height * chars.len() as f32))?;
+                    let last_y = -((chars.len().saturating_sub(1)) as f32 * strip.height);
+                    let (start_y, end_y) = if *up { (0.0, last_y) } else { (last_y, 0.0) };
+                    sprite.SetOffset(Vector3::new(0.0, start_y, 0.0))?;
+                    clip_box.Children()?.InsertAtTop(&sprite)?;
+
+                    let delay = roll_total.saturating_sub(1 + roll_idx) as u32 * ODO_STAGGER_MS;
+                    roll_idx += 1;
+                    let anim = self.comp.CreateScalarKeyFrameAnimation()?;
+                    anim.InsertKeyFrame(0.0, start_y)?;
+                    anim.InsertKeyFrameWithEasingFunction(1.0, end_y, &self.motion.ease)?;
+                    anim.SetDuration(ms(ODO_ROLL_MS))?;
+                    anim.SetDelayTime(ms(delay))?;
+                    sprite.StartAnimation(h!("Offset.Y"), &anim)?;
+                    x += strip.width;
+                }
+            }
+        }
+        batch.End()?;
+        let comp = self.comp.clone();
+        let holder = holder.clone();
+        let active = active.clone();
+        batch.Completed(&TypedEventHandler::<IInspectable, CompositionBatchCompletedEventArgs>::new(move |_, _| {
+            if !active.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let _ = holder.Children().and_then(|c| c.RemoveAll());
+            let Ok(sprite) = comp.CreateSpriteVisual() else {
+                return Ok(());
+            };
+            if let Ok(brush) = comp.CreateSurfaceBrushWithSurface(&final_line.surface) {
+                let _ = brush.SetSnapToPixels(true);
+                let _ = sprite.SetBrush(&brush);
+            }
+            let _ = sprite.SetSize(Vector2::new(final_line.width, final_line.height));
+            let _ = sprite.SetOffset(Vector3::new(at_x.round(), at_y.round(), 0.0));
+            let _ = holder.Children().and_then(|c| c.InsertAtTop(&sprite));
+            Ok(())
+        }))?;
+        Ok(())
+    }
+
+    fn shimmer(&self, parent: &ContainerVisual, line: &draw::Line, x: f32, y: f32, base: Rgba, peak: Rgba) -> Result<()> {
+        if self.quiet {
+            return self.put(parent, line, x, y);
+        }
+        let mask_brush = self.comp.CreateSurfaceBrushWithSurface(&line.surface)?;
+        mask_brush.SetSnapToPixels(true)?;
+        let band = (line.width * 0.45).max(36.0 * self.scale);
+        let grad = self.comp.CreateLinearGradientBrush()?;
+        grad.SetMappingMode(CompositionMappingMode::Absolute)?;
+        grad.SetStartPoint(Vector2::new(0.0, 0.0))?;
+        grad.SetEndPoint(Vector2::new(band, 0.0))?;
+        let stops = grad.ColorStops()?;
+        stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(0.0, color(base))?)?;
+        stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(0.5, color(peak))?)?;
+        stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(1.0, color(base))?)?;
+        let mask = self.comp.CreateMaskBrush()?;
+        mask.SetSource(&grad)?;
+        mask.SetMask(&mask_brush)?;
+        let sprite = self.comp.CreateSpriteVisual()?;
+        sprite.SetBrush(&mask)?;
+        sprite.SetSize(Vector2::new(line.width, line.height))?;
+        sprite.SetOffset(Vector3::new(x.round(), y.round(), 0.0))?;
+        parent.Children()?.InsertAtTop(&sprite)?;
+
+        let sweep = self.comp.CreateVector2KeyFrameAnimation()?;
+        let linear = self.comp.CreateLinearEasingFunction()?;
+        sweep.InsertKeyFrame(0.0, Vector2::new(-band, 0.0))?;
+        sweep.InsertKeyFrameWithEasingFunction(0.65, Vector2::new(line.width, 0.0), &linear)?;
+        sweep.InsertKeyFrame(1.0, Vector2::new(line.width, 0.0))?;
+        sweep.SetDuration(ms(SHIMMER_MS))?;
+        sweep.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        grad.StartAnimation(h!("Offset"), &sweep)
+    }
+
+    fn micro_arc(&self, parent: &ContainerVisual, at: Vector2, diameter: f32, ink: Rgba) -> Result<()> {
+        let thick = (1.5 * self.scale).max(1.0);
+        let r = (diameter / 2.0 - thick / 2.0).max(1.0);
+        let geometry = self.comp.CreateEllipseGeometry()?;
+        geometry.SetCenter(Vector2::new(diameter / 2.0, diameter / 2.0))?;
+        geometry.SetRadius(Vector2::new(r, r))?;
+        geometry.SetTrimStart(0.0)?;
+        geometry.SetTrimEnd(0.62)?;
+        let shape = self.comp.CreateSpriteShapeWithGeometry(&geometry)?;
+        shape.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(color(ink))?)?;
+        shape.SetStrokeThickness(thick)?;
+        shape.SetStrokeStartCap(CompositionStrokeCap::Round)?;
+        shape.SetStrokeEndCap(CompositionStrokeCap::Round)?;
+        let visual = self.comp.CreateShapeVisual()?;
+        visual.SetSize(Vector2::new(diameter, diameter))?;
+        visual.SetOffset(Vector3::new(at.X.round(), at.Y.round(), 0.0))?;
+        visual.Shapes()?.Append(&shape)?;
+        parent.Children()?.InsertAtTop(&visual)?;
+        if self.quiet {
+            return Ok(());
+        }
+        let turn = self.comp.CreateScalarKeyFrameAnimation()?;
+        turn.InsertKeyFrame(0.0, 0.0)?;
+        turn.InsertKeyFrameWithEasingFunction(1.0, 1.0, &self.comp.CreateLinearEasingFunction()?)?;
+        turn.SetDuration(ms(1100))?;
+        turn.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        geometry.StartAnimation(h!("TrimOffset"), &turn)
     }
 
     fn grow(&self, bar: &ShapeVisual, from: f32, to: f32) -> Result<()> {
@@ -1750,7 +2010,7 @@ impl Card {
 
     fn plan_figure(&self, key: String, text: String, face: Face, color: Rgba, height: f32) -> Result<Figure> {
         let line = face.line(&self.painter, text.clone(), color, height)?;
-        Ok(Figure { key, text, line, face, color, used: None })
+        Ok(Figure { key, text, line, face, color, used: None, pending: None })
     }
 
     fn draw_elapsed(&self, holder: &ContainerVisual, text: &str, left: f32, top: f32) -> Result<()> {
@@ -1840,6 +2100,61 @@ impl Card {
                 let chips = agenda.days.iter().map(chip).sum::<f32>();
                 width.max(pad * 2.0 + chips.min((DAY_CHIPS_WIDTH * s).round()))
             }
+            Block::Phases(phases) => {
+                let col_gap = (BAR_COL_GAP * s).round();
+                let check_w = if phases.current >= phases.steps { (CHECKLIST_ICON * s).round() + (TEXT_GAP * s).round() } else { 0.0 };
+                let right_w = match (&phases.detail, &phases.eta) {
+                    (Some(d), Some(e)) => d.line.width + (TEXT_GAP * s).round() + e.width,
+                    (Some(d), None) => d.line.width,
+                    (None, Some(e)) => e.width,
+                    (None, None) => 0.0,
+                };
+                let head_w = check_w + phases.label.width + if right_w > 0.0 { col_gap + right_w } else { 0.0 };
+                let badge_w = if phases.badges.is_empty() {
+                    0.0
+                } else {
+                    (PHASE_BADGE_D * s).round() + (phases.badges.len().saturating_sub(1) as f32) * (PHASE_BADGE_STEP * s).round()
+                };
+                let action_w = phases.action.as_ref().map_or(0.0, |a| a.width + (PHASE_ACTION_PAD * s).round() * 2.0);
+                let mid_gap = if badge_w > 0.0 && action_w > 0.0 { col_gap } else { 0.0 };
+                let mid_w = badge_w + mid_gap + action_w;
+                (pad * 2.0 + head_w.max(mid_w)).max((MIN_WIDTH * s).round())
+            }
+            Block::Checklist(list) => {
+                let col_gap = (BAR_COL_GAP * s).round();
+                let head_w = match (&list.heading, &list.detail) {
+                    (Some(h), Some(d)) => h.width + col_gap + d.line.width,
+                    (Some(h), None) => h.width,
+                    (None, Some(d)) => d.line.width,
+                    (None, None) => 0.0,
+                };
+                let icon_w = (CHECKLIST_ICON * s).round() + (TEXT_GAP * s).round();
+                let row_w = list
+                    .items
+                    .iter()
+                    .map(|item| {
+                        let tag_w = item.tag.as_ref().map_or(0.0, |t| col_gap + t.width + (CHECKLIST_TAG_PAD * s).round() * 2.0);
+                        icon_w + item.label.width + tag_w
+                    })
+                    .fold(0.0, f32::max);
+                (pad * 2.0 + head_w.max(row_w)).max((MIN_WIDTH * s).round())
+            }
+            Block::Callout(callout) => {
+                let inset = (INSET * s).round();
+                let bar_off =
+                    (CALLOUT_BAR_INSET * s).round() + (CALLOUT_ACCENT_W * s).round().max(2.0) + (TEXT_GAP * s).round() + (2.0 * s).round();
+                let right_pad = (CALLOUT_PAD_X * s).round();
+                let eyebrow_w = callout.eyebrow.as_ref().map_or(0.0, |e| e.width);
+                let badge_w = match &callout.badge {
+                    Some(b) => (TEXT_GAP * s).round() + b.width + (CHIP_PAD * s).round() * 2.0,
+                    None if callout.state != CalloutState::Calm => (TEXT_GAP * s).round() + (CALLOUT_EMBLEM * s).round(),
+                    None => 0.0,
+                };
+                let top_w = eyebrow_w + badge_w;
+                let title_w = callout.title.as_ref().map_or(0.0, |t| t.width);
+                let text_w = callout.text.as_ref().map_or(0.0, |t| t.width);
+                (inset * 2.0 + bar_off + right_pad + top_w.max(title_w).max(text_w)).max((MIN_WIDTH * s).round())
+            }
             Block::Bars(bars) => {
                 let col_gap = (BAR_COL_GAP * s).round();
                 let label_w = bars.rows.iter().map(|row| row.label.width).fold(0.0, f32::max);
@@ -1887,7 +2202,12 @@ impl Card {
             }
             Block::Compose(_) => (COMPOSE_WIDTH * s).round(),
             Block::Player(player) => {
-                let text = player.title.width.max(player.artist.width);
+                let eq_extra = if (player.player.playing || player.player.call) && !self.quiet {
+                    EQ_BARS as f32 * (EQ_BAR_W * s).round() + (EQ_BARS - 1) as f32 * (EQ_BAR_GAP * s).round() + (TEXT_GAP * s).round()
+                } else {
+                    0.0
+                };
+                let text = (player.title.width + eq_extra).max(player.artist.width);
                 let wide = pad * 2.0 + (ART * s).round() + (ART_GAP * s).round() + text;
                 wide.max((PLAYER_WIDTH * s).round())
             }
@@ -1945,6 +2265,11 @@ impl Card {
         let text_top = y + ((art - line_h * 2.0) / 2.0).round();
         self.put(sheet, &planned.title, text_left, text_top)?;
         self.put(sheet, &planned.artist, text_left, text_top + line_h)?;
+        if (player.playing || player.call) && !self.quiet {
+            let eq_w = EQ_BARS as f32 * (EQ_BAR_W * s).round() + (EQ_BARS - 1) as f32 * (EQ_BAR_GAP * s).round();
+            let eq_h = (EQ_BAR_H * s).round();
+            self.eq_bars(sheet, Vector2::new(width - pad - eq_w, text_top + ((line_h - eq_h) / 2.0).round()))?;
+        }
         y += art;
 
         let bar = (BAR * s).round().max(2.0);
@@ -2096,6 +2421,7 @@ impl Card {
         spots: &mut Vec<Spot>,
         counters: &mut Vec<Counter>,
         sparks: &mut Vec<(String, Vec<f32>)>,
+        roll_active: &Arc<AtomicBool>,
     ) -> Result<f32> {
         let s = self.scale;
         let p = self.palette;
@@ -2115,9 +2441,9 @@ impl Card {
         let block_h = left_h.max(right_h);
 
         let left_y = top + ((block_h - left_h) / 2.0).round();
-        self.figure(body, hero.value, Vector2::new(pad, left_y), counters)?;
+        self.figure(body, hero.value, Vector2::new(pad, left_y), counters, roll_active)?;
         if let Some(note) = hero.note {
-            self.figure(body, note, Vector2::new(pad, left_y + val_h), counters)?;
+            self.figure(body, note, Vector2::new(pad, left_y + val_h), counters, roll_active)?;
         }
 
         let (_, badge_bg, bar_fill) = accent_colors(hero.accent, &p);
@@ -2174,6 +2500,7 @@ impl Card {
         Ok(top + block_h)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn bars(
         &self,
         body: &ContainerVisual,
@@ -2182,6 +2509,7 @@ impl Card {
         width: f32,
         spots: &mut Vec<Spot>,
         counters: &mut Vec<Counter>,
+        roll_active: &Arc<AtomicBool>,
     ) -> Result<f32> {
         let s = self.scale;
         let p = self.palette;
@@ -2208,11 +2536,11 @@ impl Card {
             let val_y = y + ((line_h - row.value.line.height) / 2.0).round();
             let used = row.fill;
             let val_key = row.value.key.clone();
-            self.figure(body, row.value, Vector2::new(val_x, val_y), counters)?;
+            self.figure(body, row.value, Vector2::new(val_x, val_y), counters, roll_active)?;
             if let Some(detail) = row.detail {
                 let det_x = width - pad - value_w - col_gap - detail.line.width;
                 let det_y = y + ((line_h - detail.line.height) / 2.0).round();
-                self.figure(body, detail, Vector2::new(det_x, det_y), counters)?;
+                self.figure(body, detail, Vector2::new(det_x, det_y), counters, roll_active)?;
             }
             y += line_h;
             if let Some(used) = used {
@@ -2280,7 +2608,12 @@ impl Card {
                 _ => {}
             }
             if let Some(sub) = &row.sub {
-                self.put(sheet, sub, text_left, line_y + line_h + sub_gap)?;
+                let sub_y = line_y + line_h + sub_gap;
+                if row.busy {
+                    self.shimmer(sheet, sub, text_left, sub_y, self.palette.ink3, self.palette.ink)?;
+                } else {
+                    self.put(sheet, sub, text_left, sub_y)?;
+                }
             }
             y += height;
             if let (Some(ask), Some(key)) = (&row.ask, &row.key) {
@@ -2299,15 +2632,7 @@ impl Card {
         Ok(y)
     }
 
-    fn tiles(
-        &self,
-        sheet: &ContainerVisual,
-        tiles: Vec<PlannedTile>,
-        top: f32,
-        width: f32,
-        spots: &mut Vec<Spot>,
-        counters: &mut Vec<Counter>,
-    ) -> Result<f32> {
+    fn tiles(&self, sheet: &ContainerVisual, tiles: Vec<PlannedTile>, top: f32, width: f32, state: &mut RenderState<'_>) -> Result<f32> {
         let s = self.scale;
         let inset = (INSET * s).round();
         let gap = (TILE_GAP * s).round();
@@ -2337,12 +2662,19 @@ impl Card {
                 let at = left + column - tile_pad - dot - (slot - dot) / 2.0;
                 self.dot(sheet, at, y + tile_pad + tile.label.height / 2.0, tone, breathe)?;
             }
-            self.figure(sheet, tile.value, Vector2::new(x, y + tile_pad + small), counters)?;
+            self.figure(sheet, tile.value, Vector2::new(x, y + tile_pad + small), state.counters, state.roll_active)?;
             if let Some(note) = tile.note {
-                self.figure(sheet, note, Vector2::new(x, y + tile_pad + small + big), counters)?;
+                self.figure(sheet, note, Vector2::new(x, y + tile_pad + small + big), state.counters, state.roll_active)?;
             }
             if tile.clickable {
-                spots.push(Spot { left, top: y, width: column, height, radius: (TILE_RADIUS * s).round(), hit: Some(Hit::Open(tile.key)) });
+                state.spots.push(Spot {
+                    left,
+                    top: y,
+                    width: column,
+                    height,
+                    radius: (TILE_RADIUS * s).round(),
+                    hit: Some(Hit::Open(tile.key)),
+                });
             }
         }
         Ok(y + height)
@@ -2417,7 +2749,15 @@ impl Card {
         Ok(y)
     }
 
-    fn meters(&self, sheet: &ContainerVisual, meters: Vec<PlannedMeter>, top: f32, width: f32, counters: &mut Vec<Counter>) -> Result<f32> {
+    fn meters(
+        &self,
+        sheet: &ContainerVisual,
+        meters: Vec<PlannedMeter>,
+        top: f32,
+        width: f32,
+        counters: &mut Vec<Counter>,
+        roll_active: &Arc<AtomicBool>,
+    ) -> Result<f32> {
         let s = self.scale;
         let pad = (PAD * s).round();
         let gap = (METER_GAP * s).round();
@@ -2437,28 +2777,436 @@ impl Card {
             let bar_top = (y + (row_h - bar_h) / 2.0).round();
             self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(bar_w, bar_h), bar_h / 2.0, self.palette.bar_track, None)?;
             let used = meter.used.clamp(0.0, 1.0);
+            let old = self.shown(&meter.value.key);
+            let old_used = old.and_then(|o| o.used).map(|v| v.clamp(0.0, 1.0));
+            let old_pending = old.and_then(|o| o.pending).map(|v| v.clamp(0.0, 1.0));
+            let used_span = if used > 0.0 { (bar_w * used).max(bar_h) } else { 0.0 };
+            if let Some(pending) = meter.pending.filter(|&p| p > 0.0 && used < 1.0) {
+                let p = pending.clamp(0.0, 1.0 - used);
+                let total_span = (bar_w * (used + p)).min(bar_w).max(used_span);
+                let soft = Color { A: (self.palette.bar_fill.A as f32 * 0.42).round() as u8, ..self.palette.bar_fill };
+                let (pbar, _) =
+                    self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(total_span, bar_h), bar_h / 2.0, soft, None)?;
+                if let Some((bu, bp)) = old_used.zip(old_pending) {
+                    let prev_total = (bar_w * (bu + bp).min(1.0)).max(if bu > 0.0 { (bar_w * bu).max(bar_h) } else { 0.0 });
+                    if (prev_total - total_span).abs() >= 0.5 {
+                        self.grow(&pbar, prev_total.max(bar_h), total_span)?;
+                    }
+                }
+            }
             if used > 0.0 {
                 let fill = match used >= METER_WARN {
                     true => color(LIMIT_RED),
                     false => self.palette.bar_fill,
                 };
-                let span = (bar_w * used).max(bar_h);
-                let (bar, _) = self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(span, bar_h), bar_h / 2.0, fill, None)?;
-                let before = self.shown(&meter.value.key).and_then(|old| old.used).map(|old| old.clamp(0.0, 1.0));
-                if let Some(before) = before.filter(|before| *before != used) {
-                    self.grow(&bar, (bar_w * before).max(bar_h), span)?;
+                let (bar, _) =
+                    self.plate(sheet, Vector2::new(bar_left, bar_top), Vector2::new(used_span, bar_h), bar_h / 2.0, fill, None)?;
+                if let Some(before) = old_used.filter(|before| *before != used) {
+                    self.grow(&bar, (bar_w * before).max(bar_h), used_span)?;
                 }
             }
             let value_right = bar_left + bar_w + gap + value_w;
             let value_at = Vector2::new(value_right - meter.value.line.width, middle(&meter.value.line));
             let note_at = Vector2::new(width - pad - meter.note.line.width, middle(&meter.note.line));
-            self.figure(sheet, meter.value, value_at, counters)?;
+            self.figure(sheet, meter.value, value_at, counters, roll_active)?;
             if !meter.note.text.is_empty() {
-                self.figure(sheet, meter.note, note_at, counters)?;
+                self.figure(sheet, meter.note, note_at, counters, roll_active)?;
             }
             y += row_h;
         }
         Ok(y)
+    }
+
+    fn eq_bars(&self, sheet: &ContainerVisual, at: Vector2) -> Result<()> {
+        let s = self.scale;
+        let bar_w = (EQ_BAR_W * s).round().max(1.0);
+        let gap = (EQ_BAR_GAP * s).round().max(1.0);
+        let bar_h = (EQ_BAR_H * s).round();
+        let brush = self.comp.CreateColorBrushWithColor(color(self.palette.ink2))?;
+        let periods = [560u32, 720, 480, 640, 520];
+        let delays = [0u32, 110, 40, 170, 90];
+        for i in 0..EQ_BARS {
+            let x = at.X + i as f32 * (bar_w + gap);
+            let rect = self.comp.CreateRoundedRectangleGeometry()?;
+            rect.SetSize(Vector2::new(bar_w, bar_h))?;
+            rect.SetCornerRadius(Vector2::new(bar_w / 2.0, bar_w / 2.0))?;
+            let shape = self.comp.CreateSpriteShapeWithGeometry(&rect)?;
+            shape.SetFillBrush(&brush)?;
+            let visual = self.comp.CreateShapeVisual()?;
+            visual.SetSize(Vector2::new(bar_w, bar_h))?;
+            visual.SetOffset(Vector3::new(x, at.Y, 0.0))?;
+            visual.SetCenterPoint(Vector3::new(bar_w / 2.0, bar_h, 0.0))?;
+            visual.Shapes()?.Append(&shape)?;
+            sheet.Children()?.InsertAtTop(&visual)?;
+
+            let anim = self.comp.CreateVector3KeyFrameAnimation()?;
+            anim.InsertKeyFrame(0.0, Vector3::new(1.0, 0.3, 1.0))?;
+            anim.InsertKeyFrameWithEasingFunction(0.5, Vector3::new(1.0, 1.0, 1.0), &self.motion.ease)?;
+            anim.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(1.0, 0.3, 1.0), &self.motion.ease)?;
+            anim.SetDuration(ms(periods[i]))?;
+            anim.SetDelayTime(ms(delays[i]))?;
+            anim.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+            visual.StartAnimation(h!("Scale"), &anim)?;
+        }
+        Ok(())
+    }
+
+    fn phases(&self, body: &ContainerVisual, phases: PlannedPhases, top: f32, width: f32, state: &mut RenderState<'_>) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let pad = (PAD * s).round();
+        let inset = (INSET * s).round();
+        let line_h = self.painter.line_height();
+        let mut y = top;
+        let done = phases.current >= phases.steps;
+
+        let mut label_x = pad;
+        if done {
+            let icon_d = (CHECKLIST_ICON * s).round();
+            let check = self.painter.check_circle(color_to_rgba(color(GREEN)), INK, icon_d, false)?;
+            self.put(body, &check, label_x, y + ((line_h - icon_d) / 2.0).round())?;
+            label_x += icon_d + (TEXT_GAP * s).round();
+        }
+        if !done && !self.quiet {
+            let peak = if p.light { p.ink } else { Rgba(1.0, 1.0, 1.0, 1.0) };
+            let base = if p.light { p.ink2 } else { Rgba(p.ink.0, p.ink.1, p.ink.2, p.ink.3 * 0.7) };
+            self.shimmer(body, &phases.label, label_x, y, base, peak)?;
+        } else {
+            self.put(body, &phases.label, label_x, y)?;
+        }
+
+        let mut right_x = width - pad;
+        if let Some(eta) = &phases.eta {
+            right_x -= eta.width;
+            self.put(body, eta, right_x, y + ((line_h - eta.height) / 2.0).round())?;
+            right_x -= (TEXT_GAP * s).round();
+        }
+        if let Some(detail) = phases.detail {
+            let det_x = right_x - detail.line.width;
+            let det_y = y + ((line_h - detail.line.height) / 2.0).round();
+            self.figure(body, detail, Vector2::new(det_x, det_y), state.counters, state.roll_active)?;
+        }
+        y += line_h;
+
+        if !phases.badges.is_empty() || phases.action.is_some() {
+            y += (PHASE_ROW_GAP * s).round();
+            let badge_d = (PHASE_BADGE_D * s).round();
+            let action_h = (PHASE_ACTION_H * s).round();
+            let row_h = badge_d.max(if phases.action.is_some() { action_h } else { 0.0 });
+            let prev_count = if self.open {
+                self.prev_badges.iter().find(|(k, _)| *k == phases.key).map_or(0, |(_, n)| *n)
+            } else {
+                phases.badges.len()
+            };
+            let badge_y = y + ((row_h - badge_d) / 2.0).round();
+            for (idx, badge) in phases.badges.iter().enumerate() {
+                let bx = pad + idx as f32 * (PHASE_BADGE_STEP * s).round();
+                self.put(body, &badge.chip, bx, badge_y)?;
+                if idx >= prev_count && !self.quiet {
+                    self.ripple(body, Vector2::new(bx + badge_d / 2.0, badge_y + badge_d / 2.0), badge_d / 2.0, badge.ripple_color)?;
+                }
+            }
+            if let Some(action) = &phases.action {
+                let pill_pad = (PHASE_ACTION_PAD * s).round();
+                let pill_w = action.width + pill_pad * 2.0;
+                let pill_x = width - pad - pill_w;
+                let pill_y = y + ((row_h - action_h) / 2.0).round();
+                let (_, pill_bg, _) = accent_colors(phases.accent, &p);
+                self.plate(body, Vector2::new(pill_x, pill_y), Vector2::new(pill_w, action_h), action_h / 2.0, pill_bg, Some(p.well_edge))?;
+                self.put(body, action, pill_x + pill_pad, pill_y + ((action_h - action.height) / 2.0).round())?;
+            }
+            y += row_h;
+        }
+        state.badges.push((phases.key.clone(), phases.badges.len()));
+
+        y += (PHASE_ROW_GAP * s).round();
+        let seg_h = (BAR_TRACK_H * s).round().max(2.0);
+        let seg_gap = (STRIP_GAP * s).round().max(1.0);
+        let span = (width - pad * 2.0).max(8.0);
+        let seg_w = ((span - seg_gap * (phases.steps as f32 - 1.0)) / phases.steps as f32).max(4.0);
+        let (_, _, accent_fill) = accent_colors(phases.accent, &p);
+        let fill_color = if done { color(GREEN) } else { accent_fill };
+        let prev =
+            if self.open { self.prev_phases.iter().find(|(k, _, _)| *k == phases.key).map(|(_, cur, prog)| (*cur, *prog)) } else { None };
+        let seg_frac = |step: u8, cur: u8, prog: f32| -> f32 {
+            if step < cur {
+                1.0
+            } else if step == cur {
+                prog.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        for step in 0..phases.steps {
+            let sx = pad + step as f32 * (seg_w + seg_gap);
+            self.plate(body, Vector2::new(sx, y), Vector2::new(seg_w, seg_h), seg_h / 2.0, p.bar_track, None)?;
+            let frac = seg_frac(step, phases.current, phases.progress);
+            if frac > 0.0 {
+                let target_w = (seg_w * frac).max(seg_h);
+                let (bar, _) = self.plate(body, Vector2::new(sx, y), Vector2::new(target_w, seg_h), seg_h / 2.0, fill_color, None)?;
+                if !self.quiet {
+                    if let Some((prev_cur, prev_prog)) = prev {
+                        let old_frac = seg_frac(step, prev_cur, prev_prog);
+                        if (old_frac - frac).abs() > 0.002 {
+                            let from_w = if old_frac > 0.0 { (seg_w * old_frac).max(seg_h) } else { seg_h * 0.5 };
+                            self.grow(&bar, from_w, target_w)?;
+                        }
+                    }
+                }
+            }
+        }
+        state.phases.push((phases.key.clone(), phases.current, phases.progress));
+        y += seg_h;
+
+        if phases.clickable {
+            let hit_pad = (SPACE * s / 2.0).round();
+            state.spots.push(Spot {
+                left: inset,
+                top: top - hit_pad,
+                width: width - inset * 2.0,
+                height: (y - top) + hit_pad * 2.0,
+                radius: (ROW_RADIUS * s).round(),
+                hit: Some(Hit::Open(phases.key)),
+            });
+        }
+        Ok(y)
+    }
+
+    fn ripple(&self, parent: &ContainerVisual, center: Vector2, radius: f32, tint: Rgba) -> Result<()> {
+        let side = (radius * 2.0).ceil();
+        let circle = self.comp.CreateEllipseGeometry()?;
+        circle.SetCenter(Vector2::new(radius, radius))?;
+        circle.SetRadius(Vector2::new(radius, radius))?;
+        let stroke = self.comp.CreateSpriteShapeWithGeometry(&circle)?;
+        stroke.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(color(tint))?)?;
+        stroke.SetStrokeThickness((1.6 * self.scale).max(1.0))?;
+        let visual = self.comp.CreateShapeVisual()?;
+        visual.SetSize(Vector2::new(side, side))?;
+        visual.SetOffset(Vector3::new((center.X - radius).round(), (center.Y - radius).round(), 0.0))?;
+        visual.SetCenterPoint(Vector3::new(radius, radius, 0.0))?;
+        visual.SetOpacity(0.65)?;
+        visual.Shapes()?.Append(&stroke)?;
+        parent.Children()?.InsertAtTop(&visual)?;
+
+        let batch = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
+        let scale_anim = self.comp.CreateVector3KeyFrameAnimation()?;
+        scale_anim.InsertKeyFrame(0.0, Vector3::new(1.0, 1.0, 1.0))?;
+        scale_anim.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(1.48, 1.48, 1.0), &self.motion.ease)?;
+        scale_anim.SetDuration(ms(RIPPLE_MS))?;
+        visual.StartAnimation(h!("Scale"), &scale_anim)?;
+        self.motion.fade(&visual.clone().cast()?, 0.0, RIPPLE_MS, 0)?;
+        batch.End()?;
+        let parent = parent.clone();
+        batch.Completed(&TypedEventHandler::<IInspectable, CompositionBatchCompletedEventArgs>::new(move |_, _| {
+            let _ = parent.Children().and_then(|c| c.Remove(&visual));
+            Ok(())
+        }))?;
+        Ok(())
+    }
+
+    fn checklist(&self, body: &ContainerVisual, list: PlannedChecklist, top: f32, width: f32, state: &mut RenderState<'_>) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let pad = (PAD * s).round();
+        let inset = (INSET * s).round();
+        let row_h = (CHECKLIST_ROW_H * s).round();
+        let icon_d = (CHECKLIST_ICON * s).round();
+        let mut y = top;
+
+        let head_h =
+            [list.heading.as_ref(), list.detail.as_ref().map(|d| &d.line)].into_iter().flatten().map(|l| l.height).fold(0.0f32, f32::max);
+        if head_h > 0.0 {
+            if let Some(heading) = &list.heading {
+                self.put(body, heading, pad, y + ((head_h - heading.height) / 2.0).round())?;
+            }
+            if let Some(detail) = list.detail {
+                let det_x = width - pad - detail.line.width;
+                let det_y = y + ((head_h - detail.line.height) / 2.0).round();
+                self.figure(body, detail, Vector2::new(det_x, det_y), state.counters, state.roll_active)?;
+            }
+            y += head_h + (BAR_TRACK_GAP * s).round();
+        }
+
+        let (accent_ink, _, accent_bar) = accent_colors(list.accent, &p);
+        let done_fill = color_to_rgba(accent_bar);
+        let text_x = pad + icon_d + (TEXT_GAP * s).round();
+        let tag_h = (CHECKLIST_TAG_H * s).round();
+        let tag_pad = (CHECKLIST_TAG_PAD * s).round();
+        for item in list.items {
+            let icon_y = y + ((row_h - icon_d) / 2.0).round();
+            match item.state {
+                CheckState::Pending => {
+                    let thick = (1.3 * s).max(1.0);
+                    let r = (icon_d / 2.0 - thick / 2.0).max(1.0);
+                    let circle = self.comp.CreateEllipseGeometry()?;
+                    circle.SetCenter(Vector2::new(icon_d / 2.0, icon_d / 2.0))?;
+                    circle.SetRadius(Vector2::new(r, r))?;
+                    let shape = self.comp.CreateSpriteShapeWithGeometry(&circle)?;
+                    shape.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(color(p.ink3))?)?;
+                    shape.SetStrokeThickness(thick)?;
+                    let visual = self.comp.CreateShapeVisual()?;
+                    visual.SetSize(Vector2::new(icon_d, icon_d))?;
+                    visual.SetOffset(Vector3::new(pad, icon_y, 0.0))?;
+                    visual.Shapes()?.Append(&shape)?;
+                    body.Children()?.InsertAtTop(&visual)?;
+                }
+                CheckState::Active => self.micro_arc(body, Vector2::new(pad, icon_y), icon_d, accent_ink)?,
+                CheckState::Done => {
+                    let check = self.painter.check_circle(done_fill, p.primary_ink, icon_d, false)?;
+                    self.put(body, &check, pad, icon_y)?;
+                }
+                CheckState::Failed => {
+                    let cross = self.painter.check_circle(LIMIT_RED, INK, icon_d, true)?;
+                    self.put(body, &cross, pad, icon_y)?;
+                }
+            }
+            let label_y = y + ((row_h - item.label.height) / 2.0).round();
+            if item.state == CheckState::Active && !self.quiet {
+                let peak = if p.light { p.ink } else { Rgba(1.0, 1.0, 1.0, 1.0) };
+                let base = if p.light { p.ink2 } else { Rgba(p.ink.0, p.ink.1, p.ink.2, p.ink.3 * 0.72) };
+                self.shimmer(body, &item.label, text_x, label_y, base, peak)?;
+            } else {
+                self.put(body, &item.label, text_x, label_y)?;
+            }
+            if let Some(tag) = &item.tag {
+                let pill_w = tag.width + tag_pad * 2.0;
+                let pill_x = width - pad - pill_w;
+                let pill_y = y + ((row_h - tag_h) / 2.0).round();
+                self.plate(body, Vector2::new(pill_x, pill_y), Vector2::new(pill_w, tag_h), tag_h / 2.0, p.chip, None)?;
+                self.put(body, tag, pill_x + tag_pad, pill_y + ((tag_h - tag.height) / 2.0).round())?;
+            }
+            if item.clickable {
+                state.spots.push(Spot {
+                    left: inset,
+                    top: y,
+                    width: width - inset * 2.0,
+                    height: row_h,
+                    radius: (ROW_RADIUS * s).round(),
+                    hit: Some(Hit::Open(item.key)),
+                });
+            }
+            y += row_h;
+        }
+        Ok(y)
+    }
+
+    fn callout(&self, body: &ContainerVisual, callout: PlannedCallout, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let inset = (INSET * s).round();
+        let pad_y = (CALLOUT_PAD_Y * s).round();
+        let pad_x = (CALLOUT_PAD_X * s).round();
+        let bar_inset = (CALLOUT_BAR_INSET * s).round();
+        let bar_w = (CALLOUT_ACCENT_W * s).round().max(2.0);
+        let gap = (CALLOUT_GAP * s).round();
+        let well_w = (width - inset * 2.0).max(40.0);
+        let cx = inset + bar_inset + bar_w + (TEXT_GAP * s).round() + (2.0 * s).round();
+
+        let (accent_ink, badge_bg, accent_bar) = accent_colors(callout.accent, &p);
+        let bar_color = match callout.state {
+            CalloutState::Done => color(GREEN),
+            CalloutState::Alert => color(LIMIT_RED),
+            CalloutState::Calm | CalloutState::Working => accent_bar,
+        };
+
+        let mut content_h = 0.0f32;
+        let top_h = [
+            callout.eyebrow.as_ref().map(|e| e.height),
+            callout.badge.as_ref().map(|_| (CHIP_H * s).round()),
+            (callout.state != CalloutState::Calm && callout.badge.is_none()).then_some((CALLOUT_EMBLEM * s).round()),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(0.0f32, f32::max);
+        if top_h > 0.0 {
+            content_h += top_h;
+        }
+        if let Some(title) = &callout.title {
+            if content_h > 0.0 {
+                content_h += gap;
+            }
+            content_h += title.height;
+        }
+        if let Some(text) = &callout.text {
+            if content_h > 0.0 {
+                content_h += gap;
+            }
+            content_h += text.height;
+        }
+        let well_h = pad_y * 2.0 + content_h;
+        self.plate(body, Vector2::new(inset, top), Vector2::new(well_w, well_h), (TILE_RADIUS * s).round(), p.well, Some(p.well_edge))?;
+        self.plate(
+            body,
+            Vector2::new(inset + bar_inset, top + pad_y),
+            Vector2::new(bar_w, content_h.max(4.0)),
+            bar_w / 2.0,
+            bar_color,
+            None,
+        )?;
+
+        let mut cy = top + pad_y;
+        if top_h > 0.0 {
+            if let Some(eyebrow) = &callout.eyebrow {
+                let ey = cy + ((top_h - eyebrow.height) / 2.0).round();
+                if callout.state == CalloutState::Working && !self.quiet {
+                    self.shimmer(body, eyebrow, cx, ey, p.ink3, p.ink)?;
+                } else {
+                    self.put(body, eyebrow, cx, ey)?;
+                }
+            }
+            let right_edge = inset + well_w - pad_x + (4.0 * s).round();
+            if let Some(badge) = &callout.badge {
+                let chip_h = (CHIP_H * s).round();
+                let chip_pad = (CHIP_PAD * s).round();
+                let chip_w = badge.width + chip_pad * 2.0;
+                let bx = right_edge - chip_w;
+                let by = cy + ((top_h - chip_h) / 2.0).round();
+                self.plate(body, Vector2::new(bx, by), Vector2::new(chip_w, chip_h), chip_h / 2.0, badge_bg, None)?;
+                self.put(body, badge, bx + chip_pad, by + ((chip_h - badge.height) / 2.0).round())?;
+            } else if callout.state != CalloutState::Calm {
+                let d = (CALLOUT_EMBLEM * s).round();
+                let ex = right_edge - d;
+                let ey = cy + ((top_h - d) / 2.0).round();
+                match callout.state {
+                    CalloutState::Working => self.micro_arc(body, Vector2::new(ex, ey), d, accent_ink)?,
+                    CalloutState::Done => {
+                        let check = self.painter.check_circle(GREEN, INK, d, false)?;
+                        self.put(body, &check, ex, ey)?;
+                    }
+                    CalloutState::Alert => {
+                        let cross = self.painter.check_circle(LIMIT_RED, INK, d, true)?;
+                        self.put(body, &cross, ex, ey)?;
+                    }
+                    CalloutState::Calm => {}
+                }
+            }
+            cy += top_h;
+        }
+        if let Some(title) = &callout.title {
+            if top_h > 0.0 {
+                cy += gap;
+            }
+            self.put(body, title, cx, cy)?;
+            cy += title.height;
+        }
+        if let Some(text) = &callout.text {
+            if top_h > 0.0 || callout.title.is_some() {
+                cy += gap;
+            }
+            self.put(body, text, cx, cy)?;
+        }
+
+        if callout.clickable {
+            spots.push(Spot {
+                left: inset,
+                top,
+                width: well_w,
+                height: well_h,
+                radius: (TILE_RADIUS * s).round(),
+                hit: Some(Hit::Open(callout.key)),
+            });
+        }
+        Ok(top + well_h)
     }
 
     fn ask(
@@ -2738,6 +3486,9 @@ impl Card {
             Section::Weather(weather) => Block::Weather(Box::new(self.plan_weather(weather, line_h)?)),
             Section::Rows(items) => Block::Rows(self.plan_rows(items, logos, line_h, asks, expanded)?),
             Section::Agenda(slots) => self.plan_agenda(slots, line_h)?,
+            Section::Phases(phases) => Block::Phases(Box::new(self.plan_phases(phases, line_h)?)),
+            Section::Checklist(list) => Block::Checklist(Box::new(self.plan_checklist(list, line_h)?)),
+            Section::Callout(callout) => Block::Callout(Box::new(self.plan_callout(callout, line_h)?)),
             Section::Bars(bars) => Block::Bars(self.plan_bars(bars, line_h)?),
             Section::Strip(strip) => Block::Strip(Box::new(self.plan_strip(strip)?)),
             Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
@@ -2746,6 +3497,139 @@ impl Card {
             Section::Player(player) => Block::Player(Box::new(self.plan_player(player, line_h)?)),
             Section::Compose(compose) => Block::Compose(Box::new(self.plan_compose(compose, line_h)?)),
             Section::Sample(sample) => Block::Sample(Box::new(self.plan_sample(sample, logos, line_h)?)),
+        })
+    }
+
+    fn plan_phases(&self, phases: &Phases, line_h: f32) -> Result<PlannedPhases> {
+        let s = self.scale;
+        let p = self.palette;
+        let small = (TILE_SMALL * s).ceil();
+        let label_text = clip(&phases.label, NAME_LIMIT);
+        let label_ink = if phases.current < phases.steps && !self.quiet { Rgba(1.0, 1.0, 1.0, 1.0) } else { p.ink };
+        let label = self.painter.line(&[draw::Item::Text { text: label_text.clone(), bold: true, color: label_ink }], line_h)?;
+        let detail = match phases.detail.is_empty() {
+            true => None,
+            false => {
+                Some(self.plan_figure(format!("{}|detail", phases.key), clip(&phases.detail, LABEL_LIMIT), Face::Small, p.ink2, small)?)
+            }
+        };
+        let eta = match phases.eta.is_empty() {
+            true => None,
+            false => Some(self.painter.line(&[draw::Item::Small(clip(&phases.eta, crate::status::TEXT_LIMIT), p.ink3)], small)?),
+        };
+        let badge_d = (PHASE_BADGE_D * s).round();
+        let ring = if p.light { Rgba(0.96, 0.96, 0.98, 1.0) } else { Rgba(0.14, 0.14, 0.16, 1.0) };
+        let (_, _, default_fill) = accent_colors(phases.accent, &p);
+        let fallback_fill = color_to_rgba(default_fill);
+        let mut badges = Vec::with_capacity(phases.badges.len());
+        for badge in &phases.badges {
+            let fill = badge.color.unwrap_or(fallback_fill);
+            let lum = 0.2126 * fill.0 + 0.7152 * fill.1 + 0.0722 * fill.2;
+            let ink = if lum > 0.56 { DARK } else { INK };
+            let chip = self.painter.badge_chip(&badge.label, fill, ring, ink, badge_d)?;
+            badges.push(PlannedPhaseBadge { chip, ripple_color: fill });
+        }
+        let (action_ink, _, _) = accent_colors(phases.accent, &p);
+        let action = match phases.action.is_empty() {
+            true => None,
+            false => Some(
+                self.painter.line(&[draw::Item::SmallBold(clip(&phases.action, LABEL_LIMIT), action_ink)], (PHASE_ACTION_H * s).round())?,
+            ),
+        };
+        Ok(PlannedPhases {
+            key: phases.key.clone(),
+            label,
+            detail,
+            eta,
+            steps: phases.steps,
+            current: phases.current,
+            progress: phases.progress,
+            badges,
+            action,
+            accent: phases.accent,
+            clickable: phases.clickable,
+        })
+    }
+
+    fn plan_checklist(&self, list: &Checklist, line_h: f32) -> Result<PlannedChecklist> {
+        let s = self.scale;
+        let p = self.palette;
+        let small = (TILE_SMALL * s).ceil();
+        let heading = match list.heading.is_empty() {
+            true => None,
+            false => Some(self.painter.line(&[draw::Item::SmallBold(clip(&list.heading, LABEL_LIMIT), p.ink2)], small)?),
+        };
+        let detail = match list.detail.is_empty() {
+            true => None,
+            false => Some(self.plan_figure(
+                format!("checklist|{}|detail", list.heading),
+                clip(&list.detail, LABEL_LIMIT),
+                Face::Small,
+                p.ink2,
+                small,
+            )?),
+        };
+        let mut items = Vec::with_capacity(list.items.len());
+        for item in &list.items {
+            let text = clip(&item.label, NAME_LIMIT);
+            let label = match item.state {
+                CheckState::Done => self.painter.line_struck(&text, p.ink3, line_h)?,
+                CheckState::Active => {
+                    let ink = if self.quiet { p.ink } else { Rgba(1.0, 1.0, 1.0, 1.0) };
+                    self.painter.line(&[draw::Item::Text { text, bold: true, color: ink }], line_h)?
+                }
+                CheckState::Failed => self.painter.line(&[draw::Item::Text { text, bold: true, color: p.ink }], line_h)?,
+                CheckState::Pending => self.painter.line(&[draw::Item::Text { text, bold: false, color: p.ink2 }], line_h)?,
+            };
+            let tag = match item.tag.is_empty() {
+                true => None,
+                false => Some(self.painter.line(&[draw::Item::Small(clip(&item.tag, 16), p.ink2)], (CHECKLIST_TAG_H * s).round())?),
+            };
+            items.push(PlannedCheckItem { key: item.key.clone(), label, state: item.state, tag, clickable: item.clickable });
+        }
+        Ok(PlannedChecklist { heading, detail, items, accent: list.accent })
+    }
+
+    fn plan_callout(&self, callout: &Callout, line_h: f32) -> Result<PlannedCallout> {
+        let s = self.scale;
+        let p = self.palette;
+        let small = (TILE_SMALL * s).ceil();
+        let eyebrow = match callout.eyebrow.is_empty() {
+            true => None,
+            false => {
+                let eyebrow_ink = if callout.state == CalloutState::Working && !self.quiet { Rgba(1.0, 1.0, 1.0, 1.0) } else { p.ink3 };
+                Some(self.painter.line(&[draw::Item::SmallBold(clip(&callout.eyebrow, LABEL_LIMIT), eyebrow_ink)], small)?)
+            }
+        };
+        let title = match callout.title.is_empty() {
+            true => None,
+            false => {
+                Some(self.painter.line(&[draw::Item::Text { text: clip(&callout.title, NAME_LIMIT), bold: true, color: p.ink }], line_h)?)
+            }
+        };
+        let bar_off =
+            (CALLOUT_BAR_INSET * s).round() + (CALLOUT_ACCENT_W * s).round().max(2.0) + (TEXT_GAP * s).round() + (2.0 * s).round();
+        let text_w = (MIN_WIDTH * s).round() - (INSET * s).round() * 2.0 - bar_off - (CALLOUT_PAD_X * s).round();
+        let text = match callout.text.is_empty() {
+            true => None,
+            false => Some(self.painter.block(&clip(&callout.text, 160), false, p.ink2, text_w.max(120.0))?),
+        };
+        let (badge_ink, _, _) = accent_colors(callout.accent, &p);
+        let badge = match callout.badge.is_empty() {
+            true => None,
+            false => {
+                Some(self.painter.line(&[chip_text(&clip(&callout.badge, crate::status::TEXT_LIMIT), badge_ink)], (CHIP_H * s).round())?)
+            }
+        };
+        Ok(PlannedCallout {
+            key: callout.key.clone(),
+            eyebrow,
+            title,
+            text,
+            badge,
+            state: callout.state,
+            accent: callout.accent,
+            clickable: callout.clickable,
         })
     }
 
@@ -2861,6 +3745,7 @@ impl Card {
         width: f32,
         spots: &mut Vec<Spot>,
         counters: &mut Vec<Counter>,
+        roll_active: &Arc<AtomicBool>,
     ) -> Result<f32> {
         let s = self.scale;
         let p = self.palette;
@@ -2902,7 +3787,7 @@ impl Card {
         let text_x = pad + (14.0 * s).round();
         let temp_y = y + (10.0 * s).round();
         let cond_y = temp_y + weather.temp.line.height + (2.0 * s).round();
-        self.figure(body, weather.temp, Vector2::new(text_x, temp_y), counters)?;
+        self.figure(body, weather.temp, Vector2::new(text_x, temp_y), counters, roll_active)?;
         texts.push((weather.condition, text_x, cond_y - top, weather.line_h, p.ink));
         if let Some(feels) = weather.feels_range {
             texts.push((feels, text_x, cond_y + weather.line_h + (1.0 * s).round() - top, small, p.ink2));
@@ -3168,7 +4053,7 @@ impl Card {
         let quiet = |text: String| draw::Item::Text { text, bold: false, color: p.ink3 };
         if items.is_empty() {
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet("Nothing running".into())], line_h)?;
-            return Ok(vec![Planned { left, right: None, sub: None, dot: None, badge: None, key: None, ask: None }]);
+            return Ok(vec![Planned { left, right: None, sub: None, dot: None, badge: None, key: None, ask: None, busy: false }]);
         }
         let mut planned = Vec::new();
         for item in items.iter().take(ROWS) {
@@ -3209,8 +4094,17 @@ impl Card {
                     _ => {}
                 }
             }
+            let busy = item.busy && item.status.tone == Tone::Calm && ask.is_none();
             let sub = match (activity, shown_activity) {
-                (Some(text), false) => Some(self.painter.line(&[quiet(clip(text, ACTIVITY_LIMIT))], line_h)?),
+                (Some(text), false) => {
+                    let clipped = clip(text, ACTIVITY_LIMIT);
+                    let line_item = if busy && !self.quiet {
+                        draw::Item::Text { text: clipped, bold: false, color: Rgba(1.0, 1.0, 1.0, 1.0) }
+                    } else {
+                        quiet(clipped)
+                    };
+                    Some(self.painter.line(&[line_item], line_h)?)
+                }
                 _ => None,
             };
             let dot = state(item, &p);
@@ -3226,12 +4120,13 @@ impl Card {
                 badge,
                 key: Some(item.key.clone()),
                 ask,
+                busy,
             });
         }
         if items.len() > ROWS {
             let more = format!("+{} more", items.len() - ROWS);
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet(more)], line_h)?;
-            planned.push(Planned { left, right: None, sub: None, dot: None, badge: None, key: None, ask: None });
+            planned.push(Planned { left, right: None, sub: None, dot: None, badge: None, key: None, ask: None, busy: false });
         }
         Ok(planned)
     }
@@ -3421,11 +4316,13 @@ impl Card {
             let key = if meter.key.is_empty() { format!("meter|{}", meter.label) } else { format!("meter|{}", meter.key) };
             let mut value = self.plan_figure(format!("{key}|value"), clip(&meter.value, TILE_TEXT_LIMIT), Face::Bold, p.ink, line_h)?;
             value.used = Some(meter.used);
+            value.pending = meter.pending;
             planned.push(PlannedMeter {
                 label: self.painter.line(&[draw::Item::Small(clip(&meter.label, TILE_TEXT_LIMIT), p.ink2)], line_h)?,
                 value,
                 note: self.plan_figure(format!("{key}|note"), clip(&meter.note, TILE_TEXT_LIMIT), Face::Small, p.ink2, line_h)?,
                 used: meter.used,
+                pending: meter.pending,
             });
         }
         Ok(planned)
@@ -3976,6 +4873,13 @@ fn collect_section_keys(section: &Section, push: &mut impl FnMut(&str)) {
     match section {
         Section::Hero(hero) => push(&hero.key),
         Section::Weather(weather) => push(&weather.key),
+        Section::Phases(phases) => push(&phases.key),
+        Section::Checklist(list) => {
+            for item in &list.items {
+                push(&item.key);
+            }
+        }
+        Section::Callout(callout) => push(&callout.key),
         Section::Bars(bars) => {
             for row in &bars.rows {
                 push(&row.key);
@@ -4012,6 +4916,10 @@ fn tile_columns(count: usize) -> usize {
     } else {
         count.clamp(1, TILE_COLUMNS)
     }
+}
+
+fn color_to_rgba(c: Color) -> Rgba {
+    Rgba(c.R as f32 / 255.0, c.G as f32 / 255.0, c.B as f32 / 255.0, c.A as f32 / 255.0)
 }
 
 fn accent_colors(accent: Option<Rgba>, p: &Palette) -> (Rgba, Color, Color) {
@@ -4263,6 +5171,41 @@ mod tests {
                     accent: None,
                     clickable: false,
                 })),
+                Section::Phases(Box::new(Phases {
+                    key: "sales|phases".into(),
+                    label: "Reading".into(),
+                    detail: String::new(),
+                    eta: String::new(),
+                    steps: 3,
+                    current: 1,
+                    progress: 0.5,
+                    badges: Vec::new(),
+                    action: String::new(),
+                    accent: None,
+                    clickable: false,
+                })),
+                Section::Checklist(Box::new(Checklist {
+                    heading: String::new(),
+                    detail: String::new(),
+                    items: vec![crate::status::CheckItem {
+                        key: "sales|c1".into(),
+                        label: "Step 1".into(),
+                        state: CheckState::Done,
+                        tag: String::new(),
+                        clickable: false,
+                    }],
+                    accent: None,
+                })),
+                Section::Callout(Box::new(Callout {
+                    key: "sales|callout".into(),
+                    eyebrow: String::new(),
+                    title: "Done".into(),
+                    text: String::new(),
+                    badge: String::new(),
+                    state: CalloutState::Calm,
+                    accent: None,
+                    clickable: false,
+                })),
                 Section::Bars(BarList {
                     heading: String::new(),
                     rows: vec![crate::status::BarRow {
@@ -4297,6 +5240,7 @@ mod tests {
                     key: "sales|m1".into(),
                     label: "Quota".into(),
                     used: 0.5,
+                    pending: None,
                     value: "50%".into(),
                     note: String::new(),
                 }]),
@@ -4310,7 +5254,7 @@ mod tests {
         };
         let mut seen = Vec::new();
         record_seen(&[], Some(&content), &mut seen);
-        assert_eq!(seen, ["sales|hero", "sales|mat", "sales|strip", "sales|t1", "sales|m1"]);
+        assert_eq!(seen, ["sales|hero", "sales|phases", "sales|c1", "sales|callout", "sales|mat", "sales|strip", "sales|t1", "sales|m1"]);
     }
 
     #[test]

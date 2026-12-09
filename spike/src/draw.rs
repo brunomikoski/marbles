@@ -150,6 +150,8 @@ fn buttons_width(count: usize) -> f32 {
 #[derive(Clone, Copy)]
 pub enum Style {
     Bold,
+    Big,
+    HeroBig,
     Small,
     SmallBold,
     Micro,
@@ -284,7 +286,7 @@ impl Painter {
         for item in items {
             let part = match item {
                 Item::Text { text, bold, .. } => {
-                    let (layout, width, h) = self.layout(text, self.face(*bold))?;
+                    let (layout, width, h) = self.layout_text_item(text, *bold)?;
                     (width, Some((layout, h)))
                 }
                 Item::Big(text, _) => {
@@ -457,6 +459,8 @@ impl Painter {
     fn text_format(&self, style: Style) -> &IDWriteTextFormat {
         match style {
             Style::Bold => &self.bold,
+            Style::Big => &self.big,
+            Style::HeroBig => &self.hero_big,
             Style::Small => &self.small,
             Style::SmallBold => &self.small_bold,
             Style::Micro => &self.micro,
@@ -466,6 +470,121 @@ impl Painter {
     pub fn layout_text(&self, style: Style, text: &str) -> Result<TextLayout> {
         let (layout, width, height) = self.layout(text, self.text_format(style))?;
         Ok(TextLayout { layout, width, height })
+    }
+
+    pub fn line_struck(&self, text: &str, color: Rgba, height: f32) -> Result<Line> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let layout = self.dwrite.CreateTextLayout(&wide, &self.regular, 4096.0, 4096.0)?;
+            let range = DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 };
+            layout.SetTypography(&self.typography, range)?;
+            layout.SetStrikethrough(true, range)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            let w = metrics.widthIncludingTrailingWhitespace.ceil().max(1.0);
+            let h = height.ceil().max(metrics.height.ceil()).max(1.0);
+            let surface = self.paint(w, h, |dc| {
+                let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+                dc.DrawTextLayout(Vector2::new(0.0, ((h - metrics.height) / 2.0).round()), &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                Ok(())
+            })?;
+            Ok(Line { surface, width: w, height: h, slot_x: 0.0 })
+        }
+    }
+
+    pub fn text_run(&self, style: Style, text: &str, color: Rgba, height: f32) -> Result<Line> {
+        let (layout, w, lh) = match style {
+            Style::Bold => self.layout_text_item(text, true)?,
+            _ => self.layout(text, self.text_format(style))?,
+        };
+        let width = w.ceil().max(1.0);
+        let h = height.ceil().max(lh.ceil()).max(1.0);
+        let surface = self.paint(width, h, |dc| unsafe {
+            let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+            dc.DrawTextLayout(Vector2::new(0.0, ((h - lh) / 2.0).round()), &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            Ok(())
+        })?;
+        Ok(Line { surface, width, height: h, slot_x: 0.0 })
+    }
+
+    pub fn digit_strip(&self, style: Style, chars: &[char], color: Rgba, row_h: f32) -> Result<Line> {
+        let format = self.text_format(style);
+        let (_, zero_w, zero_h) = self.layout("0", format)?;
+        let stride = row_h.ceil().max(zero_h.ceil()).max(1.0);
+        let mut cell_w = zero_w;
+        let mut cells = Vec::with_capacity(chars.len());
+        for &ch in chars {
+            if ch == ' ' {
+                cells.push(None);
+                continue;
+            }
+            let mut buf = [0u8; 4];
+            let (layout, cw, ch_h) = self.layout(ch.encode_utf8(&mut buf), format)?;
+            cell_w = cell_w.max(cw);
+            cells.push(Some((layout, cw, ch_h)));
+        }
+        let width = cell_w.ceil().max(1.0);
+        let total_h = stride * chars.len().max(1) as f32;
+        let surface = self.paint(width, total_h, |dc| unsafe {
+            let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+            for (index, cell) in cells.iter().enumerate() {
+                let Some((layout, cw, ch_h)) = cell else {
+                    continue;
+                };
+                let x = ((width - cw) / 2.0).round();
+                let y = index as f32 * stride + ((stride - ch_h) / 2.0).round();
+                dc.DrawTextLayout(Vector2::new(x, y), layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            Ok(())
+        })?;
+        Ok(Line { surface, width, height: stride, slot_x: 0.0 })
+    }
+
+    pub fn badge_chip(&self, label: &str, fill: Rgba, ring: Rgba, ink: Rgba, diameter: f32) -> Result<Line> {
+        let side = diameter.ceil().max(2.0);
+        let s = self.scale;
+        let (layout, lw, lh) = self.layout(label, &self.small_bold)?;
+        let surface = self.paint(side, side, |dc| unsafe {
+            let c = Vector2::new(side / 2.0, side / 2.0);
+            let ring_w = (1.5 * s).max(1.0);
+            let outer_r = side / 2.0 - ring_w / 2.0;
+            let inner_r = (side / 2.0 - ring_w).max(1.0);
+            let fill_brush = dc.CreateSolidColorBrush(&fill.d2d(), None)?;
+            let ring_brush = dc.CreateSolidColorBrush(&ring.d2d(), None)?;
+            let ink_brush = dc.CreateSolidColorBrush(&ink.d2d(), None)?;
+            dc.FillEllipse(&D2D1_ELLIPSE { point: c, radiusX: inner_r, radiusY: inner_r }, &fill_brush);
+            dc.DrawEllipse(&D2D1_ELLIPSE { point: c, radiusX: outer_r, radiusY: outer_r }, &ring_brush, ring_w, None);
+            dc.DrawTextLayout(
+                Vector2::new(((side - lw) / 2.0).round(), ((side - lh) / 2.0).round()),
+                &layout,
+                &ink_brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
+            Ok(())
+        })?;
+        Ok(Line { surface, width: side, height: side, slot_x: 0.0 })
+    }
+
+    pub fn check_circle(&self, fill: Rgba, ink: Rgba, diameter: f32, cross: bool) -> Result<Line> {
+        let side = diameter.ceil().max(2.0);
+        let surface = self.paint(side, side, |dc| unsafe {
+            let c = Vector2::new(side / 2.0, side / 2.0);
+            let r = side / 2.0;
+            let fill_brush = dc.CreateSolidColorBrush(&fill.d2d(), None)?;
+            let ink_brush = dc.CreateSolidColorBrush(&ink.d2d(), None)?;
+            dc.FillEllipse(&D2D1_ELLIPSE { point: c, radiusX: r, radiusY: r }, &fill_brush);
+            let k = side / 12.0;
+            let p = |px: f32, py: f32| Vector2::new(px * k, py * k);
+            if cross {
+                dc.DrawLine(p(4.0, 4.0), p(8.0, 8.0), &ink_brush, 1.45 * k, &self.round);
+                dc.DrawLine(p(8.0, 4.0), p(4.0, 8.0), &ink_brush, 1.45 * k, &self.round);
+            } else {
+                dc.DrawLine(p(3.2, 6.2), p(5.3, 8.4), &ink_brush, 1.5 * k, &self.round);
+                dc.DrawLine(p(5.3, 8.4), p(9.0, 4.0), &ink_brush, 1.5 * k, &self.round);
+            }
+            Ok(())
+        })?;
+        Ok(Line { surface, width: side, height: side, slot_x: 0.0 })
     }
 
     pub unsafe fn draw_text_at(&self, dc: &ID2D1DeviceContext, text: &TextLayout, x: f32, y: f32, box_h: f32, color: Rgba) -> Result<()> {
@@ -630,6 +749,22 @@ impl Painter {
         unsafe {
             let layout = self.dwrite.CreateTextLayout(&wide, format, 4096.0, 4096.0)?;
             layout.SetTypography(&self.typography, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok((layout, metrics.widthIncludingTrailingWhitespace, metrics.height))
+        }
+    }
+
+    fn layout_text_item(&self, text: &str, bold: bool) -> Result<(IDWriteTextLayout, f32, f32)> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let layout = self.dwrite.CreateTextLayout(&wide, self.face(bold), 4096.0, 4096.0)?;
+            layout.SetTypography(&self.typography, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
+            if bold {
+                if let Some((start, length)) = suffix_range(text) {
+                    layout.SetFontWeight(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_RANGE { startPosition: start, length })?;
+                }
+            }
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
             Ok((layout, metrics.widthIncludingTrailingWhitespace, metrics.height))
@@ -1115,6 +1250,26 @@ unsafe fn draw_sparkline(
     Ok(())
 }
 
+pub(crate) fn suffix_range(text: &str) -> Option<(u32, u32)> {
+    let bytes = text.as_bytes();
+    if bytes.ends_with(b"%") && bytes.len() >= 2 && bytes[bytes.len() - 2].is_ascii_digit() {
+        let split = text.len() - 1;
+        let start = text[..split].encode_utf16().count() as u32;
+        return Some((start, 1));
+    }
+    let slash = text.rfind('/')?;
+    let tail = &bytes[slash + 1..];
+    if tail.is_empty() || !tail.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    if slash == 0 || !bytes[slash - 1].is_ascii_digit() {
+        return None;
+    }
+    let start = text[..slash].encode_utf16().count() as u32;
+    let length = text[slash..].encode_utf16().count() as u32;
+    Some((start, length))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1127,5 +1282,16 @@ mod tests {
         assert_eq!(sparkline_fractions(&[10.0, 15.0, 20.0]), vec![0.0, 0.5, 1.0]);
         let small = sparkline_fractions(&[0.001, 0.0015, 0.002]);
         assert!((small[0] - 0.0).abs() < 1e-4 && (small[1] - 0.5).abs() < 1e-4 && (small[2] - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn suffix_range_dims_units_and_denominators_only_after_digits() {
+        assert_eq!(suffix_range("83%"), Some((2, 1)));
+        assert_eq!(suffix_range("7/9"), Some((1, 2)));
+        assert_eq!(suffix_range("14/14"), Some((2, 3)));
+        assert_eq!(suffix_range("100%"), Some((3, 1)));
+        assert_eq!(suffix_range("a/b"), None);
+        assert_eq!(suffix_range("%"), None);
+        assert_eq!(suffix_range("Ready"), None);
     }
 }

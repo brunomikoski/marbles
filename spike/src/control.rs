@@ -11,7 +11,7 @@ use crate::group::Lane;
 use crate::machine;
 use crate::menu::Answer;
 use crate::spot::{Seat, Spot};
-use crate::status::{Item, Part, Section, SeriesStyle, Status};
+use crate::status::{CalloutState, CheckState, Item, Part, Section, SeriesStyle, Status};
 use crate::update;
 use crate::{App, CLOSE_MS};
 
@@ -444,6 +444,51 @@ fn section(s: &Section) -> Value {
                 .map(|s| json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot, "all_day": s.all_day, "span": s.span }))
                 .collect::<Vec<_>>()
         }),
+        Section::Phases(p) => json!({
+            "phases": {
+                "key": p.key,
+                "label": p.label,
+                "detail": p.detail,
+                "eta": p.eta,
+                "steps": p.steps,
+                "current": p.current,
+                "progress": p.progress,
+                "badges": p.badges.iter().map(|b| json!({ "label": b.label })).collect::<Vec<_>>(),
+                "action": p.action,
+            }
+        }),
+        Section::Checklist(c) => json!({
+            "checklist": {
+                "heading": c.heading,
+                "detail": c.detail,
+                "items": c.items.iter().map(|i| json!({
+                    "key": i.key,
+                    "label": i.label,
+                    "state": match i.state {
+                        CheckState::Pending => "pending",
+                        CheckState::Active => "active",
+                        CheckState::Done => "done",
+                        CheckState::Failed => "failed",
+                    },
+                    "tag": i.tag,
+                })).collect::<Vec<_>>(),
+            }
+        }),
+        Section::Callout(c) => json!({
+            "callout": {
+                "key": c.key,
+                "eyebrow": c.eyebrow,
+                "title": c.title,
+                "text": c.text,
+                "badge": c.badge,
+                "state": match c.state {
+                    CalloutState::Calm => "calm",
+                    CalloutState::Working => "working",
+                    CalloutState::Done => "done",
+                    CalloutState::Alert => "alert",
+                },
+            }
+        }),
         Section::Bars(b) => json!({
             "bars": {
                 "heading": b.heading,
@@ -470,7 +515,13 @@ fn section(s: &Section) -> Value {
             "notes": notes.iter().map(|n| json!({ "key": n.key, "text": n.text, "heading": n.heading })).collect::<Vec<_>>()
         }),
         Section::Meters(meters) => json!({
-            "meters": meters.iter().map(|m| json!({ "label": m.label, "used": m.used, "value": m.value, "note": m.note })).collect::<Vec<_>>()
+            "meters": meters.iter().map(|m| {
+                let mut obj = json!({ "label": m.label, "used": m.used, "value": m.value, "note": m.note });
+                if let Some(pending) = m.pending {
+                    obj["pending"] = json!(pending);
+                }
+                obj
+            }).collect::<Vec<_>>()
         }),
         Section::Compose(c) => json!({
             "compose": {
