@@ -4,46 +4,36 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.9] - 2026-12-09
+
+### Highlights
+
+- A chat in Claude Desktop can make marbles for you, like Claude Code.
+- Hover the Markets marble to see each price over the last 7 days.
+- Claude Code and Antigravity show their plan as a checklist while they work.
+- Marbles, cards and menus move with smoother, springier motion.
+
 ### Added
 
 - Hover the Markets marble to see a small chart of each price: one bar per day for the last 7 days, with how much it moved that week. The arrows at the top step back a week at a time, up to a year.
 - AI coding agents (Claude Code, Antigravity, and connected agents) now display their live step plan as an interactive checklist inside the card when active.
 - Custom islands gain `phases` (multi-stage progress with badge stacks and action pills), `checklist` (task rows with active spinners, done strikethrough, and tags), `callout` (accent-bordered artifact/summary blocks), and dual-segment `pending` meters.
+- A chat in the Claude Desktop app can now make marbles for you, as Claude Code can. Hover the Claude marble and pick Connect Claude Desktop, or run the install line: Marbles adds itself to Claude Desktop after a backup of its settings. Then quit Claude Desktop from its icon by the clock and open it again.
+- Disconnect Claude Code, Claude Desktop or Antigravity from the gear of its marble: Marbles backs up that tool's settings and takes out only what it added. Uninstalling Marbles now does the same for all three, and `marbles-cli disconnect` does it from the command line.
 
 ### Changed
 
 - Improved visual hierarchy and reading order across native cards: Calendar spotlights the next or live meeting above a scannable time-rail schedule (preserving room/link context alongside countdowns), World Clock shows local time in the header above crisper city tiles with subtle `AM`/`PM` weight hierarchy, Markets shows the active quote currency in the header with tighter KPI hero framing, AI agent rows separate names from right-aligned status pills and muted activity lines, and Now Playing balances track, artist, and total duration contrast.
 - Upgraded Marbles' physics and animations across the taskbar and cards: exact analytical springs with out-of-phase capsule micro-nods on state changes and merges, subtle velocity stretch while sliding, tactile press and split-hold compression, pouring rise and calm close on cards, menus, and Settings, bouncy/stretchy switches and segmented tabs, and a responsive volume knob swell.
 - Changing numbers on open cards roll only their changed digits smoothly on the GPU, active status labels carry a subtle specular shimmer, Now Playing shows a live equalizer while playing, and round minimal marbles with a glyph + meter show determinate progress around their icon.
-
 - Bar charts on a card are wider when they have few bars, and the earlier bars are easier to see, so a marble's week reads at a glance.
-
-### Fixed
-
-- Hover highlights inside expanded cards align evenly around wrapped notes and multi-line rows and match the rounded corners of tiles, chips, and controls.
-
-## [0.1.0-dev.9] - 2026-12-08
-
-### Highlights
-
-- A chat in Claude Desktop can make marbles for you, like Claude Code.
-- Disconnect Claude Code, Claude Desktop or Antigravity from its marble's gear.
-- The calendar card shows holidays as chips and your next 3 hours as a strip.
-- Claude Desktop from the Microsoft Store now works with Marbles.
-
-### Added
-
-- A chat in the Claude Desktop app can now make marbles for you, as Claude Code can. Hover the Claude marble and pick Connect Claude Desktop, or run the install line: Marbles adds itself to Claude Desktop after a backup of its settings. Then quit Claude Desktop from its icon by the clock and open it again.
-- Disconnect Claude Code, Claude Desktop or Antigravity from the gear of its marble: Marbles backs up that tool's settings and takes out only what it added. Uninstalling Marbles now does the same for all three, and `marbles-cli disconnect` does it from the command line.
-
-### Changed
-
 - The calendar card puts all-day events such as holidays in one row of chips at the top and draws your next 3 hours as a strip that unrolls as the card opens, with your next meeting in white, so a busy holiday no longer hides what comes next. A package can do the same with `all_day`, `start` and `end` on its agenda lines.
 - Now playing shows back, play or pause and next on the marble for music from the start, also where they were never turned on. A video in a browser tab, such as YouTube, keeps them in the card only. Turn them off with "Buttons on the marble" under the Now playing gear.
 - The guide tells your AI to keep a script's API key encrypted for your Windows account, never in the marble's files, and never to colour a marble in the yellow, green or red that mean needs you, failed and finished, so a rising number no longer shows green.
 
 ### Fixed
 
+- Hover highlights inside expanded cards align evenly around wrapped notes and multi-line rows and match the rounded corners of tiles, chips, and controls.
 - Claude Desktop installed from the Microsoft Store is found: its Code sessions answer from the taskbar, its usage limits show on the Claude marble, and Connect Claude Desktop works. Before, Marbles looked only where the downloaded Claude Desktop keeps its files.
 - `marbles-cli card open` for a marble that isn't on the taskbar says so and how to show it, instead of opening another marble's card.
 - A package file with an unknown field lists every field a package takes, `id`, `version`, `author` and `refresh` included.
