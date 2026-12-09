@@ -451,6 +451,7 @@ pub enum Section {
     Tiles(Vec<Tile>),
     Notes(Vec<Note>),
     Meters(Vec<Meter>),
+    Switches(Vec<Check>),
     Player(Box<Player>),
     Compose(Box<Compose>),
     Sample(Box<Sample>),
@@ -471,6 +472,7 @@ impl Section {
             Section::Tiles(tiles) => tiles.is_empty(),
             Section::Notes(notes) => notes.is_empty(),
             Section::Meters(meters) => meters.is_empty(),
+            Section::Switches(switches) => switches.is_empty(),
             Section::Player(_) | Section::Compose(_) => false,
             Section::Sample(sample) => sample.sections.iter().all(Section::is_empty),
         }

@@ -50,6 +50,7 @@ impl App {
                 let hit = match (answer, value) {
                     (Some(index), _) => Hit::Answer(key, index),
                     (None, Some(value)) => Hit::Slide(key, value),
+                    (None, None) if self.card.presses(&key) => Hit::Press(key),
                     (None, None) => Hit::Open(key),
                 };
                 self.choose(hit)?;
@@ -542,6 +543,9 @@ fn section(s: &Section) -> Value {
                 }
                 obj
             }).collect::<Vec<_>>()
+        }),
+        Section::Switches(switches) => json!({
+            "switches": switches.iter().map(|s| json!({ "key": s.key, "label": s.label, "on": s.on })).collect::<Vec<_>>()
         }),
         Section::Compose(c) => json!({
             "compose": {

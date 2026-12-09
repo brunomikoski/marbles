@@ -22,8 +22,8 @@ use crate::glass::{argb, color, ms, Motion, Shared};
 use crate::icon::Icon;
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{
-    Ask, BarList, Callout, CalloutState, Cell, CheckState, Checklist, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome, Pager,
-    Part, Phases, Player, Sample, Section, SeriesStyle, Sky, Slot, Strip, Tile, Timeline, Tone, WeatherCard, AGENDA_WINDOW,
+    Ask, BarList, Callout, CalloutState, Cell, Check, CheckState, Checklist, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome,
+    Pager, Part, Phases, Player, Sample, Section, SeriesStyle, Sky, Slot, Strip, Tile, Timeline, Tone, WeatherCard, AGENDA_WINDOW,
 };
 use crate::tally::{self, Digits, Odometer, Run};
 use crate::weather_art;
@@ -228,6 +228,10 @@ const CHECK_BOX: f32 = 16.0;
 const CHECK_RADIUS: f32 = 5.0;
 const TICK: [[(f32, f32); 2]; 2] = [[(4.2, 8.4), (6.9, 11.0)], [(6.9, 11.0), (11.9, 5.4)]];
 const CHECK_LIMIT: usize = 44;
+const SWITCH_ROW: f32 = 30.0;
+const SWITCH_W: f32 = 34.0;
+const SWITCH_H: f32 = 20.0;
+const THUMB: f32 = 14.0;
 const CARET: f32 = 1.5;
 const BLINK_MS: u32 = 1060;
 const FOCUS_MS: u32 = 120;
@@ -278,6 +282,10 @@ struct Palette {
     sample_bg: Color,
     sample_edge: Color,
     sample_badge_bg: Color,
+    switch_off: Color,
+    switch_on: Color,
+    thumb_off: Color,
+    thumb_on: Color,
     light: bool,
 }
 
@@ -306,6 +314,10 @@ impl Palette {
                 sample_bg: argb(145, 255, 255, 255),
                 sample_edge: argb(30, 15, 23, 42),
                 sample_badge_bg: argb(16, 15, 23, 42),
+                switch_off: argb(30, 15, 23, 42),
+                switch_on: argb(190, 17, 24, 39),
+                thumb_off: argb(220, 255, 255, 255),
+                thumb_on: argb(252, 255, 255, 255),
                 light: true,
             };
         }
@@ -331,6 +343,10 @@ impl Palette {
             sample_bg: argb(72, 0, 0, 0),
             sample_edge: argb(38, 255, 255, 255),
             sample_badge_bg: argb(26, 255, 255, 255),
+            switch_off: argb(30, 255, 255, 255),
+            switch_on: argb(104, 255, 255, 255),
+            thumb_off: argb(175, 255, 255, 255),
+            thumb_on: argb(250, 255, 255, 255),
             light: false,
         }
     }
@@ -543,6 +559,12 @@ struct PlannedTile {
     note: Option<Figure>,
     dot: Option<(Rgba, bool)>,
     clickable: bool,
+}
+
+struct PlannedSwitch {
+    key: String,
+    on: bool,
+    label: draw::Line,
 }
 
 struct PlannedMeter {
@@ -781,6 +803,7 @@ enum Block {
     Tiles(Vec<PlannedTile>),
     Notes(Vec<PlannedNote>, draw::Line),
     Meters(Vec<PlannedMeter>),
+    Switches(Vec<PlannedSwitch>),
     Player(Box<PlannedPlayer>),
     Compose(Box<PlannedCompose>),
     Sample(Box<PlannedSample>),
@@ -888,6 +911,10 @@ impl Card {
 
     pub fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    pub fn presses(&self, key: &str) -> bool {
+        self.open && self.spots.iter().any(|spot| matches!(&spot.hit, Some(Hit::Press(pressed)) if pressed == key))
     }
 
     pub fn holder(&self) -> &ContainerVisual {
@@ -1317,6 +1344,7 @@ impl Card {
             Block::Tiles(tiles) => self.tiles(body, tiles, y, width, state),
             Block::Notes(notes, dot) => self.notes(body, notes, &dot, y, width, state.spots),
             Block::Meters(meters) => self.meters(body, meters, y, width, state.counters, state.roll_active),
+            Block::Switches(switches) => self.switches(body, switches, y, width, state.spots),
             Block::Player(player) => self.player(body, *player, y, width, state.spots, state.buttons, state.clock, state.volume_knob),
             Block::Compose(planned) => self.compose(body, *planned, y, width, state.spots, state.buttons, state.field),
             Block::Sample(planned) => self.sample(body, *planned, y, width, state),
@@ -2424,6 +2452,10 @@ impl Card {
                     + note_gap
                     + (METER_MIN_BAR * s).round()
             }
+            Block::Switches(switches) => {
+                let label_w = switches.iter().map(|switch| switch.label.width).fold(0.0, f32::max);
+                pad * 2.0 + label_w + ((GUTTER + SWITCH_W) * s).round()
+            }
             Block::Compose(_) => (COMPOSE_WIDTH * s).round(),
             Block::Player(player) => {
                 let eq_extra = if (player.player.playing || player.player.call) && !self.quiet {
@@ -3001,6 +3033,62 @@ impl Card {
             });
         }
         Ok(y)
+    }
+
+    fn switches(&self, sheet: &ContainerVisual, switches: Vec<PlannedSwitch>, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
+        let s = self.scale;
+        let pad = (PAD * s).round();
+        let inset = (INSET * s).round();
+        let row = (SWITCH_ROW * s).round();
+        let size = Vector2::new((SWITCH_W * s).round(), (SWITCH_H * s).round());
+        let mut y = top;
+        for switch in switches {
+            self.put(sheet, &switch.label, pad, (y + (row - switch.label.height) / 2.0).round())?;
+            self.switch(sheet, &switch, Vector2::new(width - pad - size.X, (y + (row - size.Y) / 2.0).round()), size)?;
+            let radius = (ROW_RADIUS * s).round();
+            spots.push(Spot { left: inset, top: y, width: width - inset * 2.0, height: row, radius, hit: Some(Hit::Press(switch.key)) });
+            y += row;
+        }
+        Ok(y)
+    }
+
+    fn switch(&self, sheet: &ContainerVisual, switch: &PlannedSwitch, at: Vector2, size: Vector2) -> Result<()> {
+        let p = self.palette;
+        let (track, edge) = match switch.on {
+            true => (p.switch_on, None),
+            false => (p.switch_off, Some(p.well_edge)),
+        };
+        self.plate(sheet, at, size, size.Y / 2.0, track, edge)?;
+        let thumb = (THUMB * self.scale).round();
+        let inset = ((size.Y - thumb) / 2.0).round();
+        let left = |on: bool| match on {
+            true => at.X + size.X - inset - thumb,
+            false => at.X + inset,
+        };
+        let tone = match switch.on {
+            true => p.thumb_on,
+            false => p.thumb_off,
+        };
+        let (knob, _) =
+            self.plate(sheet, Vector2::new(left(switch.on), at.Y + inset), Vector2::new(thumb, thumb), thumb / 2.0, tone, None)?;
+        if self.was_on(&switch.key) != Some(!switch.on) {
+            return Ok(());
+        }
+        knob.SetOffset(Vector3::new(left(!switch.on).round(), (at.Y + inset).round(), 0.0))?;
+        let target: CompositionObject = knob.cast()?;
+        self.motion.spring(&target, h!("Offset.X"), left(switch.on).round(), 0.30, 0.68)?;
+        self.motion.spring_kicked(&target, h!("Scale.X"), 1.0, 0.26, 0.58, 2.8)?;
+        self.motion.spring_kicked(&target, h!("Scale.Y"), 1.0, 0.30, 0.56, -1.4)
+    }
+
+    fn was_on(&self, key: &str) -> Option<bool> {
+        if !self.open {
+            return None;
+        }
+        self.content.as_ref()?.sections.iter().find_map(|section| match section {
+            Section::Switches(switches) => switches.iter().find(|switch| switch.key == key).map(|switch| switch.on),
+            _ => None,
+        })
     }
 
     fn meters(
@@ -3763,6 +3851,7 @@ impl Card {
             Section::Tiles(tiles) => Block::Tiles(self.plan_tiles(tiles)?),
             Section::Notes(notes) => self.plan_notes(notes, line_h)?,
             Section::Meters(meters) => Block::Meters(self.plan_meters(meters, line_h)?),
+            Section::Switches(switches) => Block::Switches(self.plan_switches(switches, line_h)?),
             Section::Player(player) => Block::Player(Box::new(self.plan_player(player, line_h)?)),
             Section::Compose(compose) => Block::Compose(Box::new(self.plan_compose(compose, line_h)?)),
             Section::Sample(sample) => Block::Sample(Box::new(self.plan_sample(sample, logos, line_h)?)),
@@ -4694,6 +4783,17 @@ impl Card {
             });
         }
         Ok(planned)
+    }
+
+    fn plan_switches(&self, switches: &[Check], line_h: f32) -> Result<Vec<PlannedSwitch>> {
+        let ink = self.palette.ink;
+        switches
+            .iter()
+            .map(|switch| {
+                let text = draw::Item::Text { text: clip(&switch.label, LABEL_LIMIT), bold: false, color: ink };
+                Ok(PlannedSwitch { key: switch.key.clone(), on: switch.on, label: self.painter.line(&[text], line_h)? })
+            })
+            .collect()
     }
 
     fn plan_compose(&self, compose: &Compose, line_h: f32) -> Result<PlannedCompose> {

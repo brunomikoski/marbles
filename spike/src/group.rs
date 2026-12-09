@@ -216,6 +216,12 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
             }
             Section::Meters(meters)
         }
+        Section::Switches(mut switches) => {
+            for switch in &mut switches {
+                switch.key = own(&switch.key);
+            }
+            Section::Switches(switches)
+        }
         Section::Notes(mut notes) => {
             for note in notes.iter_mut().filter(|note| !note.key.is_empty()) {
                 note.key = own(&note.key);

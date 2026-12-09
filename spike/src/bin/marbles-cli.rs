@@ -59,7 +59,8 @@ usage:
                                      card that is open
   marbles-cli card next|prev|today   step the open card to its next or previous page, or back to
                                      the first (the calendar's days, the markets' weeks)
-  marbles-cli press <key> [answer]   open a row, or answer its prompt (answers count from 0)
+  marbles-cli press <key> [answer]   open a row, flip a switch on the open card, or answer a
+                                     prompt (answers count from 0)
   marbles-cli slide <key> <value>    set a slider on the open card, from 0 to 1: media|volume 0.4
   marbles-cli type <text>            type into the text box of the open card, such as Feedback's
   marbles-cli key <name>             press a key in that text box: enter sends, escape closes the

@@ -50,6 +50,7 @@ mod stage;
 mod status;
 mod tally;
 mod taskbar;
+mod toggles;
 mod tray;
 mod typing;
 mod update;

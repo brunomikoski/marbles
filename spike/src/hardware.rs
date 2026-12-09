@@ -14,9 +14,11 @@ use windows::Wdk::Graphics::Direct3D::{
 };
 use windows::Win32::Foundation::{ERROR_SUCCESS, FILETIME, LUID};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, DXGI_ADAPTER_DESC1};
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::Power::{
     CallNtPowerInformation, GetSystemPowerStatus, ProcessorInformation, PROCESSOR_POWER_INFORMATION, SYSTEM_POWER_STATUS,
 };
@@ -25,6 +27,7 @@ use windows::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStat
 use windows::Win32::System::Threading::GetSystemTimes;
 
 use crate::inbox::Post;
+use crate::toggles::{self, Plan};
 
 pub const ROUTE: &str = "hardware";
 pub const SAMPLE_PATH: &str = "sample";
@@ -105,6 +108,8 @@ pub struct Snapshot {
     pub disks: Vec<DiskInfo>,
     pub battery: Option<BatteryInfo>,
     pub uptime_secs: u64,
+    pub fast_plan: Option<bool>,
+    pub mic_muted: Option<bool>,
 }
 
 impl Snapshot {
@@ -137,6 +142,8 @@ impl Snapshot {
                 "secs_left": bat.secs_left,
             })),
             "uptime_secs": self.uptime_secs,
+            "fast_plan": self.fast_plan,
+            "mic_muted": self.mic_muted,
         })
     }
 
@@ -187,6 +194,8 @@ impl Snapshot {
             disks,
             battery,
             uptime_secs: obj.get("uptime_secs").and_then(Value::as_u64).unwrap_or(0),
+            fast_plan: obj.get("fast_plan").and_then(Value::as_bool),
+            mic_muted: obj.get("mic_muted").and_then(Value::as_bool),
         })
     }
 }
@@ -199,6 +208,7 @@ pub fn watch(listener: Listener, post: Post) {
 }
 
 fn run(rx: Receiver<Control>, post: &Post) {
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let mut probe = Probe::new();
     let mut active = false;
     let mut fast = false;
@@ -334,6 +344,8 @@ pub struct Probe {
     prev_net: Option<(u64, u64, Instant)>,
     disks: Vec<DiskInfo>,
     disks_at: Option<Instant>,
+    mic: Option<IAudioEndpointVolume>,
+    plans: Vec<Plan>,
 }
 
 impl Probe {
@@ -341,7 +353,18 @@ impl Probe {
         let cpu_name = short_cpu_name(&read_processor_name());
         let threads = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
         let gpu = discover_gpu();
-        Self { cpu_name, threads, prev_cpu: None, gpu, prev_gpu_at: None, prev_net: None, disks: Vec::new(), disks_at: None }
+        Self {
+            cpu_name,
+            threads,
+            prev_cpu: None,
+            gpu,
+            prev_gpu_at: None,
+            prev_net: None,
+            disks: Vec::new(),
+            disks_at: None,
+            mic: None,
+            plans: Vec::new(),
+        }
     }
 
     pub fn prime(&mut self) {
@@ -392,6 +415,8 @@ impl Probe {
 
         if self.disks_at.is_none_or(|at| now.saturating_duration_since(at) >= DISK_EVERY) {
             self.disks = read_disks();
+            self.mic = toggles::microphone();
+            self.plans = toggles::plans();
             self.disks_at = Some(now);
         }
 
@@ -414,6 +439,8 @@ impl Probe {
             disks: self.disks.clone(),
             battery: read_battery(),
             uptime_secs: unsafe { GetTickCount64() } / 1000,
+            fast_plan: toggles::fast(&self.plans, toggles::active()),
+            mic_muted: self.mic.as_ref().and_then(toggles::muted),
         }
     }
 

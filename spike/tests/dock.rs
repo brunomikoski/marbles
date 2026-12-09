@@ -3589,6 +3589,17 @@ fn hardware_marble_shows_metrics_and_card_pages() {
     });
     assert!(overview["sections"][0]["tiles"].as_array().is_some_and(|t| t.len() >= 2), "{overview}");
 
+    let switch = |s: &Value, key: &str| {
+        s["sections"].as_array()?.iter().find_map(|section| section["switches"].as_array()?.iter().find(|w| w["key"] == key).cloned())
+    };
+    assert_eq!(switch(&overview, "hardware|awake").map(|w| w["on"].clone()), Some(json!(false)), "{overview}");
+    dock.run(&["press", "hardware|awake"]);
+    dock.wait_for("Keep PC awake on, with the card still open", |s| {
+        s["card"]["open"] == true && switch(s, "hardware|awake").is_some_and(|w| w["on"] == true)
+    });
+    dock.run(&["press", "hardware|awake"]);
+    dock.wait_for("Keep PC awake off again", |s| switch(s, "hardware|awake").is_some_and(|w| w["on"] == false));
+
     dock.run(&["card", "next"]);
     let history = dock.wait_for("the hardware history page", |s| s["card"]["page"]["title"] == "History");
     assert!(!history["sections"][0]["hero"].is_null(), "{history}");

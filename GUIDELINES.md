@@ -425,6 +425,7 @@ The dock refuses a post that breaks one of these and says which:
 - Merges: every island, pushed ones too, can be dropped on another, so the user can merge yours with the world clock or with Claude Code. Your `fields` show behind the island's gear, an island with `app` also gets "Keep when the app closes" there, and one with `show_for` "Keep between updates".
 - Prompts with answer buttons are not open to pushed islands; an attention row opens its link instead. An AI agent gets them through its own route: see "Connect an AI agent".
 - The player section is not open to pushed islands either: the dock never calls your program back, so it could not hand you a press. A player of your own needs nothing from the dock: any app that talks to Windows' media controls already shows in Now playing.
+- Switches on the card, like the Hardware marble's Keep PC awake, are not open to pushed islands for the same reason. A setting of yours belongs behind the gear as a `toggle` field.
 
 ## Connect an AI agent
 

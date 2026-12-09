@@ -8,8 +8,9 @@ use crate::hardware::{BatteryInfo, Remote, Snapshot, SAMPLE_PATH};
 use crate::inbox::Reply;
 use crate::settings::{self, Choice, Field, Kind};
 use crate::status::{
-    Action, BarList, BarRow, Command, Glyph, Hero, Integration, Item, Meter, Pager, Part, Section, SeriesStyle, Status, Tile, Tone,
+    Action, BarList, BarRow, Check, Command, Glyph, Hero, Integration, Item, Meter, Pager, Part, Section, SeriesStyle, Status, Tile, Tone,
 };
+use crate::toggles;
 
 const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 const ON_ISLAND: usize = 3;
@@ -66,6 +67,10 @@ pub struct Hardware {
     mem_history: VecDeque<f32>,
     net_history: VecDeque<f32>,
     page: usize,
+    awake: bool,
+    screen: bool,
+    calm: Option<u128>,
+    quick: Option<u128>,
 }
 
 impl Hardware {
@@ -81,6 +86,69 @@ impl Hardware {
             mem_history: VecDeque::with_capacity(HISTORY_LIMIT),
             net_history: VecDeque::with_capacity(HISTORY_LIMIT),
             page: 0,
+            awake: false,
+            screen: false,
+            calm: None,
+            quick: None,
+        }
+    }
+
+    fn switches(&self, snap: &Snapshot) -> Vec<Check> {
+        let switch = |key: &str, label: &str, on: bool| Check { key: key.into(), label: label.into(), on };
+        let mut switches = vec![switch("awake", "Keep PC awake", self.awake), switch("screen", "Keep screen on", self.screen)];
+        if let Some(on) = snap.fast_plan {
+            switches.push(switch("fast", "High performance", on));
+        }
+        if let Some(on) = snap.mic_muted {
+            switches.push(switch("mic", "Mute microphone", on));
+        }
+        switches
+    }
+
+    fn hold(&mut self, awake: bool, screen: bool) {
+        self.awake = awake;
+        self.screen = screen;
+        toggles::hold(awake, screen);
+    }
+
+    fn flip_plan(&mut self) {
+        let Some(on) = self.current.as_ref().and_then(|snap| snap.fast_plan).map(|fast| !fast) else {
+            return;
+        };
+        let back = match on {
+            true => self.quick,
+            false => self.calm,
+        };
+        let Some(target) = toggles::pick(on, &toggles::plans(), back) else {
+            return;
+        };
+        let left = toggles::active();
+        if !toggles::switch(target) {
+            note!("hardware: power plan {target:032x} refused");
+            return;
+        }
+        match on {
+            true => self.calm = left.or(self.calm),
+            false => self.quick = left.or(self.quick),
+        }
+        if let Some(snap) = &mut self.current {
+            snap.fast_plan = Some(on);
+        }
+    }
+
+    fn flip_mic(&mut self) {
+        let Some(on) = self.current.as_ref().and_then(|snap| snap.mic_muted).map(|muted| !muted) else {
+            return;
+        };
+        let Some(mic) = toggles::microphone() else {
+            return;
+        };
+        if !toggles::mute(&mic, on) {
+            note!("hardware: microphone refused to change");
+            return;
+        }
+        if let Some(snap) = &mut self.current {
+            snap.mic_muted = Some(on);
         }
     }
 
@@ -266,6 +334,7 @@ impl Hardware {
         if !meters.is_empty() {
             sections.push(Section::Meters(meters));
         }
+        sections.push(Section::Switches(self.switches(snap)));
         sections
     }
 
@@ -622,8 +691,38 @@ impl Integration for Hardware {
         Action::Open("taskmgr.exe".into())
     }
 
+    fn press(&mut self, key: &str, _: Option<f32>, _: Instant) {
+        match key {
+            "awake" => self.hold(!self.awake, self.screen),
+            "screen" => self.hold(self.awake, !self.screen),
+            "fast" => self.flip_plan(),
+            "mic" => self.flip_mic(),
+            _ => {}
+        }
+    }
+
     fn wake(&self, _: Instant) -> Option<Duration> {
         None
+    }
+
+    fn save(&self, _: Instant) -> Value {
+        json!({
+            "awake": self.awake,
+            "screen": self.screen,
+            "calm": self.calm.map(|id| format!("{id:032x}")),
+            "quick": self.quick.map(|id| format!("{id:032x}")),
+        })
+    }
+
+    fn restore(&mut self, saved: &Value, _: Instant) {
+        let plan = |key: &str| saved[key].as_str().and_then(|hex| u128::from_str_radix(hex, 16).ok());
+        self.calm = plan("calm");
+        self.quick = plan("quick");
+        let awake = saved["awake"].as_bool().unwrap_or(false);
+        let screen = saved["screen"].as_bool().unwrap_or(false);
+        if awake || screen {
+            self.hold(awake, screen);
+        }
     }
 
     fn widget(&self) -> bool {
@@ -720,7 +819,73 @@ mod tests {
             ],
             battery: None,
             uptime_secs: 2 * 86400 + 6 * 3600 + 15 * 60,
+            fast_plan: Some(false),
+            mic_muted: Some(false),
         }
+    }
+
+    fn switches(hw: &Hardware, at: Instant) -> Vec<(String, bool)> {
+        let sections = hw.sections(at);
+        let Some(Section::Switches(list)) = sections.last() else {
+            return Vec::new();
+        };
+        list.iter().map(|switch| (switch.key.clone(), switch.on)).collect()
+    }
+
+    #[test]
+    fn the_overview_offers_only_the_switches_this_pc_can_use() {
+        let mut hw = Hardware::new(None);
+        let at = Instant::now();
+        let mut snap = sample_snapshot();
+        post_sample(&mut hw, &snap, at);
+        let keys: Vec<String> = switches(&hw, at).into_iter().map(|(key, _)| key).collect();
+        assert_eq!(keys, ["awake", "screen", "fast", "mic"]);
+
+        snap.fast_plan = None;
+        snap.mic_muted = None;
+        post_sample(&mut hw, &snap, at);
+        assert_eq!(switches(&hw, at), [("awake".to_string(), false), ("screen".to_string(), false)]);
+
+        snap.fast_plan = Some(true);
+        snap.mic_muted = Some(true);
+        post_sample(&mut hw, &snap, at);
+        assert!(switches(&hw, at).contains(&("fast".to_string(), true)), "the plan Windows reports, not one the dock assumes");
+        assert!(switches(&hw, at).contains(&("mic".to_string(), true)));
+        hw.turn(1, at);
+        assert!(switches(&hw, at).is_empty(), "switches live on the Overview page only");
+    }
+
+    #[test]
+    fn keeping_the_pc_awake_survives_a_restart() {
+        let mut hw = Hardware::new(None);
+        let at = Instant::now();
+        post_sample(&mut hw, &sample_snapshot(), at);
+        hw.press("screen", None, at);
+        assert!(switches(&hw, at).contains(&("screen".to_string(), true)));
+        assert!(switches(&hw, at).contains(&("awake".to_string(), false)), "each switch stays its own");
+
+        let mut again = Hardware::new(None);
+        again.restore(&hw.save(at), at);
+        post_sample(&mut again, &sample_snapshot(), at);
+        assert!(switches(&again, at).contains(&("screen".to_string(), true)));
+
+        again.press("screen", None, at);
+        let mut off = Hardware::new(None);
+        off.restore(&again.save(at), at);
+        post_sample(&mut off, &sample_snapshot(), at);
+        assert!(switches(&off, at).iter().all(|(_, on)| !on));
+        toggles::hold(false, false);
+    }
+
+    #[test]
+    fn the_power_plan_to_return_to_survives_a_restart() {
+        let mut hw = Hardware::new(None);
+        let at = Instant::now();
+        hw.calm = Some(toggles::BALANCED);
+        hw.quick = Some(0x473b847f_5d7b_40ab_bcde_a693426366ae);
+        let mut again = Hardware::new(None);
+        again.restore(&hw.save(at), at);
+        assert_eq!((again.calm, again.quick), (hw.calm, hw.quick));
     }
 
     fn post_sample(hw: &mut Hardware, snap: &Snapshot, at: Instant) -> String {

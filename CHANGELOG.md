@@ -7,6 +7,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 ### Added
 
 - Hardware marble: native Windows CPU, GPU, memory, VRAM, GPU temperature, network throughput, disk usage and battery monitor on the taskbar and in a two-page card with live Overview and 30-sample History sparklines. Pauses sampling automatically when hidden, fullscreen, locked or in economy mode.
+- Hardware card switches: keep the PC awake, keep the screen on, switch to High performance and back, and mute the microphone, right on the Overview page. `marbles-cli press` flips them too.
 
 ### Changed
 
