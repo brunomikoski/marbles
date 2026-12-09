@@ -4,8 +4,13 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Changed
+
+- Clicking a marble's yellow "needs you" row, or the marble itself, turns the marble calm: you've seen it. The row keeps its yellow dot until the session stops waiting. Just hovering keeps the marble yellow.
+
 ### Fixed
 
+- A Claude session no longer shows "waiting for you" after a restart when you already answered it while Marbles was closed, or when its chat is gone.
 - When Marbles can't fetch an update, for example just after the PC starts and before it's online, it tries again a minute later instead of 6 hours later.
 
 ## [0.1.0-dev.9] - 2026-12-09

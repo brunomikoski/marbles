@@ -25,6 +25,7 @@ const LINGER: Duration = Duration::from_secs(30);
 const DESKTOP: &str = "claude/event?entry=claude-desktop&host=local_test&attended=1&pid=";
 const ASK: &str = "claude/ask?entry=claude-desktop&host=local_test&attended=1&pid=";
 const CLI_ASK: &str = "claude/ask?entry=cli&host=&attended=1&pid=";
+const CLI: &str = "claude/event?entry=cli&host=&attended=1&pid=";
 const ONLINE_MSG: u32 = WM_APP + 9;
 
 static ONE_DOCK: Mutex<()> = Mutex::new(());
@@ -657,6 +658,28 @@ fn a_closing_question_waits_until_the_next_prompt() {
     dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
     dock.wait_for("the row to work again", |s| s["items"][0]["busy"] == true);
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn opening_a_waiting_row_calms_the_marble_and_the_row_keeps_its_dot() {
+    let dock = Dock::start();
+    let amber = |s: &Value| s["island"]["status"]["tone"] == "Attention";
+    dock.send(CLI, hook("UserPromptSubmit", json!({})));
+    dock.send(CLI, hook("Stop", json!({ "last_assistant_message": "Commit both fixes?" })));
+    dock.wait_for("the question card", |s| amber(s) && s["card"]["open"] == true);
+    dock.run(&["card", "close"]);
+    dock.run(&["card", "open"]);
+    dock.run(&["card", "close"]);
+    assert!(amber(&dock.state()), "a look without a click leaves the marble amber");
+    dock.run(&["press", "claude|e2e"]);
+    let state = dock.wait_for("the calm marble", |s| !amber(s));
+    assert_eq!(state["items"][0]["status"]["tone"], "Attention", "the row keeps its amber dot: {state}");
+    dock.send(CLI, hook("UserPromptSubmit", json!({})));
+    dock.wait_for("the row to work again", |s| s["items"][0]["busy"] == true);
+    dock.send(CLI, hook("Stop", json!({ "last_assistant_message": "Push them?" })));
+    dock.wait_for("the next question to call again", amber);
+    dock.send(CLI, hook("SessionEnd", json!({})));
 }
 
 #[test]

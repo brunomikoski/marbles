@@ -1464,13 +1464,28 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_question_survives_a_restart() {
+    fn a_waiting_question_survives_a_restart_until_its_transcript_moves_on() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("asked.jsonl");
+        let asked = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Ship it?"}]}}"#;
+        std::fs::write(&path, format!("{asked}\n")).unwrap();
         let mut claude = Claude::default();
         let live = format!("event?{DESKTOP}{}", std::process::id());
-        send(&mut claude, &live, hook("Stop", json!({ "last_assistant_message": "Ship it?" })));
+        let stop = json!({ "last_assistant_message": "Ship it?", "transcript_path": path.to_string_lossy() });
+        send(&mut claude, &live, hook("Stop", stop));
         let item = only(&restarted(&claude));
         assert_eq!(texts(&item), ["match-defense", WAITING]);
         assert!(item.ask.is_none(), "the question's text is never written to disk");
+        let waiting = |claude: &Claude| claude.items(Instant::now()).iter().any(|item| item.status.tone == Tone::Attention);
+
+        let typed = r#"{"type":"user","message":{"content":"Not now"}}"#;
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        std::io::Write::write_all(&mut file, format!("{typed}\n").as_bytes()).unwrap();
+        drop(file);
+        assert!(!waiting(&restarted(&claude)), "an answer typed while the dock missed it ends the wait");
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(!waiting(&restarted(&claude)), "a chat whose transcript is gone waits for nothing");
     }
 
     #[test]

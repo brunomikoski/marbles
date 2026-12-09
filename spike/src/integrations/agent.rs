@@ -439,6 +439,7 @@ pub struct Session<T: Tool> {
     pub asking: HashSet<String>,
     pub pending: Option<Prompt>,
     pub question: Option<String>,
+    stopped: u64,
     pub choices: Vec<Choice>,
     pub finished: Option<Finished>,
     pub failed: Option<String>,
@@ -463,6 +464,7 @@ impl<T: Tool> Default for Session<T> {
             asking: HashSet::new(),
             pending: None,
             question: None,
+            stopped: 0,
             choices: Vec::new(),
             finished: None,
             failed: None,
@@ -569,6 +571,7 @@ impl<T: Tool> Session<T> {
     pub fn finish(&mut self, now: Instant, said: Option<&str>) {
         self.unasked();
         self.focus = None;
+        self.stopped = written(&self.transcript);
         if self.question.is_none() {
             self.question = said.and_then(asked);
         }
@@ -783,7 +786,7 @@ impl<T: Tool> Session<T> {
     fn save(&self, stamp: &impl Fn(Instant) -> u64) -> Value {
         let plan: Vec<Value> = self.plan.iter().map(|s| json!({ "content": s.text, "status": s.mark.name() })).collect();
         let finished = self.finished.map(|f| json!({ "at": stamp(f.at), "took": f.took.map(|t| t.as_secs()) }));
-        let seen = std::fs::metadata(&self.transcript).map_or(0, |data| data.len());
+        let seen = written(&self.transcript);
         let working = self.prompted.map(|since| Resume { since, seen }).or(self.resume);
         let working = working.map(|resume| json!({ "since": stamp(resume.since), "seen": resume.seen }));
         json!({
@@ -794,7 +797,7 @@ impl<T: Tool> Session<T> {
             "source": self.source,
             "pid": self.pid,
             "asking": self.asking,
-            "waiting": self.question.is_some(),
+            "waiting": self.question.is_some().then_some(self.stopped),
             "working": working,
             "behind": self.jobs.iter().map(|job| job.save(stamp)).collect::<Vec<_>>(),
             "finished": finished,
@@ -807,17 +810,20 @@ impl<T: Tool> Session<T> {
         let finished = &saved["finished"];
         let working = &saved["working"];
         let plan = saved["plan"].as_array().into_iter().flatten();
+        let transcript = text(saved, "transcript").to_string();
+        let stopped = saved["waiting"].as_u64();
         Session {
             project: text(saved, "project").to_string(),
             title: text(saved, "title").to_string(),
-            transcript: text(saved, "transcript").to_string(),
+            question: stopped.filter(|&at| !T::turned(&transcript, at)).map(|_| String::new()),
+            stopped: stopped.unwrap_or(0),
+            transcript,
             source: source::<T>(text(saved, "source")),
             pid: saved["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).unwrap_or(0),
             plan: plan.map(|s| Step { text: text(s, "content").to_string(), mark: Mark::named(text(s, "status")) }).collect(),
             asking: saved["asking"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
             resume: back(&working["since"]).map(|since| Resume { since, seen: working["seen"].as_u64().unwrap_or(0) }),
             jobs: saved["behind"].as_array().into_iter().flatten().filter_map(|job| Job::restore(job, back)).collect(),
-            question: saved["waiting"].as_bool().unwrap_or(false).then(String::new),
             finished: back(&finished["at"]).map(|at| Finished { at, took: finished["took"].as_u64().map(Duration::from_secs) }),
             failed: saved["failed"].as_str().map(str::to_string),
             data: T::Data::restore(&saved["data"]),
@@ -1307,6 +1313,10 @@ pub fn folder(path: &str) -> String {
     let path = path.replace('\\', "/");
     let base = path.split("/.claude/worktrees/").next().unwrap_or(&path);
     base.trim_end_matches('/').rsplit('/').next().unwrap_or(base).to_string()
+}
+
+fn written(path: &str) -> u64 {
+    std::fs::metadata(path).map_or(0, |data| data.len())
 }
 
 pub fn asked(message: &str) -> Option<String> {

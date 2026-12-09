@@ -56,7 +56,7 @@ mod weather_art;
 mod zone;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::mem::size_of;
 use std::path::PathBuf;
@@ -326,6 +326,7 @@ struct App {
     merge: Merge,
     fetcher: Fetcher,
     asking: Vec<String>,
+    heeded: HashSet<String>,
     noticed: Vec<String>,
     wheel: i32,
     since: HashMap<String, Instant>,
@@ -409,6 +410,7 @@ impl App {
                 continue;
             }
             let mut items = source.items(now);
+            self.heed(source.id(), &mut items);
             items.sort_by_key(Item::rank);
             let choice = choose(&items, source.idle(now), self.turn);
             rotating |= choice.rotating;
@@ -419,6 +421,17 @@ impl App {
             return Choice { status: statuses.remove(0), keys, rotating };
         }
         Choice { status: Status::join(statuses), keys, rotating }
+    }
+
+    fn heed(&self, id: &str, items: &mut [Item]) {
+        for item in items {
+            if item.status.tone != Tone::Attention {
+                continue;
+            }
+            if self.heeded.contains(&format!("{id}|{}", item.key)) {
+                item.status.tone = Tone::Calm;
+            }
+        }
     }
 
     fn refresh(&mut self) -> Result<()> {
@@ -468,6 +481,7 @@ impl App {
                     keys.push(None);
                     continue;
                 }
+                self.heed(source.id(), &mut items);
                 items.sort_by_key(Item::rank);
                 let picked = choose(&items, source.idle(now), self.turn);
                 rotating |= picked.rotating;
@@ -493,6 +507,7 @@ impl App {
         let calling = calling.or(noting.filter(|lane| Some(*lane) != watched));
         let queue = &self.asking;
         self.since.retain(|key, _| queue.contains(key));
+        self.heeded.retain(|key| queue.contains(key));
         for key in queue {
             self.since.entry(key.clone()).or_insert(now);
         }
@@ -1238,6 +1253,9 @@ impl App {
     }
 
     fn open(&mut self, key: &str) -> Result<()> {
+        if self.asking.iter().any(|asking| asking == key) {
+            self.heeded.insert(key.to_string());
+        }
         let (source, key) = self.route(key);
         let action = self.sources[source].open(key, Instant::now());
         self.take_action(&action);
@@ -2270,6 +2288,7 @@ fn run() -> Result<()> {
             merge: Merge::default(),
             fetcher: Fetcher::new(hwnd, FETCH_MSG),
             asking: Vec::new(),
+            heeded: HashSet::new(),
             noticed: Vec::new(),
             wheel: 0,
             since: HashMap::new(),
