@@ -180,12 +180,12 @@ footer a:hover{color:var(--ink)}
 .narrow .w6,.tiny .w5{display:none}
 
 .goo{position:absolute;inset:0;filter:url(#goo);pointer-events:none}
-.mb{position:absolute;left:0;bottom:8px;height:32px;width:32px;border-radius:16px;background-color:var(--marble);overflow:hidden;pointer-events:auto;color:rgba(255,255,255,.95);transition:transform .55s var(--spring),width .5s var(--spring),background-color .35s,color .35s,opacity .3s,scale .3s var(--spring)}
+.mb{position:absolute;left:0;bottom:8px;height:32px;width:32px;border-radius:16px;background-color:var(--marble);overflow:hidden;pointer-events:auto;color:rgba(255,255,255,.95);transition:translate .55s var(--spring),transform .55s var(--spring),width .5s var(--spring),background-color .35s,color .35s,opacity .3s,scale .3s var(--spring)}
 .mb[data-t=wait]{background-color:var(--wait);color:rgba(0,0,0,.86);--claude:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72);--trk:rgba(0,0,0,.2)}
 .mb[data-t=done]{background-color:var(--done);color:rgba(0,0,0,.86);--claude:rgba(0,0,0,.86);--lab:rgba(0,0,0,.72);--trk:rgba(0,0,0,.2)}
 .mb[data-t=red]{background-color:var(--block);color:#fff;--claude:#fff;--lab:rgba(255,255,255,.88);--trk:rgba(255,255,255,.25)}
 .mb.gone{visibility:hidden;opacity:0;pointer-events:none}
-.mb.lift{z-index:3;transition:transform .07s linear,width .5s var(--spring),background-color .35s,opacity .3s,scale .3s var(--spring)}
+.mb.lift{z-index:3;transition:translate .07s linear,transform .07s linear,width .5s var(--spring),background-color .35s,opacity .3s,scale .3s var(--spring)}
 .mb.drop{scale:1.12}
 .mb.rm .v{opacity:.55}
 .mb.sq .v>*:not(:first-child){display:none}
@@ -679,7 +679,7 @@ function view(sc,m,html,o={}){
 }
 function put(m,snap){
   const e=m.el;if(snap)e.classList.add('snap');
-  e.style.width=m.w+'px';e.style.transform=`translate(${m.x}px,${m.y}px) scale(${m.s})`;
+  e.style.width=m.w+'px';e.style.translate=`${m.x}px ${m.y}px`;e.style.transform=`scale(${m.s})`;
   if(snap){e.offsetWidth;e.classList.remove('snap');}
 }
 function seat(sc,snap){
@@ -710,13 +710,13 @@ function seat(sc,snap){
 function grow(sc,m){
   seat(sc);if(m.off)return;
   const x=m.x,w=m.w,e=m.el;
-  e.classList.add('snap');e.style.width='0px';e.style.transform=`translate(${x+w/2}px,0) scale(.01)`;e.offsetWidth;e.classList.remove('snap');
+  e.classList.add('snap');e.style.width='0px';e.style.translate=`${x+w/2}px 0px`;e.style.transform='scale(.01)';e.offsetWidth;e.classList.remove('snap');
   requestAnimationFrame(()=>put(m));
 }
 function shrink(sc,m){
   for(const g of sc.groups)g.list=g.list.filter(x=>x!==m);
   sc.ms=sc.ms.filter(x=>x!==m);
-  m.el.style.width='0px';m.el.style.transform=`translate(${m.x+m.w/2}px,0) scale(.01)`;
+  m.el.style.width='0px';m.el.style.translate=`${m.x+m.w/2}px 0px`;m.el.style.transform='scale(.01)';
   setTimeout(()=>m.el.remove(),450);seat(sc);
 }
 function bump(m){m.el.style.scale='1.07';setTimeout(()=>m.el.style.scale='',150);}
