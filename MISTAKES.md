@@ -94,3 +94,7 @@ Without Git Bash, Claude Code runs hooks in PowerShell, which takes about 400 ms
 ## A UI Automation call on the window thread waits for Explorer
 
 The taskbar scan asked Explorer through UI Automation on the dock's window thread, with the default 20 s transaction timeout. While Explorer was busy, here with a new console window opening, every running dock froze over the taskbar and marbles covered new buttons for 20 s. The scan now runs on a thread of its own (`gap::Scanner`) and posts each reading to the window. Never call UI Automation, or anything else another process must answer, on the window thread. Explorer stays unreadable for several seconds after a console window opens, so a failed read is asked again with backoff until it succeeds (`retry_ms`), and the 2 s wait for readings that agree starts once Explorer answers.
+
+## A test that restarts its dock keeps its turn
+
+Dropping a `Dock` in `tests/dock.rs` gives up `ONE_DOCK`, so in a full run another test could start between the quit and the relaunch and wipe the settings file: the relaunched dock came back without the first test's islands. Restart with `dock.again()`, which keeps the turn.

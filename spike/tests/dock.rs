@@ -99,6 +99,12 @@ fn app_data() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.appdata"))
 }
 
+fn island_command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_Marbles"));
+    command.env("SMART_DOCK_PORT", PORT.as_str()).env("APPDATA", app_data()).env("LOCALAPPDATA", app_data());
+    command
+}
+
 fn desktop_sessions() -> std::path::PathBuf {
     app_data().join("Claude").join("claude-code-sessions").join("account").join("org")
 }
@@ -128,8 +134,11 @@ impl Dock {
         Self::launch(true, None, false, None, None, Some("none"), false)
     }
 
-    fn again() -> Self {
-        Self::launch(false, None, false, None, None, None, false)
+    fn again(mut self) -> Self {
+        self.stop();
+        self.island = island_command().spawn().expect("start the island");
+        self.ready();
+        self
     }
 
     fn updated(from: &str) -> Self {
@@ -182,8 +191,7 @@ impl Dock {
             std::fs::write(settings_file(), saved.to_string()).expect("write the saved settings");
         }
         std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_Marbles"));
-        command.env("SMART_DOCK_PORT", PORT.as_str()).env("APPDATA", app_data()).env("LOCALAPPDATA", app_data());
+        let mut command = island_command();
         if let Some(phases) = phases {
             command.env("MARBLES_PHASES", phases);
         }
@@ -199,14 +207,28 @@ impl Dock {
         }
         let island = command.spawn().expect("start the island");
         let dock = Dock { island, _turn: turn };
+        dock.ready();
+        dock
+    }
+
+    fn ready(&self) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while dock.run(&["state"]).code != 0 {
+        while self.run(&["state"]).code != 0 {
             assert!(Instant::now() < deadline, "the test dock did not answer within 10 s");
             thread::sleep(Duration::from_millis(100));
         }
         let read = |s: &Value| s["bars"].as_array().is_some_and(|bars| bars.iter().all(|bar| !bar["free"].is_null()));
-        dock.wait_for("every taskbar's first reading", read);
-        dock
+        self.wait_for("every taskbar's first reading", read);
+    }
+
+    fn stop(&mut self) {
+        let _ = self.run(&["quit"]);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.island.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.island.kill();
+        let _ = self.island.wait();
     }
 
     fn run(&self, args: &[&str]) -> Run {
@@ -240,13 +262,7 @@ impl Dock {
 
 impl Drop for Dock {
     fn drop(&mut self) {
-        let _ = self.run(&["quit"]);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while self.island.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(50));
-        }
-        let _ = self.island.kill();
-        let _ = self.island.wait();
+        self.stop();
     }
 }
 
@@ -320,8 +336,7 @@ fn an_update_shows_what_s_new_once() {
     dock.run(&["card", "close"]);
     thread::sleep(Duration::from_secs(3));
     assert!(shown(&dock.state(), "news"), "seen, it stays a while in case the user looks again");
-    drop(dock);
-    let again = Dock::again();
+    let again = dock.again();
     assert!(!shown(&again.state(), "news"), "What's new shows once");
 }
 
@@ -564,13 +579,11 @@ fn a_permission_card_sinks_after_7_s_and_a_hover_brings_it_back() {
 fn a_finished_session_is_still_there_after_a_restart() {
     let live = format!("{DESKTOP}{}", std::process::id());
     let done = |s: &Value| s["items"][0]["status"]["texts"][1].as_str().is_some_and(|t| t.starts_with("done"));
-    {
-        let dock = Dock::start();
-        dock.send(&live, hook("UserPromptSubmit", json!({})));
-        dock.send(&live, hook("Stop", json!({})));
-        dock.wait_for("the finished session", done);
-    }
-    let dock = Dock::again();
+    let dock = Dock::start();
+    dock.send(&live, hook("UserPromptSubmit", json!({})));
+    dock.send(&live, hook("Stop", json!({})));
+    dock.wait_for("the finished session", done);
+    let dock = dock.again();
     let state = dock.state();
     assert!(done(&state), "the session is back after a restart: {state}");
     assert_eq!(state["items"][0]["source"], "Desktop");
@@ -1045,20 +1058,18 @@ fn values(dock: &Dock, island: &str) -> Value {
 fn a_pushed_island_s_toggle_flips_in_its_gear_and_reads_back() {
     let blender = json!({ "kind": "own", "title": "Blender", "parts": [["glyph", "spark"], ["title", "Blender"]],
         "fields": [{ "key": "notify", "label": "Tell me when a render ends", "kind": "toggle", "default": true }] });
-    {
-        let dock = Dock::start();
-        let run = dock.send("island/blender", blender.clone());
-        assert_eq!(run.code, 0, "{}", run.err);
-        dock.wait_for("the blender island", |s| shown(s, "island/blender"));
-        let gear: Value = serde_json::from_str(&dock.run(&["gear", "island/blender"]).out).unwrap();
-        assert_eq!(entry(&gear, "set:island/blender:notify").unwrap()["checked"], true);
-        let run = dock.run(&["pick", "set:island/blender:notify"]);
-        assert_eq!(run.code, 0, "{}", run.err);
-        assert_eq!(values(&dock, "island/blender"), json!({ "notify": false }));
-        dock.send("island/blender", blender.clone());
-        assert_eq!(values(&dock, "island/blender"), json!({ "notify": false }), "a new post keeps the user's value");
-    }
-    let dock = Dock::again();
+    let dock = Dock::start();
+    let run = dock.send("island/blender", blender.clone());
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.wait_for("the blender island", |s| shown(s, "island/blender"));
+    let gear: Value = serde_json::from_str(&dock.run(&["gear", "island/blender"]).out).unwrap();
+    assert_eq!(entry(&gear, "set:island/blender:notify").unwrap()["checked"], true);
+    let run = dock.run(&["pick", "set:island/blender:notify"]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    assert_eq!(values(&dock, "island/blender"), json!({ "notify": false }));
+    dock.send("island/blender", blender.clone());
+    assert_eq!(values(&dock, "island/blender"), json!({ "notify": false }), "a new post keeps the user's value");
+    let dock = dock.again();
     let run = dock.send("island/blender", blender);
     assert_eq!(run.code, 0, "{}", run.err);
     assert_eq!(values(&dock, "island/blender"), json!({ "notify": false }), "the value comes back after a restart");
@@ -2047,35 +2058,33 @@ fn a_package_shown_until_seen_rests_once_its_card_has_shown_it_also_after_a_rest
                           "parts": [["glyph", "star"], ["title", "New sign-up"]],
                           "items": [{ "key": "ana", "name": "ana@example.com", "activity": "joined 14:02",
                                       "parts": [["glyph", "star"], ["title", "ana@example.com"]] }] });
-    {
-        let dock = Dock::start();
-        dock.send(DESKTOP, hook("SessionEnd", json!({})));
-        std::fs::write(&file, signups.to_string()).unwrap();
-        dock.wait_for("the package's marble", |s| !island(s, "island/signups").is_null());
-        thread::sleep(Duration::from_secs(3));
-        assert!(!island(&dock.state(), "island/signups").is_null(), "unseen, it stays");
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    std::fs::write(&file, signups.to_string()).unwrap();
+    dock.wait_for("the package's marble", |s| !island(s, "island/signups").is_null());
+    thread::sleep(Duration::from_secs(3));
+    assert!(!island(&dock.state(), "island/signups").is_null(), "unseen, it stays");
 
-        assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
-        thread::sleep(Duration::from_millis(800));
-        dock.run(&["card", "close"]);
-        let closed = Instant::now();
-        thread::sleep(Duration::from_secs(3));
-        assert!(!island(&dock.state(), "island/signups").is_null(), "seen, it stays a while in case the user looks again");
+    assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
+    thread::sleep(Duration::from_millis(800));
+    dock.run(&["card", "close"]);
+    let closed = Instant::now();
+    thread::sleep(Duration::from_secs(3));
+    assert!(!island(&dock.state(), "island/signups").is_null(), "seen, it stays a while in case the user looks again");
 
-        thread::sleep(LINGER - Duration::from_secs(4) - closed.elapsed());
-        assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
-        thread::sleep(LINGER + Duration::from_secs(1) - closed.elapsed());
-        assert!(!island(&dock.state(), "island/signups").is_null(), "it never leaves while its card is open");
-        dock.run(&["card", "close"]);
-        let closed = Instant::now();
-        thread::sleep(Duration::from_secs(3));
-        assert!(!island(&dock.state(), "island/signups").is_null(), "the last look starts the wait over");
-        dock.within("the marble to rest a while after it was last seen", LINGER + Duration::from_secs(10), |s| {
-            island(s, "island/signups").is_null()
-        });
-        assert!(closed.elapsed() >= LINGER - Duration::from_secs(1), "it rested {:?} after its card closed", closed.elapsed());
-    }
-    let dock = Dock::again();
+    thread::sleep(LINGER - Duration::from_secs(4) - closed.elapsed());
+    assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
+    thread::sleep(LINGER + Duration::from_secs(1) - closed.elapsed());
+    assert!(!island(&dock.state(), "island/signups").is_null(), "it never leaves while its card is open");
+    dock.run(&["card", "close"]);
+    let closed = Instant::now();
+    thread::sleep(Duration::from_secs(3));
+    assert!(!island(&dock.state(), "island/signups").is_null(), "the last look starts the wait over");
+    dock.within("the marble to rest a while after it was last seen", LINGER + Duration::from_secs(10), |s| {
+        island(s, "island/signups").is_null()
+    });
+    assert!(closed.elapsed() >= LINGER - Duration::from_secs(1), "it rested {:?} after its card closed", closed.elapsed());
+    let dock = dock.again();
     dock.wait_for("the dock to start again", |s| !s["islands"].is_null());
     thread::sleep(Duration::from_secs(2));
     assert!(island(&dock.state(), "island/signups").is_null(), "a write already seen stays away after a restart");
@@ -2681,8 +2690,7 @@ fn an_island_goes_where_it_is_put_but_never_onto_the_taskbar_s_buttons() {
     let run = dock.run(&["move", "calendar", "-40"]);
     assert_eq!(run.code, 0, "{}", run.err);
     let put = rect_of(&serde_json::from_str(&run.out).unwrap(), "calendar");
-    drop(dock);
-    let dock = Dock::again();
+    let dock = dock.again();
     let state = dock.wait_for("the calendar island after a restart", |s| !island(s, "calendar")["rect"].is_null());
     assert_eq!(rect_of(&state, "calendar"), put, "an island stays where it was put");
     let run = dock.run(&["move", "calendar", "auto"]);
@@ -2730,8 +2738,7 @@ fn an_island_dropped_near_others_lines_up_beside_them_one_space_apart() {
     assert_eq!(rect_of(&state, "calendar"), calendar, "the first one stays where it is");
     assert!((clocks[0] - calendar[2] - gap).abs() <= 1, "the second lines up one space after it: {clocks:?} after {calendar:?}");
     assert!(on_free_space(&state, &clocks));
-    drop(dock);
-    let dock = Dock::again();
+    let dock = dock.again();
     let state = dock.wait_for("both islands after a restart", |s| !island(s, "clocks")["rect"].is_null());
     assert_eq!((rect_of(&state, "calendar"), rect_of(&state, "clocks")), (calendar, clocks), "the group is kept");
 }
@@ -2922,8 +2929,7 @@ fn a_marble_pulled_up_off_the_taskbar_and_let_go_leaves_the_dock_but_the_last_on
     assert_eq!(state["removing"], false, "the last marble on the dock can't be pulled off");
     let state = pointer(&dock, "up", None);
     assert_eq!(state["lanes"], json!([["claude"]]));
-    drop(dock);
-    let dock = Dock::again();
+    let dock = dock.again();
     let state = dock.wait_for("the claude marble after a restart", |s| !island(s, "claude")["rect"].is_null());
     assert_eq!(state["lanes"], json!([["claude"]]), "a marble pulled off stays off after a restart");
 }
@@ -2968,8 +2974,7 @@ fn the_others_make_room_while_an_island_is_dragged_among_them() {
     assert_eq!(rect_of(&state, "clocks"), aside, "and the clock stays where it stepped to");
     assert_eq!(island(&state, "calendar")["placed"], true);
     assert!(on_free_space(&state, &held) && on_free_space(&state, &aside));
-    drop(dock);
-    let dock = Dock::again();
+    let dock = dock.again();
     let state = dock.wait_for("both islands after a restart", |s| !island(s, "calendar")["rect"].is_null());
     assert_eq!((rect_of(&state, "calendar"), rect_of(&state, "clocks")), (held, aside), "the new order is kept");
 }
@@ -3136,8 +3141,7 @@ fn a_develop_build_puts_the_feedback_marble_on_the_dock_once() {
     dock.wait_for("the feedback marble a develop build offers", |s| shown(s, "feedback"));
     dock.run(&["pick", "show:feedback"]);
     dock.wait_for("the feedback marble hidden", |s| !shown(s, "feedback"));
-    drop(dock);
-    let again = Dock::again();
+    let again = dock.again();
     let state = again.wait_for("the clocks", |s| shown(s, "clocks"));
     assert!(!shown(&state, "feedback"), "hidden once, it stays hidden: {state}");
 }
