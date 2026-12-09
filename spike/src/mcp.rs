@@ -118,7 +118,7 @@ fn tools() -> Value {
         {
             "name": "save_package",
             "title": "Save a marble as a package",
-            "description": "Save a marble as a file in the dock's packages folder, so it stays after a restart, and check it with the dock. A refused package leaves the files as they were. Give a script to keep it up to date: the package's refresh names it, and the dock runs it only once the user turns on \"Keep up to date\" in the marble's gear. See the guide's \"Packages\" and \"Let the dock run your refresher\".",
+            "description": "Save a marble as a file in the dock's packages folder, so it stays after a restart, and check it with the dock. A widget is put on the taskbar at once. A refused package leaves the files as they were. Give a script to keep it up to date: the package's refresh names it, and the dock runs it only once the user turns on \"Keep up to date\" in the marble's gear. See the guide's \"Packages\" and \"Let the dock run your refresher\".",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -148,7 +148,7 @@ fn tools() -> Value {
         {
             "name": "island_settings",
             "title": "Read or change a marble's settings",
-            "description": "Read the settings a marble declared in fields, with the user's values. With values, change them first.",
+            "description": "Read the settings a marble made with show_island or save_package declared in fields, with the user's values. With values, change them first. Built-in marbles such as Markets or World clock are not reachable here: the user changes them in the marble's gear.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
