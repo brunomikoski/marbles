@@ -58,7 +58,8 @@ const POP_END: f32 = BURST_AT + BURST_TIME;
 
 pub struct Tinted {
     cx: f32,
-    hw: f32,
+    low: f32,
+    high: f32,
     top: f32,
     bottom: f32,
     ink: (Rgba, f32),
@@ -740,7 +741,7 @@ impl Morph {
 
     pub fn tints_into(&self, out: &mut Vec<Tinted>) {
         out.clear();
-        for segment in &self.segments {
+        for (at, segment) in self.segments.iter().enumerate() {
             let width = segment.width.x.max(0.0);
             if width <= 0.5 {
                 continue;
@@ -750,8 +751,39 @@ impl Morph {
             let on = (1.0 - segment.hang.x / self.float_height()).clamp(0.0, 1.0) * segment.ink();
             let neck = (self.head.on && segment.key == self.head.key).then(|| self.neck(cx, width).0);
             let (cy, _, half) = self.capsule(segment);
-            out.push(Tinted { cx, hw: width / 2.0, top: cy - half, bottom: cy + half, ink: (ink, amount * on), neck });
+            let reach = width / 2.0 + K / 2.0;
+            let (low, high) = self.wash_span(at, cx - reach, cx + reach);
+            out.push(Tinted { cx, low, high, top: cy - half, bottom: cy + half, ink: (ink, amount * on), neck });
         }
+    }
+
+    fn wash_span(&self, at: usize, mut low: f32, mut high: f32) -> (f32, f32) {
+        let group = self.group(at);
+        let (cy, _, half) = self.capsule(&self.segments[at]);
+        let cx = self.segments[at].x.x;
+        for (other, segment) in self.segments.iter().enumerate() {
+            if segment.width.x < 0.5 {
+                continue;
+            }
+            if self.group(other) == group {
+                continue;
+            }
+            let (y, hw, h) = self.capsule(segment);
+            if (y - cy).abs() >= half + h {
+                continue;
+            }
+            if segment.x.x < cx {
+                low = low.max(segment.x.x + hw);
+                continue;
+            }
+            high = high.min(segment.x.x - hw);
+        }
+        (low, high.max(low))
+    }
+
+    fn group(&self, at: usize) -> usize {
+        let kin = self.segments[at].kin.as_ref();
+        kin.and_then(|kin| self.segments.iter().position(|other| other.key == *kin)).unwrap_or(at)
     }
 
     pub fn veil(&self, key: &str) -> f32 {
@@ -1089,8 +1121,7 @@ impl Morph {
                 continue;
             }
             let cx = segment.x.x;
-            let kin = segment.kin.as_ref().and_then(|kin| self.segments.iter().position(|other| other.key == *kin));
-            let group = kin.unwrap_or(at) as u32;
+            let group = self.group(at) as u32;
             let (cy, hw, half) = self.capsule(segment);
             out.push(Shape { cx, cy, hw, hh: half, r: half, group, k: K });
             if let Some(pop) = &segment.pop {
@@ -2340,15 +2371,18 @@ impl Shell {
                 wash.hide()?;
                 continue;
             };
-            let Tinted { cx: tx, hw: half, ink: (ink, amount), neck, .. } = *tint;
+            let Tinted { cx: tx, low, high, ink: (ink, amount), neck, .. } = *tint;
             if amount <= 0.0 {
                 wash.hide()?;
                 continue;
             }
-            let reach = half + K / 2.0;
+            if high <= low {
+                wash.hide()?;
+                continue;
+            }
             let (top, bottom) = tint.rows(bar);
-            let a = window(tx - reach, top);
-            let b = window(tx + reach, bottom);
+            let a = window(low, top);
+            let b = window(high, bottom);
             let corner = Vector2::new(a.X.min(b.X).floor(), a.Y.min(b.Y).floor());
             let extent = Vector2::new(a.X.max(b.X).ceil() - corner.X, a.Y.max(b.Y).ceil() - corner.Y);
             if !wash.visible {
@@ -3003,6 +3037,24 @@ mod tests {
         settle(&mut morph);
         assert_eq!(morph.segment("a").unwrap(), (180.0, 200.0));
         assert_eq!(morph.shapes()[0].hh, 16.0);
+    }
+
+    #[test]
+    fn a_marble_dragged_against_a_tinted_one_keeps_its_own_colour_until_it_merges() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 200.0, 120.0), ("b", 400.0, 40.0)]));
+        morph.tint("a", Some((Rgba(1.0, 0.75, 0.5, 1.0), 0.9)));
+        settle(&mut morph);
+        let reach = 200.0 + 60.0 + K / 2.0;
+        assert_eq!(morph.tints()[0].high, reach, "alone, the colour reaches past its own edge");
+        morph.lift(Some("b"));
+        morph.fit(&row(&[("a", 200.0, 120.0), ("b", 270.0, 40.0)]));
+        settle(&mut morph);
+        let (b, width) = morph.segment("b").unwrap();
+        assert!(morph.tints()[0].high <= b - width / 2.0, "the colour stops where the dragged marble starts");
+        morph.near(Some("a"));
+        settle(&mut morph);
+        assert_eq!(morph.tints()[0].high, reach, "taken in, the two share the colour");
     }
 
     #[test]

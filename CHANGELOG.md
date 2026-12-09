@@ -10,6 +10,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- Dragging a marble against a yellow one no longer paints it yellow before you drop it there.
 - A Claude session no longer shows "waiting for you" after a restart when you already answered it while Marbles was closed, or when its chat is gone.
 - When Marbles can't fetch an update, for example just after the PC starts and before it's online, it tries again a minute later instead of 6 hours later.
 
