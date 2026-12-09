@@ -91,10 +91,12 @@ From the command line, `marbles-cli settings <island>` prints an island's fields
 
 ## Motion
 
-- Every change of size or position is a spring. Every content swap is a crossfade.
+- Every change of size or position is an exact analytical spring. Every content swap is a crossfade.
 - Numbers changing on an open card roll only their changed digits vertically on the GPU (with zero per-frame bitmap redraws), and active-work labels carry a subtle GPU specular shimmer sweep, stopping immediately when work completes or quiet mode is active.
 - New phase badges emit a one-shot arrival ripple, and a round minimal marble showing an app glyph beside a progress or usage meter draws a determinate outer arc instead of double-ringing.
-- A new tone or a new presentation adds a small scale pop on the incoming content. A value change in the same tone (62% to 63%) only crossfades.
+- A new tone or a new presentation adds a small scale pop on the incoming content, and the marble shell answers real state transitions, merge drops, and drag releases with a subtle out-of-phase X/Y micro-nod while keeping text crisp. A value change in the same tone (62% to 63%) only crossfades.
+- Sliding marbles subtly elongate along their travel and thin across it, while pressing or holding a merged marble gives a crisp inward settle that rebounds on release.
+- Risen cards, right-click menus, and the Settings sheet pour open along their travel axis first while the cross-axis follows with a restrained bounce, reveal content once grown into shape, and close calmly without bouncing. Settings switches and segmented pills stretch gently along their travel as they snap across, and card buttons release with an out-of-phase rebound that snaps exact at rest.
 - An idle island never moves, except to make room. A working island drawn round shows a thin arc circling it, one turn every 1.1 s, fading in and out with the round shape. An async/interval marble (network fetch or refresh script) also shows the thin arc, at half opacity, circling its capsule while its update runs, fading in and out cleanly. The Main island's rotation is a crossfade every 5 s, paused while the pointer is over it.
 - The Beacon pulses four times, then rests at full strength.
 

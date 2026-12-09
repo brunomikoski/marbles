@@ -70,6 +70,7 @@ impl App {
             unsafe { SetTimer(Some(self.hwnd), SPLIT_TIMER, SPLIT_MS, None) };
         }
         let hook = along - seat.along;
+        self.rails[rail].stage.press(Some(&key), merged);
         let (wish, moved, aim, onto, slot, parent) = (seat.along, false, None, None, None, None);
         let (off, out) = (0.0, false);
         self.grab = Some(Grab { key, rail, home: Some(rail), wish, moved, aim, onto, slot, parent, scripted, off, out, from: point, hook });
@@ -91,6 +92,7 @@ impl App {
         let (rail, key) = (grab.rail, grab.key.clone());
         self.stop(SPLIT_TIMER);
         self.close_card()?;
+        self.rails[rail].stage.press(None, false);
         self.rails[rail].stage.lift(Some(&key));
         note!("{key} picked up");
         self.pull(point)
@@ -135,6 +137,7 @@ impl App {
         grab.aim = None;
         grab.slot = None;
         self.rails[from].stage.near(None);
+        self.rails[from].stage.press(None, false);
         self.rails[from].stage.lift(None);
         self.look(target);
         self.rehome()?;
@@ -154,6 +157,7 @@ impl App {
             let _ = ReleaseCapture();
         }
         self.stop(SPLIT_TIMER);
+        self.rails[grab.rail].stage.press(None, false);
         if !grab.moved && click {
             return self.tap(&grab);
         }
@@ -346,6 +350,7 @@ impl App {
         let mut plan = self.plan();
         group::detach(&mut plan, &id);
         let stage = &mut self.rails[rail].stage;
+        stage.press(None, false);
         stage.rekey(&old, &rest);
         stage.bud(&id, &rest, pointer);
         stage.lift(Some(&id));

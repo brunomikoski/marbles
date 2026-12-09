@@ -12,6 +12,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- Upgraded Marbles' physics and animations across the taskbar and cards: exact analytical springs with out-of-phase capsule micro-nods on state changes and merges, subtle velocity stretch while sliding, tactile press and split-hold compression, pouring rise and calm close on cards, menus, and Settings, bouncy/stretchy switches and segmented tabs, and a responsive volume knob swell.
 - Changing numbers on open cards roll only their changed digits smoothly on the GPU, active status labels carry a subtle specular shimmer, Now Playing shows a live equalizer while playing, and round minimal marbles with a glyph + meter show determinate progress around their icon.
 
 - Bar charts on a card are wider when they have few bars, and the earlier bars are easier to see, so a marble's week reads at a glance.

@@ -12,8 +12,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    CompositionColorBrush, CompositionEffectBrush, CompositionRoundedRectangleGeometry, Compositor, ContainerVisual, InsetClip,
-    LayerVisual, ShapeVisual,
+    CompositionColorBrush, CompositionEffectBrush, CompositionObject, CompositionRoundedRectangleGeometry, Compositor, ContainerVisual,
+    InsetClip, LayerVisual, ShapeVisual,
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -52,7 +52,7 @@ const GAP: f32 = 8.0;
 const SECTION_GAP: f32 = 12.0;
 const SEED: Vector2 = Vector2 { X: 36.0, Y: 24.0 };
 const SHOW_AFTER_MS: f32 = 50.0;
-const SHRINK_AFTER_MS: f32 = 50.0;
+const SHRINK_AFTER_MS: f32 = 45.0;
 const RISE_BLUR: f32 = 7.0;
 const SHARP: f32 = 0.985;
 const LONGEST_FRAME: f32 = 0.034;
@@ -357,9 +357,9 @@ impl SettingsSheet {
             anchor: Vector2::new(0.0, 0.0),
             region: RECT::default(),
             point: POINT::default(),
-            w: Spring::new(0.0, 0.46, 0.8),
-            h: Spring::new(0.0, 0.48, 0.8),
-            fade: Spring::new(0.0, 0.28, 1.0),
+            w: Spring::new(0.0, 0.50, 0.68),
+            h: Spring::new(0.0, 0.42, 0.76),
+            fade: Spring::new(0.0, 0.26, 1.0),
             show_at: None,
             shrink_at: None,
             want: false,
@@ -471,11 +471,11 @@ impl SettingsSheet {
         let (rect, anchor) = place_sheet(pt, target, self.room());
         self.settle(rect, anchor)?;
         if !was_open {
-            self.w = Spring::new(SEED.X, 0.46, 0.8);
-            self.w.to(rect.w, 0.46, 0.8);
-            self.h = Spring::new(SEED.Y, 0.48, 0.8);
-            self.h.to(rect.h, 0.48, 0.8);
-            self.fade = Spring::new(0.0, 0.28, 1.0);
+            self.h = Spring::new(SEED.Y, 0.42, 0.76);
+            self.h.to(rect.h, 0.42, 0.76);
+            self.w = Spring::new(SEED.X, 0.50, 0.68);
+            self.w.to(rect.w, 0.50, 0.68);
+            self.fade = Spring::new(0.0, 0.26, 1.0);
             self.over_bar = false;
             self.bar.snap(BAR_THIN);
             self.show_at = Some(self.clock + SHOW_AFTER_MS * TEMPO / 1000.0);
@@ -502,8 +502,8 @@ impl SettingsSheet {
             }
             self.shown = true;
         } else {
-            self.w.to(rect.w, 0.42, 0.86);
-            self.h.to(rect.h, 0.44, 0.86);
+            self.w.to(rect.w, 0.44, 0.74);
+            self.h.to(rect.h, 0.40, 0.78);
             self.draw()?;
         }
         self.wake();
@@ -520,8 +520,8 @@ impl SettingsSheet {
         let pt = Vector2::new((self.point.x - self.region.left) as f32 / s, (self.point.y - self.region.top) as f32 / s);
         let (rect, anchor) = place_sheet(pt, target, self.room());
         self.settle(rect, anchor)?;
-        self.w.to(rect.w, 0.42, 0.86);
-        self.h.to(rect.h, 0.44, 0.86);
+        self.w.to(rect.w, 0.44, 0.74);
+        self.h.to(rect.h, 0.40, 0.78);
         self.draw()?;
         self.wake();
         Ok(())
@@ -542,7 +542,7 @@ impl SettingsSheet {
         if let Some(ui) = &self.ui {
             let _ = ui.shell.hover(None);
         }
-        self.fade.to(0.0, 0.14, 1.0);
+        self.fade.to(0.0, 0.12, 1.0);
         self.shrink_at = Some(self.clock + SHRINK_AFTER_MS * TEMPO / 1000.0);
         self.wake();
         let previous = self.previous.take();
@@ -588,18 +588,21 @@ impl SettingsSheet {
         self.last = now;
         self.clock += dt;
         self.dirty = false;
-        if self.show_at.is_some_and(|at| at <= self.clock) {
-            self.show_at = None;
-            self.fade.to(1.0, 0.28, 1.0);
-        }
         if self.shrink_at.is_some_and(|at| at <= self.clock) {
             self.shrink_at = None;
-            self.w.to(0.0, 0.30, 0.92);
-            self.h.to(0.0, 0.30, 0.92);
+            self.w.to(0.0, 0.26, 0.96);
+            self.h.to(0.0, 0.26, 0.96);
         }
         let sliding = self.bar.moving() || self.drawn.moving();
         self.w.step(dt);
         self.h.step(dt);
+        if self.want
+            && self.fade.target() < 0.5
+            && (self.h.x / self.rect.h.max(1.0) >= 0.48 || self.show_at.is_some_and(|at| at <= self.clock))
+        {
+            self.show_at = None;
+            self.fade.to(1.0, 0.26, 1.0);
+        }
         self.fade.step(dt);
         self.bar.step(dt);
         self.drawn.step(dt);
@@ -1108,8 +1111,8 @@ impl SettingsSheet {
         let ty = (hit.rect.y * s).round();
         if self.prev_hot_in_body == Some(hit.in_body) {
             let obj: windows::UI::Composition::CompositionObject = active.cast()?;
-            self.shared.motion.spring(&obj, h!("Offset.X"), tx, 0.24, 0.90)?;
-            self.shared.motion.spring(&obj, h!("Offset.Y"), ty, 0.24, 0.90)?;
+            self.shared.motion.spring(&obj, h!("Offset.X"), tx, 0.24, 0.80)?;
+            self.shared.motion.spring(&obj, h!("Offset.Y"), ty, 0.24, 0.80)?;
         } else {
             active.StopAnimation(h!("Offset.X"))?;
             active.StopAnimation(h!("Offset.Y"))?;
@@ -1379,10 +1382,14 @@ impl SettingsSheet {
             let seg = Rect { x: bar.x + 3.0 + idx as f32 * seg_w, y: bar.y + 3.0, w: seg_w, h: bar.h - 6.0 };
             let prev_x = self.prev_segments.insert(key.to_string(), seg.x);
             let visual = self.plate_visual(parent, seg, 7.0, self.palette.pill_active, self.palette.pill_active_edge)?;
+            visual.SetCenterPoint(Vector3::new((seg.w * s).round() / 2.0, (seg.h * s).round() / 2.0, 0.0))?;
             if self.slide_dir == 0.0 {
                 if let Some(old_x) = prev_x.filter(|old| (*old - seg.x).abs() > 1.0) {
                     visual.SetOffset(Vector3::new((old_x * s).round(), (seg.y * s).round(), 0.0))?;
-                    self.shared.motion.spring(&visual.cast()?, h!("Offset.X"), (seg.x * s).round(), 0.30, 0.88)?;
+                    let obj: CompositionObject = visual.cast()?;
+                    self.shared.motion.spring(&obj, h!("Offset.X"), (seg.x * s).round(), 0.32, 0.70)?;
+                    self.shared.motion.spring_kicked(&obj, h!("Scale.X"), 1.0, 0.28, 0.60, 1.6)?;
+                    self.shared.motion.spring_kicked(&obj, h!("Scale.Y"), 1.0, 0.32, 0.58, -0.9)?;
                 }
             }
         }
@@ -1710,10 +1717,14 @@ impl SettingsSheet {
         let thumb_color = if on { self.palette.thumb_on } else { self.palette.thumb_off };
         let prev = self.prev_switches.insert(key.to_string(), on);
         let visual = self.plate_visual(parent, thumb, THUMB / 2.0, thumb_color, None)?;
+        visual.SetCenterPoint(Vector3::new((thumb.w * s).round() / 2.0, (thumb.h * s).round() / 2.0, 0.0))?;
         if self.slide_dir == 0.0 && prev == Some(!on) {
             let old_x = if on { x + pad } else { x + SWITCH_W - pad - THUMB };
             visual.SetOffset(Vector3::new((old_x * s).round(), (thumb.y * s).round(), 0.0))?;
-            self.shared.motion.spring(&visual.cast()?, h!("Offset.X"), (tx * s).round(), 0.28, 0.85)?;
+            let obj: CompositionObject = visual.cast()?;
+            self.shared.motion.spring(&obj, h!("Offset.X"), (tx * s).round(), 0.30, 0.68)?;
+            self.shared.motion.spring_kicked(&obj, h!("Scale.X"), 1.0, 0.26, 0.58, 2.8)?;
+            self.shared.motion.spring_kicked(&obj, h!("Scale.Y"), 1.0, 0.30, 0.56, -1.4)?;
         }
         Ok(())
     }

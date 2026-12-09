@@ -150,7 +150,7 @@ components:
 
 # Design System: Marbles
 
-Recorded from the native build in `spike/src`. The code is the source of truth; the constants named here say where each value lives. On 2026-12-03 the look moved from Liquid Glass to the flat marbles of the homepage's taskbar example (`.mb` in `server/src/guide.ts`). The motion mock `mock/index.html` still draws the old glass and is history. All sizes are logical px at 100% scale; the build multiplies them by the monitor's DPI scale. Springs are given as (response s, damping ratio): stiffness k = (2π / response)², damping c = 4π · damping / response, unit mass, stepped at 240 Hz (`Spring` in `morph.rs`).
+Recorded from the native build in `spike/src`. The code is the source of truth; the constants named here say where each value lives. On 2026-12-03 the look moved from Liquid Glass to the flat marbles of the homepage's taskbar example (`.mb` in `server/src/guide.ts`). The motion mock `mock/index.html` still draws the old glass and is history. All sizes are logical px at 100% scale; the build multiplies them by the monitor's DPI scale. Springs are given as (response s, damping ratio) and solved analytically as exact damped harmonic oscillators with scale-aware settling (`Spring` in `morph.rs`).
 
 **Tempo.** Spring responses and the cues scheduled in `morph.rs` are authored values. The build multiplies them by one constant, `TEMPO` = 0.72 (`morph.rs`, `glass.rs`), so a 0.36 s response plays as 0.26 s and a 230 ms cue fires at 166 ms. Timers in `main.rs` and key-frame fades are wall clock and are not scaled.
 
@@ -308,8 +308,8 @@ Shapes of one island are joined by a polynomial smooth minimum with k = 13 px (`
 - **Rows:** 32 px tall, 13 px text in ink, a 16 px slot for the check mark, labels clipped at 40 characters. A row with a submenu ends in a chevron in secondary ink. Separators are 9 px tall with a 10% white hairline inset 12 px.
 - **Hover:** a 10% white pad with a 10 px radius fades in under the pointer in 120 ms, glides from row to row (0.32, 0.86) and fades out in 140 ms. Hovering a row with a submenu opens it after 220 ms.
 - **Placement:** the menu opens from the pointer, to its right and above it, kept 4 px clear of the taskbar and the screen edges; near the right edge it opens to the left. A submenu sits 10 px beside its row, on the side its parent opened to, flips when the screen ends, and is pulled up when it is too tall.
-- **Rise:** each panel grows from a 28 x 20 droplet at the pointer or its row, width (0.5, 0.76) and height (0.52, 0.78); 60 ms later its content fades in (0.3, 1) with scale 0.94 to 1 and blur 7 px to 0. Panels join with the same smooth union as island and card, so a submenu buds out of its parent's edge and pinches off as it grows.
-- **Close:** content fades out (0.15, 1); 60 ms later the panel shrinks to nothing (0.34, 0.92).
+- **Rise:** each panel pours open from a 28 x 20 droplet at the pointer or its row, leading on its opening axis (0.42, 0.76) while the cross axis follows (0.50, 0.68); once 48% grown (or after 50 ms) its content fades in (0.26, 1) with scale 0.94 to 1 and blur 7 px to 0. Panels join with the same smooth union as island and card, so a submenu buds out of its parent's edge and pinches off as it grows.
+- **Close:** content fades out calmly (0.12, 1); 45 ms later the panel shrinks to nothing (0.28, 0.96).
 - **Refusal:** a refused pick keeps the menu open and shows the reason in a 248 px note beside the item, 14 px / 11 px padding.
 - **Keys:** Up and Down move and wrap, skipping separators; Home and End jump; Right or Enter opens a submenu; Enter or Space picks; Left or Esc goes back a level, and Esc on the top level closes. A click off the menu or switching to another window closes it.
 
@@ -318,7 +318,7 @@ Shapes of one island are joined by a polynomial smooth minimum with k = 13 px (`
 - **Solid:** the first option: white with dark ink; hover `solid-white-hover`.
 - **Ghost:** every other option: ghost fill with a hairline edge, ink text; hover `platter-ghost-hover`.
 - **Order:** right-aligned, the solid button at the right end and the rest to its left, wrapping to a new line when they do not fit. A permission reads Deny, Always allow, Allow once.
-- **Press:** the button scales to 0.93 in 80 ms on mouse down and springs back (0.34, 0.6); the answer goes on mouse up.
+- **Press:** the button scales to (0.94, 0.92) in 75 ms on mouse down and springs back out of phase (X: 0.30, 0.56; Y: 0.36, 0.52), snapping exact at 1.0 on completion; the answer goes on mouse up.
 
 ### Chips
 - **Waiting:** amber text on the platter, 24 px tall, 12 px radius, 10 px side padding, 13 px at 600, the elapsed time ticking each second.
@@ -331,10 +331,10 @@ Shapes of one island are joined by a polynomial smooth minimum with k = 13 px (`
 On an answer the card's content fades out (0.12, 1). 110 ms later (`SWAP_MS`, wall clock) the result takes its place: a 30 px glyph on a 28 px tinted disc, "Allowed" or "Denied" at Title Large, one muted line below. The head springs to 64 px tall and fits its width to the text (0.5, 0.76 / 0.5, 0.78) while the content fades in (0.3, 1). The check draws in two strokes, 90 ms from 160 ms and 170 ms from 250 ms (`DRAW_MS`). The pill sinks after 1500 ms (`RESULT_MS`, wall clock).
 
 ### The rise (signature motion)
-- **Rise from rest:** stem swells 4 px; head bottom springs from 10 px below bar centre to 3 px above the bar top (0.36, 0.8) starting from a 28 x 20 droplet; at 70 ms width (0.52, 0.74) and height (0.54, 0.76) spring to card size; at 230 ms content fades in (0.32, 1) with scale 0.94 to 1 and blur 7 px to 0.
-- **Resize while risen:** width (0.5, 0.76) and height (0.5, 0.78) spring to the new size in place; the content fades in (0.3, 1).
-- **Sink:** content fades out (0.15, 1); at 70 ms width and height spring back to 28 x 20 (0.4, 0.88); at 200 ms the head drops into the stem (0.32, 0.92); at 380 ms the stem bounces 3 px.
-- **Stem swell:** the stem grows by the swell amount x 1.5 on each side horizontally and x 0.75 on each side vertically, springing out (0.16, 0.8) and, 110 ms later, back with an underdamped return (0.5, 0.42) so it overshoots slightly and catches.
+- **Rise from rest:** stem swells 4 px horizontally and 3.6 px vertically out of phase; head bottom springs from 10 px below bar centre to 3 px above the bar top (0.34, 0.8) starting from a 28 x 20 droplet; at 55 ms height leads (0.44, 0.76) and width follows (0.54, 0.68); once 55% grown (or at 210 ms) content fades in (0.28, 1) with scale 0.94 to 1 and blur 7 px to 0.
+- **Resize while risen:** height (0.44, 0.76) and width (0.48, 0.70) spring to the new size in place; the content fades in (0.28, 1).
+- **Sink:** content fades out (0.13, 1); at 55 ms width (0.32, 0.96) and height (0.30, 0.96) shrink calmly back to 28 x 20; at 160 ms the head drops into the stem (0.28, 0.98); at 310 ms the stem rebounds 2.6 px.
+- **Stem swell & marble micro-motion:** the stem grows by the swell amount x 1.5 horizontally and x 0.75 vertically on out-of-phase X/Y springs (relaxing at 0.44, 0.44 and 0.54, 0.40). Real tone changes, merge drops, and drag releases impart a crisp out-of-phase nod (`nod_x` 0.34, 0.46; `nod_y` 0.44, 0.40) without distorting text; fast horizontal travel adds up to 4.5% velocity stretch with volume-preserving thinning; pressing compresses inward (`PRESS_IN` 1.0 px, `HOLD_PRESS` 1.35 px while holding to split) and rebounds on release.
 - **Pop:** a marble let go off the taskbar swells to 1.32 x in 0.12 s (ease out), dips to 1.12 at 0.22 s, swells again to 1.22 at 0.3 s, then snaps to nothing by 0.46 s with a slight back-ease. Its text is gone in the first 0.1 s and its corners round from 0.08 to 0.26 s, so it shrinks as a ball. At 0.42 s eight 4.5 px dots fly out from 6 px to 36 px from its centre and shrink away over 0.32 s (`POP`, `BURST_*`). Wall-clock values, not scaled by TEMPO.
 - **Hand over:** when the pointer moves to another island while a card is open, the open card leaves fast: content fades out (0.1, 1) while width and height spring to the 28 x 20 droplet and the head drops into its stem, all critically damped (0.18, 1.0). 170 ms later (`HANDOFF_MS`, wall clock) the new island's card does a full rise from rest. If the pointer has already left the new island by then, nothing rises. The card never slides sideways between islands.
 

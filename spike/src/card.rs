@@ -50,7 +50,9 @@ const BUTTON_H: f32 = 30.0;
 const BUTTON_PAD: f32 = 15.0;
 const BUTTON_GAP: f32 = 8.0;
 const HINT_GAP: f32 = 8.0;
-const PRESS: f32 = 0.93;
+const PRESS_X: f32 = 0.94;
+const PRESS_Y: f32 = 0.92;
+const KNOB_PRESS: f32 = 1.22;
 const CODE_PAD: Vector2 = Vector2 { X: 10.0, Y: 6.0 };
 const CODE_RADIUS: f32 = 10.0;
 const ROW_RADIUS: f32 = 10.0;
@@ -408,6 +410,7 @@ struct Button {
     held: bool,
     brush: CompositionColorBrush,
     visual: ShapeVisual,
+    springing: Option<Arc<AtomicBool>>,
 }
 
 struct GearSpot {
@@ -752,6 +755,7 @@ struct RenderState<'a> {
     buttons: &'a mut Vec<Button>,
     clock: &'a mut Option<Clock>,
     field: &'a mut Option<Field>,
+    volume_knob: &'a mut Option<ShapeVisual>,
     counters: &'a mut Vec<Counter>,
     sparks: &'a mut Vec<(String, Vec<f32>)>,
     phases: &'a mut Vec<(String, u8, f32)>,
@@ -782,6 +786,7 @@ pub struct Card {
     prev_badges: Vec<(String, usize)>,
     roll_active: Arc<AtomicBool>,
     held: Option<Held>,
+    volume_knob: Option<ShapeVisual>,
     art: RefCell<KnownArt>,
     lanes: RefCell<Vec<Unroll>>,
     hot: Option<usize>,
@@ -825,6 +830,7 @@ impl Card {
             prev_badges: Vec::new(),
             roll_active: Arc::new(AtomicBool::new(true)),
             held: None,
+            volume_knob: None,
             art: RefCell::new(None),
             lanes: RefCell::new(Vec::new()),
             hot: None,
@@ -879,6 +885,7 @@ impl Card {
         self.roll_active.store(false, Ordering::Release);
         self.roll_active = Arc::new(AtomicBool::new(true));
         self.held = None;
+        self.volume_knob = None;
         self.art.replace(None);
         self.lanes.borrow_mut().clear();
         self.hot = None;
@@ -923,6 +930,7 @@ impl Card {
         self.roll_active = Arc::new(AtomicBool::new(true));
         self.lanes.borrow_mut().clear();
         self.held = None;
+        self.volume_knob = None;
         self.hot = None;
         self.hot_button = None;
         self.hot_gear = false;
@@ -959,6 +967,7 @@ impl Card {
         let mut chip = None;
         let mut clock = None;
         let mut field = None;
+        let mut volume_knob = None;
         let mut counters = Vec::new();
         let mut sparks = Vec::new();
         let mut phases = Vec::new();
@@ -977,6 +986,7 @@ impl Card {
                     buttons: &mut buttons,
                     clock: &mut clock,
                     field: &mut field,
+                    volume_knob: &mut volume_knob,
                     counters: &mut counters,
                     sparks: &mut sparks,
                     phases: &mut phases,
@@ -986,7 +996,7 @@ impl Card {
                 self.list(&sheet, &content, slide, &mut gear, &mut state)?
             }
         };
-        self.install(sheet, spots, buttons, gear, chip, size)?;
+        self.install(sheet, spots, buttons, gear, chip, volume_knob, size)?;
         self.roll_active.store(false, Ordering::Release);
         self.roll_active = roll_active;
         self.clock = clock;
@@ -1091,7 +1101,7 @@ impl Card {
         let top = ((height - title.height - note.height) / 2.0).round();
         self.put(&sheet, &title, left, top)?;
         self.put(&sheet, &note, left, top + title.height)?;
-        self.install(sheet, Vec::new(), Vec::new(), None, None, Vector2::new(width, height))?;
+        self.install(sheet, Vec::new(), Vec::new(), None, None, None, Vector2::new(width, height))?;
         self.clock = None;
         self.sparks.clear();
         self.lanes.borrow_mut().clear();
@@ -1099,6 +1109,7 @@ impl Card {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn install(
         &mut self,
         sheet: ContainerVisual,
@@ -1106,6 +1117,7 @@ impl Card {
         buttons: Vec<Button>,
         gear: Option<GearSpot>,
         chip: Option<Chip>,
+        volume_knob: Option<ShapeVisual>,
         size: Vector2,
     ) -> Result<()> {
         let children = self.holder.Children()?;
@@ -1119,6 +1131,7 @@ impl Card {
         self.buttons = buttons;
         self.gear = gear;
         self.chip = chip;
+        self.volume_knob = volume_knob;
         self.hot = None;
         self.hot_button = None;
         self.hot_gear = false;
@@ -1265,7 +1278,7 @@ impl Card {
             Block::Tiles(tiles) => self.tiles(body, tiles, y, width, state),
             Block::Notes(notes, dot) => self.notes(body, notes, &dot, y, width, state.spots),
             Block::Meters(meters) => self.meters(body, meters, y, width, state.counters, state.roll_active),
-            Block::Player(player) => self.player(body, *player, y, width, state.spots, state.buttons, state.clock),
+            Block::Player(player) => self.player(body, *player, y, width, state.spots, state.buttons, state.clock, state.volume_knob),
             Block::Compose(planned) => self.compose(body, *planned, y, width, state.spots, state.buttons, state.field),
             Block::Sample(planned) => self.sample(body, *planned, y, width, state),
         }
@@ -1342,6 +1355,7 @@ impl Card {
                 buttons: state.buttons,
                 clock: state.clock,
                 field: state.field,
+                volume_knob: state.volume_knob,
                 counters: state.counters,
                 sparks: state.sparks,
                 phases: state.phases,
@@ -2024,7 +2038,16 @@ impl Card {
         let Some(Hit::Slide(key, _)) = &spot.hit else {
             return None;
         };
+        let is_volume = key.ends_with("|volume");
         self.held = Some(Held { key: key.clone(), left: spot.left, width: spot.width });
+        if is_volume {
+            if let Some(knob) = &self.volume_knob {
+                if let Ok(target) = knob.cast::<CompositionObject>() {
+                    let _ = self.motion.spring(&target, h!("Scale.X"), KNOB_PRESS, 0.24, 0.58);
+                    let _ = self.motion.spring(&target, h!("Scale.Y"), KNOB_PRESS, 0.28, 0.54);
+                }
+            }
+        }
         self.drag(x)
     }
 
@@ -2034,7 +2057,18 @@ impl Card {
     }
 
     pub fn release(&mut self) -> bool {
-        self.held.take().is_some()
+        let Some(held) = self.held.take() else {
+            return false;
+        };
+        if held.key.ends_with("|volume") {
+            if let Some(knob) = &self.volume_knob {
+                if let Ok(target) = knob.cast::<CompositionObject>() {
+                    let _ = self.motion.spring(&target, h!("Scale.X"), 1.0, 0.30, 0.62);
+                    let _ = self.motion.spring(&target, h!("Scale.Y"), 1.0, 0.34, 0.58);
+                }
+            }
+        }
+        true
     }
 
     pub fn holding(&self) -> bool {
@@ -2240,6 +2274,7 @@ impl Card {
         spots: &mut Vec<Spot>,
         buttons: &mut Vec<Button>,
         clock: &mut Option<Clock>,
+        volume_knob: &mut Option<ShapeVisual>,
     ) -> Result<f32> {
         let s = self.scale;
         let p = self.palette;
@@ -2293,7 +2328,7 @@ impl Card {
         }
 
         if player.call {
-            return self.volume_row(sheet, &planned, y, width, spots);
+            return self.volume_row(sheet, &planned, y, width, spots, volume_knob);
         }
         y += (KEYS_GAP * s).round();
         let key_size = (KEY * s).round();
@@ -2326,13 +2361,22 @@ impl Card {
                 held: false,
                 brush,
                 visual,
+                springing: None,
             });
         }
         y += play_size;
-        self.volume_row(sheet, &planned, y, width, spots)
+        self.volume_row(sheet, &planned, y, width, spots, volume_knob)
     }
 
-    fn volume_row(&self, sheet: &ContainerVisual, planned: &PlannedPlayer, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
+    fn volume_row(
+        &self,
+        sheet: &ContainerVisual,
+        planned: &PlannedPlayer,
+        top: f32,
+        width: f32,
+        spots: &mut Vec<Spot>,
+        volume_knob: &mut Option<ShapeVisual>,
+    ) -> Result<f32> {
         let s = self.scale;
         let p = self.palette;
         let pad = (PAD * s).round();
@@ -2375,7 +2419,7 @@ impl Card {
             self.plate(&level, Vector2::new(bar_left, bar_top), Vector2::new(filled.max(bar), bar), bar / 2.0, p.bar_fill, None)?;
         }
         let knob_left = (bar_left + filled - knob / 2.0).clamp(bar_left - knob / 2.0, bar_left + bar_w - knob / 2.0);
-        self.plate(
+        let (knob_visual, _) = self.plate(
             &level,
             Vector2::new(knob_left, (mid - knob / 2.0).round()),
             Vector2::new(knob, knob),
@@ -2383,6 +2427,10 @@ impl Card {
             p.bar_fill,
             Some(p.hair),
         )?;
+        if self.held.as_ref().is_some_and(|h| h.key.ends_with("|volume")) {
+            knob_visual.SetScale(Vector3::new(KNOB_PRESS, KNOB_PRESS, 1.0))?;
+        }
+        *volume_knob = Some(knob_visual);
         let hit = Some(Hit::Slide(key("volume"), 0.0));
         spots.push(Spot { left: bar_left, top: y, width: bar_w, height: row, radius: 0.0, hit });
         if let Some(line) = &planned.level {
@@ -3296,6 +3344,7 @@ impl Card {
                 held: ask.held,
                 brush,
                 visual,
+                springing: None,
             });
             x -= spacing;
         }
@@ -3314,15 +3363,29 @@ impl Card {
         if button == self.pressed {
             return Ok(());
         }
-        if let Some(old) = self.pressed.and_then(|i| self.buttons.get(i)) {
-            let target: CompositionObject = old.visual.cast()?;
-            self.motion.spring(&target, h!("Scale.X"), 1.0, 0.34, 0.6)?;
-            self.motion.spring(&target, h!("Scale.Y"), 1.0, 0.34, 0.6)?;
+        if let Some(old) = self.pressed.and_then(|i| self.buttons.get_mut(i)) {
+            let active = Arc::new(AtomicBool::new(true));
+            old.springing = Some(active.clone());
+            let visual = old.visual.clone();
+            let target: CompositionObject = visual.cast()?;
+            let batch = self.comp.CreateScopedBatch(CompositionBatchTypes::Animation)?;
+            self.motion.spring(&target, h!("Scale.X"), 1.0, 0.30, 0.56)?;
+            self.motion.spring(&target, h!("Scale.Y"), 1.0, 0.36, 0.52)?;
+            batch.End()?;
+            batch.Completed(&TypedEventHandler::<IInspectable, CompositionBatchCompletedEventArgs>::new(move |_, _| {
+                if active.load(Ordering::Acquire) {
+                    let _ = visual.SetScale(Vector3::new(1.0, 1.0, 1.0));
+                }
+                Ok(())
+            }))?;
         }
-        if let Some(new) = button.and_then(|i| self.buttons.get(i)) {
+        if let Some(new) = button.and_then(|i| self.buttons.get_mut(i)) {
+            if let Some(flag) = new.springing.take() {
+                flag.store(false, Ordering::Release);
+            }
             let target: CompositionObject = new.visual.cast()?;
-            self.motion.glide(&target, h!("Scale.X"), PRESS, 80, 0)?;
-            self.motion.glide(&target, h!("Scale.Y"), PRESS, 80, 0)?;
+            self.motion.glide(&target, h!("Scale.X"), PRESS_X, 75, 0)?;
+            self.motion.glide(&target, h!("Scale.Y"), PRESS_Y, 75, 0)?;
         }
         self.pressed = button;
         Ok(())
@@ -4472,7 +4535,19 @@ impl Card {
         )?;
         if writing {
             let hit = Hit::Submit(compose.key.clone());
-            buttons.push(Button { left: x, top: y, width: w, height, hit, primary: true, on: false, held: false, brush, visual });
+            buttons.push(Button {
+                left: x,
+                top: y,
+                width: w,
+                height,
+                hit,
+                primary: true,
+                on: false,
+                held: false,
+                brush,
+                visual,
+                springing: None,
+            });
         }
         if let Some(note) = &planned.note {
             self.put(sheet, note, pad, y + ((row_h - note.height) / 2.0).round())?;

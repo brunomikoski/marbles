@@ -56,6 +56,23 @@ impl Motion {
         a.SetPeriod(TimeSpan { Duration: (response * TEMPO / std::f32::consts::TAU * 1e7) as i64 })?;
         target.StartAnimation(property, &a)
     }
+
+    pub fn spring_kicked(
+        &self,
+        target: &CompositionObject,
+        property: &HSTRING,
+        to: f32,
+        response: f32,
+        damping: f32,
+        velocity: f32,
+    ) -> Result<()> {
+        let a = self.comp.CreateSpringScalarAnimation()?;
+        a.SetFinalValue(&PropertyValue::CreateSingle(to)?.cast::<IReference<f32>>()?)?;
+        a.SetDampingRatio(damping)?;
+        a.SetInitialVelocity(velocity)?;
+        a.SetPeriod(TimeSpan { Duration: (response * TEMPO / std::f32::consts::TAU * 1e7) as i64 })?;
+        target.StartAnimation(property, &a)
+    }
 }
 
 pub const BLUR_AMOUNT: &HSTRING = h!("Blur.BlurAmount");

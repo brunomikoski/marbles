@@ -42,8 +42,8 @@ const NOTE_WIDTH: f32 = 248.0;
 const NOTE_PAD: Vector2 = Vector2 { X: 14.0, Y: 11.0 };
 const LABEL_LIMIT: usize = 40;
 const SEED: Vector2 = Vector2 { X: 28.0, Y: 20.0 };
-const SHOW_AFTER_MS: f32 = 60.0;
-const SHRINK_AFTER_MS: f32 = 60.0;
+const SHOW_AFTER_MS: f32 = 50.0;
+const SHRINK_AFTER_MS: f32 = 45.0;
 const RISE_BLUR: f32 = 7.0;
 const SHARP: f32 = 0.985;
 const LONGEST_FRAME: f32 = 0.034;
@@ -174,17 +174,20 @@ impl Panel {
     }
 
     fn step(&mut self, dt: f32, clock: f32) {
-        if self.show_at.is_some_and(|at| at <= clock) {
-            self.show_at = None;
-            self.fade.to(1.0, 0.3, 1.0);
-        }
         if self.shrink_at.is_some_and(|at| at <= clock) {
             self.shrink_at = None;
-            self.w.to(0.0, 0.34, 0.92);
-            self.h.to(0.0, 0.34, 0.92);
+            self.w.to(0.0, 0.28, 0.96);
+            self.h.to(0.0, 0.28, 0.96);
         }
         for spring in [&mut self.w, &mut self.h, &mut self.fade] {
             spring.step(dt);
+        }
+        if self.want && self.fade.target() < 0.5 {
+            let p = if self.from.is_some() { self.w.x / self.rect.w.max(1.0) } else { self.h.x / self.rect.h.max(1.0) };
+            if p >= 0.48 || self.show_at.is_some_and(|at| at <= clock) {
+                self.show_at = None;
+                self.fade.to(1.0, 0.26, 1.0);
+            }
         }
     }
 
@@ -199,7 +202,7 @@ impl Panel {
     fn leave(&mut self, clock: f32) {
         self.want = false;
         self.show_at = None;
-        self.fade.to(0.0, 0.15, 1.0);
+        self.fade.to(0.0, 0.12, 1.0);
         self.shrink_at = Some(clock + SHRINK_AFTER_MS * TEMPO / 1000.0);
     }
 
@@ -705,7 +708,7 @@ impl Popup {
         };
         let top = (panel.rows[index].top * s).round();
         if was.is_some() {
-            return self.shared.motion.spring(&glow, h!("Offset.Y"), top, 0.32, 0.86);
+            return self.shared.motion.spring(&glow, h!("Offset.Y"), top, 0.26, 0.78);
         }
         panel.glow.StopAnimation(h!("Offset.Y"))?;
         panel.glow.SetOffset(Vector3::new((PAD * s).round(), top, 0.0))?;
@@ -724,11 +727,18 @@ impl Popup {
     }
 
     fn launch(&mut self, mut panel: Panel) -> Result<()> {
-        panel.w = Spring::new(SEED.X, 0.5, 0.76);
-        panel.w.to(panel.rect.w, 0.5, 0.76);
-        panel.h = Spring::new(SEED.Y, 0.52, 0.78);
-        panel.h.to(panel.rect.h, 0.52, 0.78);
-        panel.fade = Spring::new(0.0, 0.3, 1.0);
+        if panel.from.is_some() {
+            panel.w = Spring::new(SEED.X, 0.42, 0.76);
+            panel.w.to(panel.rect.w, 0.42, 0.76);
+            panel.h = Spring::new(SEED.Y, 0.50, 0.68);
+            panel.h.to(panel.rect.h, 0.50, 0.68);
+        } else {
+            panel.h = Spring::new(SEED.Y, 0.42, 0.76);
+            panel.h.to(panel.rect.h, 0.42, 0.76);
+            panel.w = Spring::new(SEED.X, 0.50, 0.68);
+            panel.w.to(panel.rect.w, 0.50, 0.68);
+        }
+        panel.fade = Spring::new(0.0, 0.26, 1.0);
         panel.show_at = Some(self.clock + SHOW_AFTER_MS * TEMPO / 1000.0);
         panel.want = true;
         panel.place(self.scale)?;

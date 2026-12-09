@@ -38,6 +38,11 @@ const FLOAT_GAP: f32 = 6.0;
 const OUT_SIZE: f32 = 0.86;
 const OUT_INK: f32 = 0.5;
 const ASLEEP_INK: f32 = 0.5;
+const PRESS_IN: f32 = 1.0;
+const HOLD_PRESS: f32 = 1.35;
+const STRETCH_GAIN: f32 = 0.00018;
+const STRETCH_MAX: f32 = 0.045;
+const STRETCH_RATE: f32 = 18.0;
 type Key = (f32, f32, fn(f32) -> f32);
 const POP: [Key; 4] = [(0.12, 1.32, ease_out), (0.22, 1.12, ease_both), (0.3, 1.22, ease_both), (0.46, 0.0, ease_back)];
 const POP_BACK: f32 = 1.2;
@@ -125,25 +130,43 @@ impl Spring {
         self.t
     }
 
+    pub fn velocity(&self) -> f32 {
+        self.v
+    }
+
+    pub fn impulse(&mut self, dv: f32) {
+        self.v += dv;
+    }
+
     pub fn moving(&self) -> bool {
         self.v != 0.0 || self.x != self.t
     }
 
     pub fn step(&mut self, dt: f32) {
-        if !self.moving() {
+        if !self.moving() || dt <= 0.0 {
             return;
         }
-        let r = self.r * TEMPO;
-        let k = (TAU / r).powi(2);
-        let c = 2.0 * TAU * self.d / r;
-        let n = (dt * 240.0).ceil().max(1.0) as u32;
-        let h = dt / n as f32;
-        for _ in 0..n {
-            let a = -k * (self.x - self.t) - c * self.v;
-            self.v += a * h;
-            self.x += self.v * h;
+        let r = (self.r * TEMPO).max(1e-4);
+        let omega = TAU / r;
+        let diff = self.x - self.t;
+        if self.d >= 0.9995 {
+            let b = self.v + omega * diff;
+            let e = (-omega * dt).exp();
+            self.x = self.t + (diff + b * dt) * e;
+            self.v = (self.v - omega * b * dt) * e;
+        } else {
+            let wd = omega * (1.0 - self.d * self.d).sqrt();
+            let b = (self.v + self.d * omega * diff) / wd;
+            let e = (-self.d * omega * dt).exp();
+            let (sin, cos) = (wd * dt).sin_cos();
+            let offset = (diff * cos + b * sin) * e;
+            self.x = self.t + offset;
+            self.v = e * wd * (b * cos - diff * sin) - self.d * omega * offset;
         }
-        if self.v.abs() < 0.4 && (self.x - self.t).abs() < 0.02 {
+        let scale = self.t.abs().max(1.0);
+        let pos_eps = (5e-4 * scale).min(0.02);
+        let vel_eps = (0.01 * scale).min(0.4);
+        if self.v.abs() < vel_eps && (self.x - self.t).abs() < pos_eps {
             self.snap(self.t);
         }
     }
@@ -231,6 +254,10 @@ struct Segment {
     hang: Spring,
     out: Spring,
     roused: Spring,
+    nod_x: Spring,
+    nod_y: Spring,
+    press: Spring,
+    stretch: f32,
     pop: Option<Pop>,
     tint: Tint,
     gone: bool,
@@ -254,6 +281,10 @@ impl Segment {
             hang: Spring::new(0.0, 0.12, 1.0),
             out: Spring::new(0.0, 0.3, 1.0),
             roused: Spring::new(0.0, 0.5, 1.0),
+            nod_x: Spring::new(0.0, 0.34, 0.46),
+            nod_y: Spring::new(0.0, 0.44, 0.40),
+            press: Spring::new(0.0, 0.14, 0.72),
+            stretch: 0.0,
             pop: None,
             tint: Tint::new(),
             gone: false,
@@ -261,10 +292,29 @@ impl Segment {
         }
     }
 
+    fn nod(&mut self, px: f32) {
+        self.nod_x.to(0.0, 0.34, 0.46);
+        self.nod_y.to(0.0, 0.44, 0.40);
+        self.nod_x.impulse(px * 14.0);
+        self.nod_y.impulse(-px * 8.0);
+    }
+
     fn moving(&self) -> bool {
-        let springs =
-            [&self.x, &self.width, &self.lift, &self.rise, &self.hang, &self.out, &self.roused, &self.tint.amount, &self.tint.blend];
-        springs.iter().any(|spring| spring.moving()) || self.popping()
+        let springs = [
+            &self.x,
+            &self.width,
+            &self.lift,
+            &self.rise,
+            &self.hang,
+            &self.out,
+            &self.roused,
+            &self.nod_x,
+            &self.nod_y,
+            &self.press,
+            &self.tint.amount,
+            &self.tint.blend,
+        ];
+        springs.iter().any(|spring| spring.moving()) || self.stretch > 0.0 || self.popping()
     }
 
     fn popping(&self) -> bool {
@@ -303,8 +353,16 @@ impl Segment {
         self.hang.step(dt);
         self.out.step(dt);
         self.roused.step(dt);
+        self.nod_x.step(dt);
+        self.nod_y.step(dt);
+        self.press.step(dt);
         self.tint.amount.step(dt);
         self.tint.blend.step(dt);
+        let target_stretch = (self.x.velocity().abs() * STRETCH_GAIN).min(STRETCH_MAX);
+        self.stretch += (target_stretch - self.stretch) * (dt * STRETCH_RATE).min(1.0);
+        if !self.x.moving() && self.stretch < 1e-4 {
+            self.stretch = 0.0;
+        }
     }
 }
 
@@ -353,6 +411,7 @@ fn burst(out: &mut Vec<Shape>, cx: f32, cy: f32, t: f32, at: usize) {
 // one capsule at its own place; the head rises from the focused one.
 pub struct Morph {
     pub bulge: Spring,
+    bulge_y: Spring,
     pub fade: Spring,
     pub head: Head,
     segments: Vec<Segment>,
@@ -377,6 +436,7 @@ impl Morph {
     pub fn new(stem: f32) -> Self {
         Self {
             bulge: Spring::new(0.0, 0.3, 0.6),
+            bulge_y: Spring::new(0.0, 0.38, 0.46),
             fade: Spring::new(0.0, 0.24, 1.0),
             head: Head {
                 on: false,
@@ -486,7 +546,7 @@ impl Morph {
     }
 
     pub fn lift(&mut self, key: Option<&str>) {
-        self.held = key.unwrap_or_default().to_string();
+        let was_held = std::mem::replace(&mut self.held, key.unwrap_or_default().to_string());
         for segment in &mut self.segments {
             if segment.key == self.held {
                 segment.lift.to(1.0, 0.22, 0.7);
@@ -497,12 +557,38 @@ impl Morph {
             if segment.pop.is_some() {
                 continue;
             }
+            if key.is_none() && segment.key == was_held && !segment.gone {
+                segment.nod(1.2);
+            }
             segment.hang.to(0.0, 0.42, 0.74);
             segment.out.to(0.0, 0.3, 1.0);
         }
         if key.is_none() {
             self.near(None);
         }
+    }
+
+    pub fn press(&mut self, key: Option<&str>, hold: bool) {
+        let key = key.unwrap_or_default();
+        for segment in &mut self.segments {
+            if !key.is_empty() && segment.key == key && !segment.gone {
+                if hold {
+                    segment.press.to(HOLD_PRESS, 0.42, 0.85);
+                } else {
+                    segment.press.to(1.0, 0.14, 0.72);
+                }
+            } else if segment.press.target() > 0.0 {
+                segment.press.to(0.0, 0.30, 0.50);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn nod(&mut self, key: &str, strength: f32) {
+        let Some(segment) = self.segments.iter_mut().find(|segment| segment.key == key && !segment.gone) else {
+            return;
+        };
+        segment.nod(strength);
     }
 
     pub fn float(&mut self, key: Option<&str>) {
@@ -615,12 +701,20 @@ impl Morph {
             return;
         };
         segment.kin = Some(into.to_string());
+        if let Some(target) = self.segments.iter_mut().find(|segment| segment.key == into && !segment.gone) {
+            target.nod(1.8);
+        }
     }
 
     pub fn tint(&mut self, key: &str, tint: Option<(Rgba, f32)>) {
         let Some(segment) = self.segments.iter_mut().find(|segment| segment.key == key && !segment.gone) else {
             return;
         };
+        if let Some((colour, strength)) = tint {
+            if strength > 0.2 && (segment.tint.amount.target() < 0.05 || segment.tint.to != colour) {
+                segment.nod(1.1);
+            }
+        }
         segment.tint.set(tint);
     }
 
@@ -799,9 +893,9 @@ impl Morph {
         let risen = self.risen();
         if !fresh {
             self.head.b.to(risen, 0.36, 0.8);
-            self.head.w.to(size.X, 0.5, 0.76);
-            self.head.h.to(size.Y, 0.5, 0.78);
-            self.fade.to(1.0, 0.3, 1.0);
+            self.head.h.to(size.Y, 0.44, 0.76);
+            self.head.w.to(size.X, 0.48, 0.70);
+            self.fade.to(1.0, 0.28, 1.0);
             return;
         }
         let sunk = self.sunk();
@@ -812,9 +906,9 @@ impl Morph {
         self.head.x.snap(self.head_cx(false));
         self.fade.snap(0.0);
         self.swell(4.0);
-        self.head.b.to(risen, 0.36, 0.8);
-        self.later(70.0, Cue::Grow);
-        self.later(230.0, Cue::Show);
+        self.head.b.to(risen, 0.34, 0.8);
+        self.later(55.0, Cue::Grow);
+        self.later(210.0, Cue::Show);
     }
 
     pub fn sink(&mut self) {
@@ -823,10 +917,10 @@ impl Morph {
         }
         self.cues.clear();
         self.head.want = false;
-        self.fade.to(0.0, 0.15, 1.0);
-        self.later(70.0, Cue::Shrink);
-        self.later(200.0, Cue::Lower);
-        self.later(380.0, Cue::Swell(3.0));
+        self.fade.to(0.0, 0.13, 1.0);
+        self.later(55.0, Cue::Shrink);
+        self.later(160.0, Cue::Lower);
+        self.later(310.0, Cue::Swell(2.6));
     }
 
     pub fn sleep(&mut self, on: bool, animate: bool) -> bool {
@@ -887,7 +981,8 @@ impl Morph {
     }
 
     pub fn moving(&self) -> bool {
-        let springs = [&self.bulge, &self.fade, &self.pull, &self.asleep, &self.head.w, &self.head.h, &self.head.b, &self.head.x];
+        let springs =
+            [&self.bulge, &self.bulge_y, &self.fade, &self.pull, &self.asleep, &self.head.w, &self.head.h, &self.head.b, &self.head.x];
         if !self.cues.is_empty() {
             return true;
         }
@@ -916,12 +1011,27 @@ impl Morph {
         }
         if self.relax.is_some_and(|at| at <= now) {
             self.relax = None;
-            self.bulge.to(0.0, 0.5, 0.42);
+            self.bulge.to(0.0, 0.44, 0.44);
+            self.bulge_y.to(0.0, 0.54, 0.40);
         }
-        for spring in
-            [&mut self.bulge, &mut self.fade, &mut self.pull, &mut self.asleep, &mut self.head.w, &mut self.head.h, &mut self.head.b]
-        {
+        for spring in [
+            &mut self.bulge,
+            &mut self.bulge_y,
+            &mut self.fade,
+            &mut self.pull,
+            &mut self.asleep,
+            &mut self.head.w,
+            &mut self.head.h,
+            &mut self.head.b,
+        ] {
             spring.step(dt);
+        }
+        if self.head.want && self.fade.target() < 0.5 && self.cues.iter().any(|(_, cue)| matches!(cue, Cue::Show)) {
+            let grown = (self.head.h.x - SEED_H) / (self.head.size.Y - SEED_H).max(1.0);
+            if grown >= 0.55 {
+                self.cues.retain(|(_, cue)| !matches!(cue, Cue::Show));
+                self.fade.to(1.0, 0.28, 1.0);
+            }
         }
         for segment in &mut self.segments {
             segment.step(dt);
@@ -951,16 +1061,21 @@ impl Morph {
 
     fn capsule(&self, segment: &Segment) -> (f32, f32, f32) {
         let width = segment.width.x.max(0.0);
-        let mut swell = segment.lift.x * LIFT;
+        let mut swell_x = segment.lift.x * LIFT + segment.nod_x.x - segment.press.x * PRESS_IN;
+        let mut swell_y = segment.lift.x * LIFT + segment.nod_y.x - segment.press.x * PRESS_IN;
         if segment.key == self.head.key {
-            swell += self.bulge.x;
+            swell_x += self.bulge.x;
+            swell_y += self.bulge_y.x;
         }
         if segment.key == self.hint {
-            swell += self.pull.x * PULL;
+            swell_x += self.pull.x * PULL;
+            swell_y += self.pull.x * PULL;
         }
         let size = segment.size();
-        let half = ((self.stem / 2.0).min(width / 2.0) + swell * 0.75) * size;
-        let long = (width / 2.0 + swell * 1.5) * size;
+        let sx = if segment.pop.is_none() { 1.0 + segment.stretch } else { 1.0 };
+        let sy = 1.0 / sx.sqrt();
+        let half = (((self.stem / 2.0).min(width / 2.0) + swell_y * 0.75) * size * sy).max(0.5);
+        let long = ((width / 2.0 + swell_x * 1.5) * size * sx).max(half);
         let hw = long + (half - long) * segment.round();
         (self.bar_mid - self.height(segment), hw, half)
     }
@@ -1018,23 +1133,24 @@ impl Morph {
 
     fn swell(&mut self, px: f32) {
         self.bulge.to(px, 0.16, 0.8);
+        self.bulge_y.to(px * 0.9, 0.22, 0.72);
         self.relax = Some(self.clock + 0.11 * TEMPO);
     }
 
     fn cue(&mut self, cue: Cue) {
         match cue {
             Cue::Grow => {
-                self.head.w.to(self.head.size.X, 0.52, 0.74);
-                self.head.h.to(self.head.size.Y, 0.54, 0.76);
+                self.head.h.to(self.head.size.Y, 0.44, 0.76);
+                self.head.w.to(self.head.size.X, 0.54, 0.68);
             }
-            Cue::Show => self.fade.to(1.0, 0.32, 1.0),
+            Cue::Show => self.fade.to(1.0, 0.28, 1.0),
             Cue::Shrink => {
-                self.head.w.to(SEED_W, 0.4, 0.88);
-                self.head.h.to(SEED_H, 0.4, 0.88);
+                self.head.w.to(SEED_W, 0.32, 0.96);
+                self.head.h.to(SEED_H, 0.30, 0.96);
             }
             Cue::Lower => {
                 let sunk = self.sunk();
-                self.head.b.to(sunk, 0.32, 0.92);
+                self.head.b.to(sunk, 0.28, 0.98);
             }
             Cue::Swell(px) => self.swell(px),
         }
@@ -3349,5 +3465,130 @@ mod tests {
             let sampled = c.sample();
             assert_glass_minus_itself_moved_down(&[sampled], scale);
         }
+    }
+
+    #[test]
+    fn a_normalised_spring_keeps_its_overshoot_before_settling() {
+        let mut spring = Spring::new(0.0, 0.36, 0.45);
+        spring.to(1.0, 0.36, 0.45);
+        let mut elapsed = 0.0;
+        let mut peak: f32 = 0.0;
+        while spring.moving() {
+            spring.step(STEP);
+            elapsed += STEP;
+            peak = peak.max(spring.x);
+            assert!(elapsed < 2.0, "the normalised spring never settled");
+        }
+        assert!(peak > 1.15, "peak {peak}");
+        assert_eq!(spring.x, 1.0);
+    }
+
+    #[test]
+    fn a_velocity_impulse_kicks_a_resting_spring_and_returns_to_zero() {
+        let mut spring = Spring::new(0.0, 0.34, 0.46);
+        spring.impulse(12.0);
+        assert!(spring.moving());
+        let mut peak: f32 = 0.0;
+        let mut elapsed = 0.0;
+        while spring.moving() {
+            spring.step(STEP);
+            elapsed += STEP;
+            peak = peak.max(spring.x);
+            assert!(elapsed < 2.0, "the kicked spring never settled");
+        }
+        assert!(peak > 0.2, "peak {peak}");
+        assert_eq!(spring.x, 0.0);
+    }
+
+    #[test]
+    fn an_out_of_phase_nod_moves_width_and_height_apart_then_settles() {
+        let mut morph = morph();
+        morph.nod("a", 1.5);
+        let mut wide = false;
+        let mut tall = false;
+        for _ in 0..80 {
+            morph.step(STEP);
+            let shape = morph.shapes()[0];
+            if shape.hw > 60.5 && shape.hh < 15.95 {
+                wide = true;
+            }
+            if shape.hh > 16.05 && shape.hw < 60.0 {
+                tall = true;
+            }
+        }
+        assert!(wide && tall, "expected out-of-phase squash and rebound (wide={wide}, tall={tall})");
+        settle(&mut morph);
+        let shape = morph.shapes()[0];
+        assert_eq!((shape.hw, shape.hh), (60.0, 16.0));
+    }
+
+    #[test]
+    fn sliding_fast_stretches_a_marble_along_its_travel_and_restores_at_rest() {
+        let mut morph = morph();
+        morph.fit(&row(&[("a", 500.0, 120.0)]));
+        let mut stretched = false;
+        for _ in 0..30 {
+            morph.step(STEP);
+            let shape = morph.shapes()[0];
+            if shape.hw > 60.5 && shape.hh < 15.95 {
+                stretched = true;
+            }
+        }
+        assert!(stretched, "a marble sliding 300 px should stretch subtly along its travel");
+        settle(&mut morph);
+        let shape = morph.shapes()[0];
+        assert_eq!((shape.hw, shape.hh), (60.0, 16.0));
+    }
+
+    #[test]
+    fn pressing_and_holding_a_marble_compresses_it_and_rebounds_on_release() {
+        let mut morph = morph();
+        morph.press(Some("a"), false);
+        for _ in 0..16 {
+            morph.step(STEP);
+        }
+        let pressed = morph.shapes()[0];
+        assert!(pressed.hw < 59.0 && pressed.hh < 15.5, "pressed shape did not compress: {pressed:?}");
+        morph.press(Some("a"), true);
+        for _ in 0..36 {
+            morph.step(STEP);
+        }
+        let held = morph.shapes()[0];
+        assert!(held.hh < pressed.hh + 0.05, "hold press should stay compressed: {held:?}");
+        morph.press(None, false);
+        let mut rebounded = false;
+        for _ in 0..60 {
+            morph.step(STEP);
+            if morph.shapes()[0].hh > 16.05 {
+                rebounded = true;
+            }
+        }
+        assert!(rebounded, "releasing a press should give a gentle micro-rebound");
+        settle(&mut morph);
+        let shape = morph.shapes()[0];
+        assert_eq!((shape.hw, shape.hh), (60.0, 16.0));
+    }
+
+    #[test]
+    fn the_card_leads_vertically_on_rise_and_reveals_content_as_it_grows() {
+        let mut morph = morph();
+        morph.rise(CARD);
+        let mut led = false;
+        let mut early_fade = false;
+        for _ in 0..35 {
+            morph.step(STEP);
+            let h_frac = (morph.head.h.x - SEED_H) / (CARD.Y - SEED_H);
+            let w_frac = (morph.head.w.x - SEED_W) / (CARD.X - SEED_W);
+            if h_frac > 0.2 && h_frac > w_frac + 0.03 {
+                led = true;
+            }
+            if morph.clock < 210.0 * TEMPO / 1000.0 && morph.fade.target() == 1.0 {
+                early_fade = true;
+            }
+        }
+        assert!(led, "card height should lead width while pouring open");
+        assert!(early_fade, "content fade should trigger from growth progress before fallback timer");
+        settle(&mut morph);
+        assert_eq!((morph.head.w.x, morph.head.h.x, morph.fade.x), (CARD.X, CARD.Y, 1.0));
     }
 }

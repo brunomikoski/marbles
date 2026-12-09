@@ -244,6 +244,11 @@ impl Stage {
         self.morph.lift(key);
     }
 
+    pub fn press(&mut self, key: Option<&str>, hold: bool) {
+        self.wake();
+        self.morph.press(key, hold);
+    }
+
     pub fn near(&mut self, key: Option<&str>) {
         self.wake();
         self.morph.near(key);
