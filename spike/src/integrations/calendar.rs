@@ -480,16 +480,46 @@ impl Calendar {
         })
     }
 
+    fn prompt(&self, now: i64) -> Option<Item> {
+        if let Some(join) = self.join(now) {
+            return Some(join);
+        }
+        let event = self.next(now).filter(|event| self.urgent(event, now))?;
+        let lead = match event.running(now) {
+            true => "Started",
+            false => "Starts",
+        };
+        let at = format!("{lead} at {}", self.time(event.start));
+        let text = match (event.place.as_str(), &event.link) {
+            ("", _) => at,
+            (place, Some(_)) => format!("{at} on {place}"),
+            (place, None) => format!("{at} \u{b7} {place}"),
+        };
+        let options = match event.link {
+            Some(_) => vec!["Join".into(), "Dismiss".into()],
+            None => vec!["Dismiss".into()],
+        };
+        let parts = vec![Part::Glyph(Glyph::Calendar, INK), Part::Title(event.name.clone()), Part::Detail(self.when(event, now))];
+        let ask = Ask { text, options, held: true, ..Ask::default() };
+        Some(Item {
+            key: format!("meet-{}", event.start),
+            // Calm on purpose: an Attention item raises the card by itself, which only an online meeting's start may do.
+            status: Status::new(Tone::Calm, parts),
+            busy: false,
+            source: "",
+            name: event.name.clone(),
+            activity: None,
+            ask: Some(ask),
+        })
+    }
+
     fn reply(&mut self, key: &str, index: usize, now: i64) -> (Action, Option<Outcome>) {
         let Some(event) = self.target(key, now).cloned() else {
             return (Action::None, None);
         };
         self.settle(event.start, now);
-        if index != 0 {
+        let Some(link) = event.link.filter(|_| index == 0) else {
             return (Action::None, None);
-        }
-        let Some(link) = event.link else {
-            return (self.web(), None);
         };
         (Action::Open(link), Some(Outcome::new(true, &event.name, &format!("Opening {}", event.place))))
     }
@@ -586,7 +616,7 @@ impl Calendar {
     }
 
     fn slots(&self, now: i64) -> Vec<Slot> {
-        let can_feature = self.shown.is_none() && self.join(now).is_none();
+        let can_feature = self.shown.is_none() && self.prompt(now).is_none();
         let mut featured_used = false;
         let mut out = Vec::new();
         for (at, event) in self.listed(now).iter().enumerate() {
@@ -773,8 +803,8 @@ impl Integration for Calendar {
 
     fn items(&self, _: Instant) -> Vec<Item> {
         let now = epoch() as i64;
-        if let Some(join) = self.join(now) {
-            return vec![join];
+        if let Some(prompt) = self.prompt(now) {
+            return vec![prompt];
         }
         if self.ready() && !self.listed(now).is_empty() {
             return Vec::new();
@@ -784,7 +814,7 @@ impl Integration for Calendar {
 
     fn sections(&self, _: Instant) -> Vec<Section> {
         let now = epoch() as i64;
-        let mut sections: Vec<Section> = self.join(now).into_iter().map(|join| Section::Rows(vec![join])).collect();
+        let mut sections: Vec<Section> = self.prompt(now).into_iter().map(|prompt| Section::Rows(vec![prompt])).collect();
         let slots = self.slots(now);
         if !self.ready() || slots.is_empty() {
             sections.push(Section::Rows(self.rows(now)));
@@ -1954,6 +1984,42 @@ mod tests {
         assert_eq!(dismissed.reply(&item.key, 1, start), (Action::None, None), "dismissed, the card just closes");
         assert!(dismissed.join(start).is_none());
         assert_eq!(dismissed.status(start).tone, Tone::Calm, "dismissed, it stops asking");
+    }
+
+    #[test]
+    fn a_yellow_meeting_without_a_link_offers_dismiss_on_the_card() {
+        let now = noon();
+        let start = now + 10 * MINUTE;
+        let mut calendar = calendar(now, &meeting_at(start, "Gira", "LOCATION:Room 4\r\n"));
+        assert!(calendar.prompt(start - 6 * MINUTE).is_none(), "a calm island has nothing to dismiss");
+        let soon = calendar.prompt(start - 2 * MINUTE).unwrap();
+        assert_eq!(soon.status.tone, Tone::Calm, "it waits on the card instead of raising it");
+        let ask = soon.ask.as_ref().unwrap();
+        assert_eq!(ask.text, format!("Starts at {} \u{b7} Room 4", calendar.time(start)));
+        assert_eq!(ask.options, ["Dismiss"], "a meeting with no link has nothing to join");
+        let begun = start + MINUTE;
+        assert_eq!(calendar.prompt(begun).unwrap().ask.unwrap().text, format!("Started at {} \u{b7} Room 4", calendar.time(start)));
+        assert!(calendar.slots(begun).iter().all(|slot| !slot.featured), "the prompt stands in for the spotlight");
+        assert_eq!(calendar.reply(&soon.key, 0, begun), (Action::None, None));
+        assert_eq!(calendar.status(begun).tone, Tone::Calm, "dismissed, the island settles");
+        assert!(calendar.prompt(begun).is_none());
+        assert!(calendar.slots(begun)[0].featured, "dismissed, the spotlight comes back");
+    }
+
+    #[test]
+    fn an_online_meeting_can_be_joined_or_dismissed_while_it_is_yellow_before_its_start() {
+        let now = noon();
+        let start = now + 10 * MINUTE;
+        let events = meeting_at(start, "Standup", "X-GOOGLE-CONFERENCE:https://meet.google.com/abc\r\n");
+        let mut early = calendar(now, &events);
+        let item = early.prompt(start - 2 * MINUTE).unwrap();
+        assert_eq!(item.status.tone, Tone::Calm, "only the start raises the card");
+        assert_eq!(item.ask.as_ref().unwrap().options, ["Join", "Dismiss"]);
+        assert_eq!(early.reply(&item.key, 0, start - 2 * MINUTE).0, Action::Open("https://meet.google.com/abc".into()));
+        assert!(early.prompt(start).is_none(), "joined early, it does not ask again at the start");
+        let mut dismissed = calendar(now, &events);
+        assert_eq!(dismissed.reply(&item.key, 1, start - 2 * MINUTE), (Action::None, None));
+        assert!(dismissed.prompt(start).is_none(), "dismissed early, it does not ask again at the start");
     }
 
     #[test]

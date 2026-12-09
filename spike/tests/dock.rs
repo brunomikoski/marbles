@@ -1363,6 +1363,11 @@ fn stamp(at: u64) -> String {
     format!("{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
+fn agenda(state: &Value) -> &Value {
+    let sections = state["sections"].as_array().unwrap();
+    sections.iter().find(|section| !section["agenda"].is_null()).map_or(&Value::Null, |section| &section["agenda"])
+}
+
 fn serve_calendar(events: &[(&str, u64, &str)]) -> String {
     let mut text = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Work\r\n");
     for (name, start, extra) in events {
@@ -1494,15 +1499,15 @@ fn the_calendar_rises_before_a_meeting_and_steps_through_the_days() {
     let next: Value = serde_json::from_str(&dock.run(&["card", "next"]).out).unwrap();
     assert!(next["card"]["notice"].is_null(), "stepping to a day leaves the heads-up");
     assert_eq!(next["card"]["page"]["title"], "Tomorrow");
-    assert_eq!(next["sections"][0]["agenda"][0]["name"], "Planning");
-    assert_eq!(next["sections"][0]["agenda"][0]["note"], "Room 4");
+    assert_eq!(agenda(&next)[0]["name"], "Planning");
+    assert_eq!(agenda(&next)[0]["note"], "Room 4");
     let today: Value = serde_json::from_str(&dock.run(&["card", "today"]).out).unwrap();
     assert_eq!(today["card"]["page"]["title"], "Today");
-    let first = &today["sections"][0]["agenda"][0];
+    let first = &agenda(&today)[0];
     assert_eq!((first["name"].as_str(), first["hot"].as_bool()), (Some("Standup"), Some(true)));
     let before: Value = serde_json::from_str(&dock.run(&["card", "prev"]).out).unwrap();
     assert_eq!(before["card"]["page"]["title"], "Yesterday");
-    assert!(before["sections"][0]["agenda"].is_null(), "a day with nothing says so in one row");
+    assert!(agenda(&before).is_null(), "a day with nothing says so in one row");
     dock.run(&["card", "close"]);
     let again: Value = serde_json::from_str(&dock.run(&["card", "open", "calendar"]).out).unwrap();
     assert_eq!(again["card"]["page"]["title"], "Today", "a closed card comes back on today");
@@ -1532,6 +1537,32 @@ fn an_online_meeting_that_started_asks_to_be_joined() {
     let answered: Value = serde_json::from_str(&dock.run(&["press", &key, "1"]).out).unwrap();
     assert_eq!(answered["card"]["question"], Value::Null, "dismissed, the prompt is gone");
     dock.wait_for("the calm island", |s| island(s, "calendar")["status"]["tone"] == "Calm");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_yellow_meeting_without_a_link_is_dismissed_from_its_card() {
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let start = now - 90;
+    let link = serve_calendar(&[("Gira", start, "LOCATION:Room 4\r\n")]);
+    let run = dock.run(&["settings", "calendar", &json!({ "links": [link] }).to_string()]);
+    assert_eq!(run.code, 0, "{}", run.err);
+    dock.run(&["pick", "show:calendar"]);
+    let state = dock.wait_for("the yellow island", |s| island(s, "calendar")["status"]["tone"] == "Attention");
+    assert_eq!(texts_of(&state, "calendar"), ["Gira", "now"]);
+    assert_eq!(state["card"]["open"], false, "a meeting with no link does not raise the card");
+    let opened: Value = serde_json::from_str(&dock.run(&["card", "open", "calendar"]).out).unwrap();
+    assert_eq!(opened["card"]["open"], true);
+    assert_eq!(opened["items"][0]["ask"]["options"], json!(["Dismiss"]));
+    let key = format!("calendar|meet-{start}");
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-dismiss-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", file.to_str().unwrap()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    dock.run(&["press", &key, "0"]);
+    let calm = dock.wait_for("the calm island", |s| island(s, "calendar")["status"]["tone"] == "Calm");
+    assert!(calm["items"].as_array().unwrap().iter().all(|item| item["ask"].is_null()), "dismissed, the prompt is gone");
 }
 
 #[test]
