@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- When Marbles can't fetch an update, for example just after the PC starts and before it's online, it tries again a minute later instead of 6 hours later.
+
 ## [0.1.0-dev.9] - 2026-12-09
 
 ### Highlights

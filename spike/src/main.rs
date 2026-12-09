@@ -1778,7 +1778,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(0);
         }
         UPDATE_MSG => {
-            with_app(App::update_ready);
+            with_app(|app| app.update_ready(wparam.0 != 0));
             return LRESULT(0);
         }
         REFRESH_MSG => {

@@ -18,6 +18,7 @@ use crate::{inbox, login, setup, App};
 pub const CHANGELOG: &str = include_str!("../../CHANGELOG.md");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const RETRY: Duration = Duration::from_secs(60);
 pub const IDLE: Duration = Duration::from_secs(120);
 pub const CHECK_TIMER: usize = 27;
 pub const APPLY_TIMER: usize = 28;
@@ -263,13 +264,13 @@ fn check(hwnd: HWND, message: u32) {
     };
     let window = hwnd.0 as isize;
     std::thread::spawn(move || {
-        let said = match child.wait_with_output() {
-            Ok(out) => format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
-            Err(e) => e.to_string(),
+        let (said, failed) = match child.wait_with_output() {
+            Ok(out) => (format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)), !out.status.success()),
+            Err(e) => (e.to_string(), true),
         };
         note!("update check: {}", said.trim());
         unsafe {
-            let _ = PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(HWND(window as _)), message, WPARAM(usize::from(failed)), LPARAM(0));
         }
     });
 }
@@ -279,6 +280,21 @@ pub struct Updater {
     checked: Option<Instant>,
     pending: Option<VelopackAsset>,
     leaving: bool,
+    retried: bool,
+}
+
+impl Updater {
+    fn retry_after(&mut self, failed: bool) -> Option<Duration> {
+        if !failed {
+            self.retried = false;
+            return None;
+        }
+        if self.retried {
+            return None;
+        }
+        self.retried = true;
+        Some(RETRY)
+    }
 }
 
 impl App {
@@ -332,7 +348,11 @@ impl App {
         }
     }
 
-    pub(crate) fn update_ready(&mut self) -> windows::core::Result<()> {
+    pub(crate) fn update_ready(&mut self, failed: bool) -> windows::core::Result<()> {
+        if let Some(after) = self.updater.retry_after(failed) {
+            note!("update check failed: trying again in {} s", after.as_secs());
+            self.arm(CHECK_TIMER, after);
+        }
         let Some(asset) = manager().and_then(|manager| manager.get_update_pending_restart()) else {
             return Ok(());
         };
@@ -466,6 +486,16 @@ mod tests {
     fn fullscreen_holds_with_no_timer() {
         assert_eq!(next(&Moment { fullscreen: true, ..moment() }), Next::Hold);
         assert_eq!(next(&Moment { fullscreen: true, open: true, asking: true, idle: Duration::ZERO }), Next::Hold);
+    }
+
+    #[test]
+    fn a_failed_check_is_tried_again_once_a_minute_later() {
+        let mut updater = Updater::default();
+        assert_eq!(updater.retry_after(false), None);
+        assert_eq!(updater.retry_after(true), Some(Duration::from_secs(60)));
+        assert_eq!(updater.retry_after(true), None, "a second failure in a row waits for the regular check");
+        assert_eq!(updater.retry_after(false), None);
+        assert_eq!(updater.retry_after(true), Some(Duration::from_secs(60)), "a check that worked lets the next failure retry");
     }
 
     #[test]
