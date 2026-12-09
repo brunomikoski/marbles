@@ -290,7 +290,7 @@ impl Painter {
                     (width, Some((layout, h)))
                 }
                 Item::Big(text, _) => {
-                    let (layout, width, h) = self.layout(text, &self.big)?;
+                    let (layout, width, h) = self.layout_with_suffix(text, &self.big)?;
                     (width, Some((layout, h)))
                 }
                 Item::Small(text, _) => {
@@ -495,6 +495,7 @@ impl Painter {
     pub fn text_run(&self, style: Style, text: &str, color: Rgba, height: f32) -> Result<Line> {
         let (layout, w, lh) = match style {
             Style::Bold => self.layout_text_item(text, true)?,
+            Style::Big => self.layout_with_suffix(text, &self.big)?,
             _ => self.layout(text, self.text_format(style))?,
         };
         let width = w.ceil().max(1.0);
@@ -755,20 +756,25 @@ impl Painter {
         }
     }
 
-    fn layout_text_item(&self, text: &str, bold: bool) -> Result<(IDWriteTextLayout, f32, f32)> {
+    fn layout_with_suffix(&self, text: &str, format: &IDWriteTextFormat) -> Result<(IDWriteTextLayout, f32, f32)> {
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
-            let layout = self.dwrite.CreateTextLayout(&wide, self.face(bold), 4096.0, 4096.0)?;
+            let layout = self.dwrite.CreateTextLayout(&wide, format, 4096.0, 4096.0)?;
             layout.SetTypography(&self.typography, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
-            if bold {
-                if let Some((start, length)) = suffix_range(text) {
-                    layout.SetFontWeight(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_RANGE { startPosition: start, length })?;
-                }
+            if let Some((start, length)) = suffix_range(text) {
+                layout.SetFontWeight(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_RANGE { startPosition: start, length })?;
             }
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
             Ok((layout, metrics.widthIncludingTrailingWhitespace, metrics.height))
         }
+    }
+
+    fn layout_text_item(&self, text: &str, bold: bool) -> Result<(IDWriteTextLayout, f32, f32)> {
+        if bold {
+            return self.layout_with_suffix(text, self.face(true));
+        }
+        self.layout(text, self.face(false))
     }
 
     unsafe fn icon(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, icon: &Arc<Icon>, color: Rgba) -> Result<()> {
@@ -1257,6 +1263,11 @@ pub(crate) fn suffix_range(text: &str) -> Option<(u32, u32)> {
         let start = text[..split].encode_utf16().count() as u32;
         return Some((start, 1));
     }
+    if (bytes.ends_with(b" AM") || bytes.ends_with(b" PM")) && bytes.len() >= 4 && bytes[bytes.len() - 4].is_ascii_digit() {
+        let split = text.len() - 3;
+        let start = text[..split].encode_utf16().count() as u32;
+        return Some((start, 3));
+    }
     let slash = text.rfind('/')?;
     let tail = &bytes[slash + 1..];
     if tail.is_empty() || !tail.iter().all(u8::is_ascii_digit) {
@@ -1290,6 +1301,10 @@ mod tests {
         assert_eq!(suffix_range("7/9"), Some((1, 2)));
         assert_eq!(suffix_range("14/14"), Some((2, 3)));
         assert_eq!(suffix_range("100%"), Some((3, 1)));
+        assert_eq!(suffix_range("2:30 PM"), Some((4, 3)));
+        assert_eq!(suffix_range("10:00 AM"), Some((5, 3)));
+        assert_eq!(suffix_range("AM"), None);
+        assert_eq!(suffix_range("SPAM"), None);
         assert_eq!(suffix_range("a/b"), None);
         assert_eq!(suffix_range("%"), None);
         assert_eq!(suffix_range("Ready"), None);

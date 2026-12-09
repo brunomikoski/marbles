@@ -223,6 +223,14 @@ impl Integration for Clocks {
         self.page_status(&first, now)
     }
 
+    fn header(&self, _: Instant) -> Vec<Part> {
+        let now = epoch() as i64;
+        let Some(here) = zone::wall(None, now) else {
+            return Vec::new();
+        };
+        vec![Part::Detail(format!("Local {}", self.time(&here)))]
+    }
+
     fn pages(&self, _: Instant) -> Vec<Status> {
         let at = epoch() as i64;
         let all: Vec<&'static City> = self.picked().collect();
@@ -294,6 +302,8 @@ mod tests {
         assert_eq!(status.parts.iter().filter(|part| **part == Part::Divider).count(), 1);
         assert_eq!(clocks.items(Instant::now()).len(), 3);
         assert_eq!(clocks.pages(Instant::now()).len(), 2);
+        let header = clocks.header(Instant::now());
+        assert!(matches!(&header[..], [Part::Detail(text)] if text.starts_with("Local ")));
     }
 
     #[test]

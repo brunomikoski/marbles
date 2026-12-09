@@ -453,6 +453,13 @@ impl Integration for Markets {
         all.chunks(ON_ISLAND).map(|chunk| self.page_status(chunk)).collect()
     }
 
+    fn header(&self, _: Instant) -> Vec<Part> {
+        if self.watched().any(|asset| matches!(asset.source, Source::Coin(_))) {
+            return vec![Part::Detail(self.money.to_ascii_uppercase())];
+        }
+        Vec::new()
+    }
+
     fn open(&mut self, key: &str, _: Instant) -> Action {
         let Some(asset) = ASSETS.iter().find(|asset| asset.id == key) else {
             return Action::None;
@@ -660,8 +667,12 @@ mod tests {
         let mut markets = Markets::new();
         let with_btc: Vec<String> = markets.fields().into_iter().map(|f| f.key).collect();
         assert_eq!(with_btc, ["watch", "money"]);
+        assert_eq!(markets.header(Instant::now()), [Part::Detail("USD".into())]);
+        markets.set("money", &json!("brl")).unwrap();
+        assert_eq!(markets.header(Instant::now()), [Part::Detail("BRL".into())]);
         markets.set("watch", &json!(["eur-brl", "usd-brl"])).unwrap();
         let forex_only: Vec<String> = markets.fields().into_iter().map(|f| f.key).collect();
         assert_eq!(forex_only, ["watch"]);
+        assert!(markets.header(Instant::now()).is_empty());
     }
 }

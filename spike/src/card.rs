@@ -66,25 +66,30 @@ const SUB_GAP: f32 = 1.0;
 const ROWS: usize = 6;
 const SECTION_GAP: f32 = 8.0;
 const TILE_COLUMNS: usize = 3;
-const TILE_GAP: f32 = 6.0;
-const TILE_PAD: f32 = 9.0;
+const TILE_GAP: f32 = 8.0;
+const TILE_PAD: f32 = 11.0;
+const TILE_LINE_GAP: f32 = 2.0;
 const TILE_SMALL: f32 = 16.0;
 const TILE_BIG: f32 = 30.0;
 const TILE_TINT: f32 = 0.14;
 const TILE_TINT_EDGE: f32 = 0.28;
-const METER_ROW: f32 = 26.0;
+const METER_ROW: f32 = 28.0;
 const METER_BAR: f32 = 5.0;
 const METER_GAP: f32 = 10.0;
 const METER_MIN_BAR: f32 = 96.0;
 const METER_WARN: f32 = 0.8;
 const HERO_MIN_WIDTH: f32 = 340.0;
 const HERO_GAP: f32 = 14.0;
+const HERO_PAD_Y: f32 = 3.0;
+const HERO_NOTE_GAP: f32 = 2.0;
+const HERO_CHIP_H: f32 = 20.0;
+const HERO_CHIP_PAD: f32 = 8.0;
 const SPARK_BAR_W: f32 = 5.0;
 const SPARK_BAR_MAX_W: f32 = 10.0;
 const SPARK_W: f32 = 84.0;
 const SPARK_PAST: f32 = 0.38;
 const SPARK_GAP: f32 = 3.0;
-const SPARK_H: f32 = 24.0;
+const SPARK_H: f32 = 26.0;
 const SPARK_MIN_H: f32 = 3.0;
 const SPARK_RADIUS: f32 = 2.0;
 const SPARK_LINE_H: f32 = 28.0;
@@ -147,22 +152,31 @@ const RESULT_LIMIT: usize = 44;
 const CHECK: [[(f32, f32); 2]; 2] = [[(9.5, 15.5), (13.5, 19.5)], [(13.5, 19.5), (20.5, 11.0)]];
 const CROSS: [[(f32, f32); 2]; 2] = [[(10.5, 10.5), (19.5, 19.5)], [(19.5, 10.5), (10.5, 19.5)]];
 const DRAW_MS: [(u32, u32); 2] = [(90, 160), (170, 250)];
-const AGENDA_ROW: f32 = 30.0;
-const AGENDA_GAP: f32 = 12.0;
-const DAY_ROW: f32 = 34.0;
-const DAY_CHIP_H: f32 = 24.0;
+const AGENDA_ROW: f32 = 32.0;
+const AGENDA_GAP: f32 = 10.0;
+const AGENDA_RAIL_W: f32 = 2.0;
+const AGENDA_RAIL_H: f32 = 14.0;
+const DAY_ROW: f32 = 30.0;
+const DAY_CHIP_H: f32 = 22.0;
 const DAY_CHIP_PAD: f32 = 10.0;
 const DAY_CHIP_GAP: f32 = 6.0;
 const DAY_CHIPS_WIDTH: f32 = 360.0;
 const LANE_TOP: f32 = 8.0;
-const LANE_H: f32 = 6.0;
+const LANE_H: f32 = 7.0;
 const LANE_NOW: f32 = 10.0;
 const LANE_TICK: f32 = 4.0;
 const LANE_LABEL_GAP: f32 = 3.0;
 const LANE_LABEL: f32 = 15.0;
 const LANE_FOOT: f32 = 6.0;
 const LANE_MIN_WIDTH: f32 = 300.0;
-const LANE_LATER: f32 = 0.42;
+const LANE_LATER: f32 = 0.36;
+const SPOTLIGHT_PAD_Y: f32 = 10.0;
+const SPOTLIGHT_PAD_X: f32 = 14.0;
+const SPOTLIGHT_GAP: f32 = 4.0;
+const SPOTLIGHT_BAR_W: f32 = 3.0;
+const SPOTLIGHT_BAR_INSET: f32 = 10.0;
+const ROW_CHIP_H: f32 = 20.0;
+const ROW_CHIP_PAD: f32 = 8.0;
 const LANE_SHOW_MS: u32 = 120;
 const LANE_OPEN_MS: u32 = 300;
 const LANE_SWEEP_MS: u32 = 640;
@@ -431,6 +445,7 @@ struct Chip {
 struct Planned {
     left: draw::Line,
     right: Option<draw::Line>,
+    right_pill: bool,
     sub: Option<draw::Line>,
     dot: Option<(Rgba, bool)>,
     badge: Option<draw::Line>,
@@ -586,6 +601,7 @@ enum Face {
     Big,
     HeroBig,
     Small,
+    SmallBold,
     Bold,
 }
 
@@ -595,6 +611,7 @@ impl Face {
             Face::HeroBig => painter.hero_big(&text, color),
             Face::Big => painter.line(&[draw::Item::Big(text, color)], height),
             Face::Small => painter.line(&[draw::Item::Small(text, color)], height),
+            Face::SmallBold => painter.line(&[draw::Item::SmallBold(text, color)], height),
             Face::Bold => painter.line(&[draw::Item::Text { text, bold: true, color }], height),
         }
     }
@@ -604,6 +621,7 @@ impl Face {
             Face::HeroBig => draw::Style::HeroBig,
             Face::Big => draw::Style::Big,
             Face::Small => draw::Style::Small,
+            Face::SmallBold => draw::Style::SmallBold,
             Face::Bold => draw::Style::Bold,
         }
     }
@@ -633,10 +651,23 @@ struct PlannedNote {
     key: Option<String>,
 }
 
+struct PlannedSpotlight {
+    key: String,
+    eyebrow: draw::Line,
+    range: Option<draw::Line>,
+    chip: Option<draw::Line>,
+    name: draw::Line,
+    place: Option<draw::Line>,
+    join: Option<draw::Line>,
+    live: bool,
+    hot: bool,
+}
+
 struct PlannedSlot {
     when: draw::Line,
     name: draw::Line,
     note: Option<draw::Line>,
+    hot: bool,
     key: String,
 }
 
@@ -650,6 +681,8 @@ struct Unroll {
 struct PlannedAgenda {
     days: Vec<PlannedAllDay>,
     lane: Option<PlannedLane>,
+    spotlight: Option<PlannedSpotlight>,
+    later: Option<draw::Line>,
     slots: Vec<PlannedSlot>,
     more: Option<draw::Line>,
 }
@@ -662,6 +695,7 @@ struct PlannedAllDay {
 struct PlannedLane {
     busy: Vec<Busy>,
     hours: Vec<(f32, draw::Line)>,
+    now_label: draw::Line,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1436,11 +1470,12 @@ impl Card {
 
     fn agenda(&self, body: &ContainerVisual, agenda: PlannedAgenda, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
         let s = self.scale;
+        let p = self.palette;
         let pad = (PAD * s).round();
         let inset = (INSET * s).round();
         let line_h = self.painter.line_height();
         let row_h = (AGENDA_ROW * s).round();
-        let PlannedAgenda { days, lane, slots, more } = agenda;
+        let PlannedAgenda { days, lane, spotlight, later, slots, more } = agenda;
         let mut y = top;
         if !days.is_empty() {
             y = self.days(body, days, y, width, spots)?;
@@ -1448,13 +1483,42 @@ impl Card {
         if let Some(lane) = &lane {
             y = self.lane(body, lane, y, width)?;
         }
-        let name_left = pad + slots.iter().map(|slot| slot.when.width).fold(0.0, f32::max) + (AGENDA_GAP * s).round();
+        if let Some(spot) = spotlight {
+            y = self.spotlight(body, spot, y, width, spots)?;
+        }
+        if let Some(heading) = &later {
+            y += (8.0 * s).round();
+            self.put(body, heading, pad, y)?;
+            y += heading.height + (2.0 * s).round();
+        }
+        let when_w = slots.iter().map(|slot| slot.when.width).fold(0.0, f32::max);
+        let rail_x = pad + when_w + (AGENDA_GAP * s).round();
+        let rail_w = (AGENDA_RAIL_W * s).round().max(1.5);
+        let rail_h = (AGENDA_RAIL_H * s).round();
+        let name_left = rail_x + rail_w + (AGENDA_GAP * s).round();
+        let chip_h = (ROW_CHIP_H * s).round();
+        let chip_pad = (ROW_CHIP_PAD * s).round();
         for slot in slots {
-            let line_y = (y + (row_h - line_h) / 2.0).round();
-            self.put(body, &slot.when, pad, line_y)?;
-            self.put(body, &slot.name, name_left, line_y)?;
+            self.put(body, &slot.when, pad, (y + (row_h - slot.when.height) / 2.0).round())?;
+            self.plate(
+                body,
+                Vector2::new(rail_x, (y + (row_h - rail_h) / 2.0).round()),
+                Vector2::new(rail_w, rail_h),
+                rail_w / 2.0,
+                p.hair,
+                None,
+            )?;
+            self.put(body, &slot.name, name_left, (y + (row_h - line_h) / 2.0).round())?;
             if let Some(note) = &slot.note {
-                self.put(body, note, width - pad - note.width, line_y)?;
+                if slot.hot {
+                    let pill_w = note.width + chip_pad * 2.0;
+                    let pill_x = width - pad - pill_w;
+                    let pill_y = (y + (row_h - chip_h) / 2.0).round();
+                    self.plate(body, Vector2::new(pill_x, pill_y), Vector2::new(pill_w, chip_h), chip_h / 2.0, p.chip, None)?;
+                    self.put(body, note, pill_x + chip_pad, pill_y + ((chip_h - note.height) / 2.0).round())?;
+                } else {
+                    self.put(body, note, width - pad - note.width, (y + (row_h - note.height) / 2.0).round())?;
+                }
             }
             spots.push(Spot {
                 left: inset,
@@ -1471,6 +1535,93 @@ impl Card {
             y += row_h;
         }
         Ok(y)
+    }
+
+    fn spotlight(&self, body: &ContainerVisual, spot: PlannedSpotlight, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
+        let s = self.scale;
+        let p = self.palette;
+        let inset = (INSET * s).round();
+        let pad_y = (SPOTLIGHT_PAD_Y * s).round();
+        let pad_x = (SPOTLIGHT_PAD_X * s).round();
+        let bar_inset = (SPOTLIGHT_BAR_INSET * s).round();
+        let bar_w = (SPOTLIGHT_BAR_W * s).round().max(2.0);
+        let gap = (SPOTLIGHT_GAP * s).round();
+        let well_w = (width - inset * 2.0).max(40.0);
+        let cx = inset + bar_inset + bar_w + (TEXT_GAP * s).round() + (2.0 * s).round();
+        let right_edge = inset + well_w - pad_x;
+
+        let chip_h = (ROW_CHIP_H * s).round();
+        let chip_pad = (ROW_CHIP_PAD * s).round();
+        let top_h =
+            spot.eyebrow.height.max(spot.range.as_ref().map_or(0.0, |r| r.height)).max(if spot.chip.is_some() { chip_h } else { 0.0 });
+        let meta_h = [spot.place.as_ref(), spot.join.as_ref()].into_iter().flatten().map(|l| l.height).fold(0.0f32, f32::max);
+        let mut content_h = top_h + gap + spot.name.height;
+        if meta_h > 0.0 {
+            content_h += gap + meta_h;
+        }
+        let well_h = pad_y * 2.0 + content_h;
+        let bar_color = if spot.hot { color(p.amber) } else { p.bar_fill };
+        self.plate(body, Vector2::new(inset, top), Vector2::new(well_w, well_h), (TILE_RADIUS * s).round(), p.well, Some(p.well_edge))?;
+        self.plate(
+            body,
+            Vector2::new(inset + bar_inset, top + pad_y),
+            Vector2::new(bar_w, content_h.max(4.0)),
+            bar_w / 2.0,
+            bar_color,
+            None,
+        )?;
+
+        let mut cy = top + pad_y;
+        let mut ex = cx;
+        if spot.live {
+            let dot_d = (6.0 * s).round().max(4.0);
+            let dot_tone = if spot.hot { p.amber } else { p.ink };
+            let (dot_v, _) = self.plate(
+                body,
+                Vector2::new(ex, cy + ((top_h - dot_d) / 2.0).round()),
+                Vector2::new(dot_d, dot_d),
+                dot_d / 2.0,
+                color(dot_tone),
+                None,
+            )?;
+            if !self.quiet {
+                self.breathe(&dot_v.cast()?)?;
+            }
+            ex += dot_d + (5.0 * s).round();
+        }
+        self.put(body, &spot.eyebrow, ex, cy + ((top_h - spot.eyebrow.height) / 2.0).round())?;
+        ex += spot.eyebrow.width + (5.0 * s).round();
+        if let Some(range) = &spot.range {
+            self.put(body, range, ex, cy + ((top_h - range.height) / 2.0).round())?;
+        }
+        if let Some(chip) = &spot.chip {
+            let pill_w = chip.width + chip_pad * 2.0;
+            let pill_x = right_edge - pill_w;
+            let pill_y = cy + ((top_h - chip_h) / 2.0).round();
+            self.plate(body, Vector2::new(pill_x, pill_y), Vector2::new(pill_w, chip_h), chip_h / 2.0, p.chip, None)?;
+            self.put(body, chip, pill_x + chip_pad, pill_y + ((chip_h - chip.height) / 2.0).round())?;
+        }
+        cy += top_h + gap;
+        self.put(body, &spot.name, cx, cy)?;
+        cy += spot.name.height;
+        if meta_h > 0.0 {
+            cy += gap;
+            if let Some(place) = &spot.place {
+                self.put(body, place, cx, cy + ((meta_h - place.height) / 2.0).round())?;
+            }
+            if let Some(join) = &spot.join {
+                self.put(body, join, right_edge - join.width, cy + ((meta_h - join.height) / 2.0).round())?;
+            }
+        }
+        spots.push(Spot {
+            left: inset,
+            top,
+            width: well_w,
+            height: well_h,
+            radius: (TILE_RADIUS * s).round(),
+            hit: Some(Hit::Open(spot.key)),
+        });
+        Ok(top + well_h)
     }
 
     fn days(&self, body: &ContainerVisual, days: Vec<PlannedAllDay>, top: f32, width: f32, spots: &mut Vec<Spot>) -> Result<f32> {
@@ -1521,7 +1672,7 @@ impl Card {
         let tick_top = track_top + track_h + hair;
         let tick_h = (LANE_TICK * s).round();
         let label_top = tick_top + tick_h + (LANE_LABEL_GAP * s).round();
-        let labels = lane.hours.iter().map(|(_, line)| line.height).fold(0.0, f32::max);
+        let labels = lane.hours.iter().map(|(_, line)| line.height).fold(lane.now_label.height, f32::max);
         let bottom = (mid + dot / 2.0).max(label_top + labels);
         let sweep = self.comp.CreateContainerVisual()?;
         sweep.SetSize(Vector2::new(width, bottom))?;
@@ -1540,12 +1691,17 @@ impl Card {
             let w = (span * (busy.to - busy.from)).max(track_h);
             self.plate(&sweep, Vector2::new(x, track_top), Vector2::new(w, track_h), round, fill, None)?;
         }
+        self.put(body, &lane.now_label, pad, label_top)?;
+        let now_end = pad + lane.now_label.width + (6.0 * s).round();
         let mut marks = Vec::new();
         for (at, line) in &lane.hours {
             let x = (left + span * at - hair / 2.0).round();
             self.plate(&sweep, Vector2::new(x, tick_top), Vector2::new(hair, tick_h), 0.0, color(p.ink3), None)?;
-            let mark = self.sprite(body, line, (x - line.width / 2.0).clamp(pad, width - pad - line.width), label_top)?;
-            marks.push((mark, at * span / (width - left)));
+            let mark_x = (x - line.width / 2.0).clamp(pad, width - pad - line.width);
+            if mark_x >= now_end {
+                let mark = self.sprite(body, line, mark_x, label_top)?;
+                marks.push((mark, at * span / (width - left)));
+            }
         }
         let (now, _) = self.plate(
             body,
@@ -2093,7 +2249,7 @@ impl Card {
         match block {
             Block::Hero(hero) => {
                 let left_w = hero.value.line.width.max(hero.note.as_ref().map_or(0.0, |note| note.line.width));
-                let badge_w = hero.badge.as_ref().map_or(0.0, |badge| badge.width + (CHIP_PAD * s).round() * 2.0);
+                let badge_w = hero.badge.as_ref().map_or(0.0, |badge| badge.width + (HERO_CHIP_PAD * s).round() * 2.0);
                 let spark_w = match &hero.curve {
                     Some(curve) => curve.width,
                     None => {
@@ -2110,9 +2266,11 @@ impl Card {
             }
             Block::Weather(_) => (WEATHER_WIDTH * s).round(),
             Block::Rows(rows) => {
+                let chip_pad = (ROW_CHIP_PAD * s).round() * 2.0;
                 let mut width: f32 = 0.0;
                 for row in rows {
-                    let right = row.right.as_ref().map_or(0.0, |r| r.width + (GUTTER * s).round());
+                    let right =
+                        row.right.as_ref().map_or(0.0, |r| r.width + if row.right_pill { chip_pad } else { 0.0 } + (GUTTER * s).round());
                     width = width.max(pad * 2.0 + row.left.width + right);
                     width = width.max(text_left + row.sub.as_ref().map_or(0.0, |l| l.width) + pad);
                     if row.ask.is_some() {
@@ -2123,10 +2281,36 @@ impl Card {
             }
             Block::Agenda(agenda) => {
                 let when = agenda.slots.iter().map(|slot| slot.when.width).fold(0.0, f32::max);
-                let note = |slot: &PlannedSlot| slot.note.as_ref().map_or(0.0, |note| note.width + (GUTTER * s).round());
+                let rail_w = (AGENDA_RAIL_W * s).round().max(1.5);
+                let chip_pad = (ROW_CHIP_PAD * s).round() * 2.0;
+                let note = |slot: &PlannedSlot| {
+                    slot.note.as_ref().map_or(0.0, |note| note.width + if slot.hot { chip_pad } else { 0.0 } + (GUTTER * s).round())
+                };
                 let rest = agenda.slots.iter().map(|slot| slot.name.width + note(slot)).fold(0.0, f32::max);
-                let mut width = pad * 2.0 + when + (AGENDA_GAP * s).round() + rest;
-                width = width.max(pad * 2.0 + agenda.more.as_ref().map_or(0.0, |more| more.width));
+                let rows_w = if agenda.slots.is_empty() { 0.0 } else { pad * 2.0 + when + (AGENDA_GAP * s).round() * 2.0 + rail_w + rest };
+                let mut width = rows_w.max(pad * 2.0 + agenda.more.as_ref().map_or(0.0, |more| more.width));
+                if let Some(later) = &agenda.later {
+                    width = width.max(pad * 2.0 + later.width);
+                }
+                if let Some(spot) = &agenda.spotlight {
+                    let bar_off = (SPOTLIGHT_BAR_INSET * s).round()
+                        + (SPOTLIGHT_BAR_W * s).round().max(2.0)
+                        + (TEXT_GAP * s).round()
+                        + (2.0 * s).round();
+                    let right_pad = (SPOTLIGHT_PAD_X * s).round();
+                    let live_w = if spot.live { (6.0 * s).round().max(4.0) + (5.0 * s).round() } else { 0.0 };
+                    let range_w = spot.range.as_ref().map_or(0.0, |r| (5.0 * s).round() + r.width);
+                    let chip_w = spot.chip.as_ref().map_or(0.0, |c| (TEXT_GAP * s).round() + c.width + chip_pad);
+                    let top_w = live_w + spot.eyebrow.width + range_w + chip_w;
+                    let meta_w = match (&spot.place, &spot.join) {
+                        (Some(pl), Some(j)) => pl.width + (GUTTER * s).round() + j.width,
+                        (Some(pl), None) => pl.width,
+                        (None, Some(j)) => j.width,
+                        (None, None) => 0.0,
+                    };
+                    let inset = (INSET * s).round();
+                    width = width.max(inset * 2.0 + bar_off + right_pad + top_w.max(spot.name.width).max(meta_w));
+                }
                 if agenda.lane.is_some() {
                     width = width.max((LANE_MIN_WIDTH * s).round());
                 }
@@ -2297,9 +2481,11 @@ impl Card {
             }
         }
         let text_left = pad + art + (ART_GAP * s).round();
-        let text_top = y + ((art - line_h * 2.0) / 2.0).round();
+        let text_gap = (2.0 * s).round();
+        let text_h = planned.title.height + text_gap + planned.artist.height;
+        let text_top = y + ((art - text_h) / 2.0).round();
         self.put(sheet, &planned.title, text_left, text_top)?;
-        self.put(sheet, &planned.artist, text_left, text_top + line_h)?;
+        self.put(sheet, &planned.artist, text_left, text_top + planned.title.height + text_gap)?;
         if (player.playing || player.call) && !self.quiet {
             let eq_w = EQ_BARS as f32 * (EQ_BAR_W * s).round() + (EQ_BARS - 1) as f32 * (EQ_BAR_GAP * s).round();
             let eq_h = (EQ_BAR_H * s).round();
@@ -2475,9 +2661,11 @@ impl Card {
         let p = self.palette;
         let pad = (PAD * s).round();
         let inset = (INSET * s).round();
+        let pad_y = (HERO_PAD_Y * s).round();
+        let note_gap = hero.note.as_ref().map_or(0.0, |_| (HERO_NOTE_GAP * s).round());
         let val_h = hero.value.line.height;
-        let left_h = val_h + hero.note.as_ref().map_or(0.0, |note| note.line.height);
-        let chip_h = (CHIP_H * s).round();
+        let left_h = val_h + hero.note.as_ref().map_or(0.0, |note| note_gap + note.line.height);
+        let chip_h = (HERO_CHIP_H * s).round();
         let badge_h = hero.badge.as_ref().map_or(0.0, |_| chip_h);
         let spark_h = match &hero.curve {
             Some(curve) => curve.height,
@@ -2488,16 +2676,17 @@ impl Card {
         let right_h = badge_h + right_gap + spark_h;
         let block_h = left_h.max(right_h);
 
-        let left_y = top + ((block_h - left_h) / 2.0).round();
+        let inner_top = top + pad_y;
+        let left_y = inner_top + ((block_h - left_h) / 2.0).round();
         self.figure(body, hero.value, Vector2::new(pad, left_y), counters, roll_active)?;
         if let Some(note) = hero.note {
-            self.figure(body, note, Vector2::new(pad, left_y + val_h), counters, roll_active)?;
+            self.figure(body, note, Vector2::new(pad, left_y + val_h + note_gap), counters, roll_active)?;
         }
 
         let (_, badge_bg, bar_fill) = accent_colors(hero.accent, &p);
-        let right_y = top + ((block_h - right_h) / 2.0).round();
+        let right_y = inner_top + ((block_h - right_h) / 2.0).round();
         if let Some(badge) = &hero.badge {
-            let chip_pad = (CHIP_PAD * s).round();
+            let chip_pad = (HERO_CHIP_PAD * s).round();
             let chip_w = badge.width + chip_pad * 2.0;
             let left = width - pad - chip_w;
             self.plate(body, Vector2::new(left, right_y), Vector2::new(chip_w, chip_h), chip_h / 2.0, badge_bg, None)?;
@@ -2540,12 +2729,12 @@ impl Card {
                 left: inset,
                 top: top - hit_pad,
                 width: width - inset * 2.0,
-                height: block_h + hit_pad * 2.0,
+                height: block_h + pad_y * 2.0 + hit_pad * 2.0,
                 radius: (ROW_RADIUS * s).round(),
                 hit: Some(Hit::Open(hero.key)),
             });
         }
-        Ok(top + block_h)
+        Ok(top + block_h + pad_y * 2.0)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2648,7 +2837,17 @@ impl Card {
             let line_y = row_line_y(start, height, line_h, row.sub.as_ref().map(|_| sub_gap));
             self.put(sheet, &row.left, pad, line_y)?;
             if let Some(right) = &row.right {
-                self.put(sheet, right, width - pad - right.width, line_y)?;
+                if row.right_pill {
+                    let chip_h = (ROW_CHIP_H * s).round();
+                    let chip_pad = (ROW_CHIP_PAD * s).round();
+                    let pill_w = right.width + chip_pad * 2.0;
+                    let pill_x = width - pad - pill_w;
+                    let pill_y = (line_y + (line_h - chip_h) / 2.0).round();
+                    self.plate(sheet, Vector2::new(pill_x, pill_y), Vector2::new(pill_w, chip_h), chip_h / 2.0, self.palette.chip, None)?;
+                    self.put(sheet, right, pill_x + chip_pad, pill_y + ((chip_h - right.height) / 2.0).round())?;
+                } else {
+                    self.put(sheet, right, width - pad - right.width, (line_y + (line_h - right.height) / 2.0).round())?;
+                }
             }
             match (row.dot, &row.badge) {
                 (Some((_, breathe)), Some(badge)) => self.badge(sheet, badge, pad + row.left.slot_x, line_y, breathe)?,
@@ -2689,7 +2888,8 @@ impl Card {
         let column = ((width - inset * 2.0 - gap * (columns as f32 - 1.0)) / columns as f32).floor();
         let small = (TILE_SMALL * s).ceil();
         let big = (TILE_BIG * s).ceil();
-        let height = small * 2.0 + big + tile_pad * 2.0;
+        let line_gap = (TILE_LINE_GAP * s).round();
+        let height = small * 2.0 + big + line_gap * 2.0 + tile_pad * 2.0;
         let mut y = top;
         for (at, tile) in tiles.into_iter().enumerate() {
             let col = at % columns;
@@ -2710,9 +2910,9 @@ impl Card {
                 let at = left + column - tile_pad - dot - (slot - dot) / 2.0;
                 self.dot(sheet, at, y + tile_pad + tile.label.height / 2.0, tone, breathe)?;
             }
-            self.figure(sheet, tile.value, Vector2::new(x, y + tile_pad + small), state.counters, state.roll_active)?;
+            self.figure(sheet, tile.value, Vector2::new(x, y + tile_pad + small + line_gap), state.counters, state.roll_active)?;
             if let Some(note) = tile.note {
-                self.figure(sheet, note, Vector2::new(x, y + tile_pad + small + big), state.counters, state.roll_active)?;
+                self.figure(sheet, note, Vector2::new(x, y + tile_pad + small + big + line_gap * 2.0), state.counters, state.roll_active)?;
             }
             if tile.clickable {
                 state.spots.push(Spot {
@@ -4029,12 +4229,17 @@ impl Card {
         let value = self.plan_figure(format!("{}|value", hero.key), clip(&hero.value, TILE_TEXT_LIMIT), Face::Big, p.ink, big)?;
         let note = match hero.note.is_empty() {
             true => None,
-            false => Some(self.plan_figure(format!("{}|note", hero.key), clip(&hero.note, TILE_TEXT_LIMIT), Face::Small, p.ink2, small)?),
+            false => {
+                Some(self.plan_figure(format!("{}|note", hero.key), clip(&hero.note, TILE_TEXT_LIMIT), Face::SmallBold, p.ink2, small)?)
+            }
         };
         let (badge_ink, _, _) = accent_colors(hero.accent, &p);
         let badge = match hero.badge.is_empty() {
             true => None,
-            false => Some(self.painter.line(&[chip_text(&clip(&hero.badge, crate::status::TEXT_LIMIT), badge_ink)], (CHIP_H * s).round())?),
+            false => Some(
+                self.painter
+                    .line(&[draw::Item::SmallBold(clip(&hero.badge, crate::status::TEXT_LIMIT), badge_ink)], (HERO_CHIP_H * s).round())?,
+            ),
         };
         let (fractions, curve) = match hero.style {
             SeriesStyle::Line if hero.series.len() >= 2 => {
@@ -4112,17 +4317,30 @@ impl Card {
     }
 
     fn plan_rows(&self, items: &[Item], logos: &[Arc<Icon>], line_h: f32, asks: usize, expanded: &mut bool) -> Result<Vec<Planned>> {
+        let s = self.scale;
         let p = self.palette;
+        let small = (TILE_SMALL * s).ceil();
         let quiet = |text: String| draw::Item::Text { text, bold: false, color: p.ink3 };
         if items.is_empty() {
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet("Nothing running".into())], line_h)?;
-            return Ok(vec![Planned { left, right: None, sub: None, dot: None, badge: None, key: None, ask: None, busy: false }]);
+            return Ok(vec![Planned {
+                left,
+                right: None,
+                right_pill: false,
+                sub: None,
+                dot: None,
+                badge: None,
+                key: None,
+                ask: None,
+                busy: false,
+            }]);
         }
         let mut planned = Vec::new();
         for item in items.iter().take(ROWS) {
             let status = item.status.clone().conform();
             let mut ask = None;
             let mut right = None;
+            let mut right_pill = false;
             if item.ask.is_some() && !*expanded {
                 *expanded = true;
                 ask = item.ask.clone();
@@ -4133,6 +4351,9 @@ impl Card {
             }
             let activity = ask.is_none().then_some(item.activity.as_deref()).flatten();
             let mut shown_activity = false;
+            let promote_detail = right.is_none()
+                && status.parts.iter().any(|part| matches!(part, Part::Title(_)))
+                && status.parts.iter().filter(|part| matches!(part, Part::Detail(_))).count() == 1;
             let mut list = vec![draw::Item::Slot(DOT_SLOT)];
             if !item.source.is_empty() {
                 list.push(quiet(item.source.into()));
@@ -4147,7 +4368,24 @@ impl Card {
                         list.push(draw::Item::Text { text: name, bold: true, color: p.ink });
                     }
                     Part::Detail(text) => match detail_fit(text, activity) {
-                        DetailFit::Distinct => list.push(draw::Item::Text { text: text.clone(), bold: false, color: p.ink2 }),
+                        DetailFit::Distinct => {
+                            if promote_detail {
+                                if status.tone != Tone::Calm && ask.is_none() {
+                                    let ink = match status.tone {
+                                        Tone::Attention => p.amber,
+                                        Tone::Success => GREEN,
+                                        Tone::Alert => LIMIT_RED,
+                                        Tone::Calm => p.ink2,
+                                    };
+                                    right = Some(self.painter.line(&[draw::Item::SmallBold(text.clone(), ink)], (ROW_CHIP_H * s).round())?);
+                                    right_pill = true;
+                                } else {
+                                    right = Some(self.painter.line(&[draw::Item::Small(text.clone(), p.ink2)], small)?);
+                                }
+                            } else {
+                                list.push(draw::Item::Text { text: text.clone(), bold: false, color: p.ink2 });
+                            }
+                        }
                         DetailFit::Exact => {
                             shown_activity = true;
                             list.push(draw::Item::Text { text: text.clone(), bold: false, color: p.ink2 });
@@ -4161,12 +4399,8 @@ impl Card {
             let sub = match (activity, shown_activity) {
                 (Some(text), false) => {
                     let clipped = clip(text, ACTIVITY_LIMIT);
-                    let line_item = if busy && !self.quiet {
-                        draw::Item::Text { text: clipped, bold: false, color: Rgba(1.0, 1.0, 1.0, 1.0) }
-                    } else {
-                        quiet(clipped)
-                    };
-                    Some(self.painter.line(&[line_item], line_h)?)
+                    let ink = if busy && !self.quiet { Rgba(1.0, 1.0, 1.0, 1.0) } else { p.ink3 };
+                    Some(self.painter.line(&[draw::Item::Small(clipped, ink)], small)?)
                 }
                 _ => None,
             };
@@ -4178,6 +4412,7 @@ impl Card {
             planned.push(Planned {
                 left: self.painter.line(&list, line_h)?,
                 right,
+                right_pill,
                 sub,
                 dot: Some(dot),
                 badge,
@@ -4189,42 +4424,105 @@ impl Card {
         if items.len() > ROWS {
             let more = format!("+{} more", items.len() - ROWS);
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet(more)], line_h)?;
-            planned.push(Planned { left, right: None, sub: None, dot: None, badge: None, key: None, ask: None, busy: false });
+            planned.push(Planned {
+                left,
+                right: None,
+                right_pill: false,
+                sub: None,
+                dot: None,
+                badge: None,
+                key: None,
+                ask: None,
+                busy: false,
+            });
         }
         Ok(planned)
     }
 
     fn plan_agenda(&self, slots: &[Slot], line_h: f32) -> Result<Block> {
+        let s = self.scale;
         let p = self.palette;
+        let small = (TILE_SMALL * s).ceil();
+        let chip_h = (ROW_CHIP_H * s).round();
         let text = |text: String, bold: bool, color: Rgba| self.painter.line(&[draw::Item::Text { text, bold, color }], line_h);
         let mut days = Vec::new();
         for slot in slots.iter().filter(|slot| slot.all_day) {
-            days.push(PlannedAllDay { line: text(clip(&slot.name, LABEL_LIMIT), false, p.ink2)?, key: slot.key.clone() });
-        }
-        let timed: Vec<&Slot> = slots.iter().filter(|slot| !slot.all_day).collect();
-        let lane = self.plan_lane(&timed)?;
-        let mut planned = Vec::new();
-        for slot in timed.iter().take(ROWS) {
-            let note_ink = match slot.hot {
-                true => p.ink,
-                false => p.ink2,
-            };
-            let note = match slot.note.is_empty() {
-                true => None,
-                false => Some(text(clip(&slot.note, TILE_TEXT_LIMIT), slot.hot, note_ink)?),
-            };
-            planned.push(PlannedSlot {
-                when: text(slot.when.clone(), false, p.ink2)?,
-                name: text(clip(&slot.name, NAME_LIMIT), false, p.ink)?,
-                note,
+            days.push(PlannedAllDay {
+                line: self.painter.line(&[draw::Item::SmallBold(clip(&slot.name, LABEL_LIMIT), p.ink2)], (DAY_CHIP_H * s).round())?,
                 key: slot.key.clone(),
             });
         }
+        let timed: Vec<&Slot> = slots.iter().filter(|slot| !slot.all_day).collect();
+        let lane = self.plan_lane(&timed)?;
+        let shown: Vec<&Slot> = timed.iter().copied().take(ROWS).collect();
+        let (spotlight, rest) = if let Some(first) = shown.first().copied().filter(|slot| slot.featured) {
+            let eyebrow_label = if first.live { "NOW" } else { "UP NEXT" };
+            let eyebrow = self.painter.line(&[draw::Item::SmallBold(eyebrow_label.into(), p.ink2)], small)?;
+            let range_str = if !first.range.is_empty() {
+                format!("\u{b7} {}", first.range)
+            } else if !first.when.is_empty() {
+                format!("\u{b7} {}", first.when)
+            } else {
+                String::new()
+            };
+            let range = (!range_str.is_empty()).then(|| self.painter.line(&[draw::Item::Small(range_str, p.ink3)], small)).transpose()?;
+            let chip_str = if first.live {
+                "Live"
+            } else if !first.note.is_empty() && first.note != first.place {
+                &first.note
+            } else {
+                &first.when
+            };
+            let chip_ink = if first.hot { p.amber } else { p.ink };
+            let chip = (!chip_str.is_empty())
+                .then(|| self.painter.line(&[draw::Item::SmallBold(clip(chip_str, TILE_TEXT_LIMIT), chip_ink)], chip_h))
+                .transpose()?;
+            let name = text(clip(&first.name, NAME_LIMIT), true, p.ink)?;
+            let place = (!first.place.is_empty())
+                .then(|| self.painter.line(&[draw::Item::Small(clip(&first.place, TILE_TEXT_LIMIT), p.ink2)], small))
+                .transpose()?;
+            let join =
+                first.joinable.then(|| self.painter.line(&[draw::Item::SmallBold("Join \u{2197}".into(), p.ink2)], small)).transpose()?;
+            (
+                Some(PlannedSpotlight {
+                    key: first.key.clone(),
+                    eyebrow,
+                    range,
+                    chip,
+                    name,
+                    place,
+                    join,
+                    live: first.live,
+                    hot: first.hot,
+                }),
+                &shown[1..],
+            )
+        } else {
+            (None, &shown[..])
+        };
+        let mut planned = Vec::with_capacity(rest.len());
+        for slot in rest {
+            let note = match slot.note.is_empty() {
+                true => None,
+                false if slot.hot => Some(self.painter.line(&[draw::Item::SmallBold(clip(&slot.note, TILE_TEXT_LIMIT), p.amber)], chip_h)?),
+                false => Some(self.painter.line(&[draw::Item::Small(clip(&slot.note, TILE_TEXT_LIMIT), p.ink3)], small)?),
+            };
+            planned.push(PlannedSlot {
+                when: self.painter.line(&[draw::Item::Small(slot.when.clone(), p.ink2)], small)?,
+                name: text(clip(&slot.name, NAME_LIMIT), true, p.ink)?,
+                note,
+                hot: slot.hot,
+                key: slot.key.clone(),
+            });
+        }
+        let later = (spotlight.is_some() && !planned.is_empty())
+            .then(|| self.painter.line(&[draw::Item::SmallBold("Later today".into(), p.ink3)], small))
+            .transpose()?;
         let more = match timed.len() > ROWS {
-            true => Some(text(format!("+{} more", timed.len() - ROWS), false, p.ink3)?),
+            true => Some(self.painter.line(&[draw::Item::Small(format!("+{} more", timed.len() - ROWS), p.ink3)], small)?),
             false => None,
         };
-        Ok(Block::Agenda(Box::new(PlannedAgenda { days, lane, slots: planned, more })))
+        Ok(Block::Agenda(Box::new(PlannedAgenda { days, lane, spotlight, later, slots: planned, more })))
     }
 
     fn plan_lane(&self, timed: &[&Slot]) -> Result<Option<PlannedLane>> {
@@ -4247,7 +4545,8 @@ impl Card {
             let line = self.painter.line(&[draw::Item::Small(hour_label(at.hour, hour24), self.palette.ink3)], height)?;
             hours.push((offset as f32 / AGENDA_WINDOW as f32, line));
         }
-        Ok(Some(PlannedLane { busy, hours }))
+        let now_label = self.painter.line(&[draw::Item::Small("Now".into(), self.palette.ink3)], height)?;
+        Ok(Some(PlannedLane { busy, hours, now_label }))
     }
 
     fn plan_notes(&self, notes: &[Note], line_h: f32) -> Result<Block> {
@@ -4278,10 +4577,10 @@ impl Card {
                 true => None,
                 false => {
                     let text = clip(&tile.note, TILE_TEXT_LIMIT);
-                    Some(self.plan_figure(format!("{}|note", tile.key), text, Face::Small, p.ink2, small)?)
+                    Some(self.plan_figure(format!("{}|note", tile.key), text, Face::Small, p.ink3, small)?)
                 }
             };
-            let mut label = vec![draw::Item::Small(clip(&tile.label, TILE_TEXT_LIMIT), p.ink2)];
+            let mut label = vec![draw::Item::SmallBold(clip(&tile.label, TILE_TEXT_LIMIT), p.ink2)];
             if dot.is_some() {
                 label.push(draw::Item::Slot(DOT_SLOT));
             }
@@ -4303,9 +4602,9 @@ impl Card {
         let text = |text: &str, bold: bool, color: Rgba| {
             self.painter.line(&[draw::Item::Text { text: clip(text, TRACK_LIMIT), bold, color }], line_h)
         };
-        let small = |text: String| self.painter.line(&[draw::Item::Small(text, p.ink2)], (TIME_H * s).ceil());
+        let small = |text: String, color: Rgba| self.painter.line(&[draw::Item::Small(text, color)], (TIME_H * s).ceil());
         let length = match player.timeline {
-            Some(timeline) => Some(small(elapsed(timeline.length))?),
+            Some(timeline) => Some(small(elapsed(timeline.length), p.ink3)?),
             None => None,
         };
         let toggle = match player.playing {
@@ -4327,12 +4626,12 @@ impl Card {
         let percent = |level: f32| format!("{}%", (level * 100.0).round() as u32);
         let (level_line, level_room) = match player.volume {
             Some(volume) => {
-                let room = self.painter.measure(&[draw::Item::Small(percent(1.0), p.ink2)])?;
+                let room = self.painter.measure(&[draw::Item::Small(percent(1.0), p.ink3)])?;
                 let shown = match player.muted {
                     true => "Muted".to_string(),
                     false => percent(volume),
                 };
-                let line = small(shown)?;
+                let line = small(shown, p.ink3)?;
                 let room = room.max(line.width);
                 (Some(line), room)
             }
@@ -4342,7 +4641,7 @@ impl Card {
             player: player.clone(),
             art: self.art_line(player.art.as_ref())?,
             title: text(&player.title, true, p.ink)?,
-            artist: text(&player.artist, false, p.ink2)?,
+            artist: self.painter.line(&[draw::Item::Small(clip(&player.artist, TRACK_LIMIT), p.ink2)], (TILE_SMALL * s).ceil())?,
             length,
             keys,
             speaker: self.painter.symbol(speaker, (SPEAKER_GLYPH * s).round(), p.ink2)?,
@@ -4381,9 +4680,9 @@ impl Card {
             value.used = Some(meter.used);
             value.pending = meter.pending;
             planned.push(PlannedMeter {
-                label: self.painter.line(&[draw::Item::Small(clip(&meter.label, TILE_TEXT_LIMIT), p.ink2)], line_h)?,
+                label: self.painter.line(&[draw::Item::SmallBold(clip(&meter.label, TILE_TEXT_LIMIT), p.ink2)], line_h)?,
                 value,
-                note: self.plan_figure(format!("{key}|note"), clip(&meter.note, TILE_TEXT_LIMIT), Face::Small, p.ink2, line_h)?,
+                note: self.plan_figure(format!("{key}|note"), clip(&meter.note, TILE_TEXT_LIMIT), Face::Small, p.ink3, line_h)?,
                 used: meter.used,
                 pending: meter.pending,
             });

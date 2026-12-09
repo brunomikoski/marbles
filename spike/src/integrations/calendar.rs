@@ -522,6 +522,24 @@ impl Calendar {
         format!("{hour}:{:02} {half}", wall.minute)
     }
 
+    fn format_range(&self, start: i64, end: i64) -> String {
+        if end <= start {
+            return String::new();
+        }
+        let (a, b) = (self.time(start), self.time(end));
+        if a.is_empty() || b.is_empty() {
+            return String::new();
+        }
+        if !self.hour24 {
+            for suffix in [" AM", " PM"] {
+                if let (Some(left), true) = (a.strip_suffix(suffix), b.ends_with(suffix)) {
+                    return format!("{left} \u{2013} {b}");
+                }
+            }
+        }
+        format!("{a} \u{2013} {b}")
+    }
+
     fn day(&self, at: i64, now: i64) -> Option<String> {
         let there = zone::wall(None, at)?.days();
         let here = zone::wall(None, now)?.days();
@@ -568,7 +586,10 @@ impl Calendar {
     }
 
     fn slots(&self, now: i64) -> Vec<Slot> {
-        let slot = |(at, event): (usize, &&Event)| {
+        let can_feature = self.shown.is_none() && self.join(now).is_none();
+        let mut featured_used = false;
+        let mut out = Vec::new();
+        for (at, event) in self.listed(now).iter().enumerate() {
             let when = match event.all_day {
                 true => "all day".to_string(),
                 false => self.time(event.start),
@@ -578,9 +599,30 @@ impl Calendar {
                 true => None,
                 false => Some((event.start, event.over())),
             };
-            Slot { key: format!("ev-{at}"), when, name: event.name.clone(), note, hot, all_day: event.all_day, span }
-        };
-        self.listed(now).iter().enumerate().map(slot).collect()
+            let live = !event.all_day && event.running(now);
+            let joinable = !event.all_day && event.link.is_some();
+            let range = if event.all_day { String::new() } else { self.format_range(event.start, event.end) };
+            let place = event.place.clone();
+            let featured = can_feature && !event.all_day && !featured_used;
+            if featured {
+                featured_used = true;
+            }
+            out.push(Slot {
+                key: format!("ev-{at}"),
+                when,
+                name: event.name.clone(),
+                note,
+                hot,
+                all_day: event.all_day,
+                span,
+                range,
+                place,
+                live,
+                featured,
+                joinable,
+            });
+        }
+        out
     }
 
     fn rows(&self, now: i64) -> Vec<Item> {
@@ -2020,6 +2062,54 @@ mod tests {
         assert_eq!(calendar.target("ev-1", now).unwrap().name, "Photos", "a row's key opens the event it shows");
         calendar.flip(1, now);
         assert_eq!(names(&calendar), ["Flight", "Trip"], "another day puts every timed event first");
+    }
+
+    #[test]
+    fn today_s_first_timed_event_is_featured_with_range_and_place() {
+        let now = noon();
+        let events = [
+            meeting_at(now + 30 * MINUTE, "Standup", "LOCATION:Room 4\r\nX-GOOGLE-CONFERENCE:https://meet.google.com/abc\r\n"),
+            meeting_at(now + 3 * HOUR, "Design Review", "LOCATION:Figma\r\n"),
+        ]
+        .concat();
+        let mut cal = calendar(now, &events);
+        let slots = cal.slots(now);
+        assert_eq!(slots.len(), 2);
+        assert!(slots[0].featured);
+        assert!(slots[0].joinable);
+        assert!(!slots[0].live);
+        assert_eq!(slots[0].note, "in 30m");
+        assert_eq!(slots[0].place, "Google Meet");
+        assert!(!slots[0].range.is_empty());
+        assert!(!slots[1].featured);
+
+        cal.flip(1, now);
+        assert!(cal.slots(now).iter().all(|s| !s.featured), "future pages do not spotlight an event");
+    }
+
+    #[test]
+    fn active_join_prompt_suppresses_spotlight_to_avoid_duplication() {
+        let now = noon();
+        let events = meeting_at(now - 5 * MINUTE, "Standup", "X-GOOGLE-CONFERENCE:https://meet.google.com/abc\r\n");
+        let cal = calendar(now, &events);
+        assert!(cal.join(now).is_some());
+        let slots = cal.slots(now);
+        assert!(slots[0].live);
+        assert!(!slots[0].featured);
+    }
+
+    #[test]
+    fn format_range_collapses_shared_meridiem_in_12h_and_keeps_both_across_noon() {
+        let now = noon();
+        let mut cal = calendar(now, "");
+        assert_eq!(cal.format_range(now, now + 30 * MINUTE), format!("{} \u{2013} {}", cal.time(now), cal.time(now + 30 * MINUTE)));
+        cal.hour24 = false;
+        let same = cal.format_range(now + 2 * HOUR, now + 2 * HOUR + 30 * MINUTE);
+        let across = cal.format_range(now - HOUR, now + HOUR);
+        assert_eq!(same.matches("PM").count(), 1, "{same}");
+        assert_eq!(same.matches("AM").count(), 0, "{same}");
+        assert!(across.contains("AM") && across.contains("PM"), "{across}");
+        assert!(cal.format_range(now, now).is_empty());
     }
 
     #[test]

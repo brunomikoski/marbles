@@ -12,6 +12,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- Improved visual hierarchy and reading order across native cards: Calendar spotlights the next or live meeting above a scannable time-rail schedule (preserving room/link context alongside countdowns), World Clock shows local time in the header above crisper city tiles with subtle `AM`/`PM` weight hierarchy, Markets shows the active quote currency in the header with tighter KPI hero framing, AI agent rows separate names from right-aligned status pills and muted activity lines, and Now Playing balances track, artist, and total duration contrast.
 - Upgraded Marbles' physics and animations across the taskbar and cards: exact analytical springs with out-of-phase capsule micro-nods on state changes and merges, subtle velocity stretch while sliding, tactile press and split-hold compression, pouring rise and calm close on cards, menus, and Settings, bouncy/stretchy switches and segmented tabs, and a responsive volume knob swell.
 - Changing numbers on open cards roll only their changed digits smoothly on the GPU, active status labels carry a subtle specular shimmer, Now Playing shows a live equalizer while playing, and round minimal marbles with a glyph + meter show determinate progress around their icon.
 

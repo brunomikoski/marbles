@@ -232,6 +232,11 @@ pub struct Slot {
     pub hot: bool,
     pub all_day: bool,
     pub span: Option<(i64, i64)>,
+    pub range: String,
+    pub place: String,
+    pub live: bool,
+    pub featured: bool,
+    pub joinable: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

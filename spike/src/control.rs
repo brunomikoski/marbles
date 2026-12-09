@@ -441,7 +441,27 @@ fn section(s: &Section) -> Value {
         Section::Agenda(slots) => json!({
             "agenda": slots
                 .iter()
-                .map(|s| json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot, "all_day": s.all_day, "span": s.span }))
+                .map(|s| {
+                    let mut obj = json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot, "all_day": s.all_day, "span": s.span });
+                    if let Some(map) = obj.as_object_mut() {
+                        if !s.range.is_empty() {
+                            map.insert("range".into(), json!(s.range));
+                        }
+                        if !s.place.is_empty() {
+                            map.insert("place".into(), json!(s.place));
+                        }
+                        if s.live {
+                            map.insert("live".into(), json!(true));
+                        }
+                        if s.featured {
+                            map.insert("featured".into(), json!(true));
+                        }
+                        if s.joinable {
+                            map.insert("joinable".into(), json!(true));
+                        }
+                    }
+                    obj
+                })
                 .collect::<Vec<_>>()
         }),
         Section::Phases(p) => json!({

@@ -1300,7 +1300,7 @@ fn slot(index: usize, value: &Value) -> Result<(Slot, Action), String> {
         return Err(format!("{place}: an all_day line takes no start or end"));
     }
     let action = action(map, &place)?;
-    Ok((Slot { key, when, name, note, hot, all_day, span }, action))
+    Ok((Slot { key, when, name, note, hot, all_day, span, ..Slot::default() }, action))
 }
 
 fn span(map: &Map<String, Value>, place: &str) -> Result<Option<(i64, i64)>, String> {
