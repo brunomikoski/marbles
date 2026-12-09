@@ -347,6 +347,7 @@ pub struct Content {
     pub pager: Option<Pager>,
     pub noted: Option<Noted>,
     pub floor: f32,
+    pub steady: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -378,6 +379,7 @@ impl Content {
             pager: None,
             noted: None,
             floor: 0.0,
+            steady: false,
         }
     }
 
@@ -833,6 +835,7 @@ pub struct Card {
     field: Option<Field>,
     typing: Option<String>,
     landed: bool,
+    steady: bool,
     pub quiet: bool,
     pub open: bool,
 }
@@ -877,6 +880,7 @@ impl Card {
             field: None,
             typing: None,
             landed: false,
+            steady: false,
             quiet: false,
             open: false,
         })
@@ -993,6 +997,7 @@ impl Card {
             return Ok(());
         }
         let sheet = self.comp.CreateContainerVisual()?;
+        self.steady = content.steady;
         let laned = !self.lanes.borrow().is_empty();
         self.lanes.borrow_mut().clear();
         let mut spots = Vec::new();
@@ -1985,8 +1990,9 @@ impl Card {
         let holder = self.comp.CreateContainerVisual()?;
         sheet.Children()?.InsertAtTop(&holder)?;
         let old_shown = self.shown(&figure.key).map(|old| old.shown.clone());
-        let rolling = old_shown.as_deref().and_then(|old| Digits::between(old, &figure.text));
-        let odo = (!self.quiet).then(|| old_shown.as_deref().and_then(|old| Odometer::between(old, &figure.text))).flatten();
+        let rolling = (!self.steady).then(|| old_shown.as_deref().and_then(|old| Digits::between(old, &figure.text))).flatten();
+        let odo =
+            (!self.quiet && !self.steady).then(|| old_shown.as_deref().and_then(|old| Odometer::between(old, &figure.text))).flatten();
         let mut counter =
             Counter { key: figure.key, shown: figure.text.clone(), rolling: None, used: figure.used, pending: figure.pending };
         if let Some(digits) = rolling {
@@ -5449,6 +5455,7 @@ mod tests {
             pager: None,
             noted: None,
             floor: 0.0,
+            steady: false,
         };
         let keys: Vec<String> = content.items().into_iter().map(|i| i.key).collect();
         assert_eq!(keys, ["a", "b"]);
@@ -5625,6 +5632,7 @@ mod tests {
             pager: None,
             noted: None,
             floor: 0.0,
+            steady: false,
         };
         let mut seen = Vec::new();
         record_seen(&[], Some(&content), &mut seen);
@@ -5726,6 +5734,7 @@ mod tests {
             pager: None,
             noted: None,
             floor: 0.0,
+            steady: false,
         };
         let mut seen = Vec::new();
         record_seen(&[], Some(&content), &mut seen);

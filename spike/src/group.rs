@@ -583,10 +583,22 @@ impl App {
         if alert {
             noted = members.iter().find_map(|&index| self.noted(index, now));
         }
+        let steady = members.iter().any(|&index| self.sources[index].steady());
         if merged {
             let titles: Vec<&str> = members.iter().map(|&index| self.sources[index].title()).collect();
             let head = vec![Part::Title(titles.join(" \u{00b7} "))];
-            return Content { head, logos: self.logos(&members, now), tail: Vec::new(), sections, gear, asked, pager: None, noted, floor };
+            return Content {
+                head,
+                logos: self.logos(&members, now),
+                tail: Vec::new(),
+                sections,
+                gear,
+                asked,
+                pager: None,
+                noted,
+                floor,
+                steady,
+            };
         }
         let source = &self.sources[first];
         let mut head = self.glyph(first, now);
@@ -601,6 +613,7 @@ impl App {
             pager: source.pager(now),
             noted,
             floor,
+            steady,
         }
     }
 

@@ -65,6 +65,7 @@ pub enum Glyph {
     Chart,
     Music,
     Mic,
+    Cpu,
     Weather(Sky, bool),
 }
 
@@ -499,12 +500,18 @@ pub struct Status {
     pub parts: Vec<Part>,
     pub old: Vec<bool>,
     pub busy: bool,
+    pub steady: bool,
     pub owners: Vec<usize>,
 }
 
 impl Status {
     pub fn new(tone: Tone, parts: Vec<Part>) -> Self {
-        Self { tone, parts, old: Vec::new(), busy: false, owners: Vec::new() }
+        Self { tone, parts, old: Vec::new(), busy: false, steady: false, owners: Vec::new() }
+    }
+
+    pub fn steady(mut self) -> Self {
+        self.steady = true;
+        self
     }
 
     pub fn rank(&self) -> u8 {
@@ -574,12 +581,14 @@ impl Status {
         let mut old = Vec::new();
         let mut tone = Tone::Calm;
         let mut busy = false;
+        let mut steady = false;
         let mut owners = Vec::new();
         for (owner, status) in statuses.into_iter().enumerate() {
             if status.tone.rank(false) < tone.rank(false) {
                 tone = status.tone;
             }
             busy |= status.busy;
+            steady |= status.steady;
             for (index, segment) in status.parts.split(|part| *part == Part::Divider).enumerate() {
                 if segment.is_empty() {
                     continue;
@@ -592,7 +601,7 @@ impl Status {
                 owners.push(owner);
             }
         }
-        Self { tone, parts, old, busy, owners }.conform()
+        Self { tone, parts, old, busy, steady, owners }.conform()
     }
 
     pub fn summary(&self) -> String {
@@ -689,6 +698,9 @@ pub trait Integration {
     }
     fn restore(&mut self, _: &Value, _: Instant) {}
     fn widget(&self) -> bool {
+        false
+    }
+    fn steady(&self) -> bool {
         false
     }
     fn fields(&self) -> Vec<Field> {
@@ -877,7 +889,7 @@ mod tests {
                 parts in prop::collection::vec(part(), 0..=25),
                 old in prop::collection::vec(any::<bool>(), 0..=8),
             ) {
-                let conformed = Status { tone, parts, old, busy: false, owners: Vec::new() }.conform();
+                let conformed = Status { tone, parts, old, busy: false, steady: false, owners: Vec::new() }.conform();
                 prop_assert_eq!(conformed.clone().conform(), conformed.clone());
                 let dividers = conformed.parts.iter().filter(|p| **p == Part::Divider).count();
                 prop_assert!(dividers < MAX_SEGMENTS);

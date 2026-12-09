@@ -46,6 +46,7 @@ pub fn category_of(id: &str) -> &'static str {
         "clocks" | "calendar" | "weather" => "Productivity",
         "markets" => "Finance",
         "media" => "Media",
+        "hardware" => "System",
         "demo" | "sim" => "Developer",
         _ if id.starts_with("island/") => "Yours",
         _ => "Other",
@@ -54,7 +55,7 @@ pub fn category_of(id: &str) -> &'static str {
 
 pub fn origin_of(id: &str, packages: &[String]) -> Origin {
     match id {
-        "claude" | "antigravity" | "codex" | "clocks" | "calendar" | "weather" | "markets" | "media" => Origin::Verified,
+        "claude" | "antigravity" | "codex" | "clocks" | "calendar" | "weather" | "markets" | "media" | "hardware" => Origin::Verified,
         "demo" | "sim" => Origin::Developer,
         "feedback" | "welcome" | "news" | "report" => Origin::Internal,
         _ if packages.iter().any(|p| p == id) => Origin::Package,

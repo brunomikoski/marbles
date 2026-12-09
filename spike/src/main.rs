@@ -22,6 +22,7 @@ mod gate;
 mod glass;
 mod grab;
 mod group;
+mod hardware;
 mod icon;
 mod inbox;
 mod integrations;
@@ -112,6 +113,7 @@ use integrations::connected;
 use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
 use integrations::feedback::Feedback;
+use integrations::hardware::Hardware;
 use integrations::markets::Markets;
 use integrations::media::Media;
 use integrations::news::News;
@@ -273,6 +275,7 @@ fn write_note(text: String) {
 pub(crate) struct Watchers {
     post: Option<inbox::Post>,
     media: Option<media::Listener>,
+    hardware: Option<hardware::Listener>,
     claude: bool,
     codex: bool,
 }
@@ -290,13 +293,16 @@ impl Watchers {
             self.codex = true;
             codex_watch::watch(post.clone());
         }
-        if group::of(plan, "media").is_none() {
-            return;
+        if group::of(plan, "media").is_some() {
+            if let Some(listener) = self.media.take() {
+                media::watch(listener, post.clone());
+            }
         }
-        let Some(listener) = self.media.take() else {
-            return;
-        };
-        media::watch(listener, post.clone());
+        if group::of(plan, "hardware").is_some() {
+            if let Some(listener) = self.hardware.take() {
+                hardware::watch(listener, post.clone());
+            }
+        }
     }
 }
 
@@ -360,6 +366,8 @@ struct App {
     pass_due: bool,
     refreshers: refresh::Refreshers,
     watchers: Watchers,
+    hardware: Option<hardware::Remote>,
+    hardware_state: Option<(bool, bool)>,
 }
 
 impl App {
@@ -516,6 +524,7 @@ impl App {
             lane.current = choice.keys.clone();
         }
         self.sync_rotation();
+        self.sync_hardware();
         self.plan_refreshes(now);
         if !self.shown() {
             self.stop(WAKE_TIMER);
@@ -552,7 +561,9 @@ impl App {
             if *status != *lane.island.status() {
                 changed = true;
                 if !status.alerts() {
-                    note!("{} {}", lane.key(), logged(&lane.ids, status));
+                    if !lane.ids.iter().all(|id| id == "hardware") {
+                        note!("{} {}", lane.key(), logged(&lane.ids, status));
+                    }
                 } else {
                     let read = quiet.get_or_insert_with(Quiet::read);
                     lane.island.set_quiet(self.paused || read.quiet())?;
@@ -790,6 +801,20 @@ impl App {
         unsafe { SetTimer(Some(self.hwnd), WAKE_TIMER, delay, None) };
     }
 
+    pub(crate) fn sync_hardware(&mut self) {
+        let Some(remote) = &self.hardware else {
+            return;
+        };
+        let active = self.shown() && self.rest.is_none() && group::of(&self.layout, "hardware").is_some();
+        let fast = active && self.card.open && self.lanes.get(self.focus).is_some_and(|lane| lane.ids.iter().any(|id| id == "hardware"));
+        let next = Some((active, fast));
+        if self.hardware_state == next {
+            return;
+        }
+        self.hardware_state = next;
+        remote.set_state(active, fast);
+    }
+
     fn sync_rotation(&mut self) {
         let held = self.over_island || self.card.open;
         self.rotate(self.cycling && self.shown() && !held && self.rest.is_none());
@@ -839,6 +864,7 @@ impl App {
             note!("card open: {rows} items, question {}", self.card.waiting());
         }
         self.sync_rotation();
+        self.sync_hardware();
         self.count();
         Ok(())
     }
@@ -866,6 +892,7 @@ impl App {
         note!("card closed");
         self.forget_seen();
         self.sync_rotation();
+        self.sync_hardware();
         self.count();
         Ok(())
     }
@@ -2125,15 +2152,16 @@ fn run() -> Result<()> {
     let saved = settings::load();
     let mut offered = group::offered(&saved);
     let offering = offered.len();
-    let (mut sources, packages, updated, mut plan, media_listener) = match gated {
+    let (mut sources, packages, updated, mut plan, media_listener, hw_remote, hw_listener) = match gated {
         true => {
             note!("signed out: only the sign-in marble runs");
             let signin: Box<dyn Integration> = Box::new(SignIn::new(post.clone(), gate::said(), signed.is_some()));
-            (vec![signin], Vec::new(), None, vec![vec![SignIn::ID.to_string()]], None)
+            (vec![signin], Vec::new(), None, vec![vec![SignIn::ID.to_string()]], None, None, None)
         }
         false => {
             let calendar = signed.as_ref().map(|account| account.google.iter().map(|google| (google.id(), google.email.clone())).collect());
             let (remote, listener) = media::channel();
+            let (hw_remote, hw_listener) = hardware::channel();
             let mut claude = Claude::default();
             if let Some(dir) = claude_folder() {
                 if let Some(said) = setup::refresh_skill(&dir, inbox::port()) {
@@ -2157,6 +2185,7 @@ fn run() -> Result<()> {
                 Box::new(Weather::new()),
                 Box::new(Markets::new()),
                 Box::new(Media::new(Some(remote))),
+                Box::new(Hardware::new(Some(hw_remote.clone()))),
                 Box::new(Demo::new()),
                 Box::new(Sim::default()),
                 Box::new(Feedback::new(post.clone())),
@@ -2186,10 +2215,16 @@ fn run() -> Result<()> {
             if update::develop() && group::offer(&mut plan, &mut offered, Feedback::ID) {
                 note!("develop build: the feedback marble is on the dock by default");
             }
-            (sources, packages, updated, plan, Some(listener))
+            (sources, packages, updated, plan, Some(listener), Some(hw_remote), Some(hw_listener))
         }
     };
-    let watchers = Watchers { post: (!gated).then(|| post.clone()).flatten(), media: media_listener, claude: false, codex: false };
+    let watchers = Watchers {
+        post: (!gated).then(|| post.clone()).flatten(),
+        media: media_listener,
+        hardware: hw_listener,
+        claude: false,
+        codex: false,
+    };
     let watched = watched(&sources);
     let auto_detect = saved[settings::DOCK]["auto_detect"].as_bool().unwrap_or(true);
     if let Some(id) = pick_start().filter(|_| !gated) {
@@ -2322,6 +2357,8 @@ fn run() -> Result<()> {
             pass_due: false,
             refreshers: refresh::Refreshers::new(hwnd, REFRESH_MSG, &saved[settings::DOCK]["refresh"]),
             watchers,
+            hardware: hw_remote,
+            hardware_state: None,
         })
     });
     if let Err(e) = unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } {

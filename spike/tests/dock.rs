@@ -3569,3 +3569,38 @@ fn custom_phases_checklist_callout_and_pending_meters_render_and_update() {
     assert_eq!(updated["sections"][1]["phases"]["current"], 2, "{updated}");
     dock.run(&["card", "close"]);
 }
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn hardware_marble_shows_metrics_and_card_pages() {
+    let dock = Dock::legacy_laid_out(json!({ "lanes": [], "auto_detect": false }));
+    dock.run(&["pick", "show:hardware"]);
+    dock.wait_for("the hardware marble on the taskbar", |s| shown(s, "hardware"));
+
+    let live = dock.wait_for("live hardware sample on the marble", |s| {
+        let texts = &island(s, "hardware")["status"]["texts"];
+        texts.as_array().is_some_and(|a| a.iter().any(|t| t == "CPU") && a.iter().any(|t| t == "RAM"))
+    });
+    assert_eq!(island(&live, "hardware")["status"]["tone"], "Calm", "{live}");
+
+    dock.run(&["card", "open", "hardware"]);
+    let overview = dock.wait_for("the expanded hardware overview card", |s| {
+        s["card"]["open"] == true && s["card"]["page"]["title"] == "Overview" && !s["sections"][0]["tiles"].is_null()
+    });
+    assert!(overview["sections"][0]["tiles"].as_array().is_some_and(|t| t.len() >= 2), "{overview}");
+
+    dock.run(&["card", "next"]);
+    let history = dock.wait_for("the hardware history page", |s| s["card"]["page"]["title"] == "History");
+    assert!(!history["sections"][0]["hero"].is_null(), "{history}");
+
+    let bad = dock.run(&["settings", "hardware", r#"{"interval":"99"}"#]);
+    assert_ne!(bad.code, 0, "invalid interval must fail");
+    let updated = dock.run(&["settings", "hardware", r#"{"metrics":["cpu","memory"],"interval":"5","temp_unit":"f"}"#]);
+    assert_eq!(updated.code, 0, "{}", updated.err);
+    let trimmed = dock.wait_for("updated hardware marble metrics", |s| {
+        island(s, "hardware")["status"]["texts"]
+            == json!(["CPU", island(s, "hardware")["status"]["texts"][1], "RAM", island(s, "hardware")["status"]["texts"][3]])
+    });
+    assert!(!island(&trimmed, "hardware")["status"]["texts"].as_array().unwrap().iter().any(|t| t == "GPU"), "{trimmed}");
+    dock.run(&["card", "close"]);
+}

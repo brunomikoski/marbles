@@ -28,7 +28,7 @@ A status is one ordered list of at most four parts. A divider splits it into seg
 
 | Part | What it is | Limit |
 |---|---|---|
-| Glyph | One icon from the dock's icon set (spark, star, check, clock, calendar, chart, music, mic), or the island's own icon: a flat, single-colour shape such as an app's logo. Drawn in the integration's accent colour on calm glass, in the tone's ink otherwise. The dock fits an island's own icon to the same box as its own set. | At most one, and only first. |
+| Glyph | One icon from the dock's icon set (spark, star, check, clock, calendar, chart, music, mic, cpu), or the island's own icon: a flat, single-colour shape such as an app's logo. Drawn in the integration's accent colour on calm glass, in the tone's ink otherwise. The dock fits an island's own icon to the same box as its own set. | At most one, and only first. |
 | Usage | A ring for how much of a limit is spent, 0 to 100%. Turns red from 80% on calm glass. | One meter at most (Usage or Progress). |
 | Progress | A ring for how far a task has got, 0 to 100%. Never red: progress is not a warning. | One meter at most. |
 | Title | The main text, semibold. | 18 characters. |
@@ -161,7 +161,7 @@ An AI app that cannot run commands, such as a chat in the Claude Desktop app, re
 | `fresh_for` | Optional. How many minutes the value stays true, from 0.1 to 10080 (a week): `90` for a job that runs every hour and may run a little late. Once that long has passed since the last post or file write the dock took, the island shows as old: its marble dims to half strength and its card adds "Not updated since 14:00". It stays calm, with no colour and no pulse. The next post or write the dock takes brings it back. Leave it out for a value that never goes old. |
 | `show_for` | Optional. How many minutes the island stays on the dock after each post or file write the dock takes, from 0.1 to 10080 (a week): `10` puts an hourly visitors count on the taskbar for ten minutes after each check. When the time is up the island slides off the taskbar and rests, keeping its place; the next post or write slides it back in. Send `"seen"` instead of a number to keep it there until the user has seen it: once its card has risen and closed, it rests until the next post or write, also after the dock restarts. Such an island needs something on its card: `items`, `tiles`, `agenda`, `hero`, `phases`, `checklist`, `callout`, `bars`, `strip`, `meters`, `notes` or `pages`. It stays while it has a live item or needs the user, and the user can keep it with "Keep between updates". Leave it out for an island that stays. |
 
-A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`, `"music"`, `"mic"`, or `"icon"` for the island's own icon), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
+A part is a list: `["glyph", "spark"]` (or `"star"`, `"check"`, `"clock"`, `"calendar"`, `"chart"`, `"music"`, `"mic"`, `"cpu"`, or `"icon"` for the island's own icon), `["usage", 0.62]`, `["progress", 0.4]`, `["title", "Shot 12"]`, `["detail", "40%"]`, `["beacon"]`, `["divider"]`.
 
 ### Pick a card shape
 

@@ -80,6 +80,7 @@ pub enum Item {
     Clock(Rgba),
     Calendar(Rgba),
     Chart(Rgba),
+    Cpu(Rgba),
     Weather(Sky, Rgba, bool, bool),
     WeatherSlot(Sky),
     Rule(Rgba),
@@ -113,6 +114,7 @@ impl Item {
             Item::Clock(color) => Item::Clock(fade(color)),
             Item::Calendar(color) => Item::Calendar(fade(color)),
             Item::Chart(color) => Item::Chart(fade(color)),
+            Item::Cpu(color) => Item::Cpu(fade(color)),
             Item::Weather(sky, color, colored, light) => Item::Weather(sky, fade(color), colored, light),
             Item::WeatherSlot(sky) => Item::WeatherSlot(sky),
             Item::Rule(color) => Item::Rule(fade(color)),
@@ -366,6 +368,7 @@ impl Painter {
                     Item::Clock(c) => self.clock(dc, x, mid, *c)?,
                     Item::Calendar(c) => self.calendar(dc, x, mid, *c)?,
                     Item::Chart(c) => self.chart(dc, x, mid, *c)?,
+                    Item::Cpu(c) => self.cpu(dc, x, mid, *c)?,
                     Item::Weather(sky, c, colored, light) => {
                         let size = ICON * s;
                         crate::weather_art::draw_glyph(
@@ -1040,6 +1043,35 @@ impl Painter {
         }
         dc.DrawLine(p(10.4, 5.5), p(13.5, 5.5), &brush, STROKE * k, &self.round);
         dc.DrawLine(p(13.5, 5.5), p(13.5, 8.6), &brush, STROKE * k, &self.round);
+        Ok(())
+    }
+
+    unsafe fn cpu(&self, dc: &ID2D1DeviceContext, x: f32, mid: f32, color: Rgba) -> Result<()> {
+        let k = ICON * self.scale / 16.0;
+        let top = mid - 8.0 * k;
+        let p = |px: f32, py: f32| Vector2::new(x + px * k, top + py * k);
+        let fill = dc.CreateSolidColorBrush(&Rgba(color.0, color.1, color.2, color.3 * 0.14).d2d(), None)?;
+        let die_fill = dc.CreateSolidColorBrush(&Rgba(color.0, color.1, color.2, color.3 * 0.35).d2d(), None)?;
+        let brush = dc.CreateSolidColorBrush(&color.d2d(), None)?;
+        let body = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F { left: x + 4.2 * k, top: top + 4.2 * k, right: x + 11.8 * k, bottom: top + 11.8 * k },
+            radiusX: 1.6 * k,
+            radiusY: 1.6 * k,
+        };
+        dc.FillRoundedRectangle(&body, &fill);
+        dc.DrawRoundedRectangle(&body, &brush, STROKE * k, None);
+        let die = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F { left: x + 6.4 * k, top: top + 6.4 * k, right: x + 9.6 * k, bottom: top + 9.6 * k },
+            radiusX: 0.6 * k,
+            radiusY: 0.6 * k,
+        };
+        dc.FillRoundedRectangle(&die, &die_fill);
+        for offset in [6.2, 9.8] {
+            dc.DrawLine(p(offset, 2.2), p(offset, 4.2), &brush, STROKE * k, &self.round);
+            dc.DrawLine(p(offset, 11.8), p(offset, 13.8), &brush, STROKE * k, &self.round);
+            dc.DrawLine(p(2.2, offset), p(4.2, offset), &brush, STROKE * k, &self.round);
+            dc.DrawLine(p(11.8, offset), p(13.8, offset), &brush, STROKE * k, &self.round);
+        }
         Ok(())
     }
 

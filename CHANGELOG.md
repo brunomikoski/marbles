@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Hardware marble: native Windows CPU, GPU, memory, VRAM, GPU temperature, network throughput, disk usage and battery monitor on the taskbar and in a two-page card with live Overview and 30-sample History sparklines. Pauses sampling automatically when hidden, fullscreen, locked or in economy mode.
+
 ### Changed
 
 - Clicking a marble's yellow "needs you" row, or the marble itself, turns the marble calm: you've seen it. The row keeps its yellow dot until the session stops waiting. Just hovering keeps the marble yellow.

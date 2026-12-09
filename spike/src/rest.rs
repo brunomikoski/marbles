@@ -289,6 +289,11 @@ impl App {
         }
         let shown: Vec<usize> = (0..self.lanes.len()).flat_map(|lane| self.members(lane)).collect();
         self.fetch(&shown, now);
+        if crate::group::of(&self.layout, "hardware").is_some() {
+            if let Some(remote) = &self.hardware {
+                remote.sample_once();
+            }
+        }
         self.stop(FETCH_TIMER);
         self.catching = true;
         Ok(Ok(()))
@@ -313,6 +318,7 @@ impl App {
         if heavy(rest) != heavy(was) {
             lighten(heavy(rest));
         }
+        self.sync_hardware();
         for rail in 0..self.rails.len() {
             if let Err(e) = self.follow(rail) {
                 note!("rest: taskbar {rail} not followed: {e}");
@@ -332,6 +338,7 @@ impl App {
             self.stop(TOP_TIMER);
         }
         self.sync_rotation();
+        self.sync_hardware();
         Ok(())
     }
 

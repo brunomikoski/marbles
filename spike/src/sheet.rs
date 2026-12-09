@@ -2174,8 +2174,11 @@ impl SettingsSheet {
         let visible: Vec<&CatalogView> = data.catalog.iter().filter(|c| c.entry.origin != Origin::Developer || c.entry.enabled).collect();
         let agents: Vec<&CatalogView> =
             visible.iter().copied().filter(|c| c.entry.category == "AI agents" || c.entry.id.starts_with("agent/")).collect();
-        let widgets: Vec<&CatalogView> =
-            visible.iter().copied().filter(|c| matches!(c.entry.category.as_str(), "Productivity" | "Finance" | "Media")).collect();
+        let widgets: Vec<&CatalogView> = visible
+            .iter()
+            .copied()
+            .filter(|c| matches!(c.entry.category.as_str(), "Productivity" | "Finance" | "Media" | "System"))
+            .collect();
         let yours: Vec<&CatalogView> = visible
             .iter()
             .copied()

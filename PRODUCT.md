@@ -43,8 +43,8 @@ Claims:
 
 ## Capabilities and Constraints
 
-- Built: Claude Code, Codex and Antigravity marbles; clocks, calendar, prices, Now playing; drag, merge, split and pull-off arranging, with automatic sizes; settings; sign-in (`server/`, `spike/src/gate.rs`); installer and updates.
-- Not yet: PC stats, a profile per PC, the first stable release. Payments and cloud islands are parked (`DISTRIBUTION.md`).
+- Built: Claude Code, Codex and Antigravity marbles; clocks, calendar, weather, markets, Now playing, hardware monitor; drag, merge, split and pull-off arranging, with automatic sizes; settings; sign-in (`server/`, `spike/src/gate.rs`); installer and updates.
+- Not yet: a profile per PC, the first stable release. Payments and cloud islands are parked (`DISTRIBUTION.md`).
 - Never: cover a taskbar button, take focus, stay over a fullscreen app, let an integration draw for itself, ship a browser engine.
 
 ## Evidence on Hand

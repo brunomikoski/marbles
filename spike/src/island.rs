@@ -480,6 +480,13 @@ impl Island {
             self.tally = None;
             return Ok(());
         }
+        if self.status.steady && !pop && same_steady_shape(&self.painted, &self.face) {
+            if let Some(view) = &self.view {
+                self.tally = None;
+                self.painted = self.face.clone();
+                return self.paint(view);
+            }
+        }
         let tally = match (&self.view, pop) {
             (Some(_), false) => Tally::between(&self.painted, &self.face),
             _ => None,
@@ -746,6 +753,21 @@ pub(crate) fn arc_turn_ms(width: f32, height: f32) -> u32 {
     (ARC_TURN_MS as f32 * (1.0 + 0.35 * extra)).round() as u32
 }
 
+fn same_steady_shape(from: &Status, to: &Status) -> bool {
+    if from.tone != to.tone || from.old != to.old || from.owners != to.owners || from.parts.len() != to.parts.len() {
+        return false;
+    }
+    from.parts.iter().zip(&to.parts).all(|(a, b)| match (a, b) {
+        (Part::Glyph(ga, ca), Part::Glyph(gb, cb)) => ga == gb && ca == cb,
+        (Part::Detail(da), Part::Detail(db)) => da == db,
+        (Part::Title(_), Part::Title(_))
+        | (Part::Usage(_), Part::Usage(_))
+        | (Part::Progress(_), Part::Progress(_))
+        | (Part::Divider, Part::Divider) => true,
+        _ => false,
+    })
+}
+
 fn visible(status: &Status, count: usize) -> Status {
     let mut face = status.clone();
     face.parts.truncate(count);
@@ -807,6 +829,7 @@ pub fn draw_glyph(glyph: &Glyph, color: Rgba) -> Item {
         Glyph::Chart => Item::Chart(color),
         Glyph::Music => Item::Music(color),
         Glyph::Mic => Item::Mic(color),
+        Glyph::Cpu => Item::Cpu(color),
         Glyph::Weather(sky, _) => {
             let light = color.0 + color.1 + color.2 < 1.2;
             Item::Weather(*sky, color, true, light)
@@ -942,5 +965,53 @@ mod tests {
             assert_eq!(offset.Y.fract(), 0.0, "fractional y for {height}: {offset:?}");
             assert_eq!(offset.Z, 0.0);
         }
+    }
+
+    #[test]
+    fn steady_shape_matches_value_ticks_and_rejects_page_or_tone_changes() {
+        let cpu_gpu = |c: &str, g: &str| {
+            Status::new(
+                Tone::Calm,
+                vec![
+                    Part::Glyph(Glyph::Cpu, INK),
+                    Part::Detail("CPU".into()),
+                    Part::Title(c.into()),
+                    Part::Divider,
+                    Part::Detail("GPU".into()),
+                    Part::Title(g.into()),
+                ],
+            )
+            .steady()
+        };
+        assert!(same_steady_shape(&cpu_gpu("24%", "12%"), &cpu_gpu("9%", "100%")));
+        let single_a = Status::new(
+            Tone::Calm,
+            vec![Part::Glyph(Glyph::Cpu, INK), Part::Usage(0.24), Part::Detail("CPU".into()), Part::Title("24%".into())],
+        )
+        .steady();
+        let single_b = Status::new(
+            Tone::Calm,
+            vec![Part::Glyph(Glyph::Cpu, INK), Part::Usage(0.75), Part::Detail("CPU".into()), Part::Title("75%".into())],
+        )
+        .steady();
+        assert!(same_steady_shape(&single_a, &single_b));
+
+        let net_disk = Status::new(
+            Tone::Calm,
+            vec![
+                Part::Glyph(Glyph::Cpu, INK),
+                Part::Detail("Net".into()),
+                Part::Title("1 MB/s".into()),
+                Part::Divider,
+                Part::Detail("Disk".into()),
+                Part::Title("42%".into()),
+            ],
+        )
+        .steady();
+        assert!(!same_steady_shape(&cpu_gpu("24%", "12%"), &net_disk));
+        let reading = Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Cpu, INK), Part::Title("Reading\u{2026}".into())]);
+        assert!(!same_steady_shape(&reading, &cpu_gpu("24%", "12%")));
+        let alert = Status { tone: Tone::Alert, ..cpu_gpu("95%", "12%") };
+        assert!(!same_steady_shape(&cpu_gpu("24%", "12%"), &alert));
     }
 }

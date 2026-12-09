@@ -8,6 +8,7 @@ pub mod connected;
 pub mod custom;
 pub mod demo;
 pub mod feedback;
+pub mod hardware;
 pub mod markets;
 pub mod media;
 pub mod news;

@@ -1817,7 +1817,8 @@ fn glyph(value: Option<&Value>, look: &Look) -> Result<Glyph, String> {
         Some("chart") => Ok(Glyph::Chart),
         Some("music") => Ok(Glyph::Music),
         Some("mic") => Ok(Glyph::Mic),
-        _ => Err("glyph must be \"spark\", \"star\", \"check\", \"clock\", \"calendar\", \"chart\", \"music\" or \"mic\" from the dock's icon set, or \"icon\" for the island's own icon".into()),
+        Some("cpu") => Ok(Glyph::Cpu),
+        _ => Err("glyph must be \"spark\", \"star\", \"check\", \"clock\", \"calendar\", \"chart\", \"music\", \"mic\" or \"cpu\" from the dock's icon set, or \"icon\" for the island's own icon".into()),
     }
 }
 
