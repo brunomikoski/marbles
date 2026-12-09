@@ -3536,7 +3536,8 @@ fn custom_phases_checklist_callout_and_pending_meters_render_and_update() {
     let run = dock.send("island/research", make(2, 0.85, "31 sources", 0.55, 0.15));
     assert_eq!(run.code, 0, "{}", run.err);
     let updated = dock.wait_for("live phases and pending meter update", |s| {
-        s["sections"][1]["phases"]["detail"] == "31 sources" && s["sections"][4]["meters"][0]["pending"] == 0.15
+        s["sections"][1]["phases"]["detail"] == "31 sources"
+            && s["sections"][4]["meters"][0]["pending"].as_f64().is_some_and(|p| (p - 0.15).abs() < 1e-6)
     });
     assert_eq!(updated["sections"][1]["phases"]["current"], 2, "{updated}");
     dock.run(&["card", "close"]);
