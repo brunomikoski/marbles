@@ -3613,5 +3613,18 @@ fn hardware_marble_shows_metrics_and_card_pages() {
             == json!(["CPU", island(s, "hardware")["status"]["texts"][1], "RAM", island(s, "hardware")["status"]["texts"][3]])
     });
     assert!(!island(&trimmed, "hardware")["status"]["texts"].as_array().unwrap().iter().any(|t| t == "GPU"), "{trimmed}");
+
+    dock.run(&["card", "today"]);
+    dock.wait_for("the overview again", |s| s["card"]["open"] == true && switch(s, "hardware|awake").is_some());
+    dock.run(&["press", "hardware|awake"]);
+    dock.wait_for("Keep PC awake on before the marble leaves", |s| switch(s, "hardware|awake").is_some_and(|w| w["on"] == true));
+    dock.run(&["pick", "show:hardware"]);
+    dock.wait_for("the hardware marble off the taskbar", |s| !shown(s, "hardware"));
+    dock.run(&["pick", "show:hardware"]);
+    dock.wait_for("the hardware marble back", |s| shown(s, "hardware"));
+    dock.run(&["card", "open", "hardware"]);
+    let back =
+        dock.wait_for("the overview after the marble came back", |s| s["card"]["open"] == true && switch(s, "hardware|awake").is_some());
+    assert_eq!(switch(&back, "hardware|awake").map(|w| w["on"].clone()), Some(json!(false)), "taking it off released the hold: {back}");
     dock.run(&["card", "close"]);
 }

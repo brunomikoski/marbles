@@ -725,6 +725,14 @@ impl Integration for Hardware {
         }
     }
 
+    fn removed(&mut self) {
+        if (self.awake, self.screen) == (false, false) {
+            return;
+        }
+        note!("hardware: off the taskbar, so the PC may sleep again");
+        self.hold(false, false);
+    }
+
     fn widget(&self) -> bool {
         true
     }
@@ -875,6 +883,22 @@ mod tests {
         post_sample(&mut off, &sample_snapshot(), at);
         assert!(switches(&off, at).iter().all(|(_, on)| !on));
         toggles::hold(false, false);
+    }
+
+    #[test]
+    fn taking_the_marble_off_the_taskbar_lets_the_pc_sleep_again() {
+        let mut hw = Hardware::new(None);
+        let at = Instant::now();
+        post_sample(&mut hw, &sample_snapshot(), at);
+        hw.press("awake", None, at);
+        hw.press("screen", None, at);
+        hw.removed();
+        assert!(switches(&hw, at).iter().all(|(_, on)| !on), "{:?}", switches(&hw, at));
+
+        let mut again = Hardware::new(None);
+        again.restore(&hw.save(at), at);
+        post_sample(&mut again, &sample_snapshot(), at);
+        assert!(switches(&again, at).iter().all(|(_, on)| !on), "a restart keeps it released");
     }
 
     #[test]

@@ -803,10 +803,14 @@ impl App {
     }
 
     pub(crate) fn sync_hardware(&mut self) {
+        let placed = group::of(&self.layout, "hardware").is_some();
+        if let Some(index) = self.index("hardware").filter(|_| !placed) {
+            self.sources[index].removed();
+        }
         let Some(remote) = &self.hardware else {
             return;
         };
-        let active = self.shown() && self.rest.is_none() && group::of(&self.layout, "hardware").is_some();
+        let active = self.shown() && self.rest.is_none() && placed;
         let fast = active && self.card.open && self.lanes.get(self.focus).is_some_and(|lane| lane.ids.iter().any(|id| id == "hardware"));
         let next = Some((active, fast));
         if self.hardware_state == next {

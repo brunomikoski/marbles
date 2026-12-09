@@ -699,6 +699,7 @@ pub trait Integration {
         Value::Null
     }
     fn restore(&mut self, _: &Value, _: Instant) {}
+    fn removed(&mut self) {}
     fn widget(&self) -> bool {
         false
     }
