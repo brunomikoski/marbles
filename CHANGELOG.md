@@ -4,6 +4,14 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.10] - 2026-12-10
+
+### Highlights
+
+- A new Hardware marble: CPU, GPU, memory and network on the taskbar, with switches to keep your PC awake.
+- The meeting heads-up says Join, and a yellow calendar can be dismissed again.
+- Paging through a card keeps its arrows where they are.
+
 ### Added
 
 - Hardware marble: native Windows CPU, GPU, memory, VRAM, GPU temperature, network throughput, disk usage and battery monitor on the taskbar and in a two-page card with live Overview and 30-sample History sparklines. Pauses sampling automatically when hidden, fullscreen, locked or in economy mode.
