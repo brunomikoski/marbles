@@ -854,6 +854,7 @@ pub struct Card {
     hot_gear: bool,
     pressed: Option<usize>,
     slide: Option<i32>,
+    paged: Option<Vector2>,
     size: Vector2,
     seen: Vec<String>,
     field: Option<Field>,
@@ -899,6 +900,7 @@ impl Card {
             hot_gear: false,
             pressed: None,
             slide: None,
+            paged: None,
             size: Vector2::new(0.0, 0.0),
             seen: Vec::new(),
             field: None,
@@ -959,6 +961,7 @@ impl Card {
         self.hot_gear = false;
         self.pressed = None;
         self.slide = None;
+        self.paged = None;
         self.seen.clear();
         self.field = None;
         self.typing = None;
@@ -1020,6 +1023,9 @@ impl Card {
 
     pub fn show(&mut self, content: Content) -> Result<()> {
         let slide = self.slide.take();
+        if slide.is_some() {
+            self.paged.get_or_insert(self.size);
+        }
         if self.content.as_ref() == Some(&content) {
             self.saw();
             return Ok(());
@@ -1060,7 +1066,10 @@ impl Card {
                     badges: &mut badges,
                     roll_active: &roll_active,
                 };
-                self.list(&sheet, &content, slide, &mut gear, &mut state)?
+                let size = self.list(&sheet, &content, slide, &mut gear, &mut state)?;
+                let size = self.paged.map_or(size, |held| Vector2::new(size.X, size.Y.max(held.Y)));
+                self.paged = self.paged.map(|_| size);
+                size
             }
         };
         self.install(sheet, spots, buttons, gear, chip, volume_knob, size)?;
@@ -1278,7 +1287,9 @@ impl Card {
         let hair = s.max(1.0).round();
         let gear_room = gear_line.as_ref().map_or(0.0, |_| (GEAR * s).round());
         let width_of = |line: &Option<draw::Line>| line.as_ref().map_or(0.0, |l| l.width);
-        let mut width = (MIN_WIDTH * s).round().max(content.floor).max(pad * 2.0 + width_of(&head) + gutter + width_of(&tail) + gear_room);
+        let held = self.paged.map_or(0.0, |held| held.X);
+        let mut width =
+            (MIN_WIDTH * s).round().max(content.floor).max(held).max(pad * 2.0 + width_of(&head) + gutter + width_of(&tail) + gear_room);
         for block in &blocks {
             width = width.max(self.natural(block));
         }
@@ -3718,6 +3729,7 @@ impl Card {
     pub fn close(&mut self) {
         self.open = false;
         self.hot = None;
+        self.paged = None;
     }
 
     pub fn hide(&self) {

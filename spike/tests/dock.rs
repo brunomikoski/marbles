@@ -3427,6 +3427,56 @@ fn custom_pages_strip_meters_and_line_hero_render_and_turn() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_paged_card_keeps_its_size_so_the_arrows_stay_under_the_pointer() {
+    let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
+    let tile = |key: &str, label: &str, value: &str| json!({ "key": key, "label": label, "value": value });
+    let body = json!({
+        "kind": "widget",
+        "title": "3D printers",
+        "parts": [["glyph", "chart"], ["title", "Printers"]],
+        "pages": [
+            {
+                "title": "Bambu X2D",
+                "detail": "Done",
+                "hero": { "value": "100%", "note": "Done" },
+                "tiles": [
+                    tile("main", "Main nozzle", "21°C"),
+                    tile("aux", "Aux nozzle", "21°C"),
+                    tile("bed", "Bed", "20°C"),
+                    tile("chamber", "Chamber", "20°C"),
+                    tile("layer", "Layer", "15/17")
+                ],
+                "notes": [{ "key": "ptfe", "text": "Auxiliary PTFE Tube Remover" }, { "key": "live", "text": "Live printer status" }]
+            },
+            {
+                "title": "Creality K1C",
+                "detail": "Offline",
+                "hero": { "value": "Offline" },
+                "notes": [{ "key": "off", "text": "Printer offline" }]
+            }
+        ]
+    });
+    assert_eq!(dock.run(&["send", "island/printers", &body.to_string()]).out.trim(), "ok");
+    dock.run(&["pick", "show:island/printers"]);
+    dock.wait_for("the printers marble on the taskbar", |s| shown(s, "island/printers"));
+    dock.run(&["card", "open", "island/printers"]);
+    let first = dock.wait_for("the tall page", |s| s["card"]["open"] == true && s["card"]["page"]["title"] == "Bambu X2D");
+    let tall = numbers(&first["card"]["rect"]);
+    assert_eq!(dock.run(&["card", "next"]).code, 0);
+    dock.wait_for("the short page", |s| s["card"]["page"]["title"] == "Creality K1C");
+    thread::sleep(Duration::from_millis(600));
+    let last = dock.state();
+    assert_eq!(numbers(&last["card"]["rect"]), tall, "a shorter page keeps the card where the arrows were: {last}");
+    assert_eq!(dock.run(&["card", "prev"]).code, 0);
+    dock.wait_for("the tall page again", |s| s["card"]["page"]["title"] == "Bambu X2D");
+    thread::sleep(Duration::from_millis(600));
+    assert_eq!(numbers(&dock.state()["card"]["rect"]), tall);
+    dock.run(&["card", "close"]);
+    dock.wait_for("the card closed", |s| s["card"]["open"] == false);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_marble_menu_leaves_moving_to_the_drag_and_the_tray_keeps_the_app() {
     let dock = Dock::laid_out(json!({ "lanes": [["clocks", "markets"]], "auto_detect": false }));
     let weather: Value = serde_json::from_str(&dock.run(&["settings", "weather"]).out).unwrap();
