@@ -73,6 +73,25 @@ Founder's PC, 3840 x 2160 at 125%, Windows 11 build 26300. A test dock on its ow
 - A taskbar button that keeps changing width, 2026-12-07, `bench.ps1 -Parts alone -Marbles clocks`: a window shown and hidden every 2.5 s under its own app ID stood in for a blinking label, since labels are off on the founder's PC. `taskbar_changes` counts the bench dock's `free space on` lines in each row. Before: 76 to 84 ms and 2,600 to 3,000 wakeups a change, 1.3 to 1.9 s per minute at 14 to 25 changes, most of it the whole-taskbar scan asking the dock's own windows about themselves (`MISTAKES.md`). After scanning only the buttons' XAML content and taking freed space once it has stayed free 4 s: 24 to 25 ms and 830 to 960 wakeups a change, 0.6 to 0.8 s per minute at 24 changes, and the marbles beside the button stay still.
 - A screen that leaves Windows can make the dock spin, 2026-12-07 23:17: the 4K main screen went off with the bench holding the display on, so it was turned off or slept by itself, and Windows dropped it. The dock kept the dead taskbar (`Invalid window handle`) and flipped between "resting: fullscreen" and "awake after resting" about 30 times a second, on the real dock and on every test dock started meanwhile: 10 to 11 s of CPU and 200,000 wakeups a minute, for almost 5 minutes, until the bench's stand-in game made the dock rebuild its taskbars. Fixed 2026-12-08: every hide and show asked for a layout and pushed the one already waiting back by 300 ms, so the layout that drops the dead taskbar never came. A layout already due now keeps its time, and `display_changes_that_keep_coming_never_hold_back_the_layout` in `tests/dock.rs` fails without that.
 
+Yesterday's dock against today's, 2026-12-09 22:37 to 2026-12-10 01:13, nobody at the PC: `bench.ps1 -Parts alone,economy,busy` on `ad90b4d` (the last commit of 2026-12-08) and `0358332`, in the order old, new, old, new. Then the dock's CPU second by second around one weather card, and Clocks alone, twice each on two builds in between: `c7fda47`, after the compositor eye candy (`5b2cb6b`), and `0adf561`, after the springs (`cbb1195`).
+
+| CPU, ms per minute | `ad90b4d` | `0358332` |
+|---|---|---|
+| Plain dock | 1.7 to 2.1 | 1.8 to 2.1 |
+| Clocks alone | 126 to 144 | 159 to 176 |
+| Hardware alone | | 133 to 168, 1,040 to 1,340 wakeups |
+| The eight marbles awake | 192 to 200, 3,400 to 3,560 wakeups, 14.0 MB | 218 to 238, 3,690 to 3,970 wakeups, 13.3 to 14.3 MB |
+| Economy mode | 3.0 to 3.2 | 2.7 |
+| The game in front | 3.0 | 2.3 to 2.6 |
+| A weather card opened, 15 s window | 533 to 609 | 964 to 1,021 |
+
+- One weather card opened: 155 ms of the dock's CPU at `ad90b4d`, 170 after the eye candy, 220 to 235 after the springs, 260 to 300 at `0358332`. The springs keep the card moving about a second longer: 60 to 80 ms in the second after the rise, where the older builds read 0. A card that has settled costs 1.5 to 2 ms a second on every build, and DWM's CPU during the rise and while open was the same on old and new.
+- Clocks alone was highest on the springs build (192 and 207) and between the two at `0358332`. Its city swap is the extra 30 ms a minute of the awake dock: about 2.5 ms more per swap.
+- Private bytes and GPU memory did not move: 4.8 MB committed on every row.
+- Hardware samples every 3 s, so 7 to 8 ms and 50 to 65 wakeups a sample, sampling and redraw together.
+- DWM per row swings by 2,500 to 5,500 ms a minute with nothing of the dock on screen (Codex hidden), so only large changes show there. Weather alone read 11,900 new against 6,800 to 7,300 old in both rounds, with Calendar and Markets beside it 2,000 up: not settled. From 00:35, after a session-unlock event with nobody at the PC, the Logitech Options+ agent held a full core and DWM 1.26 cores for at least 40 minutes, so the in-between runs leave DWM out.
+- The founder's PC (Ryzen 7 5800X, 16 threads, 64 GB) the same night, apps idle, ms per minute and private MB: Chrome 19,500 and 8.2 GB, Unity Hub 1,710, Discord 760 and 910 MB, Steam 550, Windows Defender 530, Claude Desktop 370, Logitech Options+ 280, Explorer 97.
+
 ## Gotchas
 
 - Windows raises no event when a window moves above the dock, and the taskbar rises with no click. So the dock walks the z-order `TOP_SOON_MS` after every foreground and taskbar event, `TOP_RISE_MS` after a foreground change, and every `TOP_FALLBACK_MS` as a fallback (`main.rs`). Keep all three.
