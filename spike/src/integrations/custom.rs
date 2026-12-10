@@ -1394,7 +1394,7 @@ fn notice(value: &Value) -> Result<(Notice, Action), String> {
     let chip = words(map.get("chip"), place, "chip", "in 2 min", TEXT_LIMIT)?;
     let text = words(map.get("text"), place, "text", "Google Meet · 4 people", DESC_LIMIT)?;
     let action = action(map, place)?;
-    Ok((Notice { key, name, chip, text }, action))
+    Ok((Notice { key, name, chip, text, join: false }, action))
 }
 
 fn words(value: Option<&Value>, place: &str, name: &str, example: &str, limit: usize) -> Result<String, String> {

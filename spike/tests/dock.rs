@@ -1494,6 +1494,10 @@ fn the_calendar_rises_before_a_meeting_and_steps_through_the_days() {
     assert_eq!(state["source"], "calendar");
     assert_eq!(state["card"]["notice"]["chip"], "in 2 min");
     assert_eq!(state["card"]["notice"]["text"], "Google Meet \u{b7} 2 people");
+    assert_eq!(state["card"]["notice"]["join"], true, "an online meeting's heads-up says it joins");
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-heads-up-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", file.to_str().unwrap()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
     assert_eq!(island(&state, "calendar")["status"]["tone"], "Attention", "five minutes out, a meeting tints the island");
     assert_eq!(texts_of(&state, "calendar"), ["Standup", "in 2m"]);
     let next: Value = serde_json::from_str(&dock.run(&["card", "next"]).out).unwrap();

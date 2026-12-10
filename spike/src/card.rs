@@ -372,6 +372,7 @@ pub struct Noted {
     pub head: Vec<Part>,
     pub chip: String,
     pub text: String,
+    pub join: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1838,9 +1839,18 @@ impl Card {
         self.draw_chip(&holder, &noted.chip, self.palette.ink, width - pad, top)?;
         let mut bottom = top + chip_h;
         if !noted.text.is_empty() {
-            let text = self.painter.note(&clip(&noted.text, ACTIVITY_LIMIT), self.palette.ink2, width - pad * 2.0)?;
-            self.put(sheet, &text, pad, bottom + (NOTICE_GAP * s).round())?;
-            bottom += (NOTICE_GAP * s).round() + text.height;
+            let join = noted
+                .join
+                .then(|| self.painter.line(&[draw::Item::SmallBold("Join \u{2197}".into(), self.palette.ink2)], (TILE_SMALL * s).ceil()))
+                .transpose()?;
+            let room = join.as_ref().map_or(0.0, |join| join.width + (GUTTER * s).round());
+            let text = self.painter.note(&clip(&noted.text, ACTIVITY_LIMIT), self.palette.ink2, width - pad * 2.0 - room)?;
+            let y = bottom + (NOTICE_GAP * s).round();
+            self.put(sheet, &text, pad, y)?;
+            if let Some(join) = &join {
+                self.put(sheet, join, width - pad - join.width, y + ((text.height - join.height) / 2.0).round())?;
+            }
+            bottom = y + text.height;
         }
         let height = (bottom + top).ceil();
         spots.push(Spot {

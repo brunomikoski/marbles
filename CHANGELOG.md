@@ -11,6 +11,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Changed
 
+- The heads-up card before an online meeting says Join ↗, so you can see that a click on it joins the call.
 - Clicking a marble's yellow "needs you" row, or the marble itself, turns the marble calm: you've seen it. The row keeps its yellow dot until the session stops waiting. Just hovering keeps the marble yellow.
 
 ### Fixed

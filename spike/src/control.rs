@@ -272,7 +272,7 @@ impl App {
                 "question": content.asked.as_ref().map(|asked| asked.key.clone()),
                 "result": self.outcome.as_ref().map(|outcome| outcome.title.clone()),
                 "page": content.pager.as_ref().map(|pager| json!({ "title": pager.title, "detail": pager.detail, "back": pager.back, "forward": pager.forward })),
-                "notice": content.noted.as_ref().map(|noted| json!({ "key": noted.key, "chip": noted.chip, "text": noted.text })),
+                "notice": content.noted.as_ref().map(|noted| json!({ "key": noted.key, "chip": noted.chip, "text": noted.text, "join": noted.join })),
                 "typing": self.card.typing(),
                 "sending": self.card.sending(),
                 "painted": self.card.painted().map(|(key, text)| (key.to_string(), json!(text))).collect::<serde_json::Map<_, _>>(),

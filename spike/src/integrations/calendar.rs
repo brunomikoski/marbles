@@ -729,7 +729,13 @@ impl Calendar {
         if facts.is_empty() {
             facts.push(format!("{} \u{2013} {}", self.time(event.start), self.time(event.end)));
         }
-        Some(Notice { key: format!("meet-{}", event.start), name: event.name.clone(), chip, text: facts.join(" \u{b7} ") })
+        Some(Notice {
+            key: format!("meet-{}", event.start),
+            name: event.name.clone(),
+            chip,
+            text: facts.join(" \u{b7} "),
+            join: event.link.is_some(),
+        })
     }
 
     fn pages(&self, now: i64) -> Option<Pager> {
@@ -2067,6 +2073,19 @@ mod tests {
         calendar.set("lead", &json!("off")).unwrap();
         assert_eq!(calendar.heads_up(now + 9 * MINUTE), None);
         assert!(calendar.set("lead", &json!("3")).is_err());
+    }
+
+    #[test]
+    fn only_an_online_meeting_s_heads_up_says_join() {
+        let now = noon();
+        let events = [
+            meeting_at(now + 2 * MINUTE, "Standup", "X-GOOGLE-CONFERENCE:https://meet.google.com/abc\r\n"),
+            meeting_at(now + 3 * HOUR, "Lunch", "LOCATION:Room 4\r\n"),
+        ]
+        .concat();
+        let calendar = calendar(now, &events);
+        assert!(calendar.heads_up(now).unwrap().join);
+        assert!(!calendar.heads_up(now + 3 * HOUR - MINUTE).unwrap().join, "a meeting in a room has nothing to join");
     }
 
     #[test]

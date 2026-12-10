@@ -642,7 +642,7 @@ impl App {
         let notice = source.notice(now)?;
         let mut head = self.glyph(index, now);
         head.push(Part::Title(notice.name));
-        Some(Noted { key: format!("{}|{}", source.id(), notice.key), head, chip: notice.chip, text: notice.text })
+        Some(Noted { key: format!("{}|{}", source.id(), notice.key), head, chip: notice.chip, text: notice.text, join: notice.join })
     }
 
     pub(crate) fn keep(&self) {

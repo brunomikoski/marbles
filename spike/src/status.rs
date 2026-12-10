@@ -317,6 +317,7 @@ pub struct Notice {
     pub name: String,
     pub chip: String,
     pub text: String,
+    pub join: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
