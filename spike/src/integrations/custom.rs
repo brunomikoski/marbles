@@ -566,6 +566,7 @@ impl Integration for Custom {
             back: self.page > 0,
             forward: self.page + 1 < self.pages.len(),
             away: self.page > 0,
+            tabs: true,
         })
     }
 
@@ -2931,12 +2932,15 @@ mod tests {
         );
         assert_eq!(
             custom.pager(now),
-            Some(Pager { title: "Today".into(), detail: "View".into(), back: false, forward: true, away: false })
+            Some(Pager { title: "Today".into(), detail: "View".into(), back: false, forward: true, away: false, tabs: true })
         );
         assert_eq!(custom.open("hero", now), Action::Open("https://example.com/today".into()));
 
         custom.turn(1, now);
-        assert_eq!(custom.pager(now), Some(Pager { title: "7 days".into(), detail: "View".into(), back: true, forward: true, away: true }));
+        assert_eq!(
+            custom.pager(now),
+            Some(Pager { title: "7 days".into(), detail: "View".into(), back: true, forward: true, away: true, tabs: true })
+        );
         assert_eq!(custom.open("hero", now), Action::Open("https://example.com/7d".into()));
 
         custom.turn(5, now);

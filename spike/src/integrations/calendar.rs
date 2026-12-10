@@ -750,7 +750,7 @@ impl Calendar {
             -1 => ("Yesterday".to_string(), date(day)),
             _ => (date(day), String::new()),
         };
-        Some(Pager { title, detail, back: day - today > -BACK, forward: day - today < FORWARD, away: day != today })
+        Some(Pager { title, detail, back: day - today > -BACK, forward: day - today < FORWARD, away: day != today, tabs: false })
     }
 
     fn tail(&self, now: i64) -> Vec<Part> {

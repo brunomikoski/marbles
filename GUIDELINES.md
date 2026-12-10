@@ -66,7 +66,7 @@ The card rises above the island on hover, on a click on an island that shows no 
 - **Tiles:** your `tiles`, up to three to a line (four arrange as a balanced 2×2 grid), each a small label, a large value and a small note. For values the user glances at more than acts on.
 - **Meters:** your `meters`: 1 to 6 quota or budget rows (`label`, `used` from `0` to `1`, optional `pending`, `value`, and optional `note`). The bar turns red from 80%.
 - **Notes:** your `notes`: up to 8 compact bullet lines (`text`, optional `heading`, optional `open` link) for headlines, digests or highlights.
-- **Pages:** your `pages`: 2 to 12 named views (`title`, optional `detail`, plus the card sections above) navigated with arrows or the mouse wheel, resetting to the first page on close. Use `pages` instead of top-level card sections; a merged island shows page 1.
+- **Pages:** your `pages`: 2 to 12 named views (`title`, optional `detail`, plus the card sections above) navigated with arrows or the mouse wheel, resetting to the first page on close. The card takes the size of the largest page, so the arrows stay put; keep pages close in size, or a short one shows empty space. Use `pages` instead of top-level card sections; a merged island shows page 1.
 - **Heads-up:** your `notice`: a small calm card with your glyph, the name, a chip and one quiet line. It rises once for each `key`.
 
 Hero comes first, then rows or agenda, then phases, then checklist, then callout, then bars, then strip, then tiles, then meters, then notes. A section with nothing in it is left out, so a card never shows an empty box. A merged island's card stacks each member's sections under one header, at most three rows, agenda lines, checklist items or bar rows per member.

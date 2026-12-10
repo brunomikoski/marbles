@@ -668,8 +668,8 @@ impl Integration for Hardware {
     fn pager(&self, _: Instant) -> Option<Pager> {
         self.current.as_ref()?;
         Some(match self.page {
-            0 => Pager { title: "Overview".into(), detail: String::new(), back: false, forward: true, away: false },
-            _ => Pager { title: "History".into(), detail: String::new(), back: true, forward: false, away: true },
+            0 => Pager { title: "Overview".into(), detail: String::new(), back: false, forward: true, away: false, tabs: true },
+            _ => Pager { title: "History".into(), detail: String::new(), back: true, forward: false, away: true, tabs: true },
         })
     }
 

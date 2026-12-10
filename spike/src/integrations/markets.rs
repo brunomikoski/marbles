@@ -423,7 +423,7 @@ impl Integration for Markets {
             0 => ("Last 7 days".to_string(), dates),
             _ => (dates, String::new()),
         };
-        Some(Pager { title, detail, back: self.back < WEEKS_BACK, forward: self.back > 0, away: self.back > 0 })
+        Some(Pager { title, detail, back: self.back < WEEKS_BACK, forward: self.back > 0, away: self.back > 0, tabs: false })
     }
 
     fn turn(&mut self, step: i32, _: Instant) {

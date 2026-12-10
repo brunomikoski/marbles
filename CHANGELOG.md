@@ -17,7 +17,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
-- Paging through a card no longer closes it. A shorter page used to shrink the card and move its arrows, so a second click on the same arrow landed outside the card. Now the card keeps its size until it closes.
+- Paging through a card no longer moves its arrows or closes it. A card with pages, such as a custom marble's or the Hardware card, opens at the size of its largest page, so the header stays put. The calendar and the markets keep their size while you page.
 - A yellow calendar can be dismissed again: while a meeting turns it yellow, its card shows Dismiss, and Join too when the meeting has a link, even before it starts and for meetings without a link.
 - Dragging a marble against a yellow one no longer paints it yellow before you drop it there.
 - A Claude session no longer shows "waiting for you" after a restart when you already answered it while Marbles was closed, or when its chat is gone.

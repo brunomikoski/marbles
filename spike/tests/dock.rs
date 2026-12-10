@@ -3427,14 +3427,23 @@ fn custom_pages_strip_meters_and_line_hero_render_and_turn() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_paged_card_keeps_its_size_so_the_arrows_stay_under_the_pointer() {
+fn a_card_with_pages_opens_at_its_largest_page_so_the_arrows_never_move() {
     let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
     let tile = |key: &str, label: &str, value: &str| json!({ "key": key, "label": label, "value": value });
+    let offline = |title: &str| {
+        json!({
+            "title": title,
+            "detail": "Offline",
+            "hero": { "value": "Offline" },
+            "notes": [{ "key": "off", "text": "Printer offline" }]
+        })
+    };
     let body = json!({
         "kind": "widget",
         "title": "3D printers",
         "parts": [["glyph", "chart"], ["title", "Printers"]],
         "pages": [
+            offline("Creality K1C"),
             {
                 "title": "Bambu X2D",
                 "detail": "Done",
@@ -3448,31 +3457,29 @@ fn a_paged_card_keeps_its_size_so_the_arrows_stay_under_the_pointer() {
                 ],
                 "notes": [{ "key": "ptfe", "text": "Auxiliary PTFE Tube Remover" }, { "key": "live", "text": "Live printer status" }]
             },
-            {
-                "title": "Creality K1C",
-                "detail": "Offline",
-                "hero": { "value": "Offline" },
-                "notes": [{ "key": "off", "text": "Printer offline" }]
-            }
+            offline("Prusa MK4")
         ]
     });
     assert_eq!(dock.run(&["send", "island/printers", &body.to_string()]).out.trim(), "ok");
     dock.run(&["pick", "show:island/printers"]);
     dock.wait_for("the printers marble on the taskbar", |s| shown(s, "island/printers"));
     dock.run(&["card", "open", "island/printers"]);
-    let first = dock.wait_for("the tall page", |s| s["card"]["open"] == true && s["card"]["page"]["title"] == "Bambu X2D");
-    let tall = numbers(&first["card"]["rect"]);
-    assert_eq!(dock.run(&["card", "next"]).code, 0);
-    dock.wait_for("the short page", |s| s["card"]["page"]["title"] == "Creality K1C");
-    thread::sleep(Duration::from_millis(600));
-    let last = dock.state();
-    assert_eq!(numbers(&last["card"]["rect"]), tall, "a shorter page keeps the card where the arrows were: {last}");
-    assert_eq!(dock.run(&["card", "prev"]).code, 0);
-    dock.wait_for("the tall page again", |s| s["card"]["page"]["title"] == "Bambu X2D");
-    thread::sleep(Duration::from_millis(600));
-    assert_eq!(numbers(&dock.state()["card"]["rect"]), tall);
+    let first = dock.wait_for("the short first page", |s| s["card"]["open"] == true && s["card"]["page"]["title"] == "Creality K1C");
+    let opened = numbers(&first["card"]["rect"]);
+    let rect_on = |step: &str, title: &str| {
+        assert_eq!(dock.run(&["card", step]).code, 0);
+        dock.wait_for(title, |s| s["card"]["page"]["title"] == title);
+        thread::sleep(Duration::from_millis(600));
+        numbers(&dock.state()["card"]["rect"])
+    };
+    assert_eq!(rect_on("next", "Bambu X2D"), opened, "a taller page fits the card it opened with");
+    assert_eq!(rect_on("next", "Prusa MK4"), opened, "a shorter page keeps the card where the arrows were");
+    assert_eq!(rect_on("prev", "Bambu X2D"), opened);
     dock.run(&["card", "close"]);
     dock.wait_for("the card closed", |s| s["card"]["open"] == false);
+    dock.run(&["card", "open", "island/printers"]);
+    let again = dock.wait_for("the card again", |s| s["card"]["open"] == true && s["card"]["page"]["title"] == "Creality K1C");
+    assert_eq!(numbers(&again["card"]["rect"]), opened);
 }
 
 #[test]

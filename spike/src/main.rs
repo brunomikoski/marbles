@@ -868,6 +868,9 @@ impl App {
         self.settle_outcome();
         self.host(rail)?;
         self.card.quiet = self.paused || Quiet::read().quiet();
+        if !self.card.open {
+            self.hold_tabs()?;
+        }
         let content = self.content(Instant::now());
         let rows = content.items().len();
         self.card.show(content)?;
@@ -933,6 +936,35 @@ impl App {
         for index in self.members(self.focus) {
             self.sources[index].turn(0, now);
         }
+    }
+
+    fn hold_tabs(&mut self) -> Result<()> {
+        let members = self.members(self.focus);
+        let &[index] = members.as_slice() else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        let Some(pager) = self.sources[index].pager(now) else {
+            return Ok(());
+        };
+        if !pager.tabs {
+            return Ok(());
+        }
+        self.sources[index].turn(0, now);
+        loop {
+            let content = self.content(now);
+            if content.asked.is_some() || content.noted.is_some() {
+                break;
+            }
+            let size = self.card.measure(&content)?;
+            self.card.hold(size);
+            if !self.sources[index].pager(now).is_some_and(|pager| pager.forward) {
+                break;
+            }
+            self.sources[index].turn(1, now);
+        }
+        self.sources[index].turn(0, now);
+        Ok(())
     }
 
     pub(crate) fn turn_card(&mut self, step: i32) -> Result<()> {

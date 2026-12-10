@@ -309,6 +309,7 @@ pub struct Pager {
     pub back: bool,
     pub forward: bool,
     pub away: bool,
+    pub tabs: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]

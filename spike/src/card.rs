@@ -1256,6 +1256,32 @@ impl Card {
         self.slide = Some(step.signum());
     }
 
+    pub fn hold(&mut self, size: Vector2) {
+        let held = self.paged.unwrap_or(size);
+        self.paged = Some(Vector2::new(held.X.max(size.X), held.Y.max(size.Y)));
+    }
+
+    pub fn measure(&self, content: &Content) -> Result<Vector2> {
+        let sheet = self.comp.CreateContainerVisual()?;
+        let lanes = self.lanes.take();
+        let roll_active = Arc::new(AtomicBool::new(false));
+        let mut state = RenderState {
+            spots: &mut Vec::new(),
+            buttons: &mut Vec::new(),
+            clock: &mut None,
+            field: &mut None,
+            volume_knob: &mut None,
+            counters: &mut Vec::new(),
+            sparks: &mut Vec::new(),
+            phases: &mut Vec::new(),
+            badges: &mut Vec::new(),
+            roll_active: &roll_active,
+        };
+        let size = self.list(&sheet, content, None, &mut None, &mut state);
+        self.lanes.replace(lanes);
+        size
+    }
+
     pub fn noticing(&self) -> bool {
         self.content.as_ref().is_some_and(|content| content.asked.is_none() && content.noted.is_some())
     }
