@@ -556,9 +556,10 @@ impl App {
         }
         let asleep = self.rest == Some(rest::Rest::Economy);
         let updating: Vec<bool> = (0..self.lanes.len()).map(|lane| self.lane_updating(lane)).collect();
+        let lit: Vec<bool> = (0..self.lanes.len()).map(|lane| self.lit(lane)).collect();
         let statuses: Vec<Status> = choices.into_iter().map(|choice| choice.status).collect();
         let mut changed = std::mem::take(&mut self.arranged);
-        for ((lane, status), is_updating) in self.lanes.iter_mut().zip(&statuses).zip(updating) {
+        for (((lane, status), is_updating), lit) in self.lanes.iter_mut().zip(&statuses).zip(updating).zip(lit) {
             if *status != *lane.island.status() {
                 changed = true;
                 if !status.alerts() {
@@ -581,8 +582,8 @@ impl App {
                 let read = quiet.get_or_insert_with(Quiet::read);
                 lane.island.set_quiet(read.quiet())?;
             }
-            lane.island.set_updating(is_updating, asleep && !is_updating)?;
-            self.rails[lane.rail].stage.rouse(lane.key(), asleep && is_updating);
+            lane.island.set_updating(is_updating, asleep && !is_updating && !lit)?;
+            self.rails[lane.rail].stage.rouse(lane.key(), (asleep && is_updating) || lit);
         }
         if changed {
             self.place(statuses)?;
@@ -594,6 +595,10 @@ impl App {
             return Ok(());
         }
         self.summon(lane)
+    }
+
+    pub(crate) fn lit(&self, lane: usize) -> bool {
+        self.members(lane).into_iter().any(|index| rest::lit(self.rest, self.sources[index].through_games()))
     }
 
     fn lane_updating(&self, lane: usize) -> bool {
@@ -804,17 +809,22 @@ impl App {
 
     pub(crate) fn sync_hardware(&mut self) {
         let placed = group::of(&self.layout, "hardware").is_some();
-        if let Some(index) = self.index("hardware").filter(|_| !placed) {
+        let index = self.index("hardware");
+        if let Some(index) = index.filter(|_| !placed) {
             self.sources[index].removed();
         }
         let Some(remote) = &self.hardware else {
             return;
         };
-        let active = self.shown() && self.rest.is_none() && placed;
+        let games = index.is_some_and(|index| self.sources[index].through_games());
+        let active = placed && rest::sampling(self.rest, self.shown(), games);
         let fast = active && self.card.open && self.lanes.get(self.focus).is_some_and(|lane| lane.ids.iter().any(|id| id == "hardware"));
         let next = Some((active, fast));
         if self.hardware_state == next {
             return;
+        }
+        if let Some(why) = self.rest {
+            note!("hardware: measuring {active} while resting ({})", why.word());
         }
         self.hardware_state = next;
         remote.set_state(active, fast);

@@ -3663,3 +3663,39 @@ fn hardware_marble_shows_metrics_and_card_pages() {
     assert_eq!(switch(&back, "hardware|awake").map(|w| w["on"].clone()), Some(json!(false)), "taking it off released the hold: {back}");
     dock.run(&["card", "close"]);
 }
+
+fn stand_in_game() -> App {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/bench/fullscreen.ps1");
+    let child = Command::new("pwsh")
+        .args(["-NoProfile", "-File", script, "-Title", "Marbles e2e fullscreen"])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|error| panic!("start the stand-in game: {error}"));
+    App(child)
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_hardware_marble_keeps_measuring_behind_a_game_only_when_asked() {
+    let dock = Dock::legacy_laid_out(json!({ "lanes": [], "auto_detect": false }));
+    dock.run(&["pick", "show:hardware"]);
+    dock.wait_for("the hardware marble measuring on the taskbar", |s| shown(s, "hardware") && s["hardware"]["measuring"] == true);
+
+    let mut game = stand_in_game();
+    let paused = dock.wait_for("the dock resting behind the stand-in game", |s| s["resting"] == "fullscreen");
+    assert_eq!(paused["hardware"]["measuring"], false, "by default a game pauses the marble: {paused}");
+    assert_eq!(island(&paused, "hardware")["lit"], false, "by default the marble rests with the dock: {paused}");
+    game.close();
+    dock.wait_for("measuring again after the game", |s| s["resting"].is_null() && s["hardware"]["measuring"] == true);
+
+    let on = dock.run(&["settings", "hardware", r#"{"games":true}"#]);
+    assert_eq!(on.code, 0, "{}", on.err);
+    let mut game = stand_in_game();
+    let playing = dock.wait_for("the dock resting behind the stand-in game again", |s| s["resting"] == "fullscreen");
+    assert_eq!(playing["hardware"]["measuring"], true, "{playing}");
+    assert_eq!(island(&playing, "hardware")["lit"], true, "the marble stays lit while the rest of the dock dims: {playing}");
+    game.close();
+    dock.wait_for("awake after the game", |s| s["resting"].is_null() && s["hardware"]["measuring"] == true);
+    let awake = dock.state();
+    assert_eq!(island(&awake, "hardware")["lit"], false, "{awake}");
+}

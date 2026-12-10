@@ -573,7 +573,7 @@ impl App {
                 sections.push(section);
             }
         }
-        if let Some(game) = self.game_name() {
+        if let Some(game) = self.game_name().filter(|_| !self.lit(lane)) {
             sections.push(crate::rest::economy_note(game));
         }
         let asked = question(&sections, alert).map(|(item, ask, of)| Asked {

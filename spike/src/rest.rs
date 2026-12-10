@@ -81,6 +81,17 @@ fn heavy(rest: Option<Rest>) -> bool {
     rest.is_some_and(|rest| !rest.seen())
 }
 
+pub fn lit(rest: Option<Rest>, games: bool) -> bool {
+    games && rest.is_some_and(Rest::dims)
+}
+
+pub fn sampling(rest: Option<Rest>, shown: bool, games: bool) -> bool {
+    match rest {
+        None => shown,
+        Some(_) => lit(rest, games),
+    }
+}
+
 pub struct Game {
     hwnd: HWND,
     name: String,
@@ -315,6 +326,11 @@ impl App {
         for rail in &mut self.rails {
             rail.stage.sleep(rest.is_some_and(Rest::dims), rest != Some(Rest::Fullscreen));
         }
+        let lit: Vec<usize> = (0..self.lanes.len()).filter(|&lane| self.lit(lane)).collect();
+        for at in lit {
+            let lane = &self.lanes[at];
+            self.rails[lane.rail].stage.rouse(lane.key(), true);
+        }
         if heavy(rest) != heavy(was) {
             lighten(heavy(rest));
         }
@@ -370,6 +386,18 @@ mod tests {
         assert!(!heavy(Some(Rest::Economy)));
         assert!(heavy(Some(Rest::Fullscreen)));
         assert!(heavy(Some(Rest::Locked)));
+    }
+
+    #[test]
+    fn hardware_measures_through_a_game_only_when_asked_and_never_behind_a_lock() {
+        assert!(sampling(None, true, false));
+        assert!(!sampling(None, false, true), "a hidden dock with no game measures nothing");
+        assert!(!sampling(Some(Rest::Fullscreen), true, false));
+        assert!(!sampling(Some(Rest::Economy), true, false));
+        assert!(sampling(Some(Rest::Fullscreen), false, true), "a game on the only screen still fills the History page");
+        assert!(sampling(Some(Rest::Economy), true, true));
+        assert!(!sampling(Some(Rest::Locked), true, true));
+        assert!(!lit(None, true), "awake, nothing needs rousing");
     }
 
     #[test]

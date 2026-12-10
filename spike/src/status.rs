@@ -707,6 +707,9 @@ pub trait Integration {
     fn steady(&self) -> bool {
         false
     }
+    fn through_games(&self) -> bool {
+        false
+    }
     fn fields(&self) -> Vec<Field> {
         Vec::new()
     }

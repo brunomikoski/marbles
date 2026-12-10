@@ -71,6 +71,7 @@ pub struct Hardware {
     screen: bool,
     calm: Option<u128>,
     quick: Option<u128>,
+    games: bool,
 }
 
 impl Hardware {
@@ -90,6 +91,7 @@ impl Hardware {
             screen: false,
             calm: None,
             quick: None,
+            games: false,
         }
     }
 
@@ -741,6 +743,10 @@ impl Integration for Hardware {
         true
     }
 
+    fn through_games(&self) -> bool {
+        self.games
+    }
+
     fn fields(&self) -> Vec<Field> {
         vec![
             Field::new("metrics", "Show on marble", Kind::Pick { choices: metric_choices(), many: true })
@@ -748,6 +754,8 @@ impl Integration for Hardware {
             Field::new("interval", "Update every", Kind::Pick { choices: interval_choices(), many: false })
                 .with_description("Updates every second while the card is open"),
             Field::new("temp_unit", "Temperature", Kind::Pick { choices: temp_choices(), many: false }),
+            Field::new("games", "Keep updating in games", Kind::Toggle)
+                .with_description("Keeps measuring behind a fullscreen game, for another screen or the History page"),
         ]
     }
 
@@ -756,6 +764,7 @@ impl Integration for Hardware {
             "metrics": self.metrics,
             "interval": self.interval.to_string(),
             "temp_unit": self.temp_unit.id(),
+            "games": self.games,
         })
     }
 
@@ -777,6 +786,7 @@ impl Integration for Hardware {
                 };
                 self.temp_unit = unit;
             }
+            "games" => self.games = settings::toggle(value)?,
             _ => return Err(format!("Hardware has no setting \"{key}\"")),
         }
         Ok(())
@@ -1039,9 +1049,12 @@ mod tests {
         assert!(hw.set("metrics", &json!(["bogus"])).is_err());
         assert!(hw.set("interval", &json!("99")).is_err());
         assert!(hw.set("temp_unit", &json!("k")).is_err());
+        assert!(hw.set("games", &json!("sometimes")).is_err());
         hw.set("interval", &json!("5")).unwrap();
         hw.set("temp_unit", &json!("f")).unwrap();
-        assert_eq!(hw.settings(), json!({ "metrics": ["cpu", "gpu", "memory"], "interval": "5", "temp_unit": "f" }));
+        assert_eq!(hw.settings(), json!({ "metrics": ["cpu", "gpu", "memory"], "interval": "5", "temp_unit": "f", "games": false }));
+        hw.set("games", &json!(true)).unwrap();
+        assert!(hw.through_games());
 
         assert_eq!(hw.open("cpu", at), Action::Open("taskmgr.exe".into()));
         assert_eq!(hw.open("battery", at), Action::Open("ms-settings:powersleep".into()));

@@ -8,6 +8,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 - Hardware marble: native Windows CPU, GPU, memory, VRAM, GPU temperature, network throughput, disk usage and battery monitor on the taskbar and in a two-page card with live Overview and 30-sample History sparklines. Pauses sampling automatically when hidden, fullscreen, locked or in economy mode.
 - Hardware card switches: keep the PC awake, keep the screen on, switch to High performance and back, and mute the microphone, right on the Overview page. `marbles-cli press` flips them too. Taking the marble off the taskbar lets the PC sleep again.
+- Hardware marble setting "Keep updating in games": behind the gear, it keeps measuring while a game or other app fills the screen, so you can watch a game's load on another screen's taskbar, or open the History page after. The marble stays lit while the rest of the dock dims.
 
 ### Changed
 

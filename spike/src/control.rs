@@ -253,6 +253,7 @@ impl App {
             "paused": self.paused,
             "quiet": crate::quiet::Quiet::read().quiet(),
             "resting": self.rest.map(crate::rest::Rest::word),
+            "hardware": self.hardware_state.map(|(measuring, fast)| json!({ "measuring": measuring, "fast": fast })),
             "refresh": self.refreshers.describe(Instant::now()),
             "packages_folder": crate::catalog::packages_dir().map(|dir| dir.display().to_string()),
             "bars": self.bars(),
@@ -349,6 +350,7 @@ impl App {
                     "placed": spot.is_some(),
                     "visiting": lane.visit.as_ref().map(|visit| visit.bar.clone()),
                     "spinning": lane.island.spinning(),
+                    "lit": self.lit(at),
                 });
                 if told {
                     island["status"] = status(lane.island.status());
