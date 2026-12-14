@@ -177,7 +177,7 @@ fn answer(session: &Value) -> Option<Value> {
     if looked(session).is_some() {
         return None;
     }
-    Some(json!({ "session_id": id, "ask": answer["ask"], "actions": answer["actions"] }))
+    Some(json!({ "session_id": id, "after": after, "ask": answer["ask"], "actions": answer["actions"] }))
 }
 
 fn looked(session: &Value) -> Option<Value> {
@@ -219,6 +219,13 @@ mod tests {
     fn a_box_left_from_an_earlier_turn_is_not_sent() {
         assert!(answer(&session("m2")).is_none());
         assert!(answer(&json!({ "cliSessionId": "s1", "lastAssistantUuid": "m1" })).is_none());
+    }
+
+    #[test]
+    fn the_same_box_in_a_later_turn_is_sent_again() {
+        let mut later = session("m2");
+        later["answerBox"]["afterUuid"] = json!("m2");
+        assert_ne!(answer(&later), answer(&session("m1")), "the same question and buttons a turn later are a new box");
     }
 
     #[test]

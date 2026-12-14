@@ -739,6 +739,29 @@ fn a_closing_question_opened_in_claude_desktop_stops_waiting() {
     let _ = std::fs::remove_file(&file);
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_same_closing_question_asked_again_gets_its_buttons_again() {
+    let file = desktop_sessions().join("local_e2e.json");
+    let _ = std::fs::remove_file(&file);
+    let dock = Dock::start();
+    let session = |last: &str| {
+        json!({ "cliSessionId": "e2e", "lastAssistantUuid": last,
+            "answerBox": { "afterUuid": last, "ask": "Commit the fix to main?", "actions": [{ "action": "commit" }, { "label": "Not yet" }] } })
+    };
+    let buttons = |s: &Value| s["items"][0]["ask"]["options"] == json!(["Commit changes", "Not yet"]);
+    for turn in ["m1", "m2"] {
+        dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+        dock.wait_for("the turn to run", |s| s["items"][0]["ask"].is_null() && s["items"][0]["status"]["tone"] != "Attention");
+        dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "Commit the fix to `main`?" })));
+        dock.wait_for("the waiting row", |s| s["items"][0]["status"]["tone"] == "Attention");
+        std::fs::write(&file, session(turn).to_string()).expect("write the stand-in session file");
+        dock.wait_for(&format!("the app's buttons after turn {turn}"), buttons);
+    }
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let _ = std::fs::remove_file(&file);
+}
+
 fn dock_send_blocking(body: Value) -> String {
     dock(PORT.as_str(), &["send", ASK], Some(&body.to_string())).out
 }
