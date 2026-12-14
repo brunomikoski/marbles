@@ -33,6 +33,7 @@ enum Move {
     Rest,
     Settle,
     Close,
+    Look,
     Fail,
     Cancel,
     Title,
@@ -261,6 +262,17 @@ fn a_closing_question_waits_for_you<S: Script>() -> Option<()> {
     Some(())
 }
 
+fn a_closing_question_seen_in_its_app_stops_waiting<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Close)?;
+    run.go(Move::Look)?;
+    let item = run.shown();
+    assert_ne!(item.status.tone, Tone::Attention, "{}", S::T::TITLE);
+    assert!(item.ask.is_none(), "{}", S::T::TITLE);
+    Some(())
+}
+
 fn a_session_leaves_once_its_app_closes<S: Script>() -> Option<()> {
     let mut stand_in =
         Command::new("cmd").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("start a stand-in app");
@@ -440,7 +452,7 @@ fn disconnects_its_chat_app_from_the_gear<S: Script>() -> Option<()> {
 }
 
 fn gaps<S: Script>() -> Vec<&'static str> {
-    let scenarios: [(&str, Scenario); 25] = [
+    let scenarios: [(&str, Scenario); 26] = [
         ("works then finishes", works_then_finishes::<S>),
         ("background work keeps it busy until it ends", background_work_keeps_it_busy_until_it_ends::<S>),
         ("background work never heard from again lets it rest", background_work_never_heard_from_again_lets_it_rest::<S>),
@@ -455,6 +467,7 @@ fn gaps<S: Script>() -> Vec<&'static str> {
         ),
         ("a permission is answered from the island", a_permission_is_answered_from_the_island::<S>),
         ("a closing question waits for you", a_closing_question_waits_for_you::<S>),
+        ("a closing question seen in its app stops waiting", a_closing_question_seen_in_its_app_stops_waiting::<S>),
         ("a session leaves once its app closes", a_session_leaves_once_its_app_closes::<S>),
         ("a failure shows red", a_failure_shows_red::<S>),
         ("a cancel clears quietly", a_cancel_clears_quietly::<S>),
@@ -553,6 +566,7 @@ impl Script for ClaudeScript {
                 Self::event("Stop", json!({ "last_assistant_message": "All tests pass." }))
             }
             Move::Fail => Self::event("StopFailure", json!({ "error": "server_error" })),
+            Move::Look => vec![(Self::path("looked"), json!({ "session_id": Self::KEY, "at": 1 }))],
             Move::Cancel => return None,
             Move::Title => {
                 let path = dir.join("title.jsonl");
@@ -635,6 +649,7 @@ impl Script for AntigravityScript {
                 Self::event("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "transcriptPath": path.to_string_lossy() }))
             }
             Move::Fail => Self::event("Stop", json!({ "terminationReason": "ERROR", "error": "boom" })),
+            Move::Look => return None,
             Move::Cancel => Self::event("Stop", json!({ "terminationReason": "USER_CANCELED" })),
             Move::Title => Self::event("PreInvocation", json!({ "title": TITLE })),
             Move::Limits(five, week) => {
@@ -684,6 +699,7 @@ impl Script for CodexScript {
             Move::Close => {
                 Self::event("task_complete", json!({ "msg": { "last_agent_message": "Both fixes work.\n\n**Commit both fixes?**" } }))
             }
+            Move::Look => return None,
             Move::Cancel => Self::event("turn_aborted", json!({ "msg": { "reason": "interrupted" } })),
             Move::Title => Self::event("task_started", json!({ "title": TITLE })),
             Move::Limits(five, week) => {
@@ -746,6 +762,7 @@ impl Script for RouteScript {
             Move::Rest => Self::event(json!({ "state": "done", "message": "The tests run in the background.", "background": tests })),
             Move::Settle => Self::event(json!({ "state": "done", "message": "All tests pass.", "background": [] })),
             Move::Fail => Self::event(json!({ "state": "failed", "error": "server error" })),
+            Move::Look => return None,
             Move::Cancel => Self::event(json!({ "state": "cancelled" })),
             Move::Title => Self::event(json!({ "state": "working", "title": TITLE })),
             Move::Limits(five, week) => {
@@ -771,6 +788,7 @@ fn antigravity_matches_claude_code_but_for_its_gaps() {
             "a question is answered from the island",
             "several questions and a multi-select are answered from the island",
             "a permission is answered from the island",
+            "a closing question seen in its app stops waiting",
             "connects its chat app without PowerShell",
             "disconnects its chat app from the gear"
         ]
@@ -790,6 +808,7 @@ fn codex_matches_claude_code_but_for_its_gaps() {
             "a question is answered from the island",
             "several questions and a multi-select are answered from the island",
             "a permission is answered from the island",
+            "a closing question seen in its app stops waiting",
             "a failure shows red",
             "connects its chat app without PowerShell",
             "disconnects its chat app from the gear"
@@ -802,6 +821,7 @@ fn an_agent_connected_through_the_route_matches_claude_code_but_for_connecting()
     assert_eq!(
         gaps::<RouteScript>(),
         [
+            "a closing question seen in its app stops waiting",
             "connects without PowerShell",
             "connects its chat app without PowerShell",
             "disconnects from the gear",

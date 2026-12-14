@@ -156,6 +156,7 @@ impl Tool for Hooks {
             "status" => reply.send(status_line(claude, input, &meta)),
             "ask" => ask(claude, input, &meta, reply),
             "box" => boxed(claude, input),
+            "looked" => looked(claude, input),
             "routine" => scheduled(claude, input),
             "usage" => desktop_usage(claude, input),
             _ => {}
@@ -475,6 +476,23 @@ fn boxed(claude: &mut Claude, answer: &Value) {
     }
     wrap(session, answer);
     note!("claude box {} waiting={} choices={}", short(id), session.question.is_some(), session.choices.len());
+}
+
+fn looked(claude: &mut Claude, look: &Value) {
+    let Some(id) = look["session_id"].as_str() else {
+        return;
+    };
+    let Some(session) = claude.sessions.get_mut(id) else {
+        return;
+    };
+    if session.working() {
+        return;
+    }
+    if session.question.is_none() {
+        return;
+    }
+    session.ask_over();
+    note!("claude looked {} in the app: question dropped", short(id));
 }
 
 fn desktop_usage(claude: &mut Claude, sample: &Value) {
@@ -1411,6 +1429,17 @@ mod tests {
         let open = Box::new(Action::Open("claude://code/continue?session=local_test".into()));
         let says = "Commit the working tree changes with a sensible message.";
         assert_eq!(claude.answer("s1", 0, Instant::now()).0, Action::Copy(says.into(), open));
+    }
+
+    #[test]
+    fn a_look_in_the_app_while_the_turn_runs_leaves_its_closing_question() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("UserPromptSubmit", json!({})));
+        send(&mut claude, "looked", json!({ "session_id": "s1", "at": 1 }));
+        event(&mut claude, hook("Stop", json!({ "last_assistant_message": "Commit the hover fix?" })));
+        let item = only(&claude);
+        assert_eq!(item.status.tone, Tone::Attention);
+        assert!(item.ask.is_some(), "a look while it worked did not see the question");
     }
 
     #[test]

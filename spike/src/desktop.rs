@@ -83,6 +83,7 @@ fn run(root: &Path, post: &Post) -> Result<()> {
     note!("claude desktop answers: watching {}", root.display());
     let mut sent: HashMap<PathBuf, String> = HashMap::new();
     let mut routines: HashSet<PathBuf> = HashSet::new();
+    let mut looks: HashMap<PathBuf, Value> = HashMap::new();
     let mut buffer = vec![0u32; BUFFER / 4];
     let changes = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME;
     loop {
@@ -99,6 +100,10 @@ fn run(root: &Path, post: &Post) -> Result<()> {
             if let Some(run) = routine(&session).filter(|_| !routines.contains(&path)) {
                 routines.insert(path.clone());
                 post.send("claude", "routine", run.to_string().into_bytes());
+            }
+            if let Some(look) = looked(&session).filter(|look| looks.get(&path) != Some(look)) {
+                looks.insert(path.clone(), look.clone());
+                post.send("claude", "looked", look.to_string().into_bytes());
             }
             let Some(answer) = answer(&session) else {
                 continue;
@@ -169,7 +174,17 @@ fn answer(session: &Value) -> Option<Value> {
     if session["lastAssistantUuid"].as_str() != Some(after) {
         return None;
     }
+    if looked(session).is_some() {
+        return None;
+    }
     Some(json!({ "session_id": id, "ask": answer["ask"], "actions": answer["actions"] }))
+}
+
+fn looked(session: &Value) -> Option<Value> {
+    let id = session["cliSessionId"].as_str()?;
+    let focused = session["lastFocusedAt"].as_u64()?;
+    let ended = session["lastTurnEdgeAt"].as_u64()?;
+    (focused > ended).then(|| json!({ "session_id": id, "at": focused }))
 }
 
 #[cfg(test)]
@@ -204,6 +219,18 @@ mod tests {
     fn a_box_left_from_an_earlier_turn_is_not_sent() {
         assert!(answer(&session("m2")).is_none());
         assert!(answer(&json!({ "cliSessionId": "s1", "lastAssistantUuid": "m1" })).is_none());
+    }
+
+    #[test]
+    fn opening_the_session_after_its_turn_ended_is_told_and_its_box_is_no_longer_sent() {
+        let mut opened = session("m1");
+        opened["lastTurnEdgeAt"] = json!(2000);
+        opened["lastFocusedAt"] = json!(1000);
+        assert!(looked(&opened).is_none(), "a look before the turn ended did not see its question");
+        assert!(answer(&opened).is_some());
+        opened["lastFocusedAt"] = json!(3000);
+        assert_eq!(looked(&opened).map(|look| look["session_id"].clone()), Some(json!("s1")));
+        assert!(answer(&opened).is_none(), "a box already seen in the app is not sent");
     }
 
     #[test]

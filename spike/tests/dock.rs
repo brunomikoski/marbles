@@ -717,6 +717,28 @@ fn claude_desktop_s_answer_box_puts_its_buttons_on_the_closing_question() {
     let _ = std::fs::remove_file(&file);
 }
 
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_closing_question_opened_in_claude_desktop_stops_waiting() {
+    let file = desktop_sessions().join("local_e2e.json");
+    let _ = std::fs::remove_file(&file);
+    let dock = Dock::start();
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "Commit the fix to `main`?" })));
+    dock.wait_for("the waiting row", |s| s["items"][0]["status"]["tone"] == "Attention");
+    let session = |focused: u64| {
+        json!({ "cliSessionId": "e2e", "lastAssistantUuid": "m1", "lastTurnEdgeAt": 2000, "lastFocusedAt": focused,
+            "answerBox": { "afterUuid": "m1", "ask": "Commit the fix to main?", "actions": [{ "action": "commit" }, { "label": "Not yet" }] } })
+    };
+    std::fs::write(&file, session(1000).to_string()).expect("write the stand-in session file");
+    dock.wait_for("the app's buttons", |s| s["items"][0]["ask"]["options"] == json!(["Commit changes", "Not yet"]));
+    std::fs::write(&file, session(3000).to_string()).expect("open the session in the stand-in app");
+    let state = dock.wait_for("the question to leave", |s| s["items"][0]["ask"].is_null());
+    assert_ne!(state["items"][0]["status"]["tone"], "Attention", "opened in the app, it no longer waits: {state}");
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let _ = std::fs::remove_file(&file);
+}
+
 fn dock_send_blocking(body: Value) -> String {
     dock(PORT.as_str(), &["send", ASK], Some(&body.to_string())).out
 }
