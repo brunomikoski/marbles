@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -266,7 +267,7 @@ fn keep_checklist(items: &[CheckItem], limit: usize) -> Vec<CheckItem> {
     ranked.into_iter().map(|(index, _)| items[index].clone()).collect()
 }
 
-pub fn question(sections: &[Section], alert: bool) -> Option<(&Item, &Ask, usize)> {
+pub fn question<'a>(sections: &'a [Section], alert: bool, heeded: &HashSet<String>) -> Option<(&'a Item, &'a Ask, usize)> {
     let asks: Vec<(&Item, &Ask)> = sections
         .iter()
         .filter_map(|section| match section {
@@ -275,6 +276,7 @@ pub fn question(sections: &[Section], alert: bool) -> Option<(&Item, &Ask, usize
         })
         .flatten()
         .filter(|item| item.status.tone == Tone::Attention)
+        .filter(|item| !heeded.contains(&item.key))
         .filter_map(|item| item.ask.as_ref().filter(|ask| alert || ask.held).map(|ask| (item, ask)))
         .collect();
     let &(item, ask) = asks.first()?;
@@ -576,7 +578,7 @@ impl App {
         if let Some(game) = self.game_name().filter(|_| !self.lit(lane)) {
             sections.push(crate::rest::economy_note(game));
         }
-        let asked = question(&sections, alert).map(|(item, ask, of)| Asked {
+        let asked = question(&sections, alert, &self.heeded).map(|(item, ask, of)| Asked {
             key: item.key.clone(),
             head: heading(item),
             ask: ask.clone(),
@@ -781,12 +783,21 @@ mod tests {
     fn the_card_turns_into_the_question_that_called_it_or_one_that_holds_claude() {
         use crate::status::Tone::Calm;
         let rows = vec![Section::Rows(vec![asking("closing", false), asking("permission", true), row("calm", Calm)])];
-        let (item, _, of) = question(&rows, true).expect("a question that just arrived fills the card");
+        let (item, _, of) = question(&rows, true, &HashSet::new()).expect("a question that just arrived fills the card");
         assert_eq!((item.key.as_str(), of), ("closing", 2));
-        let (item, _, of) = question(&rows, false).expect("a held prompt fills the card on hover");
+        let (item, _, of) = question(&rows, false, &HashSet::new()).expect("a held prompt fills the card on hover");
         assert_eq!((item.key.as_str(), of), ("permission", 1));
         let closing = vec![Section::Rows(vec![asking("closing", false)])];
-        assert!(question(&closing, false).is_none(), "an old closing question leaves the session list on hover");
+        assert!(question(&closing, false, &HashSet::new()).is_none(), "an old closing question leaves the session list on hover");
+    }
+
+    #[test]
+    fn a_dismissed_question_never_takes_the_card_again() {
+        let rows = vec![Section::Rows(vec![asking("a|old", true), asking("a|new", false)])];
+        let heeded = HashSet::from(["a|old".to_string()]);
+        let (item, _, of) = question(&rows, true, &heeded).expect("the new question still calls the card");
+        assert_eq!((item.key.as_str(), of), ("a|new", 1));
+        assert!(question(&rows, false, &heeded).is_none(), "a hover does not bring the dismissed prompt back");
     }
 
     #[test]
@@ -794,8 +805,8 @@ mod tests {
         let mut offer = asking("connect", false);
         offer.status.tone = crate::status::Tone::Calm;
         let rows = vec![Section::Rows(vec![offer])];
-        assert!(question(&rows, true).is_none());
-        assert!(question(&rows, false).is_none());
+        assert!(question(&rows, true, &HashSet::new()).is_none());
+        assert!(question(&rows, false, &HashSet::new()).is_none());
     }
 
     #[test]

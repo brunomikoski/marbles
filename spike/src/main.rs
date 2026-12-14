@@ -1007,7 +1007,10 @@ impl App {
 
     fn waits(&self) -> bool {
         let items = self.content(Instant::now()).items();
-        items.iter().any(|item| item.ask.as_ref().is_some_and(|ask| !ask.options.is_empty()))
+        items
+            .iter()
+            .filter(|item| !self.heeded.contains(&item.key))
+            .any(|item| item.ask.as_ref().is_some_and(|ask| !ask.options.is_empty()))
     }
 
     fn resolve(&mut self, outcome: Outcome) -> Result<()> {

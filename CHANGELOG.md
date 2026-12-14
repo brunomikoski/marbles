@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- A question you dismissed by clicking stays dismissed: when another session finishes or asks something, the card shows the new one instead of bringing the old question back. The old session's row keeps its yellow dot until it stops waiting.
+
 ## [0.1.0-dev.10] - 2026-12-10
 
 ### Highlights

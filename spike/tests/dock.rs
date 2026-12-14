@@ -684,6 +684,23 @@ fn opening_a_waiting_row_calms_the_marble_and_the_row_keeps_its_dot() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn a_dismissed_question_stays_away_when_another_session_calls_the_card() {
+    let dock = Dock::start();
+    dock.send(CLI, hook("UserPromptSubmit", json!({})));
+    dock.send(CLI, hook("Stop", json!({ "last_assistant_message": "Commit both fixes?" })));
+    dock.wait_for("the first question card", |s| s["card"]["question"] == "claude|e2e");
+    dock.run(&["press", "claude|e2e"]);
+    dock.run(&["card", "close"]);
+    dock.send(CLI, hook_for("e2e-two", "UserPromptSubmit", json!({})));
+    dock.send(CLI, hook_for("e2e-two", "Stop", json!({ "last_assistant_message": "Push them?" })));
+    let state = dock.wait_for("the second question card", |s| s["card"]["open"] == true && !s["card"]["question"].is_null());
+    assert_eq!(state["card"]["question"], "claude|e2e-two", "the dismissed question must not come back: {state}");
+    dock.send(CLI, hook("SessionEnd", json!({})));
+    dock.send(CLI, hook_for("e2e-two", "SessionEnd", json!({})));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn claude_desktop_s_answer_box_puts_its_buttons_on_the_closing_question() {
     let file = desktop_sessions().join("local_e2e.json");
     let _ = std::fs::remove_file(&file);
