@@ -83,13 +83,14 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowRect,
-    GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW, PeekMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SetTimer, TranslateMessage, ASFW_ANY, CHILDID_SELF, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_LOCATIONCHANGE,
-    EVENT_SYSTEM_FOREGROUND, IDC_ARROW, MA_NOACTIVATE, MSG, OBJID_WINDOW, PBT_APMRESUMEAUTOMATIC, PM_REMOVE, SW_SHOWNORMAL, WA_INACTIVE,
-    WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WNDPROC,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    GetWindowThreadProcessId, IsChild, KillTimer, LoadCursorW, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SetTimer, TranslateMessage, ASFW_ANY, CHILDID_SELF, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, IDC_ARROW, MA_NOACTIVATE, MSG, OBJID_WINDOW, PBT_APMRESUMEAUTOMATIC, PM_REMOVE,
+    SIZE_MINIMIZED, SW_SHOWNORMAL, WA_INACTIVE, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_ACTIVATE, WM_APP,
+    WM_CHAR, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER,
+    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WNDPROC, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, ContainerVisual};
@@ -139,6 +140,7 @@ const INBOX_MSG: u32 = WM_APP + 3;
 const FETCH_MSG: u32 = WM_APP + 4;
 const UPDATE_MSG: u32 = WM_APP + 6;
 const REFRESH_MSG: u32 = WM_APP + 7;
+const RESTORE_MSG: u32 = WM_APP + 11;
 // windows-rs only exports this from the heavy Win32_UI_Controls feature.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const LAYOUT_TIMER: usize = 2;
@@ -1850,7 +1852,20 @@ unsafe extern "system" fn rail_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
     if let Some(done) = island_input(hwnd, msg, wparam, lparam) {
         return done;
     }
+    unminimize(hwnd, msg, wparam);
     DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+// Another app can minimize the dock's windows: Claude's full control minimizes every window and never gives ours back.
+fn unminimize(hwnd: HWND, msg: u32, wparam: WPARAM) {
+    if msg == WM_SIZE && wparam.0 as u32 == SIZE_MINIMIZED {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), RESTORE_MSG, WPARAM(0), LPARAM(0));
+        }
+    }
+    if msg == RESTORE_MSG {
+        with_app_soon(move |app| app.restore(hwnd));
+    }
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -1955,6 +1970,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 }
 
 unsafe extern "system" fn stage_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unminimize(hwnd, msg, wparam);
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 

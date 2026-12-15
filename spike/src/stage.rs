@@ -283,6 +283,10 @@ impl Stage {
         self.morph.melt(key, into);
     }
 
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
     pub fn hwnd(&self) -> HWND {
         self.hwnd
     }

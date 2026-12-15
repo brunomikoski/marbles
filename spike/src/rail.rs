@@ -8,9 +8,9 @@ use windows::Win32::Graphics::Gdi::PtInRect;
 use windows::Win32::UI::Accessibility::UnhookWinEvent;
 use windows::Win32::UI::Shell::{ABM_NEW, ABM_REMOVE, NIM_MODIFY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetAncestor, GetWindow, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, GA_ROOTOWNER,
-    GWLP_HWNDPARENT, GW_HWNDPREV, HWND_TOPMOST, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SW_HIDE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    DestroyWindow, GetAncestor, GetWindow, IsIconic, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    GA_ROOTOWNER, GWLP_HWNDPARENT, GW_HWNDPREV, HWND_TOPMOST, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
 };
 use windows::UI::Composition::Compositor;
 
@@ -937,6 +937,24 @@ impl App {
         }
         self.drops += 1;
         note!("island was below the taskbar: re-raised (drop {}, {check})", self.drops);
+        self.raise()
+    }
+
+    pub(crate) fn restore(&mut self, window: HWND) -> Result<()> {
+        let Some(rail) = self.rails.iter().find(|rail| rail.hwnd == window || rail.stage.hwnd() == window) else {
+            return Ok(());
+        };
+        if !unsafe { IsIconic(window) }.as_bool() {
+            return Ok(());
+        }
+        let shown = if window == rail.hwnd { rail.shown } else { rail.stage.shown() };
+        note!("another app minimized the dock on {}: restored", rail.bar.id);
+        unsafe {
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            if !shown {
+                let _ = ShowWindow(window, SW_HIDE);
+            }
+        }
         self.raise()
     }
 

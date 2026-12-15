@@ -34,6 +34,10 @@ Windows' Now Playing service (`NPSMSvc_<luid>`) once hung for days, and `Request
 
 Windows raises no event when the taskbar moves above the dock. Check the window that draws, not only the one that takes the pointer, and start the quick z-order check when the menu or settings popup hands focus back (`take_handed_back`). Test it with real input (`SendInput`): `marbles-cli menu open` never gets focus, so it cannot show this.
 
+## Another app can minimize the dock
+
+Claude's full control (computer use) minimizes every window, the dock's taskbar-owned tool windows too, and never restores them. A minimized window stays visible and keeps its place in the z-order, so `state` said shown and the z-order check passed while the marbles were 199×34 px stubs. The rail and stage now restore themselves on `SIZE_MINIMIZED` (`App::restore`). When marbles are missing while `state` says shown, check `IsIconic` on the dock's windows.
+
 ## GW_OWNER reads empty while Start is open
 
 A repair that owned the dock's windows again whenever `GW_OWNER` read empty fired the moment Start opened, and the marbles were gone once Start closed. While Start is open, Windows lifts the windows the taskbar owns out of the desktop's list and `GW_OWNER` returns nothing; ask `GetAncestor(GA_ROOTOWNER)` instead (`rail.rs`).

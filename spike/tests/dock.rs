@@ -15,8 +15,9 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Threading::WaitForInputIdle;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SetWindowPos,
-    GW_HWNDPREV, PBT_APMRESUMEAUTOMATIC, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_APP, WM_DISPLAYCHANGE, WM_POWERBROADCAST,
+    FindWindowExW, FindWindowW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetWindowPos,
+    ShowWindow, GW_HWNDPREV, PBT_APMRESUMEAUTOMATIC, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWMINNOACTIVE, WM_APP, WM_DISPLAYCHANGE,
+    WM_POWERBROADCAST,
 };
 
 const PORTS: std::ops::RangeInclusive<u16> = 47831..=47850;
@@ -3216,10 +3217,7 @@ fn under(window: HWND, bar: HWND) -> bool {
     false
 }
 
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_taskbar_cannot_slip_between_the_island_s_windows() {
-    let dock = Dock::start();
+fn island_windows(dock: &Dock) -> (HWND, HWND, HWND) {
     dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
     let bar = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.expect("the taskbar");
     let mut on = RECT::default();
@@ -3234,6 +3232,35 @@ fn the_taskbar_cannot_slip_between_the_island_s_windows() {
         thread::sleep(Duration::from_millis(50));
     };
     let rail = top_window(pid, w!("IslandSpikeRail"), &on).expect("the window that takes the pointer");
+    (bar, stage, rail)
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_island_comes_back_when_another_app_minimizes_its_windows() {
+    let dock = Dock::start();
+    let (bar, stage, rail) = island_windows(&dock);
+    for window in [stage, rail] {
+        let _ = unsafe { ShowWindow(window, SW_SHOWMINNOACTIVE) };
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while [stage, rail].iter().any(|window| unsafe { IsIconic(*window) }.as_bool()) {
+        assert!(Instant::now() < deadline, "the island's windows stayed minimized");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let (mut taskbar, mut pointer) = (RECT::default(), RECT::default());
+    unsafe { GetWindowRect(bar, &mut taskbar) }.unwrap();
+    unsafe { GetWindowRect(rail, &mut pointer) }.unwrap();
+    assert_eq!(pointer, taskbar, "the window that takes the pointer covers the taskbar again");
+    assert!(unsafe { IsWindowVisible(stage) }.as_bool(), "the window that draws the island shows again");
+    assert!(!under(stage, bar) && !under(rail, bar), "both back above the taskbar");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn the_taskbar_cannot_slip_between_the_island_s_windows() {
+    let dock = Dock::start();
+    let (bar, stage, rail) = island_windows(&dock);
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
     unsafe { SetWindowPos(stage, Some(rail), 0, 0, 0, 0, flags) }.unwrap();
     unsafe { SetWindowPos(bar, Some(rail), 0, 0, 0, 0, flags) }.unwrap();
