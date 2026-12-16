@@ -2193,7 +2193,15 @@ fn run() -> Result<()> {
 
     let bars = Taskbar::all()?;
     for bar in &bars {
-        note!("start {} edge={:?} autohide={} scale={} monitor={:?}", bar.id, bar.edge, bar.autohide, bar.scale, bar.monitor);
+        note!(
+            "start {} ({}) edge={:?} autohide={} scale={} monitor={:?}",
+            bar.screen,
+            bar.id,
+            bar.edge,
+            bar.autohide,
+            bar.scale,
+            bar.monitor
+        );
     }
     note!("{:?}", Quiet::read());
     let comp = Compositor::new()?;
@@ -2360,7 +2368,11 @@ fn run() -> Result<()> {
     if gated && signed.is_none() && gate::said().is_none() {
         unsafe { SetTimer(Some(hwnd), gate::WELCOME_TIMER, gate::WELCOME_MS, None) };
     }
-    let spots = spot::load(&saved);
+    let mut spots = spot::load(&saved);
+    let mut renamed = false;
+    for rail in &rails {
+        renamed |= spot::rename(&mut spots, &rail.bar.screen, &rail.bar.id);
+    }
 
     APP.with(|cell| {
         *cell.borrow_mut() = Some(App {
@@ -2436,7 +2448,7 @@ fn run() -> Result<()> {
         }
         app.learn_refreshes();
         app.arrange(plan)?;
-        if app.offered.len() != offering {
+        if app.offered.len() != offering || renamed {
             app.keep();
         }
         app.place(app.statuses())?;

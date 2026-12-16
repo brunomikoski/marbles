@@ -94,7 +94,7 @@ impl App {
             return Some(at).filter(|at| *at < self.rails.len());
         }
         let name = name.to_lowercase();
-        self.rails.iter().position(|rail| rail.bar.id.to_lowercase().ends_with(&name))
+        self.rails.iter().position(|rail| [&rail.bar.screen, &rail.bar.id].iter().any(|id| id.to_lowercase().ends_with(&name)))
     }
 
     fn move_island(&mut self, query: &str) -> Result<std::result::Result<(), String>> {
@@ -324,6 +324,7 @@ impl App {
                 });
                 json!({
                     "id": rail.bar.id,
+                    "screen": rail.bar.screen,
                     "rect": rect(bar),
                     "edge": format!("{:?}", rail.bar.edge),
                     "scale": rail.bar.scale,

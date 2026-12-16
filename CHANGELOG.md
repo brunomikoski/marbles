@@ -6,6 +6,7 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Fixed
 
+- With two or more screens, your marbles stay on the screen you put them on after a restart or a screen waking from sleep. Windows can renumber screens at boot, which sent them all to the other screen.
 - A question you dismissed by clicking stays dismissed: when another session finishes or asks something, the card shows the new one instead of bringing the old question back. The old session's row keeps its yellow dot until it stops waiting.
 - A Claude Desktop session stops waiting for you once you open it in Claude Desktop, so a question you already read or closed there no longer hangs on the marble.
 - When Claude Desktop asks the same question twice in a row, the second one gets its buttons too.

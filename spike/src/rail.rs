@@ -394,7 +394,7 @@ impl App {
         tray::show(self.hwnd, NIM_MODIFY, &self.rails[0].bar);
         for r in 0..self.rails.len() {
             let bar = &self.rails[r].bar;
-            note!("layout {} edge={:?} autohide={}", bar.id, bar.edge, bar.autohide);
+            note!("layout {} ({}) edge={:?} autohide={}", bar.screen, bar.id, bar.edge, bar.autohide);
             self.rails[r].reset_scan();
             self.look(r);
         }

@@ -3,11 +3,16 @@ use std::mem::size_of;
 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, RECT};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayDevicesW, GetMonitorInfoW, MonitorFromWindow, DISPLAY_DEVICEW, DISPLAY_DEVICE_ACTIVE, MONITORINFO, MONITORINFOEXW,
+    MONITOR_DEFAULTTOPRIMARY,
+};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, REG_ROUTINE_FLAGS, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetWindowRect, GetWindowThreadProcessId};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, FindWindowW, GetWindowRect, GetWindowThreadProcessId, EDD_GET_DEVICE_INTERFACE_NAME,
+};
 
 use crate::draw::Rgba;
 use crate::gap::Ask;
@@ -42,6 +47,7 @@ pub enum Edge {
 pub struct Taskbar {
     pub hwnd: HWND,
     pub id: String,
+    pub screen: String,
     pub edge: Edge,
     pub autohide: bool,
     pub theme: Theme,
@@ -94,12 +100,13 @@ impl Taskbar {
             let plain = (&mut info as *mut MONITORINFOEXW).cast::<MONITORINFO>();
             GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), plain).ok()?;
             let monitor = info.monitorInfo.rcMonitor;
-            let length = info.szDevice.iter().position(|&unit| unit == 0).unwrap_or(info.szDevice.len());
+            let screen = text(&info.szDevice);
             let mut rect = RECT::default();
             GetWindowRect(hwnd, &mut rect)?;
             Ok(Taskbar {
                 hwnd,
-                id: String::from_utf16_lossy(&info.szDevice[..length]),
+                id: monitor_id(&info.szDevice).unwrap_or_else(|| screen.clone()),
+                screen,
                 edge: edge.unwrap_or_else(|| edge_of(&rect, &monitor)),
                 autohide,
                 theme: Theme::read(),
@@ -172,6 +179,30 @@ impl Taskbar {
             RECT { left: rect.left + along, top: rect.top, right: rect.left + along + length, bottom: rect.bottom }
         } else {
             RECT { left: rect.left, top: rect.top + along, right: rect.right, bottom: rect.top + along + length }
+        }
+    }
+}
+
+fn text(units: &[u16]) -> String {
+    let length = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..length])
+}
+
+// Windows renumbers \\.\DISPLAYn after a boot or a screen's sleep, so a taskbar is known by its monitor's device path.
+fn monitor_id(screen: &[u16]) -> Option<String> {
+    let mut at = 0;
+    loop {
+        let mut device = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+        if !unsafe { EnumDisplayDevicesW(PCWSTR(screen.as_ptr()), at, &mut device, EDD_GET_DEVICE_INTERFACE_NAME) }.as_bool() {
+            return None;
+        }
+        at += 1;
+        let id = text(&device.DeviceID);
+        if !device.StateFlags.contains(DISPLAY_DEVICE_ACTIVE) {
+            continue;
+        }
+        if !id.is_empty() {
+            return Some(id);
         }
     }
 }

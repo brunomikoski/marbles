@@ -356,6 +356,15 @@ pub fn load(saved: &Value) -> Vec<(String, Spot)> {
         .collect()
 }
 
+pub fn rename(spots: &mut [(String, Spot)], from: &str, to: &str) -> bool {
+    let mut renamed = false;
+    for (_, spot) in spots.iter_mut().filter(|(_, spot)| spot.bar == from && from != to) {
+        spot.bar = to.to_string();
+        renamed = true;
+    }
+    renamed
+}
+
 pub fn store(spots: &[(String, Spot)]) -> Value {
     let map: Map<String, Value> =
         spots.iter().map(|(key, spot)| (key.clone(), json!({ "bar": spot.bar, "end": spot.from_end, "at": spot.offset }))).collect();
@@ -629,6 +638,18 @@ mod tests {
         let old = json!({ "dock": { "spots": { "clocks": { "bar": "\\\\.\\DISPLAY1", "end": true, "at": 40.5, "width": 300.0 } } } });
         assert_eq!(load(&old), spots);
         assert!(load(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn spots_saved_by_screen_number_move_to_their_monitor_once() {
+        let at = |bar: &str| Spot { bar: bar.into(), from_end: false, offset: 12.0 };
+        let mut spots = vec![("clocks".to_string(), at("\\\\.\\DISPLAY2")), ("media".to_string(), at("\\\\.\\DISPLAY1"))];
+        let monitor = "\\\\?\\DISPLAY#GSM5B7F#5&1a2b3c&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+        assert!(rename(&mut spots, "\\\\.\\DISPLAY2", monitor));
+        assert_eq!(spots[0].1, at(monitor));
+        assert_eq!(spots[1].1, at("\\\\.\\DISPLAY1"), "a spot on another screen keeps its own");
+        assert!(!rename(&mut spots, "\\\\.\\DISPLAY2", monitor), "a second start renames nothing");
+        assert!(!rename(&mut spots, "\\\\.\\DISPLAY1", "\\\\.\\DISPLAY1"), "a screen without a device path keeps its name");
     }
 
     mod props {
