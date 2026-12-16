@@ -4,6 +4,14 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.11] - 2026-12-16
+
+### Highlights
+
+- With two screens, your marbles stay on the screen you put them on after a restart.
+- A question you dismissed stays dismissed, and Claude Desktop questions keep their buttons.
+- The marbles come back after another app minimizes every window.
+
 ### Fixed
 
 - With two or more screens, your marbles stay on the screen you put them on after a restart or a screen waking from sleep. Windows can renumber screens at boot, which sent them all to the other screen.
