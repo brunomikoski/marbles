@@ -93,7 +93,7 @@ export const privacy = page(
 <p>You can remove Marbles' access to your Google account at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
 
 <h2>Records from before</h2>
-<p>Marbles used to have an invite list, a waitlist and accounts. Marbles no longer uses them. Everyone on them gets one last email saying Marbles is open, and then those records, with every PC, report and sign-in they held, are deleted.</p>
+<p>Marbles used to have an invite list, a waitlist and accounts. Everyone on them got one last email saying Marbles is open, and then those records, with every PC, report and sign-in they held, were deleted on 18 December 2026.</p>
 
 <h2>Questions</h2>
 <p>Write to <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
