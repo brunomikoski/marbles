@@ -57,7 +57,7 @@ pub fn origin_of(id: &str, packages: &[String]) -> Origin {
     match id {
         "claude" | "antigravity" | "codex" | "clocks" | "calendar" | "weather" | "markets" | "media" | "hardware" => Origin::Verified,
         "demo" | "sim" => Origin::Developer,
-        "feedback" | "welcome" | "news" | "report" => Origin::Internal,
+        "welcome" | "news" | "report" => Origin::Internal,
         _ if packages.iter().any(|p| p == id) => Origin::Package,
         _ => Origin::Custom,
     }
@@ -106,7 +106,7 @@ pub fn detect_with(
     found
 }
 
-pub const STARTER: [&str; 4] = ["calendar", "media", "feedback", "welcome"];
+pub const STARTER: [&str; 3] = ["calendar", "media", "welcome"];
 
 pub fn starter(detected: &[String]) -> Vec<String> {
     detected.iter().cloned().chain(STARTER.map(str::to_string)).collect()

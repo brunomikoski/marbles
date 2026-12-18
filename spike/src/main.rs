@@ -4,7 +4,6 @@ macro_rules! note {
     ($($arg:tt)*) => { $crate::write_note(format!($($arg)*)) };
 }
 
-mod account;
 mod card;
 mod catalog;
 mod clock;
@@ -14,17 +13,17 @@ mod codex_watch;
 mod control;
 mod crash;
 mod desktop;
-mod draft;
 mod draw;
 mod fetch;
 mod gap;
-mod gate;
 mod glass;
+mod google;
 mod grab;
 mod group;
 mod hardware;
 mod icon;
 mod inbox;
+mod instance;
 mod integrations;
 mod island;
 mod login;
@@ -52,7 +51,6 @@ mod tally;
 mod taskbar;
 mod toggles;
 mod tray;
-mod typing;
 mod update;
 mod weather_art;
 mod zone;
@@ -114,13 +112,11 @@ use integrations::codex::Codex;
 use integrations::connected;
 use integrations::custom::{self, Merge};
 use integrations::demo::Demo;
-use integrations::feedback::Feedback;
 use integrations::hardware::Hardware;
 use integrations::markets::Markets;
 use integrations::media::Media;
 use integrations::news::News;
 use integrations::report::Report;
-use integrations::signin::SignIn;
 use integrations::sim::Sim;
 use integrations::weather::Weather;
 use integrations::welcome::Welcome;
@@ -131,7 +127,7 @@ use quiet::Quiet;
 use rail::Rail;
 use sheet::{SettingsSheet, Tab};
 use spot::Spot;
-use status::{Action, Button, Integration, Item, Outcome, Part, Section, Status, Tone, ROOMY_LIMIT};
+use status::{Action, Button, Integration, Item, Outcome, Part, Status, Tone, ROOMY_LIMIT};
 use taskbar::Taskbar;
 use tray::TRAY_MSG;
 
@@ -164,7 +160,6 @@ const HANDOFF_MS: u32 = 170;
 const ROTATE_MS: u32 = 5000;
 const OPEN_MS: u32 = 300;
 const CLOSE_MS: u32 = 400;
-const THANKS_MS: u32 = 2400;
 const LINGER_MS: u32 = 6000;
 const HOLD_TIMER: usize = 25;
 const HOLD_MS: u32 = 7000;
@@ -190,6 +185,8 @@ const TOP_FALLBACK_MS: u32 = 5000;
 const WAKE_SLACK_MS: u32 = 20;
 const TIMER_MAX_MS: u128 = 0x7FFF_FFFF;
 const FRAME: Duration = Duration::from_millis(16);
+pub const SITE: &str = "https://marbles.bar";
+pub const REPO: &str = "https://github.com/brunomikoski/marbles";
 const LOG_FILE: &str = "log";
 const PREVIOUS_LOG_FILE: &str = "previous.log";
 const STATE_FILE: &str = "state.json";
@@ -356,17 +353,12 @@ struct App {
     nudged: Option<Instant>,
     top_after: u32,
     updater: update::Updater,
-    gated: bool,
     post: Option<inbox::Post>,
-    restarting: Option<String>,
-    before_typing: Option<HWND>,
-    offered: Vec<String>,
     busy_screen: bool,
     locked: bool,
     rest: Option<rest::Rest>,
     game: Option<rest::Game>,
     catching: bool,
-    pass_due: bool,
     refreshers: refresh::Refreshers,
     watchers: Watchers,
     hardware: Option<hardware::Remote>,
@@ -551,9 +543,6 @@ impl App {
             if held && !self.card.holds() {
                 self.linger(CLOSE_MS);
             }
-            if self.card.take_landed() && !self.pointer_on() {
-                self.linger(THANKS_MS);
-            }
             self.count();
         }
         let asleep = self.rest == Some(rest::Rest::Economy);
@@ -691,13 +680,6 @@ impl App {
         let mut other = false;
         let before: Vec<String> = self.sources.iter().map(|source| source.id().to_string()).collect();
         for Letter { route, path, body, reply } in letters {
-            if self.gated && (route == "island" || route == connected::ROUTE || route == "settings" || route == catalog::ROUTE) {
-                reply.send(serde_json::json!({ "error": "Sign in to Marbles first." }).to_string());
-                continue;
-            }
-            if route == account::ROUTE {
-                self.account_letter(&path);
-            }
             if route == "island" {
                 custom::deliver(&mut self.sources, &path, &body, reply, now);
                 pushed = true;
@@ -901,7 +883,6 @@ impl App {
         if !self.card.open {
             return Ok(());
         }
-        self.stop_typing()?;
         self.rest_pages();
         self.card.close();
         self.rails[self.card_rail].stage.close();
@@ -928,9 +909,7 @@ impl App {
             let (source, inner) = self.route(key);
             self.sources[source].seen(inner, now);
         }
-        if !self.gated {
-            save(&self.sources);
-        }
+        save(&self.sources);
     }
 
     fn rest_pages(&mut self) {
@@ -1061,12 +1040,6 @@ impl App {
         if self.hovered() {
             return true;
         }
-        if self.card.typing().is_some() {
-            return true;
-        }
-        if self.card.sending() {
-            return true;
-        }
         if self.outcome.is_some() {
             return true;
         }
@@ -1129,7 +1102,7 @@ impl App {
             handoff.hovered = true;
             return Ok(());
         }
-        if under != self.focus && self.card.typing().is_none() {
+        if under != self.focus {
             if self.card.open {
                 return self.hand_over(Handoff { lane: under, hovered: true });
             }
@@ -1223,11 +1196,6 @@ impl App {
             self.sheet.close(true);
             return Ok(());
         }
-        if self.content(Instant::now()).sections.iter().any(|section| matches!(section, Section::Compose(_))) {
-            self.open_card()?;
-            self.focus_field(true)?;
-            return Ok(());
-        }
         let Some(key) = self.lanes.get(self.focus).and_then(|lane| lane.current.get(side).cloned().flatten()) else {
             return self.click_resting(side);
         };
@@ -1299,11 +1267,6 @@ impl App {
                 note!("card press {key}");
                 self.control_card(&key, None)
             }
-            Hit::Field(_) => {
-                self.focus_field(true)?;
-                Ok(())
-            }
-            Hit::Submit(_) => self.stroke(draft::Stroke::Send),
             Hit::Slide(key, value) => self.control_card(&key, Some(value)),
             Hit::Gear => self.open_gear(),
             Hit::Turn(step) => self.turn_card(step),
@@ -1343,9 +1306,15 @@ impl App {
 
     fn take_action(&mut self, action: &Action) {
         match action {
-            Action::Connect => self.connect_google(),
+            Action::Connect => {
+                let Some(post) = self.post.clone() else {
+                    return;
+                };
+                note!("asking Google for calendar access");
+                google::connect(post, Calendar::ID);
+            }
             Action::Disconnect(id) => {
-                account::disconnect(id);
+                google::disconnect(id);
                 self.keep();
             }
             _ => perform(self.hwnd, action),
@@ -1437,9 +1406,6 @@ impl App {
             update::CHECK_TIMER => self.check_updates(),
             update::APPLY_TIMER => self.try_apply(),
             update::FADE_TIMER => self.relaunch(),
-            gate::PASS_TIMER => self.renew_pass(),
-            gate::RESTART_TIMER => self.relaunch_self(),
-            gate::WELCOME_TIMER => self.welcome(),
             _ => Ok(()),
         }
     }
@@ -1539,7 +1505,7 @@ fn pick_start() -> Option<String> {
     })
 }
 
-// The log goes to our server with a crash report or feedback, and the privacy page promises calendar text never does.
+// People attach the log to public GitHub issues, and the privacy page promises calendar text never goes in it.
 fn logged(ids: &[String], status: &Status) -> String {
     if ids.iter().any(|id| id == "calendar") {
         return format!("{:?} [calendar text not logged]", status.tone);
@@ -2005,19 +1971,6 @@ unsafe extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             with_app(App::drop_slider);
             return LRESULT(0);
         }
-        WM_KEYDOWN => {
-            with_app(|app| app.card_key(wparam.0));
-            return LRESULT(0);
-        }
-        WM_CHAR => {
-            if let Some(ch) = char::from_u32(wparam.0 as u32) {
-                with_app(|app| app.card_char(ch));
-            }
-            return LRESULT(0);
-        }
-        WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
-            with_app(App::card_blurred);
-        }
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -2211,8 +2164,6 @@ fn run() -> Result<()> {
     let scanner = Scanner::start(hwnd, SCAN_MSG);
     let card_hwnd = create_window(w!("IslandSpikeCard"), Some(card_proc), None, WS_EX_NOACTIVATE)?;
 
-    let signed = account::load();
-    let gated = account::required() && !signed.as_ref().is_some_and(|account| account.fresh(clock::epoch()));
     let (inbox, post) = match inbox::start(hwnd, INBOX_MSG) {
         Ok((receiver, post)) => {
             note!("inbox listening on 127.0.0.1:{}", inbox::port());
@@ -2224,84 +2175,61 @@ fn run() -> Result<()> {
         }
     };
     let saved = settings::load();
-    let mut offered = group::offered(&saved);
-    let offering = offered.len();
-    let (mut sources, packages, updated, mut plan, media_listener, hw_remote, hw_listener) = match gated {
-        true => {
-            note!("signed out: only the sign-in marble runs");
-            let signin: Box<dyn Integration> = Box::new(SignIn::new(post.clone(), gate::said(), signed.is_some()));
-            (vec![signin], Vec::new(), None, vec![vec![SignIn::ID.to_string()]], None, None, None)
+    let (remote, media_listener) = media::channel();
+    let (hw_remote, hw_listener) = hardware::channel();
+    let mut claude = Claude::default();
+    if let Some(dir) = claude_folder() {
+        if let Some(said) = setup::refresh_skill(&dir, inbox::port()) {
+            note!("{said}");
         }
-        false => {
-            let calendar = signed.as_ref().map(|account| account.google.iter().map(|google| (google.id(), google.email.clone())).collect());
-            let (remote, listener) = media::channel();
-            let (hw_remote, hw_listener) = hardware::channel();
-            let mut claude = Claude::default();
-            if let Some(dir) = claude_folder() {
-                if let Some(said) = setup::refresh_skill(&dir, inbox::port()) {
-                    note!("{said}");
-                }
-                claude.reach(dir, inbox::port());
-            }
-            if let Some(dir) = setup::desktop_folder() {
-                claude.reach_chat(dir, inbox::port());
-            }
-            let mut antigravity = Antigravity::default();
-            if let Some(dir) = antigravity_folder() {
-                antigravity.reach(dir, inbox::port());
-            }
-            let mut sources: Vec<Box<dyn Integration>> = vec![
-                Box::new(claude),
-                Box::new(antigravity),
-                Box::new(Codex::default()),
-                Box::new(Clocks::new()),
-                Box::new(Calendar::new().google(calendar)),
-                Box::new(Weather::new()),
-                Box::new(Markets::new()),
-                Box::new(Media::new(Some(remote))),
-                Box::new(Hardware::new(Some(hw_remote.clone()))),
-                Box::new(Demo::new()),
-                Box::new(Sim::default()),
-                Box::new(Feedback::new(post.clone())),
-            ];
-            if let Some(post) = &post {
-                catalog::watch(post.clone());
-            }
-            let updated = update::updated_from();
-            if let Some(from) = &updated {
-                note!("updated from {from} to {}", update::VERSION);
-            }
-            let crashed = crash::pending();
-            if crashed {
-                note!("the last session crashed: asking to send the report");
-                sources.push(Box::new(Report::crashed(post.clone())));
-            }
-            let packages = catalog::load_packages(&mut sources, Instant::now());
-            restore(&mut sources);
-            settings::apply(sources.iter_mut(), &saved);
-            let mut plan = group::load(&saved);
-            if updated.is_some() && group::of(&plan, News::ID).is_none() {
-                plan.push(vec![News::ID.to_string()]);
-            }
-            if crashed && group::of(&plan, Report::ID).is_none() {
-                plan.push(vec![Report::ID.to_string()]);
-            }
-            if update::develop() && group::offer(&mut plan, &mut offered, Feedback::ID) {
-                note!("develop build: the feedback marble is on the dock by default");
-            }
-            (sources, packages, updated, plan, Some(listener), Some(hw_remote), Some(hw_listener))
-        }
-    };
-    let watchers = Watchers {
-        post: (!gated).then(|| post.clone()).flatten(),
-        media: media_listener,
-        hardware: hw_listener,
-        claude: false,
-        codex: false,
-    };
+        claude.reach(dir, inbox::port());
+    }
+    if let Some(dir) = setup::desktop_folder() {
+        claude.reach_chat(dir, inbox::port());
+    }
+    let mut antigravity = Antigravity::default();
+    if let Some(dir) = antigravity_folder() {
+        antigravity.reach(dir, inbox::port());
+    }
+    let mut sources: Vec<Box<dyn Integration>> = vec![
+        Box::new(claude),
+        Box::new(antigravity),
+        Box::new(Codex::default()),
+        Box::new(Clocks::new()),
+        Box::new(Calendar::new().google(google::accounts(), google::available())),
+        Box::new(Weather::new()),
+        Box::new(Markets::new()),
+        Box::new(Media::new(Some(remote))),
+        Box::new(Hardware::new(Some(hw_remote.clone()))),
+        Box::new(Demo::new()),
+        Box::new(Sim::default()),
+    ];
+    if let Some(post) = &post {
+        catalog::watch(post.clone());
+    }
+    let updated = update::updated_from();
+    if let Some(from) = &updated {
+        note!("updated from {from} to {}", update::VERSION);
+    }
+    let crashed = crash::pending();
+    if crashed {
+        note!("the last session crashed: offering to report it");
+        sources.push(Box::new(Report::crashed()));
+    }
+    let packages = catalog::load_packages(&mut sources, Instant::now());
+    restore(&mut sources);
+    settings::apply(sources.iter_mut(), &saved);
+    let mut plan = group::load(&saved);
+    if updated.is_some() && group::of(&plan, News::ID).is_none() {
+        plan.push(vec![News::ID.to_string()]);
+    }
+    if crashed && group::of(&plan, Report::ID).is_none() {
+        plan.push(vec![Report::ID.to_string()]);
+    }
+    let watchers = Watchers { post: post.clone(), media: Some(media_listener), hardware: Some(hw_listener), claude: false, codex: false };
     let watched = watched(&sources);
     let auto_detect = saved[settings::DOCK]["auto_detect"].as_bool().unwrap_or(true);
-    if let Some(id) = pick_start().filter(|_| !gated) {
+    if let Some(id) = pick_start() {
         if group::of(&plan, &id).is_none() {
             plan.push(vec![id]);
         }
@@ -2321,7 +2249,7 @@ fn run() -> Result<()> {
         }
     }
     for rail in &mut rails {
-        if updated.is_some() || gate::relaunched() {
+        if updated.is_some() {
             rail.stage.spring_in();
         }
         note!("taskbar {} capsule={} px", rail.bar.id, rail.capsule);
@@ -2350,23 +2278,20 @@ fn run() -> Result<()> {
     presence.track(pids(&sources));
     let detected = catalog::detect_installed(|exe| presence.running(exe));
     let first_run = saved[settings::DOCK]["lanes"].is_null() && saved[settings::DOCK]["groups"].is_null();
-    if !gated && auto_detect && first_run && std::env::var("SMART_DOCK_PORT").is_err() {
+    if auto_detect && first_run && std::env::var("SMART_DOCK_PORT").is_err() {
         let added = catalog::auto_setup(&catalog::starter(&detected), &mut plan);
         if !added.is_empty() {
             note!("first-run auto-setup enabled: {added:?}");
         }
     }
-    let need_welcome = !gated && group::of(&plan, Welcome::ID).is_some();
-    let need_news = !gated && updated.is_some();
+    let need_welcome = group::of(&plan, Welcome::ID).is_some();
+    let need_news = updated.is_some();
     if need_welcome {
         sources.push(Box::new(Welcome::new(&detected, &cli_path())));
     }
     if need_news {
         let news = news(&sources, &detected);
         sources.push(Box::new(news));
-    }
-    if gated && signed.is_none() && gate::said().is_none() {
-        unsafe { SetTimer(Some(hwnd), gate::WELCOME_TIMER, gate::WELCOME_MS, None) };
     }
     let mut spots = spot::load(&saved);
     let mut renamed = false;
@@ -2422,20 +2347,15 @@ fn run() -> Result<()> {
             nudged: None,
             top_after: TOP_FALLBACK_MS,
             updater: update::Updater::default(),
-            gated,
             post,
-            restarting: None,
-            before_typing: None,
-            offered,
             busy_screen: false,
             locked: false,
             rest: None,
             game: None,
             catching: false,
-            pass_due: false,
             refreshers: refresh::Refreshers::new(hwnd, REFRESH_MSG, &saved[settings::DOCK]["refresh"]),
             watchers,
-            hardware: hw_remote,
+            hardware: Some(hw_remote),
             hardware_state: None,
         })
     });
@@ -2448,7 +2368,7 @@ fn run() -> Result<()> {
         }
         app.learn_refreshes();
         app.arrange(plan)?;
-        if app.offered.len() != offering || renamed {
+        if renamed {
             app.keep();
         }
         app.place(app.statuses())?;
@@ -2456,7 +2376,6 @@ fn run() -> Result<()> {
         app.refresh()
     });
     with_app(App::start_updates);
-    with_app(App::start_account);
 
     let mut msg = MSG::default();
     loop {
@@ -2476,9 +2395,7 @@ fn run() -> Result<()> {
         }
     }
     if let Some(app) = APP.with(|cell| cell.borrow_mut().take()) {
-        if !app.gated {
-            save(&app.sources);
-        }
+        save(&app.sources);
     }
     note!("exit");
     Ok(())
@@ -2515,9 +2432,8 @@ fn start_log() {
 
 fn main() {
     update::hook();
-    gate::wait_for_parent();
-    if !gate::first_dock() {
-        gate::show_running_dock();
+    if !instance::first_dock() {
+        instance::show_running_dock();
         return;
     }
     start_log();

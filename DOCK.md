@@ -53,7 +53,7 @@ Every card has a small gear at its top right corner. A click opens the island's 
 The gear shows only when the island has something to set. Left-clicking the tray icon opens Marbles Settings directly, above the tray icon. The right-click menus keep only what a drag can't do:
 
 1. A marble's menu: "Settings" (the island's settings popup) when it has any, "Split apart" when it is merged, "Pause alerts" and "Marbles Settings", which opens above that marble.
-2. The tray icon's menu: "Marbles Settings", "Pause alerts", "What's new", "Send feedback", "How Marbles works", "Sign out" and "Quit Marbles". "What's new" brings back the current version's What's new marble and opens its card; it leaves again a while after the card was last seen.
+2. The tray icon's menu: "Marbles Settings", "Pause alerts", "What's new", "Send feedback", "How Marbles works" and "Quit Marbles". "Send feedback" opens a new GitHub issue, where the person picks Bug or Idea. "What's new" brings back the current version's What's new marble and opens its card; it leaves again a while after the card was last seen.
 3. Moving, merging and taking a marble off the taskbar are drags (below). Marbles Settings lists every marble with a switch to put it on the taskbar, and holds "Open log".
 
 The user arranges the islands by hand, the dock sizes them, and an integration never picks its own place or width:
@@ -115,10 +115,6 @@ From the command line, `marbles-cli settings <island>` prints an island's fields
 - Network-polled widgets (prices, rates, dashboards) refresh at most once a minute unless the user asks for more. The dock makes the request for them: one request per address however many widgets want it, none while the island is hidden, and a source that fails waits twice as long each time, up to 30 minutes.
 - Settings stay on this PC, in `marbles.settings.json` beside the dock. A secret link (a private calendar) is kept as typed there; the log names only its host.
 - A status that changes more than once a second is merged; the island shows the latest.
-
-## Accounts and profiles (planned, not built)
-
-One account keeps the user's connections and island setups. Each PC picks a profile ("Home laptop", "Work laptop"); profiles share the connections but can differ in which islands and widgets show. Signing in on a new PC brings everything back without setting it up again.
 
 ## Any AI agent
 

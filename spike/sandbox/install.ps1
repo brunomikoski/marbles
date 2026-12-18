@@ -18,7 +18,7 @@ $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $results = New-Object System.Collections.Generic.List[string]
 
-# The installed dock signs in unless SMART_DOCK_PORT is set, and then offers Claude Code only through CLAUDE_CONFIG_DIR; both are set to the defaults so every path is a real install's.
+# With SMART_DOCK_PORT set the dock offers Claude Code only through CLAUDE_CONFIG_DIR; both are set to the defaults so every path is a real install's.
 $env:SMART_DOCK_PORT = '47821'
 $env:SMART_DOCK_DESKTOP = '1'
 

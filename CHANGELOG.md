@@ -4,6 +4,15 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Changed
+
+- Marbles is free and open source now, under the MIT licence. The code is at github.com/brunomikoski/marbles.
+- Marbles no longer needs an account: it starts straight into your marbles, with no sign-in and no invite. "Sign out" is gone from the menu and Settings.
+- Google Calendar connects from the Calendar marble itself, and the Google calendars you already linked stay connected after the update.
+- "Send feedback" opens a new issue on GitHub in your browser, and the Feedback marble is gone.
+- After a crash, the crash marble lets you report it on GitHub or open the folder with the log. Marbles no longer uploads anything.
+- `marbles-cli type` and `marbles-cli key` are gone, with the card text box that only the Feedback marble used.
+
 ## [0.1.0-dev.11] - 2026-12-16
 
 ### Highlights

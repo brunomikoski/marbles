@@ -14,7 +14,6 @@ Talk to the user in their language, and write the marble's text in it too, with 
 1. Find the command. In an installed Marbles it is `%LOCALAPPDATA%\Marbles\current\marbles-cli.exe`, and it is not on the PATH: call it by its full path every time (Bash: `"$LOCALAPPDATA/Marbles/current/marbles-cli.exe"`). This skill writes it as `marbles-cli`.
 2. Run `marbles-cli state`.
    - "Smart Dock is not running": Marbles is closed. Ask the user to open Marbles from the Start menu, then try again.
-   - "Sign in to Marbles first.": ask the user to click the "Sign in to Marbles" marble on the taskbar.
 3. Before you build or change a marble of your own, run `marbles-cli guide` and read its "Build an island" section in full. It is the rulebook of the Marbles version on this PC, and the dock refuses anything that breaks it. This skill only says which road to take.
 
 ## Pick the road

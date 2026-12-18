@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::draft::{Draft, Edit};
 use crate::draw::{Rgba, Symbol};
 use crate::fetch::Fetch;
 use crate::icon::Icon;
@@ -363,26 +362,6 @@ pub struct Check {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Delivery {
-    Writing,
-    Sending,
-    Sent,
-}
-
-#[derive(Clone, PartialEq, Debug)]
-pub struct Compose {
-    pub key: String,
-    pub draft: Draft,
-    pub hint: String,
-    pub checks: Vec<Check>,
-    pub note: String,
-    pub warn: bool,
-    pub button: String,
-    pub delivery: Delivery,
-    pub thanks: (String, String),
-}
-
-#[derive(Clone, PartialEq, Debug)]
 pub struct WeatherMetric {
     pub label: String,
     pub value: String,
@@ -455,7 +434,6 @@ pub enum Section {
     Meters(Vec<Meter>),
     Switches(Vec<Check>),
     Player(Box<Player>),
-    Compose(Box<Compose>),
     Sample(Box<Sample>),
 }
 
@@ -475,7 +453,7 @@ impl Section {
             Section::Notes(notes) => notes.is_empty(),
             Section::Meters(meters) => meters.is_empty(),
             Section::Switches(switches) => switches.is_empty(),
-            Section::Player(_) | Section::Compose(_) => false,
+            Section::Player(_) => false,
             Section::Sample(sample) => sample.sections.iter().all(Section::is_empty),
         }
     }
@@ -670,8 +648,6 @@ pub trait Integration {
         (Action::None, None)
     }
     fn press(&mut self, _: &str, _: Option<f32>, _: Instant) {}
-    fn typed(&mut self, _: &str, _: Edit, _: Instant) {}
-    fn submit(&mut self, _: &str, _: Value, _: Instant) {}
     fn apps(&self) -> Vec<&str> {
         Vec::new()
     }

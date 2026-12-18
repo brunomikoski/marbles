@@ -22,8 +22,8 @@ use crate::glass::{argb, color, ms, Motion, Shared};
 use crate::icon::Icon;
 use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{
-    Ask, BarList, Callout, CalloutState, Cell, Check, CheckState, Checklist, Compose, Delivery, Glyph, Hero, Item, Meter, Note, Outcome,
-    Pager, Part, Phases, Player, Sample, Section, SeriesStyle, Sky, Slot, Strip, Tile, Timeline, Tone, WeatherCard, AGENDA_WINDOW,
+    Ask, BarList, Callout, CalloutState, Cell, Check, CheckState, Checklist, Glyph, Hero, Item, Meter, Note, Outcome, Pager, Part, Phases,
+    Player, Sample, Section, SeriesStyle, Sky, Slot, Strip, Tile, Timeline, Tone, WeatherCard, AGENDA_WINDOW,
 };
 use crate::tally::{self, Digits, Odometer, Run};
 use crate::weather_art;
@@ -218,28 +218,10 @@ const KNOB: f32 = 12.0;
 const DIM: f32 = 0.32;
 const LOUD: f32 = 0.5;
 const LONGEST_RUN_MS: u128 = 86_400_000;
-const COMPOSE_WIDTH: f32 = 360.0;
-const FIELD_PAD: Vector2 = Vector2 { X: 12.0, Y: 10.0 };
-const FIELD_RADIUS: f32 = 12.0;
-const FIELD_LINES: f32 = 3.0;
-const FIELD_GAP: f32 = 10.0;
-const CHECK_ROW: f32 = 28.0;
-const CHECK_BOX: f32 = 16.0;
-const CHECK_RADIUS: f32 = 5.0;
-const TICK: [[(f32, f32); 2]; 2] = [[(4.2, 8.4), (6.9, 11.0)], [(6.9, 11.0), (11.9, 5.4)]];
-const CHECK_LIMIT: usize = 44;
 const SWITCH_ROW: f32 = 30.0;
 const SWITCH_W: f32 = 34.0;
 const SWITCH_H: f32 = 20.0;
 const THUMB: f32 = 14.0;
-const CARET: f32 = 1.5;
-const BLINK_MS: u32 = 1060;
-const FOCUS_MS: u32 = 120;
-const SWEEP_MS: u32 = 1100;
-const SWEEP: f32 = 0.32;
-const SWEEP_H: f32 = 2.0;
-const DIM_MS: u32 = 220;
-const SENDING_DIM: f32 = 0.5;
 const WEATHER_WIDTH: f32 = 348.0;
 const HERO_BANNER_H: f32 = 108.0;
 const HERO_RADIUS: f32 = 16.0;
@@ -414,8 +396,6 @@ impl Content {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Hit {
     Open(String),
-    Field(String),
-    Submit(String),
     Answer(String, usize),
     Press(String),
     Slide(String, f32),
@@ -742,22 +722,6 @@ struct PlannedPlayer {
     level_room: f32,
 }
 
-struct PlannedCompose {
-    compose: Compose,
-    text: draw::Line,
-    caret: (Vector2, f32),
-    checks: Vec<draw::Line>,
-    button: draw::Line,
-    note: Option<draw::Line>,
-    thanks: Option<(draw::Line, draw::Line)>,
-}
-
-struct Field {
-    key: String,
-    edge: CompositionColorBrush,
-    caret: SpriteVisual,
-}
-
 struct Clock {
     timeline: Timeline,
     playing: bool,
@@ -806,7 +770,6 @@ enum Block {
     Meters(Vec<PlannedMeter>),
     Switches(Vec<PlannedSwitch>),
     Player(Box<PlannedPlayer>),
-    Compose(Box<PlannedCompose>),
     Sample(Box<PlannedSample>),
 }
 
@@ -814,7 +777,6 @@ struct RenderState<'a> {
     spots: &'a mut Vec<Spot>,
     buttons: &'a mut Vec<Button>,
     clock: &'a mut Option<Clock>,
-    field: &'a mut Option<Field>,
     volume_knob: &'a mut Option<ShapeVisual>,
     counters: &'a mut Vec<Counter>,
     sparks: &'a mut Vec<(String, Vec<f32>)>,
@@ -857,9 +819,6 @@ pub struct Card {
     paged: Option<Vector2>,
     size: Vector2,
     seen: Vec<String>,
-    field: Option<Field>,
-    typing: Option<String>,
-    landed: bool,
     steady: bool,
     pub quiet: bool,
     pub open: bool,
@@ -903,9 +862,6 @@ impl Card {
             paged: None,
             size: Vector2::new(0.0, 0.0),
             seen: Vec::new(),
-            field: None,
-            typing: None,
-            landed: false,
             steady: false,
             quiet: false,
             open: false,
@@ -963,9 +919,6 @@ impl Card {
         self.slide = None;
         self.paged = None;
         self.seen.clear();
-        self.field = None;
-        self.typing = None;
-        self.landed = false;
         Ok(())
     }
 
@@ -976,7 +929,6 @@ impl Card {
             && self.buttons.is_empty()
             && self.counters.is_empty()
             && self.sparks.is_empty()
-            && self.field.is_none()
         {
             return Ok(());
         }
@@ -1005,9 +957,6 @@ impl Card {
         self.hot_gear = false;
         self.pressed = None;
         self.slide = None;
-        self.field = None;
-        self.typing = None;
-        self.landed = false;
         self.painter.trim();
         Ok(())
     }
@@ -1039,7 +988,6 @@ impl Card {
         let mut gear = None;
         let mut chip = None;
         let mut clock = None;
-        let mut field = None;
         let mut volume_knob = None;
         let mut counters = Vec::new();
         let mut sparks = Vec::new();
@@ -1058,7 +1006,6 @@ impl Card {
                     spots: &mut spots,
                     buttons: &mut buttons,
                     clock: &mut clock,
-                    field: &mut field,
                     volume_knob: &mut volume_knob,
                     counters: &mut counters,
                     sparks: &mut sparks,
@@ -1080,81 +1027,12 @@ impl Card {
         self.sparks = sparks;
         self.prev_phases = phases;
         self.prev_badges = badges;
-        self.landed |= delivered(Some(&content)) && !delivered(self.content.as_ref());
         self.content = Some(content);
-        self.field = field;
-        if self.field.as_ref().map(|field| &field.key) != self.typing.as_ref() {
-            self.typing = None;
-        }
-        self.dress_field()?;
         self.saw();
         if self.open && !laned {
             self.unroll(LANE_SHOW_MS)?;
         }
         Ok(())
-    }
-
-    pub fn type_into(&mut self, on: bool) -> Result<bool> {
-        let Some(field) = &self.field else {
-            self.typing = None;
-            return Ok(false);
-        };
-        let key = on.then(|| field.key.clone());
-        if key == self.typing {
-            return Ok(on);
-        }
-        self.typing = key;
-        self.dress_field()?;
-        Ok(on)
-    }
-
-    pub fn typing(&self) -> Option<&str> {
-        self.typing.as_deref()
-    }
-
-    pub fn field_key(&self) -> Option<&str> {
-        self.field.as_ref().map(|field| field.key.as_str())
-    }
-
-    pub fn sending(&self) -> bool {
-        compose_of(self.content.as_ref()).is_some_and(|compose| compose.delivery == Delivery::Sending)
-    }
-
-    pub fn take_landed(&mut self) -> bool {
-        std::mem::take(&mut self.landed)
-    }
-
-    fn dress_field(&self) -> Result<()> {
-        let Some(field) = &self.field else {
-            return Ok(());
-        };
-        let on = self.typing.as_ref() == Some(&field.key);
-        let ink = self.palette.ink;
-        let (from, to) = match on {
-            true => (self.palette.well_edge, color(Rgba(ink.0, ink.1, ink.2, 0.42))),
-            false => (color(Rgba(ink.0, ink.1, ink.2, 0.42)), self.palette.well_edge),
-        };
-        field.edge.SetColor(to)?;
-        let change = self.comp.CreateColorKeyFrameAnimation()?;
-        change.InsertKeyFrame(0.0, from)?;
-        change.InsertKeyFrameWithEasingFunction(1.0, to, &self.motion.ease)?;
-        change.SetDuration(ms(FOCUS_MS))?;
-        field.edge.StartAnimation(h!("Color"), &change)?;
-        let caret: CompositionObject = field.caret.cast()?;
-        if !on {
-            caret.StopAnimation(h!("Opacity"))?;
-            return field.caret.SetOpacity(0.0);
-        }
-        field.caret.SetOpacity(1.0)?;
-        let blink = self.comp.CreateScalarKeyFrameAnimation()?;
-        blink.InsertKeyFrame(0.0, 1.0)?;
-        blink.InsertKeyFrame(0.46, 1.0)?;
-        blink.InsertKeyFrame(0.54, 0.0)?;
-        blink.InsertKeyFrame(0.92, 0.0)?;
-        blink.InsertKeyFrame(1.0, 1.0)?;
-        blink.SetDuration(ms(BLINK_MS))?;
-        blink.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
-        caret.StartAnimation(h!("Opacity"), &blink)
     }
 
     fn saw(&mut self) {
@@ -1269,7 +1147,6 @@ impl Card {
             spots: &mut Vec::new(),
             buttons: &mut Vec::new(),
             clock: &mut None,
-            field: &mut None,
             volume_knob: &mut None,
             counters: &mut Vec::new(),
             sparks: &mut Vec::new(),
@@ -1384,7 +1261,6 @@ impl Card {
             Block::Meters(meters) => self.meters(body, meters, y, width, state.counters, state.roll_active),
             Block::Switches(switches) => self.switches(body, switches, y, width, state.spots),
             Block::Player(player) => self.player(body, *player, y, width, state.spots, state.buttons, state.clock, state.volume_knob),
-            Block::Compose(planned) => self.compose(body, *planned, y, width, state.spots, state.buttons, state.field),
             Block::Sample(planned) => self.sample(body, *planned, y, width, state),
         }
     }
@@ -1459,7 +1335,6 @@ impl Card {
                 spots: &mut nested_spots,
                 buttons: state.buttons,
                 clock: state.clock,
-                field: state.field,
                 volume_knob: state.volume_knob,
                 counters: state.counters,
                 sparks: state.sparks,
@@ -2503,7 +2378,6 @@ impl Card {
                 let label_w = switches.iter().map(|switch| switch.label.width).fold(0.0, f32::max);
                 pad * 2.0 + label_w + ((GUTTER + SWITCH_W) * s).round()
             }
-            Block::Compose(_) => (COMPOSE_WIDTH * s).round(),
             Block::Player(player) => {
                 let eq_extra = if (player.player.playing || player.player.call) && !self.quiet {
                     EQ_BARS as f32 * (EQ_BAR_W * s).round() + (EQ_BARS - 1) as f32 * (EQ_BAR_GAP * s).round() + (TEXT_GAP * s).round()
@@ -3901,7 +3775,6 @@ impl Card {
             Section::Meters(meters) => Block::Meters(self.plan_meters(meters, line_h)?),
             Section::Switches(switches) => Block::Switches(self.plan_switches(switches, line_h)?),
             Section::Player(player) => Block::Player(Box::new(self.plan_player(player, line_h)?)),
-            Section::Compose(compose) => Block::Compose(Box::new(self.plan_compose(compose, line_h)?)),
             Section::Sample(sample) => Block::Sample(Box::new(self.plan_sample(sample, logos, line_h)?)),
         })
     }
@@ -4844,242 +4717,6 @@ impl Card {
             .collect()
     }
 
-    fn plan_compose(&self, compose: &Compose, line_h: f32) -> Result<PlannedCompose> {
-        let s = self.scale;
-        let p = self.palette;
-        let pad = (PAD * s).round();
-        let width = (COMPOSE_WIDTH * s).round();
-        let room = width - pad * 2.0 - (FIELD_PAD.X * s).round() * 2.0;
-        let (text, at, caret_h) = match compose.draft.text.is_empty() {
-            true => self.painter.field(&compose.hint, 0, p.ink3, room)?,
-            false => self.painter.field(&compose.draft.text, compose.draft.caret, p.ink, room)?,
-        };
-        let label = |text: &str, bold: bool, ink: Rgba| draw::Item::Text { text: clip(text, CHECK_LIMIT), bold, color: ink };
-        let mut checks = Vec::new();
-        for check in &compose.checks {
-            checks.push(self.painter.line(&[label(&check.label, false, p.ink)], line_h)?);
-        }
-        let ink = match compose.delivery {
-            Delivery::Writing => p.primary_ink,
-            Delivery::Sending | Delivery::Sent => p.ink2,
-        };
-        let button = self.painter.line(&[label(&clip(&compose.button, LABEL_LIMIT), true, ink)], line_h)?;
-        let beside = width - pad * 2.0 - button.width - (BUTTON_PAD * s).round() * 2.0 - (BUTTON_GAP * s).round();
-        let note = match compose.note.is_empty() {
-            true => None,
-            false => {
-                let ink = match compose.warn {
-                    true => p.amber,
-                    false => p.ink3,
-                };
-                Some(self.painter.note(&compose.note, ink, beside)?)
-            }
-        };
-        let mut thanks = None;
-        if compose.delivery == Delivery::Sent {
-            let room = width - pad * 2.0 - ((RESULT_ICON + RESULT_GAP) * s).round();
-            let title = self.painter.heading(&clip(&compose.thanks.0, NAME_LIMIT), p.ink, room)?;
-            let note = self.painter.note(&clip(&compose.thanks.1, RESULT_LIMIT), p.ink2, room)?;
-            thanks = Some((title, note));
-        }
-        Ok(PlannedCompose { compose: compose.clone(), text, caret: (at, caret_h), checks, button, note, thanks })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn compose(
-        &self,
-        sheet: &ContainerVisual,
-        planned: PlannedCompose,
-        top: f32,
-        width: f32,
-        spots: &mut Vec<Spot>,
-        buttons: &mut Vec<Button>,
-        field: &mut Option<Field>,
-    ) -> Result<f32> {
-        let s = self.scale;
-        let p = self.palette;
-        let pad = (PAD * s).round();
-        let gap = (FIELD_GAP * s).round();
-        let compose = &planned.compose;
-        let writing = compose.delivery == Delivery::Writing;
-        let mut y = top + gap;
-        if let Some((title, note)) = &planned.thanks {
-            let icon = (RESULT_ICON * s).round();
-            let text_h = title.height + note.height;
-            let block = icon.max(text_h);
-            self.mark(sheet, true, Vector2::new(pad, y + ((block - icon) / 2.0).round()), icon)?;
-            let left = pad + icon + (RESULT_GAP * s).round();
-            let text_top = y + ((block - text_h) / 2.0).round();
-            self.put(sheet, title, left, text_top)?;
-            self.put(sheet, note, left, text_top + title.height)?;
-            return Ok(y + block + gap);
-        }
-
-        let inset = Vector2::new((FIELD_PAD.X * s).round(), (FIELD_PAD.Y * s).round());
-        let (at, caret_h) = planned.caret;
-        let size = Vector2::new(width - pad * 2.0, planned.text.height.max(caret_h * FIELD_LINES).ceil() + inset.Y * 2.0);
-        let holder = self.comp.CreateContainerVisual()?;
-        holder.SetOffset(Vector3::new(pad, y, 0.0))?;
-        holder.SetSize(size)?;
-        sheet.Children()?.InsertAtTop(&holder)?;
-        let radius = (FIELD_RADIUS * s).round();
-        let edge = self.well(&holder, size, radius)?;
-        self.put(&holder, &planned.text, inset.X, inset.Y)?;
-        let caret = self.comp.CreateSpriteVisual()?;
-        caret.SetBrush(&self.comp.CreateColorBrushWithColor(color(p.ink))?)?;
-        caret.SetSize(Vector2::new((CARET * s).round().max(1.0), caret_h.round()))?;
-        caret.SetOffset(Vector3::new((inset.X + at.X).round(), (inset.Y + at.Y).round(), 0.0))?;
-        caret.SetOpacity(0.0)?;
-        holder.Children()?.InsertAtTop(&caret)?;
-        match writing {
-            true => {
-                spots.push(Spot { left: pad, top: y, width: size.X, height: size.Y, radius, hit: Some(Hit::Field(compose.key.clone())) });
-                *field = Some(Field { key: compose.key.clone(), edge, caret });
-            }
-            false => {
-                holder.SetOpacity(SENDING_DIM)?;
-                let dim = self.comp.CreateScalarKeyFrameAnimation()?;
-                dim.InsertKeyFrame(0.0, 1.0)?;
-                dim.InsertKeyFrameWithEasingFunction(1.0, SENDING_DIM, &self.motion.ease)?;
-                dim.SetDuration(ms(DIM_MS))?;
-                holder.StartAnimation(h!("Opacity"), &dim)?;
-                self.sweep(sheet, Vector2::new(pad + radius, y + size.Y - (SWEEP_H * s).round() * 2.0), size.X - radius * 2.0)?;
-            }
-        }
-        y += size.Y + (SPACE * s).round();
-
-        let row = (CHECK_ROW * s).round();
-        let inset_x = (INSET * s).round();
-        for (check, line) in compose.checks.iter().zip(&planned.checks) {
-            let box_size = (CHECK_BOX * s).round();
-            self.tick_box(sheet, Vector2::new(pad, y + ((row - box_size) / 2.0).round()), box_size, check.on)?;
-            self.put(sheet, line, pad + box_size + (TEXT_GAP * s).round(), y + ((row - line.height) / 2.0).round())?;
-            if writing {
-                spots.push(Spot {
-                    left: inset_x,
-                    top: y,
-                    width: width - inset_x * 2.0,
-                    height: row,
-                    radius: (ROW_RADIUS * s).round(),
-                    hit: Some(Hit::Press(check.key.clone())),
-                });
-            }
-            y += row;
-        }
-
-        y += (SPACE * s).round();
-        let height = (BUTTON_H * s).round();
-        let w = (planned.button.width + (BUTTON_PAD * s).round() * 2.0).ceil();
-        let x = width - pad - w;
-        let row_h = height.max(planned.note.as_ref().map_or(0.0, |note| note.height));
-        let (visual, brush) = self.plate(
-            sheet,
-            Vector2::new(x, y + ((row_h - height) / 2.0).round()),
-            Vector2::new(w, height),
-            height / 2.0,
-            fill(p.light, writing, false),
-            (!writing).then_some(p.hair),
-        )?;
-        self.put(
-            &visual.cast()?,
-            &planned.button,
-            ((w - planned.button.width) / 2.0).round(),
-            ((height - planned.button.height) / 2.0).round(),
-        )?;
-        if writing {
-            let hit = Hit::Submit(compose.key.clone());
-            buttons.push(Button {
-                left: x,
-                top: y,
-                width: w,
-                height,
-                hit,
-                primary: true,
-                on: false,
-                held: false,
-                brush,
-                visual,
-                springing: None,
-            });
-        }
-        if let Some(note) = &planned.note {
-            self.put(sheet, note, pad, y + ((row_h - note.height) / 2.0).round())?;
-        }
-        Ok(y + row_h)
-    }
-
-    fn well(&self, holder: &ContainerVisual, size: Vector2, radius: f32) -> Result<CompositionColorBrush> {
-        let hair = self.scale.max(1.0).round();
-        let shape = self.comp.CreateRoundedRectangleGeometry()?;
-        shape.SetSize(size)?;
-        shape.SetCornerRadius(Vector2::new(radius, radius))?;
-        let fill = self.comp.CreateSpriteShapeWithGeometry(&shape)?;
-        fill.SetFillBrush(&self.comp.CreateColorBrushWithColor(self.palette.well)?)?;
-        let line = self.comp.CreateRoundedRectangleGeometry()?;
-        line.SetOffset(Vector2::new(hair / 2.0, hair / 2.0))?;
-        line.SetSize(Vector2::new(size.X - hair, size.Y - hair))?;
-        line.SetCornerRadius(Vector2::new(radius - hair / 2.0, radius - hair / 2.0))?;
-        let edge = self.comp.CreateColorBrushWithColor(self.palette.well_edge)?;
-        let stroke = self.comp.CreateSpriteShapeWithGeometry(&line)?;
-        stroke.SetStrokeBrush(&edge)?;
-        stroke.SetStrokeThickness(hair)?;
-        let v = self.comp.CreateShapeVisual()?;
-        v.SetSize(size)?;
-        v.Shapes()?.Append(&fill)?;
-        v.Shapes()?.Append(&stroke)?;
-        holder.Children()?.InsertAtTop(&v)?;
-        Ok(edge)
-    }
-
-    fn tick_box(&self, sheet: &ContainerVisual, at: Vector2, size: f32, on: bool) -> Result<()> {
-        let p = self.palette;
-        let radius = (CHECK_RADIUS * self.scale).round();
-        let (tone, edge) = match on {
-            true => (color(p.ink), None),
-            false => (p.well, Some(p.well_edge)),
-        };
-        let (visual, _) = self.plate(sheet, at, Vector2::new(size, size), radius, tone, edge)?;
-        if !on {
-            return Ok(());
-        }
-        let k = size / CHECK_BOX;
-        let brush = self.comp.CreateColorBrushWithColor(color(p.primary_ink))?;
-        for [from, to] in TICK {
-            let line = self.comp.CreateLineGeometry()?;
-            line.SetStart(Vector2::new(from.0 * k, from.1 * k))?;
-            line.SetEnd(Vector2::new(to.0 * k, to.1 * k))?;
-            let stroke = self.comp.CreateSpriteShapeWithGeometry(&line)?;
-            stroke.SetStrokeBrush(&brush)?;
-            stroke.SetStrokeThickness(1.8 * k)?;
-            stroke.SetStrokeStartCap(CompositionStrokeCap::Round)?;
-            stroke.SetStrokeEndCap(CompositionStrokeCap::Round)?;
-            visual.Shapes()?.Append(&stroke)?;
-        }
-        Ok(())
-    }
-
-    fn sweep(&self, sheet: &ContainerVisual, at: Vector2, length: f32) -> Result<()> {
-        let thick = (SWEEP_H * self.scale).round().max(1.0);
-        let lane = self.comp.CreateContainerVisual()?;
-        lane.SetOffset(Vector3::new(at.X, at.Y, 0.0))?;
-        lane.SetSize(Vector2::new(length, thick))?;
-        lane.SetClip(&self.comp.CreateInsetClip()?)?;
-        sheet.Children()?.InsertAtTop(&lane)?;
-        let span = (length * SWEEP).round();
-        let ink = self.palette.ink;
-        let bar = self.comp.CreateSpriteVisual()?;
-        bar.SetBrush(&self.comp.CreateColorBrushWithColor(color(Rgba(ink.0, ink.1, ink.2, 0.7)))?)?;
-        bar.SetSize(Vector2::new(span, thick))?;
-        bar.SetOffset(Vector3::new(((length - span) / 2.0).round(), 0.0, 0.0))?;
-        lane.Children()?.InsertAtTop(&bar)?;
-        let run = self.comp.CreateScalarKeyFrameAnimation()?;
-        run.InsertKeyFrame(0.0, -span)?;
-        run.InsertKeyFrameWithEasingFunction(1.0, length, &self.motion.ease)?;
-        run.SetDuration(ms(SWEEP_MS))?;
-        run.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
-        bar.StartAnimation(h!("Offset.X"), &run)
-    }
-
     fn put(&self, sheet: &ContainerVisual, line: &draw::Line, x: f32, y: f32) -> Result<()> {
         self.sprite(sheet, line, x, y).map(|_| ())
     }
@@ -5191,17 +4828,6 @@ impl Card {
         beat.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
         target.StartAnimation(h!("Opacity"), &beat)
     }
-}
-
-fn compose_of(content: Option<&Content>) -> Option<&Compose> {
-    content?.sections.iter().find_map(|section| match section {
-        Section::Compose(compose) => Some(compose.as_ref()),
-        _ => None,
-    })
-}
-
-fn delivered(content: Option<&Content>) -> bool {
-    compose_of(content).is_some_and(|compose| compose.delivery == Delivery::Sent)
 }
 
 fn fill(light: bool, primary: bool, hot: bool) -> Color {

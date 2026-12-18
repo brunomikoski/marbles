@@ -1,37 +1,22 @@
 use std::time::Instant;
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use windows::core::Result;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PostMessageW, WM_CLOSE};
 
 use crate::card::Hit;
-use crate::draft::{Edit, Stroke};
 use crate::group::Lane;
-use crate::machine;
 use crate::menu::Answer;
 use crate::spot::{Seat, Spot};
 use crate::status::{CalloutState, CheckState, Item, Part, Section, SeriesStyle, Status};
-use crate::update;
 use crate::{App, CLOSE_MS};
 
 impl App {
-    pub(crate) fn control(&mut self, path: &str, body: &[u8]) -> Result<bool> {
+    pub(crate) fn control(&mut self, path: &str, _: &[u8]) -> Result<bool> {
         let (command, query) = path.split_once('?').unwrap_or((path, ""));
         match command {
             "state" => {}
-            "type" => {
-                if self.focus_field(false)? {
-                    self.stroke(Stroke::Edit(Edit::Type(String::from_utf8_lossy(body).into_owned())))?;
-                }
-            }
-            "key" => {
-                let stroke = param(query, "name").and_then(|name| Stroke::named(&name));
-                if let Some(stroke) = stroke.filter(|_| self.card.field_key().is_some()) {
-                    self.focus_field(false)?;
-                    self.stroke(stroke)?;
-                }
-            }
             "card/close" => self.close_card()?,
             "hello" => {
                 if self.lanes.get(self.focus).is_some() {
@@ -274,8 +259,6 @@ impl App {
                 "result": self.outcome.as_ref().map(|outcome| outcome.title.clone()),
                 "page": content.pager.as_ref().map(|pager| json!({ "title": pager.title, "detail": pager.detail, "back": pager.back, "forward": pager.forward })),
                 "notice": content.noted.as_ref().map(|noted| json!({ "key": noted.key, "chip": noted.chip, "text": noted.text, "join": noted.join })),
-                "typing": self.card.typing(),
-                "sending": self.card.sending(),
                 "painted": self.card.painted().map(|(key, text)| (key.to_string(), json!(text))).collect::<serde_json::Map<_, _>>(),
             },
             "menu": self.popup.describe(),
@@ -284,32 +267,6 @@ impl App {
             "items": items,
             "sections": sections,
             "queue": self.asking,
-        })
-    }
-
-    pub(crate) fn setup(&self) -> Value {
-        let marbles: Map<String, Value> = self
-            .sources
-            .iter()
-            .map(|source| (source.id().to_string(), plain(&source.settings())))
-            .filter(|(_, values)| !values.is_null())
-            .collect();
-        json!({
-            "version": update::VERSION,
-            "channel": update::channel(),
-            "pc": machine::describe(),
-            "bars": self.bars(),
-            "lanes": self.plan(),
-            "visible": self.lanes.iter().map(|lane| lane.ids.clone()).collect::<Vec<_>>(),
-            "islands": self.islands(false),
-            "pinned": self.pinned,
-            "sources": self.sources.iter().map(|s| s.id()).collect::<Vec<_>>(),
-            "packages": self.packages,
-            "settings": marbles,
-            "running": self.presence.names(),
-            "detected": self.detected,
-            "paused": self.paused,
-            "auto_detect": self.auto_detect,
         })
     }
 
@@ -363,20 +320,6 @@ impl App {
             })
             .collect()
     }
-}
-
-fn plain(values: &Value) -> Value {
-    let Some(values) = values.as_object() else {
-        return Value::Null;
-    };
-    let kept: Map<String, Value> = values
-        .iter()
-        .map(|(key, value)| match value {
-            Value::Bool(_) | Value::Number(_) => (key.clone(), value.clone()),
-            _ => (key.clone(), json!("set")),
-        })
-        .collect();
-    Value::Object(kept)
 }
 
 fn rect(r: RECT) -> Value {
@@ -550,13 +493,6 @@ fn section(s: &Section) -> Value {
         Section::Switches(switches) => json!({
             "switches": switches.iter().map(|s| json!({ "key": s.key, "label": s.label, "on": s.on })).collect::<Vec<_>>()
         }),
-        Section::Compose(c) => json!({
-            "compose": {
-                "key": c.key, "text": c.draft.text, "caret": c.draft.caret, "hint": c.hint,
-                "checks": c.checks.iter().map(|k| json!({ "key": k.key, "label": k.label, "on": k.on })).collect::<Vec<_>>(),
-                "note": c.note, "warn": c.warn, "button": c.button, "delivery": format!("{:?}", c.delivery).to_lowercase(),
-            }
-        }),
         Section::Player(p) => {
             let now = std::time::Instant::now();
             json!({
@@ -596,12 +532,5 @@ mod tests {
         assert!(!squeezed(Some(Seat { along: 0.0, length: 320.0 }), 320.0));
         assert!(!squeezed(Some(Seat { along: 0.0, length: 50.0 }), 50.0), "a glyph alone is round by nature");
         assert!(!squeezed(None, 320.0));
-    }
-
-    #[test]
-    fn a_setup_keeps_switches_and_numbers_but_never_typed_text() {
-        let values = json!({ "show_limits": false, "every": 10, "links": ["https://calendar.example/private.ics"], "name": "Ana" });
-        assert_eq!(plain(&values), json!({ "show_limits": false, "every": 10, "links": "set", "name": "set" }));
-        assert_eq!(plain(&Value::Null), Value::Null);
     }
 }

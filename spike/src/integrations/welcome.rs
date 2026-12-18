@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant};
 
-use crate::account;
 use crate::draw::Rgba;
 use crate::inbox::Reply;
 use crate::status::{Action, Glyph, Integration, Item, Part, Section, Status, Tone, LINGER};
@@ -103,7 +102,7 @@ impl Integration for Welcome {
                 self.copied = true;
                 Action::Copy(self.prompt.clone(), Box::new(Action::None))
             }
-            GUIDE => Action::Open(format!("{}/guide#claude", account::API)),
+            GUIDE => Action::Open(format!("{}/guide#claude", crate::SITE)),
             _ => Action::None,
         }
     }
@@ -159,7 +158,7 @@ mod tests {
     #[test]
     fn more_ideas_opens_the_guide_s_ask_your_ai_section() {
         let mut welcome = Welcome::new(&[], CLI);
-        assert_eq!(welcome.open(GUIDE, Instant::now()), Action::Open(format!("{}/guide#claude", account::API)));
+        assert_eq!(welcome.open(GUIDE, Instant::now()), Action::Open(format!("{}/guide#claude", crate::SITE)));
     }
 
     #[test]

@@ -55,7 +55,7 @@ jobs:
           GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
         run: |
           if [ -z "$GOOGLE_DESKTOP_CLIENT_SECRET" ]; then
-            echo "::error::Add the GOOGLE_DESKTOP_CLIENT_SECRET repository secret, or the release cannot sign in."
+            echo "::error::Add the GOOGLE_DESKTOP_CLIENT_SECRET repository secret, or the release cannot connect Google Calendar."
             exit 1
           fi
           cargo fmt --check
@@ -96,22 +96,3 @@ jobs:
         run: |
           vpk upload github --repoUrl "https://github.com/$RELEASES_REPO" --token "$GH_TOKEN" --publish --tag "v$VERSION" --releaseName "Marbles $VERSION" --targetCommitish main
           gh release edit "v$VERSION" --repo "$RELEASES_REPO" --notes-file notes.md
-
-      - name: Email testers who haven't used Marbles lately
-        if: github.ref_type == 'tag'
-        continue-on-error: true
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
-        run: |
-          if (-not $env:RELEASE_KEY) {
-            Write-Host '::notice::No RELEASE_KEY secret, so no release emails went out.'
-            exit 0
-          }
-          $body = @{ version = $env:VERSION; notes = (Get-Content notes.md -Raw) } | ConvertTo-Json -Compress
-          $answer = Invoke-RestMethod -Method Post -Uri 'https://marbles.bar/v1/release' -Headers @{ Authorization = "Bearer $env:RELEASE_KEY" } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
-          Write-Host "Emailed $($answer.sent.Count) testers; $($answer.failed.Count) not sent."
-          foreach ($failure in $answer.failed) {
-            Write-Host "::warning::A release email was not sent: $($failure.error)"
-          }

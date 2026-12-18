@@ -54,21 +54,6 @@ fn read(value: &Value, least: usize) -> Vec<Vec<String>> {
         .collect()
 }
 
-pub fn offered(saved: &Value) -> Vec<String> {
-    saved[DOCK]["offered"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
-}
-
-pub fn offer(lanes: &mut Vec<Vec<String>>, offered: &mut Vec<String>, id: &str) -> bool {
-    if offered.iter().any(|done| done == id) {
-        return false;
-    }
-    offered.push(id.to_string());
-    if of(lanes, id).is_none() {
-        lanes.push(vec![id.to_string()]);
-    }
-    true
-}
-
 pub fn pinned(saved: &Value) -> Vec<String> {
     saved[DOCK]["pinned"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
@@ -232,13 +217,6 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
         Section::Player(mut player) => {
             player.owner = id.to_string();
             Section::Player(player)
-        }
-        Section::Compose(mut compose) => {
-            compose.key = own(&compose.key);
-            for check in &mut compose.checks {
-                check.key = own(&check.key);
-            }
-            Section::Compose(compose)
         }
         Section::Sample(mut sample) => {
             sample.sections = sample.sections.into_iter().map(|s| tidy(s, id, queue, merged)).collect();
@@ -648,9 +626,6 @@ impl App {
     }
 
     pub(crate) fn keep(&self) {
-        if self.gated {
-            return;
-        }
         let mut all = match settings::load() {
             Value::Object(saved) => saved,
             _ => Map::new(),
@@ -666,7 +641,6 @@ impl App {
             "spots": spot::store(&self.spots),
             "pinned": self.pinned,
             "auto_detect": self.auto_detect,
-            "offered": self.offered,
             "refresh": self.refreshers.store(),
         });
         all.insert(DOCK.to_string(), dock);
@@ -684,21 +658,6 @@ mod tests {
 
     fn lanes(list: &[&[&str]]) -> Vec<Vec<String>> {
         list.iter().map(|lane| lane.iter().map(|id| id.to_string()).collect()).collect()
-    }
-
-    #[test]
-    fn a_marble_offered_by_default_joins_the_tray_end_once_and_stays_off_once_removed() {
-        let mut plan = lanes(&[&["claude"]]);
-        let mut done = Vec::new();
-        assert!(offer(&mut plan, &mut done, "feedback"));
-        assert_eq!(ids(&plan), [vec!["claude"], vec!["feedback"]], "last in the row sits nearest the tray");
-        remove(&mut plan, "feedback");
-        assert!(!offer(&mut plan, &mut done, "feedback"), "a marble the user took off stays off");
-        assert_eq!(ids(&plan), [vec!["claude"]]);
-        let mut merged = lanes(&[&["claude", "feedback"]]);
-        assert!(offer(&mut merged, &mut Vec::new(), "feedback"));
-        assert_eq!(ids(&merged), [vec!["claude", "feedback"]], "already on the dock: nothing added");
-        assert_eq!(offered(&json!({ "dock": { "offered": ["feedback"] } })), ["feedback"]);
     }
 
     #[test]

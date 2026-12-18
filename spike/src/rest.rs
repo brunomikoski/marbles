@@ -360,9 +360,6 @@ impl App {
 
     fn wake_up(&mut self) -> Result<()> {
         self.check_top(TOP_RISE_MS);
-        if std::mem::take(&mut self.pass_due) {
-            self.renew_pass()?;
-        }
         self.resume_updates()?;
         self.refresh()
     }

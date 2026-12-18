@@ -258,7 +258,7 @@ fn highlights(notes: &[Note]) -> Option<Vec<Note>> {
 }
 
 fn changelog(version: &str) -> String {
-    format!("{}/changelog#{version}", crate::account::API)
+    format!("{}/changelog#{version}", crate::SITE)
 }
 
 fn shown(notes: Vec<Note>, limit: usize) -> Vec<Note> {

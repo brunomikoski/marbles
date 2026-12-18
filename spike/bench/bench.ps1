@@ -4,7 +4,7 @@ param(
     [int]$Warmup = 20,
     [int]$Window = 60,
     [string[]]$Parts = @('alone', 'economy', 'busy', 'real'),
-    [string[]]$Marbles = @('clocks', 'calendar', 'weather', 'markets', 'media', 'claude', 'codex', 'antigravity', 'feedback'),
+    [string[]]$Marbles = @('clocks', 'calendar', 'weather', 'markets', 'media', 'claude', 'codex', 'antigravity'),
     [string]$Out
 )
 
@@ -45,7 +45,7 @@ function Wait-State([scriptblock]$Test, [string]$What, [int]$Seconds = 15) {
 function Start-Dock([string[]]$Lanes) {
     Remove-Item (Join-Path $dir "marbles.$Port.state.json"), (Join-Path $dir "marbles.$Port.version") -ErrorAction SilentlyContinue
     $json = ($Lanes | ForEach-Object { '[' + (($_ -split ',' | ForEach-Object { '"' + $_ + '"' }) -join ',') + ']' }) -join ','
-    $settings = '{"dock":{"lanes":[' + $json + '],"auto_detect":false,"offered":["feedback"]}}'
+    $settings = '{"dock":{"lanes":[' + $json + '],"auto_detect":false}}'
     Set-Content (Join-Path $dir "marbles.$Port.settings.json") $settings -Encoding utf8NoBOM
     $appData = Join-Path $dir "marbles.$Port.appdata"
     New-Item -ItemType Directory -Force (Join-Path $appData 'Claude\claude-code-sessions\account\org') | Out-Null

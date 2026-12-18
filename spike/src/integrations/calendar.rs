@@ -34,6 +34,9 @@ const HELP: &str = "https://support.google.com/calendar/answer/37648";
 const GOOGLE_WEB: &str = "https://calendar.google.com/calendar/r";
 const CONNECT: &str = "connect";
 const ADD: &str = "add-google";
+const LINKED: &str = "linked";
+const NO_GOOGLE: &str =
+    "This copy of Marbles was built without Google Calendar. Copy your calendar's iCal link, then pick Paste link under the gear";
 const REMOVE: &str = "remove-";
 const PICK: &str = "google-";
 const LIST: &str = "https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&fields=items(id,summary,summaryOverride,primary,selected)";
@@ -207,7 +210,7 @@ impl Google {
 
 pub struct Calendar {
     feeds: Vec<Feed>,
-    signed: bool,
+    connectable: bool,
     google: Vec<Google>,
     lead: i64,
     near: Vec<Event>,
@@ -256,7 +259,7 @@ impl Calendar {
     pub fn new() -> Self {
         Self {
             feeds: Vec::new(),
-            signed: false,
+            connectable: false,
             google: Vec::new(),
             lead: LEAD,
             near: Vec::new(),
@@ -268,14 +271,28 @@ impl Calendar {
         }
     }
 
-    pub fn google(mut self, accounts: Option<Vec<(String, String)>>) -> Self {
-        self.signed = accounts.is_some();
-        self.google = accounts.unwrap_or_default().into_iter().map(|(id, email)| Google::new(id, email)).collect();
+    pub const ID: &'static str = "calendar";
+
+    pub fn google(mut self, accounts: Vec<(String, String)>, connectable: bool) -> Self {
+        self.connectable = connectable;
+        self.link(accounts);
         self
     }
 
+    fn link(&mut self, accounts: Vec<(String, String)>) {
+        let mut kept = std::mem::take(&mut self.google);
+        for (id, email) in accounts {
+            let google = match kept.iter().position(|google| google.id == id) {
+                Some(at) => kept.remove(at),
+                None => Google::new(id, email),
+            };
+            self.google.push(google);
+        }
+        *self.cached_fetches.borrow_mut() = None;
+    }
+
     fn offer(&self) -> bool {
-        self.signed && self.google.is_empty() && self.feeds.is_empty()
+        self.connectable && self.google.is_empty() && self.feeds.is_empty()
     }
 
     fn ready(&self) -> bool {
@@ -662,6 +679,9 @@ impl Calendar {
             let how = "Tick both calendar boxes; Marbles only reads them.";
             return vec![row(CONNECT, "Connect calendar", "with Google", Some(how.into())), ical()];
         }
+        if self.empty() && !self.connectable {
+            return vec![row("help", "Add your calendar", "click for help", Some(NO_GOOGLE.into()))];
+        }
         if self.empty() {
             return vec![ical()];
         }
@@ -792,7 +812,7 @@ impl Calendar {
 
 impl Integration for Calendar {
     fn id(&self) -> &str {
-        "calendar"
+        Self::ID
     }
 
     fn title(&self) -> &str {
@@ -803,8 +823,13 @@ impl Integration for Calendar {
         "Your day, and a heads-up before each meeting"
     }
 
-    fn receive(&mut self, _: &str, _: &[u8], reply: Reply, _: Instant) {
-        reply.send(json!({ "error": "set the calendar links with settings/calendar" }).to_string());
+    fn receive(&mut self, path: &str, _: &[u8], reply: Reply, _: Instant) {
+        if path != LINKED {
+            reply.send(json!({ "error": "set the calendar links with settings/calendar" }).to_string());
+            return;
+        }
+        reply.send("{}".into());
+        self.link(crate::google::accounts());
     }
 
     fn items(&self, _: Instant) -> Vec<Item> {
@@ -973,15 +998,15 @@ impl Integration for Calendar {
 
     fn commands(&self) -> Vec<Command> {
         let mut commands = Vec::new();
-        if self.signed {
+        if self.connectable {
             let add = match self.google.is_empty() {
                 true => "Connect Google Calendar",
                 false => "Add another Google account",
             };
             commands.push(Command { key: ADD.into(), label: add.into() });
-            for google in &self.google {
-                commands.push(Command { key: format!("{REMOVE}{}", google.id), label: format!("Disconnect {}", google.name()) });
-            }
+        }
+        for google in &self.google {
+            commands.push(Command { key: format!("{REMOVE}{}", google.id), label: format!("Disconnect {}", google.name()) });
         }
         commands.push(Command { key: "help".into(), label: "How to get your calendar link".into() });
         commands
@@ -991,7 +1016,7 @@ impl Integration for Calendar {
         if key == "help" {
             return Action::Open(HELP.into());
         }
-        if key == ADD && self.signed {
+        if key == ADD && self.connectable {
             return Action::Connect;
         }
         let Some(id) = key.strip_prefix(REMOVE) else {
@@ -1705,7 +1730,7 @@ mod tests {
     const WORK: &str = r#"{"items":[{"id":"ana@work.example","summary":"ana@work.example","primary":true},{"id":"pt.brazilian#holiday@group.v.calendar.google.com","summary":"Holidays","selected":true},{"id":"sprint@group.calendar.google.com","summary":"Sprint"}]}"#;
 
     fn accounts(ids: &[(&str, &str)]) -> Calendar {
-        let mut calendar = Calendar::new().google(Some(ids.iter().map(|(id, email)| (id.to_string(), email.to_string())).collect()));
+        let mut calendar = Calendar::new().google(ids.iter().map(|(id, email)| (id.to_string(), email.to_string())).collect(), true);
         calendar.hour24 = true;
         calendar
     }
@@ -1832,7 +1857,11 @@ mod tests {
         let mut none = accounts(&[]);
         assert_eq!(labels(&none), ["Connect Google Calendar", "How to get your calendar link"]);
         assert_eq!(none.command(ADD, Instant::now()), Action::Connect);
-        assert_eq!(labels(&Calendar::new()), ["How to get your calendar link"], "not signed in, there is no Google to connect");
+        assert_eq!(
+            labels(&Calendar::new()),
+            ["How to get your calendar link"],
+            "a build without the Google key offers no Google to connect"
+        );
         assert_eq!(Calendar::new().command(ADD, Instant::now()), Action::None);
         let mut two = accounts(&[("a", ""), ("b", "ana@work.example")]);
         two.take_list("a", Some(LISTED), now);
@@ -1862,7 +1891,7 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_in_google_calendar_fills_the_card() {
+    fn a_connected_google_calendar_fills_the_card() {
         let now = noon();
         let start = now + 30 * MINUTE;
         let event = format!(
@@ -1901,16 +1930,33 @@ mod tests {
     }
 
     #[test]
-    fn signed_in_without_calendar_access_offers_google_or_an_ical_link() {
+    fn with_nothing_linked_the_calendar_offers_google_or_an_ical_link() {
         let now = noon();
-        let mut calendar = Calendar::new().google(Some(Vec::new()));
+        let mut calendar = Calendar::new().google(Vec::new(), true);
         assert_eq!(calendar.status(now).conform().summary(), "Calm [Connect calendar]");
         let keys: Vec<String> = calendar.rows(now).into_iter().map(|row| row.key).collect();
         assert_eq!(keys, [CONNECT, "help"]);
         assert_eq!(calendar.open(CONNECT, Instant::now()), Action::Connect);
         assert!(calendar.fetches().is_empty());
-        let plain = Calendar::new().google(None);
-        assert_eq!(plain.rows(now)[0].key, "help");
+        let keyless = Calendar::new().google(Vec::new(), false);
+        assert_eq!(keyless.status(now).conform().summary(), "Calm [Add your calendar]");
+        let rows = keyless.rows(now);
+        assert_eq!(rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>(), ["help"], "no Google to offer, only the iCal link");
+        assert!(rows[0].activity.as_deref().is_some_and(|how| how.contains("without Google Calendar") && how.contains("iCal")));
+    }
+
+    #[test]
+    fn a_google_account_connected_while_the_dock_runs_joins_and_keeps_the_others() {
+        let now = noon();
+        let mut calendar = accounts(&[("a", "")]);
+        calendar.take_list("a", Some(LISTED), now);
+        calendar.link(vec![("a".into(), "".into()), ("b".into(), "ana@work.example".into())]);
+        assert_eq!(calendar.google.iter().map(|google| google.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert!(calendar.google[0].listed.is_some(), "the account already there keeps its calendars");
+        assert!(
+            calendar.fetches().iter().any(|fetch| fetch.url == calendar.google[1].list_url()),
+            "the new one is asked for its calendars"
+        );
     }
 
     #[test]

@@ -196,7 +196,6 @@ pub struct SheetData {
     pub catalog: Vec<CatalogView>,
     pub paused: bool,
     pub login: Option<bool>,
-    pub account_email: Option<String>,
     pub version: &'static str,
 }
 
@@ -2317,14 +2316,7 @@ impl SettingsSheet {
         y += 12.0;
 
         let help_top = y;
-        let mut help_rows = Vec::new();
-        if data.account_email.is_some() {
-            help_rows.push(("feedback", "Send feedback".to_string()));
-        }
-        help_rows.push(("guide", "How Marbles works".to_string()));
-        if let Some(email) = &data.account_email {
-            help_rows.push(("signout", format!("Sign out ({email})")));
-        }
+        let help_rows = [("feedback", "Send feedback".to_string()), ("guide", "How Marbles works".to_string())];
         for (idx, (id, label)) in help_rows.iter().enumerate() {
             if idx > 0 {
                 self.rule(body, PAD + inset, y, inner_w - inset * 2.0)?;

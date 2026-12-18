@@ -445,7 +445,7 @@ function Fill-Taskbar([string]$name) {
 Wait-Taskbar
 New-Item -ItemType Directory -Force $run, $env:APPDATA | Out-Null
 Copy-Item C:\spike\Marbles.exe, C:\spike\marbles-cli.exe $run -Force
-Set-Content (Join-Path $run "marbles.$port.settings.json") '{"dock":{"lanes":[["clocks"]],"offered":["feedback"],"auto_detect":false}}'
+Set-Content (Join-Path $run "marbles.$port.settings.json") '{"dock":{"lanes":[["clocks"]],"auto_detect":false}}'
 $dock = Start-Process (Join-Path $run 'Marbles.exe') -PassThru
 Test-Dock 'started' 20
 

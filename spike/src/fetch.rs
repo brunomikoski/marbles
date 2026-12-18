@@ -309,11 +309,11 @@ fn authorized(url: &str) -> Result<String, String> {
         return ok(call("GET", url, &[], b"")?);
     }
     let (url, account) = url.split_once('#').ok_or("no Google account named")?;
-    let token = crate::account::bearer(account).ok_or("not signed in to Google")?;
+    let token = crate::google::bearer(account).ok_or("this Google account is not connected")?;
     let bearer = format!("Bearer {token}");
     let reply = call("GET", url, &[("Authorization", &bearer)], b"")?;
     if reply.0 == 401 {
-        crate::account::expire(account);
+        crate::google::expire(account);
     }
     ok(reply)
 }

@@ -8,7 +8,6 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, PostMessageW, WM_CLOSE};
 
 use crate::catalog::{self, CatalogEntry};
-use crate::integrations::feedback::Feedback;
 use crate::integrations::news::News;
 use crate::popup::Key;
 use crate::settings::{Choice, Field, Kind};
@@ -169,14 +168,8 @@ impl App {
             entries.push(Entry::command("pause".into(), "Pause alerts", self.paused));
             entries.push(Entry::Separator);
             entries.push(Entry::command("news".into(), "What's new", false));
-            let account = crate::account::load().filter(|_| !self.gated);
-            if account.is_some() {
-                entries.push(Entry::command("feedback".into(), "Send feedback", false));
-            }
+            entries.push(Entry::command("feedback".into(), "Send feedback", false));
             entries.push(Entry::command("guide".into(), "How Marbles works", false));
-            if let Some(account) = account {
-                entries.push(Entry::command("signout".into(), format!("Sign out ({})", account.email), false));
-            }
             entries.push(Entry::Separator);
             entries.push(Entry::command("quit".into(), "Quit Marbles", false));
             return entries;
@@ -237,7 +230,7 @@ impl App {
                 Ok(())
             }
             ["guide"] => {
-                crate::account::open_browser(&format!("{}/guide", crate::account::API));
+                perform(self.hwnd, &crate::status::Action::Open(format!("{}/guide", crate::SITE)));
                 Ok(())
             }
             ["login"] => {
@@ -246,15 +239,11 @@ impl App {
                 crate::login::set(on)
             }
             ["feedback"] => {
-                self.feedback()?;
+                perform(self.hwnd, &crate::status::Action::Open(format!("{}/issues/new/choose", crate::REPO)));
                 Ok(())
             }
             ["news"] => {
                 self.whats_new()?;
-                Ok(())
-            }
-            ["signout"] => {
-                self.sign_out();
                 Ok(())
             }
             ["quit"] => {
@@ -492,13 +481,11 @@ impl App {
                 CatalogView { entry, glyph }
             })
             .collect();
-        let account_email = crate::account::load().filter(|_| !self.gated).map(|a| a.email);
         SheetData {
             island,
             catalog,
             paused: self.paused,
             login: crate::login::available().then(crate::login::on),
-            account_email,
             version: crate::update::VERSION,
         }
     }
@@ -600,23 +587,6 @@ impl App {
             self.refresh()?;
         }
         Ok((detected, added))
-    }
-
-    fn feedback(&mut self) -> Result<()> {
-        if self.lane_of(Feedback::ID).is_none() {
-            if let Err(reason) = self.show(Feedback::ID)? {
-                note!("feedback marble not shown: {reason}");
-                return Ok(());
-            }
-        }
-        self.refresh()?;
-        let Some(lane) = self.lane_of(Feedback::ID) else {
-            return Ok(());
-        };
-        self.point(lane);
-        self.open_card()?;
-        self.focus_field(true)?;
-        Ok(())
     }
 
     fn whats_new(&mut self) -> Result<()> {
@@ -781,12 +751,7 @@ pub fn cursor() -> POINT {
 }
 
 fn hands_off(id: &str) -> bool {
-    id == "log"
-        || id == "guide"
-        || id == "feedback"
-        || id == "news"
-        || id == "signout"
-        || (id.starts_with("do:") && id != "do:weather:refresh")
+    id == "log" || id == "guide" || id == "feedback" || id == "news" || (id.starts_with("do:") && id != "do:weather:refresh")
 }
 
 pub fn copy(hwnd: HWND, text: &str) -> bool {

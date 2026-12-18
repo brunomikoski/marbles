@@ -123,17 +123,17 @@ fn state_file() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.state.json"))
 }
 
-fn account_file() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.account"))
+fn beside(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.{name}"))
 }
 
 impl Dock {
     fn start() -> Self {
-        Self::launch(true, None, false, None, None, None, false)
+        Self::launch(true, None, None, None, None, false, false)
     }
 
     fn legacy() -> Self {
-        Self::launch(true, None, false, None, None, Some("none"), false)
+        Self::launch(true, None, None, None, Some("none"), false, false)
     }
 
     fn again(mut self) -> Self {
@@ -144,52 +144,55 @@ impl Dock {
     }
 
     fn updated(from: &str) -> Self {
-        Self::launch(true, Some(from), false, None, None, None, false)
-    }
-
-    fn signed_out() -> Self {
-        Self::launch(true, None, true, None, None, None, false)
+        Self::launch(true, Some(from), None, None, None, false, false)
     }
 
     fn laid_out(dock: Value) -> Self {
-        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None, None, false)
+        Self::launch(true, None, Some(&json!({ "dock": dock })), None, None, false, false)
     }
 
     fn legacy_laid_out(dock: Value) -> Self {
-        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None, Some("none"), false)
+        Self::launch(true, None, Some(&json!({ "dock": dock })), None, Some("none"), false, false)
     }
 
     fn with_desktop(dock: Value) -> Self {
-        Self::launch(true, None, false, Some(&json!({ "dock": dock })), None, None, true)
+        Self::launch(true, None, Some(&json!({ "dock": dock })), None, None, true, false)
     }
 
     fn with_claude(dock: Value, claude: &std::path::Path) -> Self {
-        Self::launch(true, None, false, Some(&json!({ "dock": dock })), Some(claude), None, false)
+        Self::launch(true, None, Some(&json!({ "dock": dock })), Some(claude), None, false, false)
+    }
+
+    fn crashed(dock: Value) -> Self {
+        Self::launch(true, None, Some(&json!({ "dock": dock })), None, None, false, true)
     }
 
     fn launch(
         clean: bool,
         from: Option<&str>,
-        gate: bool,
         settings: Option<&Value>,
         claude: Option<&std::path::Path>,
         phases: Option<&str>,
         desktop: bool,
+        crashed: bool,
     ) -> Self {
         let turn = ONE_DOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if clean {
             let _ = std::fs::remove_file(settings_file());
             let _ = std::fs::remove_file(version_file());
             let _ = std::fs::remove_file(state_file());
+            let _ = std::fs::remove_file(beside("crash.dmp"));
+            let _ = std::fs::remove_file(beside("crash.log"));
+        }
+        if crashed {
+            std::fs::write(beside("crash.dmp"), b"stand-in snapshot").expect("write a stand-in crash snapshot");
+            std::fs::write(beside("crash.log"), b"stand-in log").expect("write a stand-in crash log");
         }
         if let Some(from) = from {
             std::fs::write(version_file(), from).expect("write the last version that ran");
         }
-        if !gate && (clean || settings.is_some()) {
-            let mut saved = settings.cloned().unwrap_or_else(|| json!({}));
-            if saved["dock"]["offered"].is_null() {
-                saved["dock"]["offered"] = json!(["feedback"]);
-            }
+        if clean || settings.is_some() {
+            let saved = settings.cloned().unwrap_or_else(|| json!({}));
             std::fs::write(settings_file(), saved.to_string()).expect("write the saved settings");
         }
         std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
@@ -199,10 +202,6 @@ impl Dock {
         }
         if desktop {
             command.env("SMART_DOCK_DESKTOP", "1");
-        }
-        if gate {
-            let _ = std::fs::remove_file(account_file());
-            command.env("SMART_DOCK_GATE", "1");
         }
         if let Some(claude) = claude {
             command.env("CLAUDE_CONFIG_DIR", claude);
@@ -344,35 +343,43 @@ fn an_update_shows_what_s_new_once() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_signed_out_dock_shows_only_the_sign_in_marble() {
-    let dock = Dock::signed_out();
-    let state = dock.wait_for("the sign-in marble", |s| shown(s, "account"));
-    assert_eq!(texts_of(&state, "account"), ["Sign in to Marbles"]);
-    assert!(!shown(&state, "claude"), "nothing else runs before sign-in: {state}");
-    let refused = dock.send("island", json!({ "kind": "own", "title": "Sneaky" }));
-    assert_eq!(refused.code, 1);
-    assert!(refused.err.contains("Sign in to Marbles first."), "{}", refused.err);
-    let open: Value = serde_json::from_str(&dock.run(&["card", "open", "account"]).out).unwrap();
-    assert_eq!(open["source"], "account");
-    assert_eq!(open["sections"][0]["rows"], json!(["account|email", "account|google"]), "{open}");
-    assert_eq!(open["items"][0]["status"]["texts"], json!(["Sign in", "with email"]), "{open}");
-    assert_eq!(open["items"][1]["status"]["texts"], json!(["Sign in", "with Google"]), "{open}");
-    dock.run(&["card", "close"]);
-    assert!(!settings_file().exists(), "a signed-out dock never writes settings");
+fn a_first_run_starts_straight_into_its_marbles_with_no_account() {
+    let _ = std::fs::remove_file(beside("account"));
+    let _ = std::fs::remove_file(beside("google"));
+    let dock = Dock::start();
+    let state = dock.wait_for("a marble on the taskbar", |s| s["visible"].as_array().is_some_and(|lanes| !lanes.is_empty()));
+    assert!(!shown(&state, "account"), "there is no account marble: {state}");
+    let pushed = dock
+        .send("island/welcome-in", json!({ "kind": "own", "title": "Welcome in", "parts": [["glyph", "spark"], ["title", "Welcome in"]] }));
+    assert_eq!(pushed.code, 0, "an island is taken on the first run: {}", pushed.err);
+    let menu: Value = serde_json::from_str(&dock.run(&["menu", "tray"]).out).unwrap();
+    assert!(entry(&menu, "signout").is_none(), "nothing to sign out of: {menu}");
+    assert!(!beside("account").exists() && !beside("google").exists(), "no account file is written");
 }
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_dock_never_signed_in_raises_its_sign_in_card_by_itself() {
-    let dock = Dock::signed_out();
-    let state = dock.wait_for("the sign-in marble", |s| shown(s, "account"));
-    if state["quiet"] == true || state["paused"] == true {
-        assert_eq!(state["card"]["open"], false, "nothing rises by itself in Do Not Disturb: {state}");
-        return;
-    }
-    let state = dock.wait_for("the sign-in card", |s| s["card"]["open"] == true);
-    assert_eq!(state["source"], "account");
-    assert_eq!(state["card"]["notice"], Value::Null, "the card shows the ways to sign in, not a heads-up: {state}");
+fn a_saved_layout_naming_removed_marbles_loads_the_rest() {
+    let dock = Dock::laid_out(json!({ "lanes": [["account"], ["feedback"], ["clocks"]], "auto_detect": false }));
+    let state = dock.wait_for("the clocks", |s| shown(s, "clocks"));
+    assert_eq!(state["visible"], json!([["clocks"]]), "{state}");
+    assert_eq!(state["lanes"], json!([["clocks"]]), "the names of removed marbles are dropped: {state}");
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn after_a_crash_the_crash_marble_offers_github_and_the_log_and_uploads_nothing() {
+    let dock = Dock::crashed(json!({ "lanes": [["clocks"]], "auto_detect": false }));
+    let state = dock.wait_for("the crash marble", |s| shown(s, "report"));
+    assert_eq!(texts_of(&state, "report"), ["Marbles crashed", "report it?"]);
+    let open: Value = serde_json::from_str(&dock.run(&["card", "open", "report"]).out).unwrap();
+    assert_eq!(open["sections"][0]["rows"], json!(["report|github", "report|log", "report|dismiss"]), "{open}");
+    assert_eq!(open["items"][0]["status"]["texts"], json!(["Report on GitHub"]), "{open}");
+    assert_eq!(open["items"][1]["status"]["texts"], json!(["Show the log"]), "{open}");
+    dock.run(&["press", "report|dismiss"]);
+    dock.run(&["card", "close"]);
+    dock.wait_for("the crash marble gone", |s| !shown(s, "report"));
+    assert!(!beside("crash.dmp").exists(), "dismissed, the crash is forgotten");
 }
 
 #[test]
@@ -959,6 +966,10 @@ fn the_settings_scrollbar_drags_and_pages_with_the_pointer() {
     assert_eq!(tab["settings"]["target"], "general", "a press on a tab still opens it: {tab}");
 }
 
+fn nothing_linked(text: &str) -> bool {
+    text == "Connect calendar" || text == "Add your calendar"
+}
+
 fn shown(state: &Value, id: &str) -> bool {
     state["visible"].as_array().is_some_and(|lanes| lanes.iter().any(|lane| lane.as_array().is_some_and(|ids| ids.contains(&json!(id)))))
 }
@@ -1361,7 +1372,7 @@ fn islands_sit_side_by_side_merge_with_a_divider_and_split_apart() {
     dock.run(&["settings", "calendar", r#"{"links":[]}"#]);
     dock.run(&["pick", "show:clocks"]);
     dock.run(&["pick", "show:calendar"]);
-    let state = dock.wait_for("three islands", |s| texts_of(s, "calendar").last().is_some_and(|t| t == "Add your calendar"));
+    let state = dock.wait_for("three islands", |s| texts_of(s, "calendar").last().is_some_and(|t| nothing_linked(t)));
     assert_eq!(state["lanes"], json!([["claude"], ["clocks"], ["calendar"]]));
     let file = std::env::temp_dir().join(format!("smart-dock-e2e-row-{}.png", std::process::id()));
     let shot = dock.run(&["shot", &file.to_string_lossy()]);
@@ -1369,7 +1380,7 @@ fn islands_sit_side_by_side_merge_with_a_divider_and_split_apart() {
     let _ = std::fs::remove_file(&file);
     let run = dock.run(&["pick", "merge:clocks:calendar"]);
     assert_eq!(run.code, 0, "{}", run.err);
-    let state = dock.wait_for("the merged island", |s| texts_of(s, "clocks").last().is_some_and(|t| t == "Add your calendar"));
+    let state = dock.wait_for("the merged island", |s| texts_of(s, "clocks").last().is_some_and(|t| nothing_linked(t)));
     assert_eq!(state["lanes"], json!([["claude"], ["clocks", "calendar"]]));
     assert_eq!(texts_of(&state, "clocks")[0], "Lisbon");
     let menu: Value = serde_json::from_str(&dock.run(&["menu", "clocks"]).out).unwrap();
@@ -1582,7 +1593,7 @@ fn the_calendar_rises_before_a_meeting_and_steps_through_the_days() {
     assert!(entry(&gear, "drop:calendar:links:0").is_some());
     let run = dock.run(&["pick", "drop:calendar:links:0"]);
     assert_eq!(run.code, 0, "{}", run.err);
-    dock.wait_for("the calendar without a link", |s| texts_of(s, "calendar").last().is_some_and(|t| t == "Add your calendar"));
+    dock.wait_for("the calendar without a link", |s| texts_of(s, "calendar").last().is_some_and(|t| nothing_linked(t)));
 }
 
 #[test]
@@ -3274,48 +3285,7 @@ fn the_menu_offers_the_getting_started_page() {
     let dock = Dock::legacy();
     let menu: Value = serde_json::from_str(&dock.run(&["menu", "tray"]).out).unwrap();
     assert_eq!(entry(&menu, "guide").unwrap()["label"], "How Marbles works");
-}
-
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_develop_build_puts_the_feedback_marble_on_the_dock_once() {
-    let dock = Dock::laid_out(json!({ "lanes": [["clocks"]], "auto_detect": false, "offered": [] }));
-    if !env!("CARGO_PKG_VERSION").contains("-dev") {
-        let state = dock.wait_for("the clocks", |s| shown(s, "clocks"));
-        assert!(!shown(&state, "feedback"), "a stable build leaves Feedback off the dock: {state}");
-        return;
-    }
-    dock.wait_for("the feedback marble a develop build offers", |s| shown(s, "feedback"));
-    dock.run(&["pick", "show:feedback"]);
-    dock.wait_for("the feedback marble hidden", |s| !shown(s, "feedback"));
-    let again = dock.again();
-    let state = again.wait_for("the clocks", |s| shown(s, "clocks"));
-    assert!(!shown(&state, "feedback"), "hidden once, it stays hidden: {state}");
-}
-
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn feedback_is_typed_in_its_card_and_an_empty_note_is_not_sent() {
-    let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
-    dock.run(&["pick", "show:feedback"]);
-    let marble =
-        |s: &Value| s["islands"].as_array().and_then(|all| all.iter().find(|island| island["ids"] == json!(["feedback"])).cloned());
-    dock.wait_for("the feedback marble on the taskbar", |s| marble(s).is_some());
-    dock.run(&["card", "open", "feedback"]);
-    let compose = |s: &Value| s["sections"][0]["compose"].clone();
-    dock.run(&["key", "enter"]);
-    let state = dock.wait_for("a warning instead of an empty send", |s| compose(s)["warn"] == true);
-    assert_eq!(compose(&state)["delivery"], "writing", "{state}");
-    dock.run(&["type", "ação marble"]);
-    dock.run(&["key", "back"]);
-    dock.run(&["key", "newline"]);
-    let state = dock.wait_for("the typed note", |s| compose(s)["text"] == "ação marbl\n");
-    assert_eq!(compose(&state)["caret"], 11, "{state}");
-    assert_eq!(compose(&state)["warn"], false, "typing clears the warning: {state}");
-    assert_eq!(state["card"]["typing"], "feedback|note", "{state}");
-    assert_eq!(marble(&state).unwrap()["status"]["texts"], json!([]), "the marble stays its icon: {state}");
-    dock.run(&["key", "escape"]);
-    dock.wait_for("the card closed by Escape", |s| s["card"]["open"] == false);
+    assert_eq!(entry(&menu, "feedback").unwrap()["label"], "Send feedback", "feedback goes to GitHub, with no account: {menu}");
 }
 
 #[test]

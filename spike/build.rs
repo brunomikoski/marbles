@@ -19,7 +19,7 @@ fn main() {
         println!("cargo:rerun-if-changed={LOCAL}");
     }
     let Some(secret) = std::env::var(KEY).ok().filter(|value| !value.is_empty()).or_else(local) else {
-        println!("cargo:warning=No {KEY}: this build cannot sign in with Google.");
+        println!("cargo:warning=No {KEY}: this build cannot connect Google Calendar.");
         return;
     };
     println!("cargo:rustc-env=MARBLES_GOOGLE_SECRET={secret}");

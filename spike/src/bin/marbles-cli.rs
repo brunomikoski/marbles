@@ -62,9 +62,6 @@ usage:
   marbles-cli press <key> [answer]   open a row, flip a switch on the open card, or answer a
                                      prompt (answers count from 0)
   marbles-cli slide <key> <value>    set a slider on the open card, from 0 to 1: media|volume 0.4
-  marbles-cli type <text>            type into the text box of the open card, such as Feedback's
-  marbles-cli key <name>             press a key in that text box: enter sends, escape closes the
-                                     card, back deletes a character, newline breaks the line
   marbles-cli menu [island]          print the right-click menu of an island, as JSON: the one
                                      named, else the one last pointed at
   marbles-cli menu tray              print the menu of the Marbles icon in the notification area
@@ -132,8 +129,6 @@ fn main() -> ExitCode {
         ["press", key] => post(&format!("dock/press?key={key}"), b""),
         ["press", key, answer] => post(&format!("dock/press?key={key}&answer={answer}"), b""),
         ["slide", key, value] => post(&format!("dock/press?key={key}&value={value}"), b""),
-        ["type", text] => post("dock/type", text.as_bytes()),
-        ["key", name] => post(&format!("dock/key?name={name}"), b""),
         ["menu"] => post("dock/menu", b""),
         ["menu", "open"] => post("dock/menu/open", b""),
         ["menu", "close"] => post("dock/menu/close", b""),
