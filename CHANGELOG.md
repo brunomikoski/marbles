@@ -4,6 +4,14 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.12] - 2026-12-18
+
+### Highlights
+
+- Marbles is free and open source now, with no account and no sign-in.
+- Connect Google Calendar from the Calendar marble. The calendars you already linked stay.
+- Feedback and crash reports go to GitHub, and Marbles uploads nothing.
+
 ### Changed
 
 - Marbles is free and open source now, under the MIT licence. The code is at github.com/brunomikoski/marbles.
