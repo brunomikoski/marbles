@@ -1,5 +1,7 @@
 export const SITE = "https://marbles.bar";
 export const HOST = new URL(SITE).hostname;
+export const REPO = "https://github.com/brunomikoski/marbles";
+export const SETUP_URL = "https://github.com/brunomikoski/marbles-releases/releases/latest/download/Marbles-win-Setup.exe";
 export const INDEXED = ["/", "/guide", "/changelog", "/privacy"];
 
 const FAQ = /<details><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g;
@@ -54,6 +56,8 @@ export function structured(page: string): string {
 				image: `${SITE}/og.png`,
 				operatingSystem: "Windows 11",
 				applicationCategory: "UtilitiesApplication",
+				offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+				license: "https://opensource.org/license/mit",
 				publisher: organization,
 			},
 			{

@@ -25,17 +25,5 @@
 			"globs": ["**/*.png", "**/*.ico"],
 			"fallthrough": true
 		}
-	],
-	"d1_databases": [
-		{
-			"binding": "DB",
-			"database_name": "marbles",
-			"database_id": "dbd31d04-5358-420b-8621-6487b5c73eea",
-			"migrations_dir": "migrations"
-		}
-	],
-	"vars": {
-		"GOOGLE_CLIENT_IDS": "1010951469254-rdhvpiggaosugacqbnduiu79ugjm06qk.apps.googleusercontent.com",
-		"GOOGLE_WEB_CLIENT_ID": "1010951469254-aln2eitb3bsvov9b6rb5ejspjks1bs3e.apps.googleusercontent.com"
-	}
+	]
 }

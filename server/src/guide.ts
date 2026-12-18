@@ -145,14 +145,14 @@ ${desk}
 
 <section class="band alt" id="install"><div class="wrap">
 <h2>Install</h2>
-<p class="say">You need Windows 11, the email your invite went to, and some free room on the taskbar beside your app icons. Marbles never covers them.</p>
+<p class="say">You need Windows 11 and some free room on the taskbar beside your app icons. Marbles never covers them. There is no account and no invite: Marbles is free and open source.</p>
 <p class="say">Press the Windows key, type PowerShell and press Enter. Paste this line and press Enter: it installs Marbles, and connects Claude Code and the Claude Desktop app if you use them. It's safe to run again, and you can <a href="/install.ps1">read what it runs</a>.</p>
 ${command(line)}
 <ol class="steps">
-<li>When it's done, the <b>Sign in to Marbles</b> card rises from your taskbar. Pick <b>Sign in with Google</b> and allow calendar access to see your meetings, or <b>Sign in with email</b> and use the password you set from your invite's link. In Do Not Disturb or Focus the card waits: click the Sign in to Marbles marble.</li>
-<li>Your first marbles grow in: the AI tools found on your PC, your calendar, what's playing, Feedback and <b>Make it yours</b>. Add World clock, Weather and Markets in <b>Marbles Settings</b>: click the Marbles icon by the clock, or right-click any marble.</li>
+<li>When it's done, your first marbles simply appear: the AI tools found on your PC, your calendar, what's playing, Feedback and <b>Make it yours</b>. Add World clock, Weather and Markets in <b>Marbles Settings</b>: click the Marbles icon by the clock, or right-click any marble.</li>
+<li>To see your meetings, hover the <b>Calendar</b> marble. When no calendar is connected, its card offers to connect Google, and allowing calendar access is all it takes. The gear on that card adds more Google accounts, or you can paste an iCal link instead.</li>
 </ol>
-<p class="say">Rather download it? <a href="/download">Download the installer</a> and run <b>Marbles-win-Setup.exe</b>. If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>: Marbles isn't signed with a certificate yet during the beta.</p>
+<p class="say">Rather download it? <a href="/download">Download the installer</a> and run <b>Marbles-win-Setup.exe</b>. If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>: Marbles isn't signed with a certificate yet.</p>
 <h3>Use Claude Code?</h3>
 <p class="say">Installed from the download? The Claude marble on your taskbar says <b>Connect</b>. Hover it and pick <b>Connect Claude Code</b>: Marbles saves a backup of Claude's settings, then connects Claude Code and teaches Claude how to build marbles. Your sessions show on the marble from then on.</p>
 <p class="say">Claude Code can also install Marbles for you. Paste this into Claude Code, or the Code tab of the Claude Desktop app:</p>
@@ -168,8 +168,8 @@ ${command(prompt)}
 <li><b>Drag</b> a marble along the taskbar to move it, even to another screen. Drop it on another marble to merge the two; a click on either half opens that one, and pressing and holding a merged one for half a second pulls one back out. Pull a marble up off the taskbar and let go to take it off; right-click, Show brings it back.</li>
 <li><b>The gear</b> at the top right of a card holds that marble's settings: the cities, the coins and currencies, which calendars show, and another Google account for its calendars.</li>
 <li><b>Now playing</b> follows any app that plays: Spotify, a YouTube tab, VLC. While Meet, Teams, Zoom or any other app has your microphone on, it shows "On a call" instead.</li>
-<li><b>The speech bubble</b> is Feedback: click it, write what happened or what you'd like Marbles to do, and press Enter to send it to us.</li>
-<li><b>Right-click</b> a marble for its Settings, Pause alerts and Marbles Settings, where you add or hide marbles. Right-click the Marbles icon by the clock (it may sit under the ^ arrow) for What's new, How Marbles works (this page), Send feedback, Sign out and Quit.</li>
+<li><b>The speech bubble</b> is Feedback: click it, write what happened or what you'd like Marbles to do, and it opens a new issue on GitHub for you to write and submit.</li>
+<li><b>Right-click</b> a marble for its Settings, Pause alerts and Marbles Settings, where you add or hide marbles. Right-click the Marbles icon by the clock (it may sit under the ^ arrow) for What's new, How Marbles works (this page), Send feedback (it opens a new issue on GitHub) and Quit.</li>
 <li><b>The Marbles icon</b> next to the clock opens Marbles Settings, with every marble Marbles has.</li>
 </ul>
 </div></section>
@@ -205,14 +205,10 @@ ${command(suggest)}
 <ul class="facts">
 <li><b>No marbles on the taskbar.</b> Close any fullscreen app or game. If they're still missing, open Marbles from the Start menu: if it's already running, a card rises to show where it is.</li>
 <li><b>The marbles turned into small circles.</b> The stretch of taskbar they sit in ran out of room. Marbles never jump to another stretch by themselves, so drag one to an empty stretch, pull one you don't need up off the taskbar, or close a few apps.</li>
-<li><b>"isn't on the list yet" when you sign in.</b> That email wasn't invited. Pick Switch account and use the email your invite went to.</li>
-<li><b>Forgot your password.</b> Pick Forgot your password on the sign-in page, or open <a href="/forgot">marbles.bar/forgot</a>, and we email you a link to set a new one.</li>
-<li><b>A new password, or one for email sign-in.</b> On <a href="/account">your account</a>, pick Change password. Only used Google so far? Pick Set a password.</li>
-<li><b>An old PC still signed in.</b> <a href="/account">Your account</a> lists every PC signed in to Marbles, with when each was last seen. Pick Sign out this PC.</li>
 <li><b>The Claude marble stays empty while Claude Code works.</b> Hover it and pick <b>Connect Claude Code</b>. No button? Claude Code came after Marbles started: right-click the Marbles icon by the clock, pick Quit Marbles, and open Marbles again from the Start menu.</li>
 <li><b>The Antigravity marble stays empty while Antigravity works.</b> Hover it and pick <b>Connect Antigravity</b>. Marbles saves a backup of Antigravity's hooks first, and Antigravity keeps asking for permission as before.</li>
 <li><b>Where Marbles keeps its files.</b> The app is in %LOCALAPPDATA%\\Marbles\\current. Your settings, your own marbles and Marbles' log are in %LOCALAPPDATA%\\Marbles\\data; Marbles Settings, Browse has Open packages folder for your marbles.</li>
-<li><b>Anything else.</b> Click the speech bubble on your taskbar, or right-click the Marbles icon by the clock and pick Send feedback, and tell us what happened. It sends your setup and Marbles' log with it, unless you untick the log, and never your calendar.</li>
+<li><b>Anything else.</b> Report it on <a href="https://github.com/brunomikoski/marbles/issues">GitHub issues</a>. Clicking the speech bubble on your taskbar, or right-clicking the Marbles icon by the clock and picking Send feedback, opens a new issue there. Nothing is sent until you submit it.</li>
 </ul>
 </div></section>
 
@@ -226,7 +222,12 @@ ${command(suggest)}
 </ul>
 </div></section>
 
-<footer><div class="wrap note"><a href="/">Marbles</a> · <a href="/privacy">Privacy policy</a></div></footer>
+<section class="band alt" id="source"><div class="wrap">
+<h2>Read the source, or add your own</h2>
+<p class="say">Marbles is open source under the MIT licence. To read the code, build Marbles yourself or add a marble to the app, start at <a href="https://github.com/brunomikoski/marbles">github.com/brunomikoski/marbles</a>.</p>
+</div></section>
+
+<footer><div class="wrap note"><a href="/">Marbles</a> · <a href="https://github.com/brunomikoski/marbles">GitHub</a> · <a href="/privacy">Privacy policy</a></div></footer>
 ${copy}
 </body>
 </html>`;

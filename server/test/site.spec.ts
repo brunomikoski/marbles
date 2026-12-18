@@ -49,7 +49,7 @@ describe("search engines", () => {
 		}
 	});
 
-	it("keeps sign-in, account and one-off link pages out of search results", async () => {
+	it("keeps the old account pages and missing pages out of search results", async () => {
 		for (const path of ["/account", "/forgot", "/signin", `/password/${"a".repeat(43)}`, `/mail/off/${"a".repeat(22)}`, "/nothing"]) {
 			expect((await get(path)).headers.get("x-robots-tag")).toBe("noindex");
 		}
@@ -69,11 +69,6 @@ describe("search engines", () => {
 		expect(summaries.length).toBeGreaterThan(0);
 		expect(questions).toEqual(summaries);
 		expect(json).not.toContain("</");
-	});
-
-	it("keeps the structured data after someone joins the waitlist", async () => {
-		const response = await worker.fetch(new Request(`${ORIGIN}/`, { method: "POST", body: new URLSearchParams({ email: "bot@example.com", website: "x" }) }), env);
-		expect(await response.text()).toContain('<script type="application/ld+json">');
 	});
 });
 

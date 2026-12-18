@@ -46,7 +46,33 @@ describe("getting started", () => {
 		expect(script.indexOf("VerifiedAndReputablePolicyState")).toBeLessThan(script.indexOf("Invoke-WebRequest"));
 		expect(script).toContain(`Getting started: ${ORIGIN}/guide`);
 		expect(script).not.toContain("{{origin}}");
+		expect(script).not.toMatch(/invite|sign in/i);
 		expect(/^[\x09\x0a\x0d\x20-\x7e]*$/.test(script)).toBe(true);
+	});
+
+	it("needs no invite, account or sign-in, and says where the marbles come from", async () => {
+		const page = await (await get("/guide")).text();
+		expect(page).not.toMatch(/your invite|sign in|signed in|sign out|password|\/account|\/forgot/i);
+		expect(page).toContain("There is no account and no invite");
+	});
+
+	it("connects the calendar from its marble", async () => {
+		const page = await (await get("/guide")).text();
+		expect(page).toContain("hover the <b>Calendar</b> marble");
+		expect(page).toContain("offers to connect Google");
+		expect(page).toContain("iCal link");
+	});
+
+	it("sends feedback and problems to GitHub", async () => {
+		const page = await (await get("/guide")).text();
+		expect(page).toContain('<a href="https://github.com/brunomikoski/marbles/issues">GitHub issues</a>');
+		expect(page).toContain("Send feedback (it opens a new issue on GitHub)");
+	});
+
+	it("points to the source for people who want to build their own", async () => {
+		const page = await (await get("/guide")).text();
+		expect(page).toContain('<section class="band alt" id="source">');
+		expect(page).toContain('<a href="https://github.com/brunomikoski/marbles">github.com/brunomikoski/marbles</a>');
 	});
 
 	it("is linked from the home page", async () => {
