@@ -20,6 +20,7 @@ on:
       - 'LICENSE'
       - 'SECURITY.md'
       - 'CLAUDE.md'
+      - 'AGENTS.md'
       - 'CONTRIBUTING.md'
       - 'DISTRIBUTION.md'
       - 'MISTAKES.md'
