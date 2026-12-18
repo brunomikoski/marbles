@@ -59,6 +59,7 @@ jobs:
             exit 1
           fi
           cargo fmt --check
+          pwsh -NoProfile -File ../.github/scripts/third-party.ps1 -Check
           cargo build --release --locked
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
@@ -66,7 +67,7 @@ jobs:
       - name: Stage the app
         run: |
           mkdir -p publish
-          cp spike/target/release/Marbles.exe spike/target/release/marbles-cli.exe publish/
+          cp spike/target/release/Marbles.exe spike/target/release/marbles-cli.exe LICENSE THIRD-PARTY-LICENSES.txt publish/
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:

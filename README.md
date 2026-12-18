@@ -94,4 +94,4 @@ Issues and pull requests are welcome, from people and from their AI agents. Star
 
 ## Licence
 
-[MIT](LICENSE). Claude, Codex, Antigravity, Windows and other names and logos belong to their owners, and Marbles is not affiliated with them.
+[MIT](LICENSE). The licences of the Rust crates Marbles is built from are in [`THIRD-PARTY-LICENSES.txt`](THIRD-PARTY-LICENSES.txt), which ships with the app. Claude, Codex, Antigravity, Windows and other names and logos belong to their owners, and Marbles is not affiliated with them.

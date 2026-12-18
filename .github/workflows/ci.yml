@@ -43,5 +43,6 @@ jobs:
         with:
           workspaces: spike
       - run: cargo fmt --check
+      - run: pwsh -NoProfile -File ../.github/scripts/third-party.ps1 -Check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked

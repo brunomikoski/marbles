@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Added
+
+- Marbles' install folder now holds its licence and the licences of the open source code it is built from.
+
 ## [0.1.0-dev.12] - 2026-12-18
 
 ### Highlights
