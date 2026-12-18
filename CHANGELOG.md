@@ -8,6 +8,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 - Marbles' install folder now holds its licence and the licences of the open source code it is built from.
 
+### Changed
+
+- Marbles now gets its updates from its own GitHub page, github.com/brunomikoski/marbles, where every release is listed beside the code.
+
 ## [0.1.0-dev.12] - 2026-12-18
 
 ### Highlights

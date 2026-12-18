@@ -39,7 +39,7 @@ const MARGIN: i32 = 24;
 const MOST_FRAMES: usize = 100;
 const FIRST_FRAME: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(2);
-const FEED: &str = "https://github.com/brunomikoski/marbles-releases";
+const FEED: &str = "https://github.com/brunomikoski/marbles";
 const GUIDE: &str = include_str!("../../../GUIDELINES.md");
 
 const USAGE: &str = "\
