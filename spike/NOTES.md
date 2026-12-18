@@ -1,6 +1,6 @@
 # spike
 
-`spike/` is Marbles itself, the app that ships. This file keeps only what the code cannot tell you: the measured figures `PRODUCT.md` quotes, platform gotchas, the parked Codex approval work and what is still open. Commands are in `CLAUDE.md` and `marbles-cli help`. Old results tables, test logs and the refraction record are in git history.
+`spike/` is Marbles itself, the app that ships. This file keeps only what the code cannot tell you: the measured figures `PRODUCT.md` quotes, platform gotchas, the parked Codex approval work and what is still open. Commands are in `AGENTS.md` and `marbles-cli help`. Old results tables, test logs and the refraction record are in git history.
 
 ## Run it
 

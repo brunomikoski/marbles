@@ -67,7 +67,7 @@ Until the first release, all work commits straight to `main`. After it, `main` h
 
 ## AI agents
 
-Agents are welcome and follow the same flow: the same checks, the same pull request, the same pillars. Say in the pull request that an agent wrote it. `CLAUDE.md` holds the instructions an agent reads first, and `AGENTS.md` is the same text for tools that look for that name.
+Agents are welcome and follow the same flow: the same checks, the same pull request, the same pillars. Say in the pull request that an agent wrote it. `AGENTS.md` holds the instructions an agent reads first. `CLAUDE.md` only imports it, so edit `AGENTS.md`.
 
 ## Releasing
 
