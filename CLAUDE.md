@@ -1,6 +1,6 @@
 # Smart Dock
 
-Marbles: a paid, design-first widget bar for the empty space in the Windows 11 taskbar, built in native Rust. `spike/` is the app, `mock/` the HTML motion mock that set the look, `server/` the sign-in Worker.
+Marbles: a free, open source (MIT), design-first widget bar for the empty space in the Windows 11 taskbar, built in native Rust. `spike/` is the app, `mock/` the HTML motion mock that set the look, `server/` the website Worker.
 
 ## Commands
 
@@ -32,7 +32,7 @@ Every change answers to the four pillars in `PRODUCT.md`. Say in the pull reques
 - `DESIGN.md`: the visual system. Detail in `.impeccable/design-full.md`.
 - `MISTAKES.md`: lessons from past bugs. Read the entries for the area you touch.
 - `spike/NOTES.md`: measured results and Windows gotchas.
-- `CONTRIBUTING.md`: branches, pull requests, releases. `DISTRIBUTION.md`: updates, licensing, the server, parked plans.
+- `CONTRIBUTING.md`: setup, conventions, branches, pull requests, releases. `DISTRIBUTION.md`: installing, updates, the website, parked plans.
 - `CHANGELOG.md`: add a line under Unreleased for every change a user would notice.
 
 ## Conventions
@@ -42,7 +42,7 @@ Every change answers to the four pillars in `PRODUCT.md`. Say in the pull reques
 - Integrations turn what they hear into `Item`s and `Status`es; the dock draws, clips and ranks.
 - Claude Code is the reference AI island. Build an AI-island feature in `spike/src/integrations/agent.rs`, keep each tool's file to turning its own events into the core's, and add the feature's scenario to `parity.rs`. A tool whose events cannot feed it adds its gap there, named in the pull request and the commit.
 - New visible behaviour gets an end-to-end test in `spike/tests/dock.rs`, or at least a `marbles-cli shot` you have looked at. A visual change you could not look at is "not seen".
-- A change to how Marbles is installed, signed in to or used updates the getting-started page (`server/src/guide.ts`) in the same commit; a feature worth showing gets its place in `showcase/index.html`. Both go live with `npx wrangler deploy` from `server/`.
+- A change to how Marbles is installed or used updates the getting-started page (`server/src/guide.ts`) in the same commit; a feature worth showing gets its place in `showcase/index.html`. Both go live with `npx wrangler deploy` from `server/`.
 - A task is done when it is pushed: commit your own files and push, without asking. Until the first release, that is straight to `main`.
 
 ## Gotchas
@@ -51,8 +51,8 @@ Every change answers to the four pillars in `PRODUCT.md`. Say in the pull reques
 - Back up `~/.claude/settings.json` (`settings.json.bak-smartdock<N>`) before changing Claude Code hooks by hand.
 - Tools that post window messages or read window positions must be per-monitor DPI aware. Use `marbles-cli press` instead of clicking pixels.
 - The release dock has no console. Use `marbles-cli.exe` for output and exit codes.
-- `SMART_DOCK_PORT` moves the inbox and the log file name, so a test dock runs beside the real one. A test dock skips sign-in unless `SMART_DOCK_GATE=1`, and a test dock or `marbles-cli setup` with that port never touches Claude Desktop's settings unless `SMART_DOCK_DESKTOP=1`.
-- The Google client secret is built in from `GOOGLE_DESKTOP_CLIENT_SECRET` or the git-ignored `.env.local` (`spike/build.rs`).
+- `SMART_DOCK_PORT` moves the inbox and the log file name, so a test dock runs beside the real one. A test dock or `marbles-cli setup` with that port never touches Claude Desktop's settings unless `SMART_DOCK_DESKTOP=1`.
+- The Google client secret is built in from `GOOGLE_DESKTOP_CLIENT_SECRET` or the git-ignored `.env.local` (`spike/build.rs`). It serves only the Calendar marble.
 - Several sessions share this checkout. Never switch branches, stash or reset; commit from a private index as `MISTAKES.md` describes.
 
 ## Testing

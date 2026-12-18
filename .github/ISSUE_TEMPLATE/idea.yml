@@ -1,0 +1,27 @@
+name: Idea
+description: A marble, a feature or a change you would like
+labels: [idea]
+body:
+  - type: dropdown
+    id: marble
+    attributes:
+      label: Could this be a marble your own AI client builds?
+      description: Marbles are built through `GUIDELINES.md` and `marbles-cli`, with no change to the app. If your AI can build it that way, ask it first.
+      options:
+        - "Yes, but I want it built in"
+        - "No, it needs a change to the app"
+        - "I do not know"
+    validations:
+      required: true
+  - type: textarea
+    id: want
+    attributes:
+      label: What you would like
+      description: What you want to see in the taskbar or the card, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What it is for
+      description: What you do today instead, and what is missing.

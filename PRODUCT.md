@@ -14,10 +14,11 @@ Native Windows 11 desktop app in Rust (`spike/`), drawn by the Windows composito
 
 1. Developers on Windows running AI coding agents (Claude Code, Codex, Antigravity) who want to see, without switching windows, which agent waits on them and how much usage is left. The founder is user one.
 2. Desktop customizers who want clocks, a calendar, music and prices in the taskbar.
+3. Contributors who want to read and change the code, or have their own AI client build a marble.
 
 ## Product Purpose
 
-Marbles (`Marbles.exe`, `marbles-cli`, marbles.bar) puts the empty taskbar to work. It is meant to be sold: people pick it over the free rivals because it looks and moves better and their agents talk to it.
+Marbles (`Marbles.exe`, `marbles-cli`, marbles.bar) puts the empty taskbar to work. It is free and open source under the MIT licence, with no account. People pick it over the rivals for the same reasons as ever: it looks and moves better, and their agents talk to it.
 
 ## Positioning
 
@@ -27,13 +28,13 @@ Marbles (`Marbles.exe`, `marbles-cli`, marbles.bar) puts the empty taskbar to wo
 2. Shaped by your own agent: ask your AI client for a marble. No widget store.
 3. Your tools, your subscriptions, your machine: no API key, no extra plan, no tokens spent to watch.
 4. Light enough to forget: native Rust, no browser engine.
-5. The last 20%: answers "why download this when I could vibe-code my own?" in the FAQ, never as a headline.
+5. The last 20%, and you can read and change the code: answers "why download this when I could vibe-code my own?" in the FAQ, never as a headline.
 
 Claims:
 
 - Never say lightest: Pulsar is native Rust too and claims about 20 MB.
 - Never run rivals down as a group ("heavy", "for programmers", "AI slop"). The edge is point 1 across every agent, and the motion.
-- Never write "nothing leaves your machine". What leaves it: sign-in (the account, the PC's name and the Marbles version to marbles.bar, renewed every 6 hours); calendar, straight to Google; weather, straight to Open-Meteo, and to GeoJS when automatic location is picked; prices from CoinGecko and AwesomeAPI; an update check on GitHub every 6 hours; feedback, only on Send, with the setup and the log unless unticked (the log names projects, sessions and tools, never prompts, code or replies).
+- Never write "nothing leaves your machine". What leaves it: calendar, straight to Google if it is connected; weather, straight to Open-Meteo, and to GeoJS when automatic location is picked; prices from CoinGecko and AwesomeAPI; an update check on GitHub every 6 hours. Feedback is a GitHub issue the person writes, and attaches the log or not (the log names projects, sessions and tools, never prompts, code or replies).
 
 ## Operating Context
 
@@ -43,13 +44,13 @@ Claims:
 
 ## Capabilities and Constraints
 
-- Built: Claude Code, Codex and Antigravity marbles; clocks, calendar, weather, markets, Now playing, hardware monitor; drag, merge, split and pull-off arranging, with automatic sizes; settings; sign-in (`server/`, `spike/src/gate.rs`); installer and updates.
-- Not yet: a profile per PC, the first stable release. Payments and cloud islands are parked (`DISTRIBUTION.md`).
+- Built: Claude Code, Codex and Antigravity marbles; clocks, calendar, weather, markets, Now playing, hardware monitor; drag, merge, split and pull-off arranging, with automatic sizes; settings; installer and updates; Calendar connects Google from its own marble.
+- Not yet: the first stable release, code signing. Payments are dropped: Marbles is free. Cloud islands stay parked (`DISTRIBUTION.md`).
 - Never: cover a taskbar button, take focus, stay over a fullscreen app, let an integration draw for itself, ship a browser engine.
 
 ## Evidence on Hand
 
-- One tester who is not a developer.
+- One tester who is not a developer. The source is public, so anyone can check a claim here against the code.
 - Measured CPU and memory, with dates, in `spike/NOTES.md`, "Measured". Real dock, 2026-12-04: 11.8 MB private working set 3 minutes after start.
 - No testimonials or press. Never present a target as a result; re-measure on a clean install before printing a number.
 

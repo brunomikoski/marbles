@@ -1,0 +1,42 @@
+name: Bug
+description: Something in Marbles does not work or looks wrong
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Marbles version
+      description: The session line at the start of the log says it, for example "version 0.1.0-dev.11".
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Press Win+R, type `winver`. Marbles needs Windows 11.
+    validations:
+      required: true
+  - type: textarea
+    id: display
+    attributes:
+      label: Display setup
+      description: Number of monitors, resolution, display scale, taskbar edge, alignment and auto-hide.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: A screenshot or `marbles-cli shot shot.png` helps.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        The log (Settings, "Open log") names projects, sessions and tools, never prompts, code or replies. Attach it only if you are comfortable with that; it is yours to share or not.
