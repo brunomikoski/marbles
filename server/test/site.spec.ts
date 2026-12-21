@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
 
@@ -89,13 +89,21 @@ describe("addresses", () => {
 		expect((await get("/")).headers.get("strict-transport-security")).toBe("max-age=31536000");
 	});
 
-	it("answers HEAD like GET, without a body", async () => {
-		for (const path of ["/", "/guide", "/og.png"]) {
-			const response = await get(path, "HEAD");
+	it("answers HEAD like GET without a body, including PowerShell's Content-Length of zero", async () => {
+		for (const path of ["/", "/guide", "/og.png", "/install.ps1", "/download"]) {
 			const plain = await get(path);
-			expect(response.status).toBe(200);
-			expect(response.headers.get("content-type")).toBe(plain.headers.get("content-type"));
-			expect(await response.text()).toBe("");
+			const powershell = await SELF.fetch(`${ORIGIN}${path}`, {
+				method: "HEAD",
+				headers: { "Content-Length": "0" },
+				redirect: "manual",
+			});
+			expect(plain.status, path).toBe(path === "/download" ? 302 : 200);
+			for (const response of [await get(path, "HEAD"), powershell]) {
+				expect(response.status, path).toBe(plain.status);
+				expect(response.headers.get("location"), path).toBe(plain.headers.get("location"));
+				expect(response.headers.get("content-type"), path).toBe(plain.headers.get("content-type"));
+				expect(await response.text(), path).toBe("");
+			}
 		}
 	});
 });

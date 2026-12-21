@@ -20,8 +20,8 @@ function door(origin: string): string {
 	);
 }
 
-export function legacy(request: Request, path: string, origin: string, now: number): Response | null {
-	switch (`${request.method} ${path}`) {
+export function legacy(method: string, path: string, origin: string, now: number): Response | null {
+	switch (`${method} ${path}`) {
 		case "POST /v1/pass":
 			return Response.json({ email: "", pass: "open", expires_at: now + TEN_YEARS });
 		case "DELETE /v1/session":

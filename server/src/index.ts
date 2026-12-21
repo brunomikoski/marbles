@@ -22,11 +22,9 @@ export default {
 			url.protocol = "https:";
 			return Response.redirect(url.toString(), 308);
 		}
-		if (request.method === "HEAD") {
-			return finish(url, route(new Request(request, { method: "GET" }), url), null);
-		}
-		const response = route(request, url);
-		return finish(url, response, response.body);
+		const head = request.method === "HEAD";
+		const response = route(head ? "GET" : request.method, url);
+		return finish(url, response, head ? null : response.body);
 	},
 } satisfies ExportedHandler<Cloudflare.Env>;
 
@@ -56,13 +54,13 @@ function missing(path: string): Response {
 	return html(notFound, 404);
 }
 
-function route(request: Request, url: URL): Response {
+function route(method: string, url: URL): Response {
 	const path = url.pathname;
-	const old = legacy(request, path, url.origin, Math.floor(Date.now() / 1000));
+	const old = legacy(method, path, url.origin, Math.floor(Date.now() / 1000));
 	if (old) {
 		return old;
 	}
-	switch (`${request.method} ${path}`) {
+	switch (`${method} ${path}`) {
 		case "GET /":
 			return html(home);
 		case "GET /privacy":

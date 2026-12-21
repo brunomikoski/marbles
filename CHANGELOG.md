@@ -4,6 +4,10 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+### Fixed
+
+- PowerShell can check the installer link on marbles.bar without downloading the file.
+
 ## [0.1.0-dev.13] - 2026-12-21
 
 ### Highlights
