@@ -4,6 +4,15 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ## [Unreleased]
 
+## [0.1.0-dev.13] - 2026-12-21
+
+### Highlights
+
+- See which chats need a reply. Dismiss old follow-ups without sending a message.
+- Search Settings for a marble, city or currency and use the keyboard to choose.
+- Browse every chat, meeting and price, even when marbles share a card.
+- Weather, Markets and Calendar now tell you when their data is out of date.
+
 ### Added
 
 - Search for marbles in Settings. Type part of a name or a task, use the arrow keys or Tab to move, and press Enter to choose. Esc clears the search or takes you back.
