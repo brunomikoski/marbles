@@ -113,6 +113,7 @@ pub struct Command {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Ask {
     pub text: String,
+    pub open_label: Option<&'static str>,
     pub code: Option<String>,
     pub options: Vec<String>,
     pub held: bool,
@@ -459,9 +460,18 @@ impl Section {
     }
 }
 
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Row {
+    pub owner: Option<String>,
+    pub detail: Option<String>,
+    pub next_change: Option<Instant>,
+    pub dismissible: bool,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
     pub key: String,
+    pub row: Row,
     pub status: Status,
     pub busy: bool,
     pub source: &'static str,
@@ -473,6 +483,10 @@ pub struct Item {
 impl Item {
     pub fn rank(&self) -> u8 {
         self.status.tone.rank(self.busy)
+    }
+
+    pub fn priority(&self) -> (u8, bool) {
+        (self.rank(), self.row.dismissible && self.status.tone == Tone::Attention)
     }
 }
 
@@ -644,6 +658,9 @@ pub trait Integration {
     }
     fn open(&mut self, key: &str, now: Instant) -> Action;
     fn seen(&mut self, _: &str, _: Instant) {}
+    fn dismiss(&mut self, _: &str, _: Instant) -> bool {
+        false
+    }
     fn answer(&mut self, _: &str, _: usize, _: Instant) -> (Action, Option<Outcome>) {
         (Action::None, None)
     }

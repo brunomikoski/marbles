@@ -398,6 +398,7 @@ impl Integration for Markets {
                     source: "",
                     name: asset.name.into(),
                     activity: None,
+                    row: Default::default(),
                     ask: None,
                 }
             })

@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::System::Threading::WaitForInputIdle;
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::System::Threading::{WaitForInputIdle, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetWindowPos,
     ShowWindow, GW_HWNDPREV, PBT_APMRESUMEAUTOMATIC, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWMINNOACTIVE, WM_APP, WM_DISPLAYCHANGE,
@@ -97,13 +97,26 @@ struct Dock {
     _turn: MutexGuard<'static, ()>,
 }
 
+fn exited_cleanly(child: &mut Child) -> bool {
+    let result = unsafe { WaitForSingleObject(HANDLE(child.as_raw_handle()), 5000) };
+    if result != WAIT_OBJECT_0 {
+        let _ = child.kill();
+    }
+    child.wait().is_ok_and(|status| status.success()) && result == WAIT_OBJECT_0
+}
+
 fn app_data() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.appdata"))
 }
 
-fn island_command() -> Command {
+fn island_command(real_codex: bool) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_Marbles"));
     command.env("SMART_DOCK_PORT", PORT.as_str()).env("APPDATA", app_data()).env("LOCALAPPDATA", app_data());
+    if !real_codex {
+        let home = app_data().join("codex");
+        std::fs::create_dir_all(home.join("sessions")).expect("make the stand-in Codex sessions folder");
+        command.env("CODEX_HOME", home);
+    }
     command
 }
 
@@ -127,63 +140,66 @@ fn beside(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.{name}"))
 }
 
+#[derive(Default)]
+struct Launch<'a> {
+    from: Option<&'a str>,
+    layout: Option<Value>,
+    claude: Option<&'a std::path::Path>,
+    phases: Option<&'a str>,
+    desktop: bool,
+    crashed: bool,
+    real_codex: bool,
+}
+
 impl Dock {
     fn start() -> Self {
-        Self::launch(true, None, None, None, None, false, false)
+        Self::launch(Launch::default())
     }
 
     fn legacy() -> Self {
-        Self::launch(true, None, None, None, Some("none"), false, false)
+        Self::launch(Launch { phases: Some("none"), ..Launch::default() })
     }
 
     fn again(mut self) -> Self {
-        self.stop();
-        self.island = island_command().spawn().expect("start the island");
+        let quit = self.run(&["quit"]);
+        assert_eq!(quit.code, 0, "{}", quit.err);
+        assert!(exited_cleanly(&mut self.island), "the test dock did not shut down cleanly before the restart");
+        self.island = island_command(false).spawn().expect("start the island");
         self.ready();
         self
     }
 
     fn updated(from: &str) -> Self {
-        Self::launch(true, Some(from), None, None, None, false, false)
+        Self::launch(Launch { from: Some(from), ..Launch::default() })
     }
 
     fn laid_out(dock: Value) -> Self {
-        Self::launch(true, None, Some(&json!({ "dock": dock })), None, None, false, false)
+        Self::launch(Launch { layout: Some(dock), ..Launch::default() })
     }
 
     fn legacy_laid_out(dock: Value) -> Self {
-        Self::launch(true, None, Some(&json!({ "dock": dock })), None, Some("none"), false, false)
+        Self::launch(Launch { layout: Some(dock), phases: Some("none"), ..Launch::default() })
     }
 
     fn with_desktop(dock: Value) -> Self {
-        Self::launch(true, None, Some(&json!({ "dock": dock })), None, None, true, false)
+        Self::launch(Launch { layout: Some(dock), desktop: true, ..Launch::default() })
     }
 
     fn with_claude(dock: Value, claude: &std::path::Path) -> Self {
-        Self::launch(true, None, Some(&json!({ "dock": dock })), Some(claude), None, false, false)
+        Self::launch(Launch { layout: Some(dock), claude: Some(claude), ..Launch::default() })
     }
 
     fn crashed(dock: Value) -> Self {
-        Self::launch(true, None, Some(&json!({ "dock": dock })), None, None, false, true)
+        Self::launch(Launch { layout: Some(dock), crashed: true, ..Launch::default() })
     }
 
-    fn launch(
-        clean: bool,
-        from: Option<&str>,
-        settings: Option<&Value>,
-        claude: Option<&std::path::Path>,
-        phases: Option<&str>,
-        desktop: bool,
-        crashed: bool,
-    ) -> Self {
+    fn launch(launch: Launch<'_>) -> Self {
+        let Launch { from, layout, claude, phases, desktop, crashed, real_codex } = launch;
         let turn = ONE_DOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if clean {
-            let _ = std::fs::remove_file(settings_file());
-            let _ = std::fs::remove_file(version_file());
-            let _ = std::fs::remove_file(state_file());
-            let _ = std::fs::remove_file(beside("crash.dmp"));
-            let _ = std::fs::remove_file(beside("crash.log"));
-        }
+        let _ = std::fs::remove_file(version_file());
+        let _ = std::fs::remove_file(state_file());
+        let _ = std::fs::remove_file(beside("crash.dmp"));
+        let _ = std::fs::remove_file(beside("crash.log"));
         if crashed {
             std::fs::write(beside("crash.dmp"), b"stand-in snapshot").expect("write a stand-in crash snapshot");
             std::fs::write(beside("crash.log"), b"stand-in log").expect("write a stand-in crash log");
@@ -191,12 +207,11 @@ impl Dock {
         if let Some(from) = from {
             std::fs::write(version_file(), from).expect("write the last version that ran");
         }
-        if clean || settings.is_some() {
-            let saved = settings.cloned().unwrap_or_else(|| json!({}));
-            std::fs::write(settings_file(), saved.to_string()).expect("write the saved settings");
-        }
+        let saved = layout.map(|dock| json!({ "dock": dock })).unwrap_or_else(|| json!({}));
+        std::fs::write(settings_file(), saved.to_string()).expect("write the saved settings");
         std::fs::create_dir_all(desktop_sessions()).expect("make the stand-in Claude Desktop folder");
-        let mut command = island_command();
+        let _ = std::fs::remove_file(app_data().join("Claude/plan-usage-history.json"));
+        let mut command = island_command(real_codex);
         if let Some(phases) = phases {
             command.env("MARBLES_PHASES", phases);
         }
@@ -214,40 +229,41 @@ impl Dock {
 
     fn ready(&self) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while self.run(&["state"]).code != 0 {
+        let port = PORT.as_str().parse().unwrap();
+        while marbles::post(port, "dock/state", b"", Duration::from_millis(150)).is_err() {
             assert!(Instant::now() < deadline, "the test dock did not answer within 10 s");
-            thread::sleep(Duration::from_millis(100));
+            thread::sleep(Duration::from_millis(20));
         }
         let read = |s: &Value| s["bars"].as_array().is_some_and(|bars| bars.iter().all(|bar| !bar["free"].is_null()));
         self.wait_for("every taskbar's first reading", read);
-    }
-
-    fn stop(&mut self) {
-        let _ = self.run(&["quit"]);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while self.island.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(50));
-        }
-        let _ = self.island.kill();
-        let _ = self.island.wait();
     }
 
     fn run(&self, args: &[&str]) -> Run {
         dock(PORT.as_str(), args, None)
     }
 
+    #[track_caller]
     fn state(&self) -> Value {
-        serde_json::from_str(&self.run(&["state"]).out).expect("state is JSON")
+        let reply = marbles::post(PORT.as_str().parse().unwrap(), "dock/state", b"", Duration::from_secs(5)).expect("read dock state");
+        serde_json::from_str(&reply).expect("state is JSON")
+    }
+
+    #[track_caller]
+    fn event(&self, route: &str, body: Value) {
+        marbles::post(PORT.as_str().parse().unwrap(), route, &serde_json::to_vec(&body).unwrap(), Duration::from_secs(5))
+            .unwrap_or_else(|why| panic!("posting {route} failed: {why}"));
     }
 
     fn send(&self, route: &str, body: Value) -> Run {
         dock(PORT.as_str(), &["send", route], Some(&body.to_string()))
     }
 
+    #[track_caller]
     fn wait_for(&self, what: &str, test: impl Fn(&Value) -> bool) -> Value {
         self.within(what, Duration::from_secs(5), test)
     }
 
+    #[track_caller]
     fn within(&self, what: &str, time: Duration, test: impl Fn(&Value) -> bool) -> Value {
         let deadline = Instant::now() + time;
         loop {
@@ -263,7 +279,11 @@ impl Dock {
 
 impl Drop for Dock {
     fn drop(&mut self) {
-        self.stop();
+        let _ = marbles::post(PORT.as_str().parse().unwrap(), "dock/quit", b"", Duration::from_secs(2));
+        let clean = exited_cleanly(&mut self.island);
+        if !thread::panicking() {
+            assert!(clean, "the test dock crashed or did not shut down in 5 s");
+        }
     }
 }
 
@@ -348,6 +368,9 @@ fn a_first_run_starts_straight_into_its_marbles_with_no_account() {
     let _ = std::fs::remove_file(beside("google"));
     let dock = Dock::start();
     let state = dock.wait_for("a marble on the taskbar", |s| s["visible"].as_array().is_some_and(|lanes| !lanes.is_empty()));
+    let cli = dock.run(&["state"]);
+    assert_eq!(cli.code, 0, "{}", cli.err);
+    assert_eq!(serde_json::from_str::<Value>(&cli.out).unwrap()["visible"], state["visible"]);
     assert!(!shown(&state, "account"), "there is no account marble: {state}");
     let pushed = dock
         .send("island/welcome-in", json!({ "kind": "own", "title": "Welcome in", "parts": [["glyph", "spark"], ["title", "Welcome in"]] }));
@@ -388,17 +411,8 @@ fn starting_marbles_again_shows_the_running_dock_instead_of_a_second_copy() {
     let dock = Dock::laid_out(json!({ "lanes": [["clocks"]] }));
     dock.wait_for("the clock marble", |s| shown(s, "clocks"));
     dock.run(&["card", "close"]);
-    let mut again = Command::new(env!("CARGO_BIN_EXE_Marbles"))
-        .env("SMART_DOCK_PORT", PORT.as_str())
-        .env("APPDATA", app_data())
-        .env("LOCALAPPDATA", app_data())
-        .spawn()
-        .expect("start Marbles a second time");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while again.try_wait().ok().flatten().is_none() {
-        assert!(Instant::now() < deadline, "the second Marbles kept running beside the first");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let mut again = island_command(false).spawn().expect("start Marbles a second time");
+    assert!(exited_cleanly(&mut again), "the second Marbles failed or kept running beside the first");
     let state = dock.wait_for("the running dock's card", |s| s["card"]["open"] == true);
     assert_eq!(state["source"], "clocks");
 }
@@ -420,13 +434,14 @@ fn the_make_it_yours_marble_offers_a_prompt_for_the_user_s_own_ai() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_session_row_shows_its_name_and_activity() {
+fn agent_card_tracks_the_title_step_background_work_and_completion() {
     let dock = Dock::start();
-    let transcript = std::env::temp_dir().join(format!("smart-dock-e2e-{}.jsonl", std::process::id()));
+    let dir = tempfile::TempDir::new().unwrap();
+    let transcript = dir.path().join("run.jsonl");
     std::fs::write(&transcript, "{\"type\":\"custom-title\",\"customTitle\":\"Tower balance pass\"}\n").unwrap();
-    dock.send(DESKTOP, hook("UserPromptSubmit", json!({ "transcript_path": transcript.to_string_lossy() })));
+    dock.event(DESKTOP, hook("UserPromptSubmit", json!({ "transcript_path": transcript.to_string_lossy() })));
     let bash = json!({ "tool_name": "Bash", "tool_input": { "command": "dotnet test", "description": "Run the balance tests" } });
-    dock.send(DESKTOP, hook("PreToolUse", bash));
+    dock.event(DESKTOP, hook("PreToolUse", bash));
     let state = dock.wait_for("the session row", |s| s["items"][0]["activity"] == "Run the balance tests");
     let item = &state["items"][0];
     assert_eq!(item["name"], "Tower balance pass");
@@ -436,21 +451,11 @@ fn a_session_row_shows_its_name_and_activity() {
     assert_eq!(texts[0], "Tower balance pass");
     let step = texts[1].as_str().unwrap().trim_end_matches('…');
     assert!(!step.is_empty() && "Run the balance tests".starts_with(step), "the row shows the step it is on: {texts:?}");
-    let _ = std::fs::remove_file(&transcript);
-}
 
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn claude_work_left_running_in_the_background_keeps_the_marble_busy_until_it_ends() {
-    let dock = Dock::start();
-    let transcript = std::env::temp_dir().join(format!("smart-dock-e2e-background-{}.jsonl", std::process::id()));
-    std::fs::write(&transcript, "").unwrap();
-    let path = json!({ "transcript_path": transcript.to_string_lossy() });
-    dock.send(DESKTOP, hook("UserPromptSubmit", path.clone()));
     let watch = json!({ "tool_name": "Bash", "tool_input": { "command": "gh run watch", "description": "Wait for the release build", "run_in_background": true },
         "tool_response": { "backgroundTaskId": "b1" } });
-    dock.send(DESKTOP, hook("PostToolUse", watch));
-    dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "I'll be told when the build finishes." })));
+    dock.event(DESKTOP, hook("PostToolUse", watch));
+    dock.event(DESKTOP, hook("Stop", json!({ "last_assistant_message": "I'll be told when the build finishes." })));
     let state = dock.wait_for("the marble to say work runs in the background", |s| {
         texts_of(s, "claude").last().is_some_and(|t| t.contains("background"))
     });
@@ -459,25 +464,23 @@ fn claude_work_left_running_in_the_background_keeps_the_marble_busy_until_it_end
     let row = &opened["items"][0];
     assert_eq!(row["busy"], true, "{opened}");
     assert_eq!(row["activity"], "Wait for the release build", "the row names the work: {opened}");
-    let file = std::env::temp_dir().join(format!("smart-dock-e2e-background-{}.png", std::process::id()));
+    let file = dir.path().join("background.png");
     let shot = dock.run(&["shot", &file.to_string_lossy()]);
     assert_eq!(shot.code, 0, "{}", shot.err);
     assert_eq!(&std::fs::read(&file).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
-    let _ = std::fs::remove_file(&file);
     dock.run(&["card", "close"]);
 
     let notice = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>";
     std::fs::write(&transcript, format!("{}\n", json!({ "type": "queue-operation", "operation": "enqueue", "content": notice }))).unwrap();
-    dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "The build passed." })));
+    dock.event(DESKTOP, hook("Stop", json!({ "last_assistant_message": "The build passed." })));
     let state =
         dock.wait_for("the marble to settle once the work ends", |s| texts_of(s, "claude").last().is_some_and(|t| t.starts_with("done")));
     assert_eq!(state["items"][0]["busy"], false, "{state}");
-    let _ = std::fs::remove_file(&transcript);
 }
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_desktop_question_is_answered_from_the_cli() {
+fn agent_card_answers_a_single_question_then_confirms_multiple_selections() {
     let dock = Dock::start();
     let question = hook(
         "PermissionRequest",
@@ -492,12 +495,7 @@ fn a_desktop_question_is_answered_from_the_cli() {
     dock.wait_for("the card to sink after the answer", |s| s["card"]["open"] == false);
     let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
     assert_eq!(reply["hookSpecificOutput"]["decision"]["updatedInput"]["answers"]["Ship tonight?"], "Ship it");
-}
 
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn several_questions_and_a_multi_select_are_answered_from_the_card() {
-    let dock = Dock::start();
     let platforms = json!({ "question": "Which platforms?", "multiSelect": true,
         "options": [{ "label": "Windows" }, { "label": "Mac" }, { "label": "Linux" }] });
     let question = hook(
@@ -532,7 +530,7 @@ fn several_questions_and_a_multi_select_are_answered_from_the_card() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_desktop_permission_shows_its_command_and_can_be_denied() {
+fn agent_card_protects_live_permissions_then_denies_desktop_and_allows_cli() {
     let dock = Dock::start();
     let permission = hook("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo build --release" } }));
     let held = thread::spawn(move || dock_send_blocking(permission));
@@ -541,6 +539,10 @@ fn a_desktop_permission_shows_its_command_and_can_be_denied() {
     assert_eq!(state["items"][0]["ask"]["options"], json!(["Allow once", "Deny"]));
     assert_eq!(state["card"]["open"], true, "a new permission opens the card");
     assert_eq!(state["card"]["question"], "claude|e2e", "the card rises as the permission alone");
+    assert_eq!(state["items"][0]["dismissible"], false);
+    assert_eq!(dock.run(&["press", "claude|e2e", "dismiss"]).code, 0);
+    assert_eq!(dock.state()["card"]["question"], "claude|e2e", "dismiss never answers or hides a permission");
+    assert!(!held.is_finished());
     dock.run(&["card", "close"]);
     let hovered: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
     assert_eq!(hovered["card"]["question"], "claude|e2e", "the card stays the permission while Claude waits on it");
@@ -548,12 +550,9 @@ fn a_desktop_permission_shows_its_command_and_can_be_denied() {
     assert_eq!(answered["card"]["result"], "Denied");
     let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
     assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");
-}
+    dock.run(&["card", "close"]);
+    dock.event(DESKTOP, hook("SessionEnd", json!({})));
 
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_cli_permission_is_allowed_from_the_island() {
-    let dock = Dock::start();
     let permission = hook("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "cargo fmt" } }));
     let held = thread::spawn(move || crate::dock(PORT.as_str(), &["send", CLI_ASK], Some(&permission.to_string())).out);
     let state = dock.wait_for("the CLI permission", |s| s["items"][0]["ask"]["code"] == "cargo fmt");
@@ -585,27 +584,22 @@ fn a_permission_card_sinks_after_7_s_and_a_hover_brings_it_back() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_finished_session_is_still_there_after_a_restart() {
+fn agent_card_keeps_unseen_results_across_restart_and_clears_seen_ones() {
     let live = format!("{DESKTOP}{}", std::process::id());
     let done = |s: &Value| s["items"][0]["status"]["texts"][1].as_str().is_some_and(|t| t.starts_with("done"));
     let dock = Dock::start();
-    dock.send(&live, hook("UserPromptSubmit", json!({})));
-    dock.send(&live, hook("Stop", json!({})));
+    dock.event(&live, hook("UserPromptSubmit", json!({})));
+    dock.event(&live, hook("Stop", json!({})));
     dock.wait_for("the finished session", done);
     let dock = dock.again();
     let state = dock.state();
     assert!(done(&state), "the session is back after a restart: {state}");
     assert_eq!(state["items"][0]["source"], "Desktop");
-    dock.send(&live, hook("SessionEnd", json!({})));
+    dock.event(&live, hook("SessionEnd", json!({})));
     dock.wait_for("the session to end", |s| s["items"].as_array().is_some_and(Vec::is_empty));
-}
 
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_finished_session_leaves_once_the_card_has_shown_it() {
-    let dock = Dock::start();
-    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
-    dock.send(DESKTOP, hook("Stop", json!({})));
+    dock.event(DESKTOP, hook("UserPromptSubmit", json!({})));
+    dock.event(DESKTOP, hook("Stop", json!({})));
     let done = |s: &Value| s["island"]["status"]["texts"][1].as_str().is_some_and(|t| t.starts_with("done"));
     dock.wait_for("the finished session on the island", done);
     let open: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
@@ -615,9 +609,9 @@ fn a_finished_session_leaves_once_the_card_has_shown_it() {
     let state = dock.wait_for("the island to go back to idle", |s| !done(s));
     assert_eq!(state["items"], json!([]), "the finished row has left the card");
     assert_eq!(state["island"]["status"]["tone"], "Calm");
-    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    dock.event(DESKTOP, hook("UserPromptSubmit", json!({})));
     dock.wait_for("the next prompt to bring the session back", |s| s["items"][0]["busy"] == true);
-    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    dock.event(DESKTOP, hook("SessionEnd", json!({})));
 }
 
 #[test]
@@ -651,30 +645,30 @@ fn opening_the_card_of_a_marble_off_the_taskbar_is_refused() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_closing_question_waits_until_the_next_prompt() {
+fn agent_card_keeps_a_follow_up_until_the_next_prompt() {
     let dock = Dock::start();
-    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
-    dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "All green.\n\nCommit both fixes?" })));
+    dock.event(DESKTOP, hook("UserPromptSubmit", json!({})));
+    dock.event(DESKTOP, hook("Stop", json!({ "last_assistant_message": "All green.\n\nCommit both fixes?" })));
     let state = dock.wait_for("the waiting row", |s| s["items"][0]["status"]["tone"] == "Attention");
-    assert_eq!(state["items"][0]["status"]["texts"], json!(["match-defense", "waiting for you"]));
+    assert_eq!(state["items"][0]["status"]["texts"], json!(["match-defense", "follow-up"]));
     assert_eq!(state["items"][0]["ask"]["text"], "Commit both fixes?");
     let state = dock.wait_for("the question card", |s| s["card"]["question"] == "claude|e2e");
     assert_eq!(state["card"]["open"], true, "a new closing question rises as its own card");
     dock.run(&["card", "close"]);
     let hovered: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
     assert_eq!(hovered["card"]["question"], Value::Null, "later, hovering shows the session list again");
-    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    dock.event(DESKTOP, hook("UserPromptSubmit", json!({})));
     dock.wait_for("the row to work again", |s| s["items"][0]["busy"] == true);
-    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    dock.event(DESKTOP, hook("SessionEnd", json!({})));
 }
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn opening_a_waiting_row_calms_the_marble_and_the_row_keeps_its_dot() {
+fn agent_card_keeps_unopened_rows_amber_and_only_resurfaces_new_questions() {
     let dock = Dock::start();
     let amber = |s: &Value| s["island"]["status"]["tone"] == "Attention";
-    dock.send(CLI, hook("UserPromptSubmit", json!({})));
-    dock.send(CLI, hook("Stop", json!({ "last_assistant_message": "Commit both fixes?" })));
+    dock.event(CLI, hook("UserPromptSubmit", json!({})));
+    dock.event(CLI, hook("Stop", json!({ "last_assistant_message": "Commit both fixes?" })));
     dock.wait_for("the question card", |s| amber(s) && s["card"]["open"] == true);
     dock.run(&["card", "close"]);
     dock.run(&["card", "open"]);
@@ -683,90 +677,53 @@ fn opening_a_waiting_row_calms_the_marble_and_the_row_keeps_its_dot() {
     dock.run(&["press", "claude|e2e"]);
     let state = dock.wait_for("the calm marble", |s| !amber(s));
     assert_eq!(state["items"][0]["status"]["tone"], "Attention", "the row keeps its amber dot: {state}");
-    dock.send(CLI, hook("UserPromptSubmit", json!({})));
+    dock.event(CLI, hook("UserPromptSubmit", json!({})));
     dock.wait_for("the row to work again", |s| s["items"][0]["busy"] == true);
-    dock.send(CLI, hook("Stop", json!({ "last_assistant_message": "Push them?" })));
+    dock.event(CLI, hook("Stop", json!({ "last_assistant_message": "Push them?" })));
     dock.wait_for("the next question to call again", amber);
-    dock.send(CLI, hook("SessionEnd", json!({})));
-}
-
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_dismissed_question_stays_away_when_another_session_calls_the_card() {
-    let dock = Dock::start();
-    dock.send(CLI, hook("UserPromptSubmit", json!({})));
-    dock.send(CLI, hook("Stop", json!({ "last_assistant_message": "Commit both fixes?" })));
     dock.wait_for("the first question card", |s| s["card"]["question"] == "claude|e2e");
     dock.run(&["press", "claude|e2e"]);
     dock.run(&["card", "close"]);
-    dock.send(CLI, hook_for("e2e-two", "UserPromptSubmit", json!({})));
-    dock.send(CLI, hook_for("e2e-two", "Stop", json!({ "last_assistant_message": "Push them?" })));
+    dock.event(CLI, hook_for("e2e-two", "UserPromptSubmit", json!({})));
+    dock.event(CLI, hook_for("e2e-two", "Stop", json!({ "last_assistant_message": "Push them?" })));
     let state = dock.wait_for("the second question card", |s| s["card"]["open"] == true && !s["card"]["question"].is_null());
     assert_eq!(state["card"]["question"], "claude|e2e-two", "the dismissed question must not come back: {state}");
-    dock.send(CLI, hook("SessionEnd", json!({})));
-    dock.send(CLI, hook_for("e2e-two", "SessionEnd", json!({})));
+    dock.event(CLI, hook("SessionEnd", json!({})));
+    dock.event(CLI, hook_for("e2e-two", "SessionEnd", json!({})));
 }
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn claude_desktop_s_answer_box_puts_its_buttons_on_the_closing_question() {
-    let file = desktop_sessions().join("local_e2e.json");
-    let _ = std::fs::remove_file(&file);
-    let dock = Dock::start();
-    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
-    dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "Commit the fix to `main`?" })));
-    dock.wait_for("the waiting row", |s| s["items"][0]["status"]["tone"] == "Attention");
-    let session = json!({ "cliSessionId": "e2e", "lastAssistantUuid": "m1",
-        "answerBox": { "afterUuid": "m1", "ask": "Commit the fix to main?", "actions": [{ "action": "commit" }, { "label": "Not yet" }] } });
-    std::fs::write(&file, session.to_string()).expect("write the stand-in session file");
-    let state = dock.wait_for("the app's buttons", |s| s["items"][0]["ask"]["options"] == json!(["Commit changes", "Not yet"]));
-    assert_eq!(state["items"][0]["ask"]["text"], "Commit the fix to main?");
-    dock.send(DESKTOP, hook("SessionEnd", json!({})));
-    let _ = std::fs::remove_file(&file);
-}
-
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_closing_question_opened_in_claude_desktop_stops_waiting() {
-    let file = desktop_sessions().join("local_e2e.json");
-    let _ = std::fs::remove_file(&file);
-    let dock = Dock::start();
-    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
-    dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "Commit the fix to `main`?" })));
-    dock.wait_for("the waiting row", |s| s["items"][0]["status"]["tone"] == "Attention");
-    let session = |focused: u64| {
-        json!({ "cliSessionId": "e2e", "lastAssistantUuid": "m1", "lastTurnEdgeAt": 2000, "lastFocusedAt": focused,
-            "answerBox": { "afterUuid": "m1", "ask": "Commit the fix to main?", "actions": [{ "action": "commit" }, { "label": "Not yet" }] } })
-    };
-    std::fs::write(&file, session(1000).to_string()).expect("write the stand-in session file");
-    dock.wait_for("the app's buttons", |s| s["items"][0]["ask"]["options"] == json!(["Commit changes", "Not yet"]));
-    std::fs::write(&file, session(3000).to_string()).expect("open the session in the stand-in app");
-    let state = dock.wait_for("the question to leave", |s| s["items"][0]["ask"].is_null());
-    assert_ne!(state["items"][0]["status"]["tone"], "Attention", "opened in the app, it no longer waits: {state}");
-    dock.send(DESKTOP, hook("SessionEnd", json!({})));
-    let _ = std::fs::remove_file(&file);
-}
-
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_same_closing_question_asked_again_gets_its_buttons_again() {
+fn agent_card_refreshes_desktop_buttons_per_turn_and_clears_them_on_focus() {
     let file = desktop_sessions().join("local_e2e.json");
     let _ = std::fs::remove_file(&file);
     let dock = Dock::start();
     let session = |last: &str| {
-        json!({ "cliSessionId": "e2e", "lastAssistantUuid": last,
-            "answerBox": { "afterUuid": last, "ask": "Commit the fix to main?", "actions": [{ "action": "commit" }, { "label": "Not yet" }] } })
+        let mut data = json!({ "cliSessionId": "e2e", "lastAssistantUuid": last,
+            "answerBox": { "afterUuid": last, "ask": "Commit the fix to main?", "actions": [{ "action": "commit" }, { "label": "Not yet" }] } });
+        if last == "m2" {
+            data["lastTurnEdgeAt"] = json!(2000);
+            data["lastFocusedAt"] = json!(1000);
+        }
+        data
     };
     let buttons = |s: &Value| s["items"][0]["ask"]["options"] == json!(["Commit changes", "Not yet"]);
     for turn in ["m1", "m2"] {
-        dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+        dock.event(DESKTOP, hook("UserPromptSubmit", json!({})));
         dock.wait_for("the turn to run", |s| s["items"][0]["ask"].is_null() && s["items"][0]["status"]["tone"] != "Attention");
-        dock.send(DESKTOP, hook("Stop", json!({ "last_assistant_message": "Commit the fix to `main`?" })));
+        dock.event(DESKTOP, hook("Stop", json!({ "last_assistant_message": "Commit the fix to `main`?" })));
         dock.wait_for("the waiting row", |s| s["items"][0]["status"]["tone"] == "Attention");
         std::fs::write(&file, session(turn).to_string()).expect("write the stand-in session file");
-        dock.wait_for(&format!("the app's buttons after turn {turn}"), buttons);
+        let state = dock.wait_for(&format!("the app's buttons after turn {turn}"), buttons);
+        assert_eq!(state["items"][0]["ask"]["text"], "Commit the fix to main?");
     }
-    dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    let mut on_disk = session("m2");
+    dock.wait_for("the app's buttons", buttons);
+    on_disk["lastFocusedAt"] = json!(3000);
+    std::fs::write(&file, on_disk.to_string()).expect("open the session in the stand-in app");
+    let state = dock.wait_for("the question to leave", |s| s["items"][0]["ask"].is_null());
+    assert_ne!(state["items"][0]["status"]["tone"], "Attention", "opened in the app, it no longer waits: {state}");
+    dock.event(DESKTOP, hook("SessionEnd", json!({})));
     let _ = std::fs::remove_file(&file);
 }
 
@@ -782,7 +739,7 @@ fn hook_for(session: &str, name: &str, extra: Value) -> Value {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn decisions_queue_up_and_the_card_stays_on_the_next_one() {
+fn agent_card_queues_decisions_and_stays_open_on_the_next_one() {
     let dock = Dock::start();
     let run = |session: &str, command: &str| {
         hook_for(session, "PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": command } }))
@@ -810,32 +767,7 @@ fn decisions_queue_up_and_the_card_stays_on_the_next_one() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_claude_card_keeps_usage_under_the_sessions() {
-    let dock = Dock::start();
-    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
-    let status = "claude/status?entry=claude-desktop&host=local_test&attended=1&pid=";
-    dock.send(
-        status,
-        json!({ "session_id": "e2e",
-            "rate_limits": { "five_hour": { "used_percentage": 62.0, "resets_at": 4102444800u64 },
-                             "seven_day": { "used_percentage": 84.0, "resets_at": 4102444800u64 } } }),
-    );
-    let state = dock.wait_for("the usage meters", |s| s["sections"][1]["meters"].is_array());
-    assert_eq!(state["sections"][0]["rows"], json!(["claude|e2e"]));
-    assert_eq!(state["sections"][1]["meters"][0]["label"], "5-hour");
-    assert_eq!(state["sections"][1]["meters"][1]["value"], "84%");
-    let opened: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
-    assert_eq!(opened["card"]["open"], true);
-    let file = std::env::temp_dir().join(format!("smart-dock-e2e-usage-{}.png", std::process::id()));
-    let shot = dock.run(&["shot", &file.to_string_lossy()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
-    let _ = std::fs::remove_file(&file);
-    dock.send(DESKTOP, hook("SessionEnd", json!({})));
-}
-
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn claude_desktop_s_saved_usage_shows_on_the_resting_claude_marble() {
+fn agent_card_switches_from_saved_desktop_usage_to_live_meters_under_the_session() {
     let dock = Dock::start();
     let folder = app_data().join("Claude");
     let taken = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
@@ -851,6 +783,28 @@ fn claude_desktop_s_saved_usage_shows_on_the_resting_claude_marble() {
     assert_eq!(notes.len(), 2, "{opened}");
     assert!(notes.iter().all(|note| note.starts_with("as of ")), "{notes:?}");
     let _ = std::fs::remove_file(folder.join("plan-usage-history.json"));
+    dock.run(&["card", "close"]);
+
+    dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
+    let status = "claude/status?entry=claude-desktop&host=local_test&attended=1&pid=";
+    dock.send(
+        status,
+        json!({ "session_id": "e2e",
+            "rate_limits": { "five_hour": { "used_percentage": 62.0, "resets_at": 4102444800u64 },
+                             "seven_day": { "used_percentage": 84.0, "resets_at": 4102444800u64 } } }),
+    );
+    let state = dock.wait_for("the live usage meters", |s| s["sections"][1]["meters"][0]["value"] == "62%");
+    assert!(state["sections"][1]["meters"].is_array());
+    assert_eq!(state["sections"][0]["rows"], json!(["claude|e2e"]));
+    assert_eq!(state["sections"][1]["meters"][0]["label"], "5-hour");
+    assert_eq!(state["sections"][1]["meters"][1]["value"], "84%");
+    let opened: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
+    assert_eq!(opened["card"]["open"], true);
+    let file = std::env::temp_dir().join(format!("smart-dock-e2e-usage-{}.png", std::process::id()));
+    let shot = dock.run(&["shot", &file.to_string_lossy()]);
+    assert_eq!(shot.code, 0, "{}", shot.err);
+    let _ = std::fs::remove_file(&file);
+    dock.send(DESKTOP, hook("SessionEnd", json!({})));
 }
 
 fn labels(state: &Value, at: usize) -> Vec<String> {
@@ -1193,18 +1147,13 @@ fn entry(menu: &Value, id: &str) -> Option<Value> {
     None
 }
 
-fn claude_folder(name: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.{name}.claude"))
-}
-
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_claude_card_connects_claude_code_in_one_click_after_a_backup() {
-    let folder = claude_folder("connect");
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
+fn the_claude_card_connects_after_a_backup_and_the_gear_restores_the_original_settings() {
+    let config = tempfile::TempDir::new().unwrap();
+    let folder = config.path();
     std::fs::write(folder.join("settings.json"), "{ \"model\": \"opus\" }").unwrap();
-    let dock = Dock::with_claude(json!({ "lanes": [["claude"]] }), &folder);
+    let dock = Dock::with_claude(json!({ "lanes": [["claude"]] }), folder);
     dock.wait_for("the Claude marble asking to connect", |s| texts_of(s, "claude") == ["Connect"]);
     let open: Value = serde_json::from_str(&dock.run(&["card", "open", "claude"]).out).unwrap();
     assert_eq!(open["sections"][0]["rows"], json!(["claude|connect"]), "{open}");
@@ -1212,10 +1161,10 @@ fn the_claude_card_connects_claude_code_in_one_click_after_a_backup() {
     assert_eq!(offer["ask"]["options"], json!(["Connect Claude Code"]), "{open}");
     assert!(offer["ask"]["text"].as_str().unwrap_or_default().contains("backs them up first"), "{open}");
     assert!(!folder.join("skills").exists(), "nothing changes before the click");
-    let before = std::env::temp_dir().join(format!("smart-dock-e2e-offer-{}.png", std::process::id()));
+    let before = folder.join("offer.png");
     let offered = dock.run(&["shot", &before.to_string_lossy(), "3", "250"]);
     assert_eq!(offered.code, 0, "{}", offered.err);
-    let frames = std::env::temp_dir().join(format!("smart-dock-e2e-connect-{}.png", std::process::id()));
+    let frames = folder.join("connect.png");
     let pressed: Value = serde_json::from_str(&dock.run(&["press", "claude|connect", "0"]).out).unwrap();
     assert_eq!(pressed["card"]["result"], "Claude Code connected", "{pressed}");
     assert_eq!(pressed["card"]["open"], true);
@@ -1231,25 +1180,7 @@ fn the_claude_card_connects_claude_code_in_one_click_after_a_backup() {
     assert!(texts_of(&state, "claude").is_empty(), "the marble is back to its logo: {state}");
     let reopened: Value = serde_json::from_str(&dock.run(&["card", "open", "claude"]).out).unwrap();
     assert_eq!(reopened["sections"][0]["rows"], json!([]), "{reopened}");
-    drop(dock);
-    let _ = std::fs::remove_dir_all(&folder);
-    for line in offered.out.lines().chain(connected.out.lines()) {
-        if let Some((file, _)) = line.rsplit_once(' ') {
-            let _ = std::fs::remove_file(file);
-        }
-    }
-}
 
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_claude_gear_disconnects_claude_code_and_puts_its_settings_back() {
-    let folder = claude_folder("disconnect");
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("settings.json"), "{ \"model\": \"opus\" }").unwrap();
-    let dock = Dock::with_claude(json!({ "lanes": [["claude"]] }), &folder);
-    dock.wait_for("the Claude marble asking to connect", |s| texts_of(s, "claude") == ["Connect"]);
-    dock.run(&["press", "claude|connect", "0"]);
     dock.run(&["card", "close"]);
     let picked = dock.run(&["pick", "do:claude:disconnect"]);
     assert_eq!(picked.code, 0, "{}", picked.err);
@@ -1258,8 +1189,6 @@ fn the_claude_gear_disconnects_claude_code_and_puts_its_settings_back() {
     assert_eq!(saved, json!({ "model": "opus" }), "the settings are as they were before Marbles connected");
     assert!(!folder.join("skills").join("marbles").exists(), "the Marbles skill goes too");
     assert!(folder.join("settings.json.bak-smartdock2").exists(), "the connected settings are backed up first");
-    drop(dock);
-    let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[test]
@@ -1294,27 +1223,26 @@ fn marbles_cli_disconnect_undoes_setup_without_a_running_dock() {
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
 fn a_connected_claude_code_gets_the_marbles_skill_back_when_the_dock_starts() {
-    let folder = claude_folder("skill");
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
+    let config = tempfile::TempDir::new().unwrap();
+    let folder = config.path();
     let setup = Command::new(env!("CARGO_BIN_EXE_marbles-cli"))
         .arg("setup")
         .env("SMART_DOCK_PORT", PORT.as_str())
-        .env("CLAUDE_CONFIG_DIR", &folder)
+        .env("CLAUDE_CONFIG_DIR", folder)
+        .env("APPDATA", folder)
+        .env("LOCALAPPDATA", folder)
         .output()
         .expect("run marbles-cli setup");
     assert!(setup.status.success(), "{}", String::from_utf8_lossy(&setup.stderr));
     let skill = folder.join("skills").join("marbles").join("SKILL.md");
     std::fs::remove_dir_all(folder.join("skills")).unwrap();
     let settings = std::fs::read_to_string(folder.join("settings.json")).unwrap();
-    let dock = Dock::with_claude(json!({ "lanes": [["claude"]] }), &folder);
+    let dock = Dock::with_claude(json!({ "lanes": [["claude"]] }), folder);
     assert!(skill.exists(), "the skill is back before the dock answers");
     assert_eq!(std::fs::read_to_string(folder.join("settings.json")).unwrap(), settings, "settings.json is left alone");
     assert!(!folder.join("settings.json.bak-smartdock1").exists());
     let state = dock.state();
     assert!(texts_of(&state, "claude").is_empty(), "Claude Code stays connected: {state}");
-    drop(dock);
-    let _ = std::fs::remove_dir_all(&folder);
 }
 
 fn island(state: &Value, id: &str) -> Value {
@@ -2108,14 +2036,80 @@ fn a_package_file_shows_updates_and_leaves_while_the_dock_runs() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_package_goes_old_after_its_fresh_for_and_a_rewrite_brings_it_back() {
-    let beside = |name: &str| std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.{name}"));
+fn package_timers_cover_aging_pinning_visibility_and_restart() {
     let folder = beside("packages");
     std::fs::create_dir_all(&folder).unwrap();
-    let file = folder.join("aging.json");
-    let _ = std::fs::remove_file(&file);
+    let file = folder.join("signups.json");
+    for name in ["signups.json", "aging.json", "visitors.json"] {
+        let _ = std::fs::remove_file(folder.join(name));
+    }
+    let signups = json!({ "kind": "own", "title": "Sign-ups", "show_for": "seen",
+                          "parts": [["glyph", "star"], ["title", "New sign-up"]],
+                          "items": [{ "key": "ana", "name": "ana@example.com", "activity": "joined 14:02",
+                                      "parts": [["glyph", "star"], ["title", "ana@example.com"]] }] });
     let dock = Dock::start();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
+    std::fs::write(&file, signups.to_string()).unwrap();
+    dock.wait_for("the package's marble", |s| !island(s, "island/signups").is_null());
+    thread::sleep(Duration::from_secs(3));
+    assert!(!island(&dock.state(), "island/signups").is_null(), "unseen, it stays");
+
+    assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
+    thread::sleep(Duration::from_millis(800));
+    dock.run(&["card", "close"]);
+    let closed = Instant::now();
+    thread::sleep(Duration::from_secs(3));
+    assert!(!island(&dock.state(), "island/signups").is_null(), "seen, it stays a while in case the user looks again");
+
+    check_show_for_and_pinning(&dock, &folder);
+    thread::sleep((LINGER - Duration::from_secs(4)).saturating_sub(closed.elapsed()));
+    assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
+    thread::sleep((LINGER + Duration::from_secs(1)).saturating_sub(closed.elapsed()));
+    assert!(!island(&dock.state(), "island/signups").is_null(), "it never leaves while its card is open");
+    dock.run(&["card", "close"]);
+    let closed = Instant::now();
+    thread::sleep(Duration::from_secs(3));
+    assert!(!island(&dock.state(), "island/signups").is_null(), "the last look starts the wait over");
+    check_fresh_for_and_rewrite(&dock, &folder);
+    dock.within("the marble to rest a while after it was last seen", LINGER + Duration::from_secs(10), |s| {
+        island(s, "island/signups").is_null()
+    });
+    assert!(closed.elapsed() >= LINGER - Duration::from_secs(1), "it rested {:?} after its card closed", closed.elapsed());
+    let dock = dock.again();
+    dock.wait_for("the dock to start again", |s| !s["islands"].is_null());
+    thread::sleep(Duration::from_secs(2));
+    assert!(island(&dock.state(), "island/signups").is_null(), "a write already seen stays away after a restart");
+
+    std::fs::write(&file, signups.to_string()).unwrap();
+    dock.wait_for("the next write to bring it back", |s| !island(s, "island/signups").is_null());
+    std::fs::remove_file(&file).unwrap();
+}
+
+fn check_show_for_and_pinning(dock: &Dock, folder: &std::path::Path) {
+    let file = folder.join("visitors.json");
+    let visitors = json!({ "kind": "own", "title": "Visitors", "show_for": 0.1,
+                           "parts": [["glyph", "chart"], ["detail", "shop"], ["title", "37 now"]] });
+    std::fs::write(&file, visitors.to_string()).unwrap();
+    let shown = dock.wait_for("the package's marble", |s| !island(s, "island/visitors").is_null());
+    let written = Instant::now();
+    let place = island(&shown, "island/visitors")["rect"].clone();
+
+    dock.within("the marble to rest when its show_for is up", Duration::from_secs(15), |s| island(s, "island/visitors").is_null());
+    assert!(written.elapsed() > Duration::from_secs(4), "it stayed its show_for first");
+    std::fs::write(&file, visitors.to_string()).unwrap();
+    let back = dock.wait_for("the next write to bring it back", |s| !island(s, "island/visitors").is_null());
+    assert_eq!(island(&back, "island/visitors")["rect"], place, "it comes back where it was");
+
+    assert_eq!(dock.run(&["pick", "pin:island/visitors"]).code, 0);
+    thread::sleep(Duration::from_secs(8));
+    assert!(!island(&dock.state(), "island/visitors").is_null(), "\"Keep between updates\" holds it");
+    assert_eq!(dock.run(&["pick", "pin:island/visitors"]).code, 0);
+    dock.wait_for("unkept, it rests again", |s| island(s, "island/visitors").is_null());
+    std::fs::remove_file(&file).unwrap();
+}
+
+fn check_fresh_for_and_rewrite(dock: &Dock, folder: &std::path::Path) {
+    let file = folder.join("aging.json");
     let uptime = json!({ "title": "Uptime", "fresh_for": 0.1, "parts": [["glyph", "chart"], ["detail", "shop"], ["title", "All 3 up"]],
                          "tiles": [{ "key": "shop", "label": "shop.example.com", "value": "Up", "note": "200 OK" }] });
     std::fs::write(&file, uptime.to_string()).unwrap();
@@ -2145,85 +2139,6 @@ fn a_package_goes_old_after_its_fresh_for_and_a_rewrite_brings_it_back() {
     dock.wait_for("the rewrite to bring it back", |s| island(s, "island/aging")["status"]["old"] == false);
     std::fs::remove_file(&file).unwrap();
     dock.wait_for("the package's marble to leave", |s| island(s, "island/aging").is_null());
-}
-
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_package_with_show_for_leaves_when_its_time_is_up_and_comes_back_on_its_next_write() {
-    let beside = |name: &str| std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.{name}"));
-    let folder = beside("packages");
-    std::fs::create_dir_all(&folder).unwrap();
-    let file = folder.join("visitors.json");
-    let _ = std::fs::remove_file(&file);
-    let dock = Dock::start();
-    dock.send(DESKTOP, hook("SessionEnd", json!({})));
-    let visitors = json!({ "kind": "own", "title": "Visitors", "show_for": 0.1,
-                           "parts": [["glyph", "chart"], ["detail", "shop"], ["title", "37 now"]] });
-    std::fs::write(&file, visitors.to_string()).unwrap();
-    let shown = dock.wait_for("the package's marble", |s| !island(s, "island/visitors").is_null());
-    let written = Instant::now();
-    let place = island(&shown, "island/visitors")["rect"].clone();
-
-    dock.within("the marble to rest when its show_for is up", Duration::from_secs(15), |s| island(s, "island/visitors").is_null());
-    assert!(written.elapsed() > Duration::from_secs(4), "it stayed its show_for first");
-    std::fs::write(&file, visitors.to_string()).unwrap();
-    let back = dock.wait_for("the next write to bring it back", |s| !island(s, "island/visitors").is_null());
-    assert_eq!(island(&back, "island/visitors")["rect"], place, "it comes back where it was");
-
-    assert_eq!(dock.run(&["pick", "pin:island/visitors"]).code, 0);
-    thread::sleep(Duration::from_secs(8));
-    assert!(!island(&dock.state(), "island/visitors").is_null(), "\"Keep between updates\" holds it");
-    assert_eq!(dock.run(&["pick", "pin:island/visitors"]).code, 0);
-    dock.wait_for("unkept, it rests again", |s| island(s, "island/visitors").is_null());
-    std::fs::remove_file(&file).unwrap();
-}
-
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn a_package_shown_until_seen_rests_once_its_card_has_shown_it_also_after_a_restart() {
-    let beside = |name: &str| std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.{name}"));
-    let folder = beside("packages");
-    std::fs::create_dir_all(&folder).unwrap();
-    let file = folder.join("signups.json");
-    let _ = std::fs::remove_file(&file);
-    let signups = json!({ "kind": "own", "title": "Sign-ups", "show_for": "seen",
-                          "parts": [["glyph", "star"], ["title", "New sign-up"]],
-                          "items": [{ "key": "ana", "name": "ana@example.com", "activity": "joined 14:02",
-                                      "parts": [["glyph", "star"], ["title", "ana@example.com"]] }] });
-    let dock = Dock::start();
-    dock.send(DESKTOP, hook("SessionEnd", json!({})));
-    std::fs::write(&file, signups.to_string()).unwrap();
-    dock.wait_for("the package's marble", |s| !island(s, "island/signups").is_null());
-    thread::sleep(Duration::from_secs(3));
-    assert!(!island(&dock.state(), "island/signups").is_null(), "unseen, it stays");
-
-    assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
-    thread::sleep(Duration::from_millis(800));
-    dock.run(&["card", "close"]);
-    let closed = Instant::now();
-    thread::sleep(Duration::from_secs(3));
-    assert!(!island(&dock.state(), "island/signups").is_null(), "seen, it stays a while in case the user looks again");
-
-    thread::sleep(LINGER - Duration::from_secs(4) - closed.elapsed());
-    assert_eq!(dock.run(&["card", "open", "island/signups"]).code, 0);
-    thread::sleep(LINGER + Duration::from_secs(1) - closed.elapsed());
-    assert!(!island(&dock.state(), "island/signups").is_null(), "it never leaves while its card is open");
-    dock.run(&["card", "close"]);
-    let closed = Instant::now();
-    thread::sleep(Duration::from_secs(3));
-    assert!(!island(&dock.state(), "island/signups").is_null(), "the last look starts the wait over");
-    dock.within("the marble to rest a while after it was last seen", LINGER + Duration::from_secs(10), |s| {
-        island(s, "island/signups").is_null()
-    });
-    assert!(closed.elapsed() >= LINGER - Duration::from_secs(1), "it rested {:?} after its card closed", closed.elapsed());
-    let dock = dock.again();
-    dock.wait_for("the dock to start again", |s| !s["islands"].is_null());
-    thread::sleep(Duration::from_secs(2));
-    assert!(island(&dock.state(), "island/signups").is_null(), "a write already seen stays away after a restart");
-
-    std::fs::write(&file, signups.to_string()).unwrap();
-    dock.wait_for("the next write to bring it back", |s| !island(s, "island/signups").is_null());
-    std::fs::remove_file(&file).unwrap();
 }
 
 fn menu_after(dock: &Dock, key: &str) -> Value {
@@ -2281,7 +2196,107 @@ fn web_pages_cannot_reach_the_inbox() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn codex_turns_drive_its_island() {
+fn agent_card_dismisses_one_codex_follow_up_across_restarts_without_affecting_other_work() {
+    let dock = Dock::laid_out(json!({"lanes":[["codex"]],"pinned":["codex"]}));
+    let id = "01a2371f-79a6-7f50-9a95-525f10d5df6a";
+    let key = format!("codex|{id}");
+    let start = |session: &str| json!({"event":"task_started","id":session,"desktop":true,"pid":std::process::id()});
+    let close = json!({"event":"task_complete","id":id,"desktop":true,"msg":{"last_agent_message":"Release it?"}});
+    let has = |state: &Value, key: &str| state["items"].as_array().unwrap().iter().any(|i| i["key"] == key);
+    let other = "other & 100%+á";
+    let other_key = format!("codex|{other}");
+    dock.event("codex/event", start(other));
+    dock.event("codex/event", start(id));
+    dock.event("codex/event", close.clone());
+    let state = dock.wait_for("the follow-up", |s| s["card"]["question"] == key);
+    assert_eq!(state["items"][0]["dismissible"], true);
+    assert!(state["items"][0]["ask"]["open"].is_string());
+    assert!(state["items"][0]["detail"].is_string());
+    dock.run(&["card", "close"]);
+    dock.run(&["card", "open"]);
+    assert!(has(&dock.state(), &key), "a glance keeps the question");
+    assert_eq!(dock.run(&["press", &key, "dismiss"]).code, 0);
+    let state = dock.wait_for("the next row", |s| !has(s, &key));
+    assert!(has(&state, &other_key));
+    assert_eq!(state["card"]["open"], true);
+    assert!(!state["queue"].as_array().unwrap().contains(&json!(key)));
+    dock.event("codex/event", json!({"event":"task_complete","id":other,"desktop":true,"msg":{"last_agent_message":"Ready?"}}));
+    dock.wait_for("a follow-up with a special key", |s| s["items"][0]["dismissible"] == true);
+    assert_eq!(dock.run(&["press", &other_key, "dismiss"]).code, 0);
+    dock.wait_for("no sessions left", |s| !has(s, &other_key) && s["card"]["open"] == false);
+    let dock = dock.again();
+    assert!(!has(&dock.state(), &key));
+    assert!(!has(&dock.state(), &other_key));
+    dock.event("codex/event", start(id));
+    dock.event("codex/event", close);
+    dock.wait_for("the next turn to ask again", |s| s["card"]["question"] == key);
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn agent_card_prioritizes_a_live_request_across_merged_agents_then_returns_to_the_follow_up() {
+    let dock = Dock::laid_out(json!({"lanes":[["codex", "claude"]],"pinned":["codex", "claude"]}));
+    dock.event("codex/event", json!({"id":"early","event":"task_complete","msg":{"last_agent_message":"Ready to share?"}}));
+    dock.wait_for("the early question", |s| s["card"]["question"] == "codex|early");
+    let request = hook("PermissionRequest", json!({"tool_name":"Bash","tool_input":{"command":"cargo build"}}));
+    let held = thread::spawn(move || dock_send_blocking(request));
+    let state = dock.wait_for("the live request ahead of the follow-up", |s| s["card"]["question"] == "claude|e2e");
+    assert_eq!(state["items"][0]["key"], "claude|e2e");
+    assert_eq!(state["items"][1]["key"], "codex|early");
+    assert!(!held.is_finished());
+    assert_eq!(dock.run(&["press", "claude|e2e", "1"]).code, 0);
+    let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
+    assert_eq!(reply["hookSpecificOutput"]["decision"]["behavior"], "deny");
+    let after = dock.wait_for("the next question", |s| s["card"]["question"] == "codex|early");
+    assert_eq!(after["card"]["open"], true);
+    assert!(after["card"]["result"].is_null());
+    assert_eq!(dock.run(&["press", "codex|early", "dismiss"]).code, 0);
+    dock.wait_for("an empty queue", |s| s["queue"] == json!([]));
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn agent_card_pages_reach_every_chat_and_only_clear_results_actually_shown() {
+    for (members, limit) in [(json!(["codex"]), 6), (json!(["codex", "claude"]), 3)] {
+        let dock = Dock::laid_out(json!({"lanes":[members],"pinned":members}));
+        for n in 0..=limit {
+            dock.event("codex/event", json!({"id":format!("session{n}"),"event":"task_complete","msg":{"last_agent_message":"All done."}}));
+        }
+        let count = |s: &Value| s["items"].as_array().unwrap().len();
+        let rows = |s: &Value| s["sections"][0]["rows"].as_array().unwrap().clone();
+        dock.wait_for("every result", |s| count(s) == limit + 1);
+        dock.run(&["card", "open"]);
+        let first = dock.state();
+        assert_eq!(first["card"]["page"]["forward"], true);
+        assert_eq!(rows(&first).len(), limit);
+        dock.run(&["card", "close"]);
+        let left = dock.wait_for("the unseen result", |s| count(s) == 1);
+        assert!(!rows(&first).contains(&left["items"][0]["key"]));
+        assert!(left["card"]["page"].is_null());
+        for n in 0..limit {
+            dock.event("codex/event", json!({"id":format!("active{n}"),"event":"task_started"}));
+        }
+        dock.run(&["card", "open"]);
+        let first = dock.wait_for("a full page", |s| count(s) == limit + 1);
+        dock.run(&["card", "next"]);
+        let last = dock.wait_for("the last page", |s| s["card"]["page"]["back"] == true);
+        assert_eq!(last["card"]["page"]["forward"], false);
+        assert_eq!(rows(&last).len(), 1);
+        assert!(!rows(&first).contains(&rows(&last)[0]));
+        dock.run(&["card", "prev"]);
+        assert_eq!(rows(&dock.state()), rows(&first));
+        dock.run(&["card", "next"]);
+        dock.event("codex/event", json!({"id":"urgent","event":"task_complete","msg":{"last_agent_message":"Send it?"}}));
+        dock.wait_for("a new question from the first page", |s| s["card"]["question"] == "codex|urgent");
+        dock.run(&["card", "close"]);
+        dock.run(&["card", "open"]);
+        assert_eq!(rows(&dock.state())[0], "codex|urgent");
+    }
+}
+
+#[test]
+#[ignore = "starts a dock on this desktop; run with --include-ignored"]
+fn agent_card_tracks_codex_through_completion() {
     let dock = Dock::start();
     assert_eq!(dock.run(&["pick", "show:codex"]).code, 0);
     assert_eq!(
@@ -2296,13 +2311,48 @@ fn codex_turns_drive_its_island() {
     assert_eq!(state["source"], "codex");
     assert_eq!(state["items"][0]["name"], "Example");
     assert_eq!(state["items"][0]["status"]["texts"], json!(["Example", "working"]));
-    dock.send("codex/event", event("task_complete"));
+    dock.event("codex/event", event("task_complete"));
     assert_eq!(dock.state()["items"][0]["status"]["tone"], "Success");
+    dock.run(&["card", "close"]);
+    dock.wait_for("the finished turn to leave", |s| s["items"] == json!([]));
+
+    let dir = tempfile::TempDir::new_in(app_data().join("codex/sessions")).unwrap();
+    let mut file = File::create(dir.path().join("rollout.jsonl")).unwrap();
+    let mut append = |batch: String| {
+        writeln!(file, "{batch}").unwrap();
+        // Windows can defer size notifications until the writer flushes its cache.
+        file.sync_data().unwrap();
+    };
+    let id = "01a2371f-79a6-7f50-9a95-525f10d5df6a";
+    let key = format!("codex|{id}");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let row = |msg: Value| json!({"type":"event_msg","timestamp":"2026-12-21T17:07:18Z","payload":msg});
+    let limits = |percent: u32| {
+        row(json!({"type":"token_count","rate_limits":{"limit_id":"codex",
+        "primary":{"used_percent":percent,"window_minutes":300,"resets_at":now+3600}}}))
+    };
+    let meta = json!({"type":"session_meta","payload":{"id":id,"originator":"Codex Desktop","cwd":"D:/work/Project"}});
+    let old = row(json!({"type":"task_complete","turn_id":"old","completed_at":now-86400,"last_agent_message":"Old question?"}));
+    append(format!("{meta}\n{old}\n{}", limits(31)));
+    let synced = dock.wait_for("the sync to reach the watcher", |s| s["sections"][1]["meters"][0]["value"] == "31%");
+    assert_eq!(synced["items"], json!([]), "the old question stays away");
+    let begin = row(json!({"type":"task_started","turn_id":"current","started_at":now}));
+    let done = row(json!({"type":"task_complete","turn_id":"current","completed_at":now,"last_agent_message":"New question?"}));
+    append(begin.to_string());
+    let active = dock.wait_for("a live desktop turn", |s| s["items"][0]["busy"] == true);
+    assert_eq!(active["items"][0]["source"], "App");
+    append(done.to_string());
+    let waiting = dock.wait_for("the current question", |s| s["card"]["question"] == key);
+    assert!(waiting["items"][0]["ask"]["open"].is_string());
+    assert_eq!(dock.run(&["press", &key, "dismiss"]).code, 0);
+    append(format!("{begin}\n{done}\n{}", limits(32)));
+    let replay = dock.wait_for("the repeated turn to reach the watcher", |s| s["sections"][1]["meters"][0]["value"] == "32%");
+    assert_eq!(replay["items"], json!([]), "a replayed completion cannot undo Dismiss");
 }
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn antigravity_events_drive_its_own_island() {
+fn agent_card_tracks_antigravity_steps_through_completion() {
     let dock = Dock::start();
     assert_eq!(dock.run(&["pick", "show:antigravity"]).code, 0);
     assert_eq!(
@@ -2322,7 +2372,7 @@ fn antigravity_events_drive_its_own_island() {
     );
     assert_eq!(reply.code, 0, "{}", reply.err);
     assert_eq!(reply.out.trim(), "ok");
-    dock.send(
+    dock.event(
         "antigravity/event",
         json!({
             "conversationId": "agy-e2e-1",
@@ -2340,7 +2390,7 @@ fn antigravity_events_drive_its_own_island() {
     assert_eq!(state["items"][0]["activity"], "1/1 \u{b7} Build island");
     assert_eq!(state["items"][0]["status"]["texts"], json!(["Antigravity Status", "1/1 \u{b7} Build island"]));
 
-    dock.send(
+    dock.event(
         "antigravity/event",
         json!({
             "conversationId": "agy-e2e-1",
@@ -2354,7 +2404,7 @@ fn antigravity_events_drive_its_own_island() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn antigravity_subagents_and_closing_questions_drive_its_island() {
+fn agent_card_tracks_antigravity_subagents_and_closing_questions() {
     let temp = tempfile::TempDir::new().unwrap();
     let parent_transcript = temp.path().join("parent_full.jsonl");
     let sub_transcript = temp.path().join("sub_full.jsonl");
@@ -2379,7 +2429,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
     assert_eq!(dock.run(&["pick", "pin:antigravity"]).code, 0);
     assert_eq!(dock.run(&["card", "open", "antigravity"]).code, 0);
 
-    dock.send(
+    dock.event(
         "antigravity/event",
         json!({
             "conversationId": "agy-parent-1",
@@ -2389,7 +2439,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
             "hookEventName": "PreInvocation"
         }),
     );
-    dock.send(
+    dock.event(
         "antigravity/event",
         json!({
             "conversationId": "agy-parent-1",
@@ -2397,7 +2447,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
             "toolCall": { "name": "invoke_subagent", "args": { "Role": "Card Researcher" } }
         }),
     );
-    dock.send(
+    dock.event(
         "antigravity/event",
         json!({
             "conversationId": "agy-child-1",
@@ -2406,7 +2456,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
             "hookEventName": "PreInvocation"
         }),
     );
-    dock.send(
+    dock.event(
         "antigravity/event",
         json!({
             "conversationId": "agy-child-1",
@@ -2420,7 +2470,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
     assert_eq!(state["items"][0]["name"], "Subagent run");
     assert_eq!(state["items"][0]["activity"], "Card Researcher \u{b7} Reading card.rs");
 
-    dock.send(
+    dock.event(
         "antigravity/event",
         json!({
             "conversationId": "agy-parent-1",
@@ -2431,7 +2481,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
     );
     assert_eq!(dock.state()["items"][0]["busy"], true, "parent stays busy while background work runs");
 
-    dock.send(
+    dock.event(
         "antigravity/event",
         json!({
             "conversationId": "agy-child-1",
@@ -2446,7 +2496,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
         json!({ "type": "PLANNER_RESPONSE", "content": "All set.\n\n**Ship this fix?**" }),
     ];
     std::fs::write(&parent_transcript, lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
-    dock.send(
+    dock.event(
         "antigravity/event",
         json!({
             "conversationId": "agy-parent-1",
@@ -2456,7 +2506,7 @@ fn antigravity_subagents_and_closing_questions_drive_its_island() {
         }),
     );
     let state = dock.wait_for("closing question to turn amber", |s| s["items"][0]["status"]["tone"] == "Attention");
-    assert_eq!(state["items"][0]["status"]["texts"], json!(["Subagent run", "waiting for you"]));
+    assert_eq!(state["items"][0]["status"]["texts"], json!(["Subagent run", "follow-up"]));
     assert_eq!(state["items"][0]["ask"]["text"], "Ship this fix?");
 }
 
@@ -2591,7 +2641,7 @@ fn a_real_claude_code_run_goes_from_working_to_done() {
 #[test]
 #[ignore = "runs the real Codex CLI on this desktop; run with --include-ignored"]
 fn a_real_codex_run_works_then_leaves_when_the_cli_exits() {
-    let dock = Dock::start();
+    let dock = Dock::launch(Launch { real_codex: true, ..Launch::default() });
     assert_eq!(dock.run(&["pick", "show:codex"]).code, 0);
     assert_eq!(dock.run(&["pick", "pin:codex"]).code, 0);
     assert_eq!(dock.run(&["card", "open", "codex"]).code, 0);
@@ -2927,6 +2977,9 @@ fn an_island_moves_to_another_screen_s_taskbar_and_opens_its_card_there() {
         return;
     }
     assert_eq!(bars[1]["shown"], false, "a taskbar with no island on it draws nothing");
+    let by_id = dock.run(&["move", "calendar", "60", bars[1]["id"].as_str().unwrap()]);
+    assert_eq!(by_id.code, 0, "{}", by_id.err);
+    assert_eq!(island(&serde_json::from_str(&by_id.out).unwrap(), "calendar")["bar"], bars[1]["id"]);
     let run = dock.run(&["move", "calendar", "60", "1"]);
     assert_eq!(run.code, 0, "{}", run.err);
     let state: Value = serde_json::from_str(&run.out).unwrap();
@@ -3113,7 +3166,7 @@ fn the_others_make_room_while_an_island_is_dragged_among_them() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn now_playing_shows_the_song_and_a_player_card() {
+fn now_playing_checks_buttons_and_the_player_through_playback_pause_and_a_call() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     let run = dock.run(&["pick", "show:media"]);
@@ -3123,10 +3176,12 @@ fn now_playing_shows_the_song_and_a_player_card() {
         "back": true, "forward": false, "toggle": true, "seek": true,
         "position": 30_000, "length": 330_000, "age": 0, "volume": 0.5, "muted": false
     });
-    dock.wait_for("the song on the island", |s| {
-        dock.send("media/now", song.clone());
-        texts_of(s, "media") == ["Teardrop", "Massive Attack"]
+    let state = dock.wait_for("the song and three buttons on the marble", |s| {
+        dock.event("media/now", song.clone());
+        island(s, "media")["buttons"].as_array().is_some_and(|buttons| buttons.len() == 3)
+            && texts_of(s, "media") == ["Teardrop", "Massive Attack"]
     });
+    check_player_buttons(&dock, &state);
     let opened: Value = serde_json::from_str(&dock.run(&["card", "open", "media"]).out).unwrap();
     let player = &opened["sections"][0]["player"];
     assert_eq!(player["title"], "Teardrop");
@@ -3137,14 +3192,14 @@ fn now_playing_shows_the_song_and_a_player_card() {
     let mut paused = song.clone();
     paused["playing"] = json!(false);
     dock.wait_for("the paused song", |s| {
-        dock.send("media/now", paused.clone());
+        dock.event("media/now", paused.clone());
         texts_of(s, "media") == ["Teardrop", "Paused"]
     });
     let mut old = paused.clone();
     old["title"] = json!("Unfinished Sympathy");
     old["age"] = json!(900_000);
     dock.wait_for("a song paused long ago rests on the note", |s| {
-        dock.send("media/now", old.clone());
+        dock.event("media/now", old.clone());
         texts_of(s, "media").is_empty()
     });
     let opened: Value = serde_json::from_str(&dock.run(&["card", "open", "media"]).out).unwrap();
@@ -3152,7 +3207,7 @@ fn now_playing_shows_the_song_and_a_player_card() {
     let mut calling = old.clone();
     calling["call"] = json!("Zoom.exe");
     dock.wait_for("a call takes the marble", |s| {
-        dock.send("media/now", calling.clone());
+        dock.event("media/now", calling.clone());
         texts_of(s, "media") == ["On a call", "Zoom"]
     });
     let opened: Value = serde_json::from_str(&dock.run(&["card", "open", "media"]).out).unwrap();
@@ -3161,28 +3216,12 @@ fn now_playing_shows_the_song_and_a_player_card() {
     assert_eq!(player["toggle"], false, "a call card has no play button");
 }
 
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn now_playing_buttons_sit_on_the_marble_and_a_click_between_them_still_opens_the_card() {
-    let dock = Dock::start();
-    dock.send(DESKTOP, hook("SessionEnd", json!({})));
-    let run = dock.run(&["pick", "show:media"]);
-    assert_eq!(run.code, 0, "{}", run.err);
-    let song = json!({
-        "app": "Spotify.exe", "title": "Teardrop", "artist": "Massive Attack", "playing": true,
-        "back": true, "forward": false, "toggle": true, "seek": true,
-        "position": 30_000, "length": 330_000, "age": 0, "volume": 0.5, "muted": false
-    });
-    let state = dock.wait_for("three buttons on the marble", |s| {
-        dock.send("media/now", song.clone());
-        island(s, "media")["buttons"].as_array().is_some_and(|buttons| buttons.len() == 3)
-            && texts_of(s, "media") == ["Teardrop", "Massive Attack"]
-    });
-    let buttons = island(&state, "media")["buttons"].as_array().cloned().unwrap();
+fn check_player_buttons(dock: &Dock, state: &Value) {
+    let buttons = island(state, "media")["buttons"].as_array().cloned().unwrap();
     let keys: Vec<&str> = buttons.iter().filter_map(|button| button["key"].as_str()).collect();
     let live: Vec<bool> = buttons.iter().filter_map(|button| button["live"].as_bool()).collect();
     assert_eq!((keys, live), (vec!["back", "toggle", "forward"], vec![true, true, false]));
-    let rect = rect_of(&state, "media");
+    let rect = rect_of(state, "media");
     let points: Vec<Vec<i64>> = buttons.iter().map(|button| numbers(&button["at"])).collect();
     for point in &points {
         assert!(
@@ -3191,13 +3230,13 @@ fn now_playing_buttons_sit_on_the_marble_and_a_click_between_them_still_opens_th
         );
     }
     assert!(points[0][0] < points[1][0] && points[1][0] < points[2][0], "back, play, next from left to right: {points:?}");
-    pointer(&dock, "down", Some((points[2][0], points[2][1])));
-    pointer(&dock, "up", None);
+    pointer(dock, "down", Some((points[2][0], points[2][1])));
+    pointer(dock, "up", None);
     let state = dock.state();
     assert_eq!(state["card"]["open"], false, "a click on a button the app does not offer does nothing: {}", state["card"]);
     let title = (points[2][0] + rect[2]) / 2;
-    pointer(&dock, "down", Some((title, points[2][1])));
-    pointer(&dock, "up", None);
+    pointer(dock, "down", Some((title, points[2][1])));
+    pointer(dock, "up", None);
     dock.wait_for("the card from a click on the song", |s| s["card"]["open"] == true);
 }
 

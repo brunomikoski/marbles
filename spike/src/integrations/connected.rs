@@ -249,6 +249,7 @@ impl Connected {
             source: "",
             name: String::new(),
             activity: None,
+            row: Default::default(),
             ask: Some(Ask {
                 text: format!(
                     "Nothing since {since}, though {name} is running. Fix it copies a prompt for your AI to check the connection against {name}'s current version."
@@ -327,6 +328,10 @@ impl Integration for Connected {
 
     fn seen(&mut self, key: &str, now: Instant) {
         self.core.seen(key, now);
+    }
+
+    fn dismiss(&mut self, key: &str, now: Instant) -> bool {
+        self.core.dismiss(key, now)
     }
 
     fn answer(&mut self, key: &str, index: usize, now: Instant) -> (Action, Option<Outcome>) {

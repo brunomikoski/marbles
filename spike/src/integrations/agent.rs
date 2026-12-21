@@ -11,7 +11,7 @@ use crate::icon::{Icon, Rule};
 use crate::inbox::Reply;
 use crate::process;
 use crate::status::{
-    Action, Ask, CheckItem, CheckState, Checklist, Command, Glyph, Integration, Item, Meter, Outcome, Part, Section, Status, Tone,
+    Action, Ask, CheckItem, CheckState, Checklist, Command, Glyph, Integration, Item, Meter, Outcome, Part, Row, Section, Status, Tone,
 };
 
 pub(crate) static ROUTINE_ICON: LazyLock<Arc<Icon>> = LazyLock::new(|| Icon::built(ROUTINE_PATH, Rule::NonZero));
@@ -28,7 +28,7 @@ const ASK_LIMIT: usize = 160;
 const COMMAND_LIMIT: usize = 80;
 const QUESTION_MARKS: [char; 2] = ['?', '\u{ff1f}'];
 const MARKUP: [char; 5] = ['*', '_', '>', '#', '-'];
-pub(crate) const WAITING: &str = "waiting for you";
+pub(crate) const FOLLOW_UP: &str = "follow-up";
 const COPY_HINT: &str = "Copies your answer and opens the session to paste it.";
 const PASTE_HINT: &str = "Opens the session and sends your answer.";
 const NEXT: &str = "Next";
@@ -143,6 +143,7 @@ impl Door {
             source: "",
             name: String::new(),
             activity: None,
+            row: Default::default(),
             ask: Some(Ask { text, options: vec![button], ..Ask::default() }),
         })
     }
@@ -221,6 +222,14 @@ pub struct Step {
 pub struct Finished {
     pub at: Instant,
     pub took: Option<Duration>,
+    seen: bool,
+}
+
+impl Finished {
+    fn local_time(self, now: Instant) -> String {
+        let at = clock::epoch().saturating_sub(now.saturating_duration_since(self.at).as_secs());
+        clock::local_time(at)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -570,6 +579,10 @@ impl<T: Tool> Session<T> {
 
     pub fn finish(&mut self, now: Instant, said: Option<&str>) {
         self.unasked();
+        if self.finished.is_some() {
+            self.ask_over();
+        }
+        self.failed = None;
         self.focus = None;
         self.stopped = written(&self.transcript);
         if self.question.is_none() {
@@ -582,7 +595,7 @@ impl<T: Tool> Session<T> {
         self.doing = None;
         self.rested = false;
         let took = self.prompted.take().or_else(|| self.carried()).map(|at| now - at);
-        self.finished = Some(Finished { at: now, took });
+        self.finished = Some(Finished { at: now, took, seen: false });
     }
 
     pub fn rest(&mut self, now: Instant) {
@@ -593,7 +606,7 @@ impl<T: Tool> Session<T> {
         self.prompted = Some(since);
         self.rested = true;
         self.doing = None;
-        self.finished = Some(Finished { at: now, took: Some(now - since) });
+        self.finished = Some(Finished { at: now, took: Some(now - since), seen: false });
     }
 
     pub fn working(&self) -> bool {
@@ -624,6 +637,7 @@ impl<T: Tool> Session<T> {
     pub fn stop(&mut self, failed: Option<&str>) {
         self.unasked();
         self.ask_over();
+        self.finished = None;
         self.doing = None;
         self.focus = None;
         self.prompted = None;
@@ -633,6 +647,7 @@ impl<T: Tool> Session<T> {
     }
 
     pub fn prompt(&mut self, prompt: Prompt) {
+        self.clear_result();
         self.asking.insert(prompt.agent.clone());
         self.pending = Some(prompt);
     }
@@ -652,6 +667,29 @@ impl<T: Tool> Session<T> {
     pub fn ask_over(&mut self) {
         self.question = None;
         self.choices.clear();
+        if self.finished.is_some_and(|f| f.seen) {
+            self.finished = None;
+        }
+    }
+
+    fn closing(&self, now: Instant) -> bool {
+        self.question.is_some() && self.finished.is_some_and(|f| !f.seen || self.kept(now).is_some())
+    }
+
+    fn dismissible(&self, now: Instant) -> bool {
+        if self.working() {
+            return false;
+        }
+        if !self.asking.is_empty() {
+            return false;
+        }
+        self.closing(now) || self.failed.is_some() || (self.ran() && !self.occupied(now))
+    }
+
+    fn clear_result(&mut self) {
+        self.ask_over();
+        self.finished = None;
+        self.failed = None;
     }
 
     pub fn wrap(&mut self, question: Option<String>, choices: Vec<Choice>) {
@@ -710,8 +748,8 @@ impl<T: Tool> Session<T> {
             let detail = self.activity(now).unwrap_or_else(|| working(now - at));
             return Some(Status::new(Tone::Calm, vec![icon, title, Part::Detail(detail)]));
         }
-        if self.question.is_some() {
-            return Some(Status::new(Tone::Attention, vec![icon, title, Part::Detail(WAITING.into()), Part::Beacon]));
+        if self.closing(now) {
+            return Some(Status::new(Tone::Attention, vec![icon, title, Part::Detail(FOLLOW_UP.into()), Part::Beacon]));
         }
         let behind = self.behind(now).count();
         if behind > 0 {
@@ -720,8 +758,7 @@ impl<T: Tool> Session<T> {
         let finished = self.kept(now)?;
         let tone = if now < finished.at + LIT { Tone::Success } else { Tone::Calm };
         if self.routine() {
-            let at = clock::epoch().saturating_sub(now.saturating_duration_since(finished.at).as_secs());
-            let detail = format!("ran {}", clock::local_time(at));
+            let detail = format!("ran {}", finished.local_time(now));
             return Some(Status::new(tone, vec![self.icon(face, GREEN), title, Part::Detail(detail)]));
         }
         let detail = match finished.took {
@@ -731,24 +768,30 @@ impl<T: Tool> Session<T> {
         Some(Status::new(tone, vec![Part::Glyph(Glyph::Check, GREEN), title, Part::Detail(detail)]))
     }
 
-    fn ask(&self, key: &str) -> Option<Ask> {
+    fn ask(&self, key: &str, now: Instant) -> Option<Ask> {
         if let Some(pending) = self.pending.as_ref().filter(|_| !self.asking.is_empty()) {
             return Some(pending.ask());
         }
         if self.working() {
             return None;
         }
-        let question = self.question.as_deref().filter(|q| !q.is_empty())?;
-        let mut options = Vec::new();
-        if T::open(key, self) != Action::None {
-            options = self.choices.iter().map(|c| c.label.clone()).collect();
+        if !self.closing(now) {
+            return None;
         }
+        let question = self.question.as_deref().filter(|q| !q.is_empty())?;
+        let open = match T::open(key, self) {
+            Action::None => None,
+            Action::Focus(_) => Some("Show window"),
+            _ => Some("Open chat"),
+        };
+        let options: Vec<_> = self.choices.iter().filter(|_| open.is_some()).map(|c| c.label.clone()).collect();
+        let open_label = open.filter(|_| options.is_empty());
         let hint = match T::sends(self) {
             true => PASTE_HINT,
             false => COPY_HINT,
         };
         let hint = (!options.is_empty()).then(|| hint.to_string());
-        Some(Ask { text: cut(question, ASK_LIMIT), options, hint, ..Ask::default() })
+        Some(Ask { text: cut(question, ASK_LIMIT), open_label, options, hint, ..Ask::default() })
     }
 
     fn reply(&self, key: &str, index: usize) -> Action {
@@ -785,7 +828,7 @@ impl<T: Tool> Session<T> {
 
     fn save(&self, stamp: &impl Fn(Instant) -> u64) -> Value {
         let plan: Vec<Value> = self.plan.iter().map(|s| json!({ "content": s.text, "status": s.mark.name() })).collect();
-        let finished = self.finished.map(|f| json!({ "at": stamp(f.at), "took": f.took.map(|t| t.as_secs()) }));
+        let finished = self.finished.map(|f| json!({ "at": stamp(f.at), "took": f.took.map(|t| t.as_secs()), "seen": f.seen }));
         let seen = written(&self.transcript);
         let working = self.prompted.map(|since| Resume { since, seen }).or(self.resume);
         let working = working.map(|resume| json!({ "since": stamp(resume.since), "seen": resume.seen }));
@@ -811,7 +854,8 @@ impl<T: Tool> Session<T> {
         let working = &saved["working"];
         let plan = saved["plan"].as_array().into_iter().flatten();
         let transcript = text(saved, "transcript").to_string();
-        let stopped = saved["waiting"].as_u64();
+        // Older docks kept a waiting flag after clearing the result it belonged to.
+        let stopped = saved["waiting"].as_u64().filter(|_| finished["at"].is_u64());
         Session {
             project: text(saved, "project").to_string(),
             title: text(saved, "title").to_string(),
@@ -824,7 +868,11 @@ impl<T: Tool> Session<T> {
             asking: saved["asking"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
             resume: back(&working["since"]).map(|since| Resume { since, seen: working["seen"].as_u64().unwrap_or(0) }),
             jobs: saved["behind"].as_array().into_iter().flatten().filter_map(|job| Job::restore(job, back)).collect(),
-            finished: back(&finished["at"]).map(|at| Finished { at, took: finished["took"].as_u64().map(Duration::from_secs) }),
+            finished: back(&finished["at"]).map(|at| Finished {
+                at,
+                took: finished["took"].as_u64().map(Duration::from_secs),
+                seen: finished["seen"].as_bool().unwrap_or(false),
+            }),
             failed: saved["failed"].as_str().map(str::to_string),
             data: T::Data::restore(&saved["data"]),
             ..Session::default()
@@ -938,7 +986,21 @@ impl<T: Tool> Agents<T> {
     }
 
     fn prune(&mut self, now: Instant) {
-        self.sessions.retain(|_, session| session.shown() && (!session.ran() || session.kept(now).is_some()));
+        self.sessions.retain(|_, session| {
+            if !session.shown() {
+                return false;
+            }
+            if session.finished.is_some()
+                && session.kept(now).is_none()
+                && !session.closing(now)
+                && !session.occupied(now)
+                && session.asking.is_empty()
+            {
+                session.clear_result();
+                return session.pid != 0;
+            }
+            true
+        });
     }
 
     fn status(&self, session: &Session<T>, now: Instant) -> Option<Status> {
@@ -1046,6 +1108,7 @@ impl<T: Tool> Integration for Agents<T> {
                 source: "",
                 name: String::new(),
                 activity: None,
+                row: Default::default(),
                 ask: None,
             });
         }
@@ -1060,7 +1123,8 @@ impl<T: Tool> Integration for Agents<T> {
                 source: session.source,
                 name: session.named(&self.face.title),
                 activity: session.activity(now),
-                ask: session.ask(id),
+                row: Row { dismissible: session.dismissible(now), ..Row::default() },
+                ask: session.ask(id, now),
             });
         }
         items
@@ -1093,6 +1157,18 @@ impl<T: Tool> Integration for Agents<T> {
 
     fn sections(&self, now: Instant) -> Vec<Section> {
         let mut rows = self.items(now);
+        for item in &mut rows {
+            item.row.owner = Some(self.face.title.clone());
+            let Some(session) = self.sessions.get(&item.key) else {
+                continue;
+            };
+            if item.row.dismissible && session.closing(now) {
+                item.row.detail = session.finished.map(|f| format!("asked {}", f.local_time(now)));
+            } else if let Some(at) = session.prompted.filter(|_| session.working() && item.activity.is_some()) {
+                item.row.detail = Some(working(now - at));
+                item.row.next_change = Some(next_minute(at, now));
+            }
+        }
         rows.extend(self.offers());
         let mut sections = vec![Section::Rows(rows)];
         if let Some(plan) = self.plan_checklist(now) {
@@ -1146,9 +1222,19 @@ impl<T: Tool> Integration for Agents<T> {
         let Some(session) = self.sessions.get_mut(key) else {
             return Action::None;
         };
-        session.finished = None;
-        session.failed = None;
-        T::open(key, session)
+        let action = T::open(key, session);
+        if action != Action::None && !session.working() && session.asking.is_empty() {
+            session.clear_result();
+        }
+        action
+    }
+
+    fn dismiss(&mut self, key: &str, now: Instant) -> bool {
+        let Some(session) = self.sessions.get_mut(key).filter(|s| s.dismissible(now)) else {
+            return false;
+        };
+        session.clear_result();
+        true
     }
 
     fn seen(&mut self, key: &str, _: Instant) {
@@ -1164,6 +1250,12 @@ impl<T: Tool> Integration for Agents<T> {
             return;
         };
         if session.routine() {
+            return;
+        }
+        if session.question.is_some() {
+            if let Some(finished) = &mut session.finished {
+                finished.seen = true;
+            }
             return;
         }
         session.finished = None;
@@ -1190,7 +1282,7 @@ impl<T: Tool> Integration for Agents<T> {
         Action::None
     }
 
-    fn answer(&mut self, key: &str, index: usize, _: Instant) -> (Action, Option<Outcome>) {
+    fn answer(&mut self, key: &str, index: usize, now: Instant) -> (Action, Option<Outcome>) {
         if key == CONNECT {
             return match index {
                 0 => (Action::None, self.door.connect(&self.face.title, T::hook)),
@@ -1207,6 +1299,9 @@ impl<T: Tool> Integration for Agents<T> {
             return (Action::None, None);
         };
         if session.asking.is_empty() {
+            if !session.closing(now) {
+                return (Action::None, None);
+            }
             let reply = session.reply(key, index);
             note!("{} closing answer {} #{index}: {}", T::ID, short(key), reply != Action::None);
             if reply == Action::None {
@@ -1251,9 +1346,7 @@ impl<T: Tool> Integration for Agents<T> {
             }
             if let Some(at) = session.prompted.filter(|_| session.working()) {
                 if session.activity(now).is_none() {
-                    let elapsed = now - at;
-                    let next = Duration::from_secs((elapsed.as_secs() / MINUTE + 1) * MINUTE);
-                    waits.push(next - elapsed);
+                    waits.push(next_minute(at, now) - now);
                 }
             }
             waits.extend(session.behind(now).map(|job| (job.since + job.limit).saturating_duration_since(now)));
@@ -1267,7 +1360,13 @@ impl<T: Tool> Integration for Agents<T> {
     fn save(&self, now: Instant) -> Value {
         let epoch = clock::epoch();
         let stamp = |at: Instant| epoch.saturating_sub(now.saturating_duration_since(at).as_secs());
-        let sessions: Map<String, Value> = self.sessions.iter().map(|(id, s)| (id.clone(), s.save(&stamp))).collect();
+        let sessions: Map<String, Value> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| !T::NEEDS_PID || s.pid != 0 || s.ran())
+            .filter(|(_, s)| s.resume.is_some() || self.status(s, now).is_some())
+            .map(|(id, s)| (id.clone(), s.save(&stamp)))
+            .collect();
         let windows: Vec<Value> = self.live_windows().map(|w| w.save()).collect();
         json!({ "sessions": sessions, "windows": windows, "limits_at": self.limits_at, "snapshot": self.snapshot, "heard": self.heard })
     }
@@ -1356,6 +1455,10 @@ fn in_background(count: usize) -> String {
         1 => "in background".to_string(),
         n => format!("{n} in background"),
     }
+}
+
+fn next_minute(start: Instant, now: Instant) -> Instant {
+    start + Duration::from_secs(((now - start).as_secs() / MINUTE + 1) * MINUTE)
 }
 
 fn working(elapsed: Duration) -> String {
@@ -1511,8 +1614,15 @@ mod tests {
 
         let t1 = t0 + Duration::from_secs(75);
         assert_eq!(details(&agents.items(t1)[0]), ["my-app", "working 1m"]);
+        agents.session("s1").doing = Some("Running tests".into());
+        let shown = row(&agents, "s1", t1).unwrap();
+        assert_eq!(shown.activity.as_deref(), Some("Running tests"));
+        assert_eq!(shown.row.detail.as_deref(), Some("working 1m"));
+        assert_eq!(shown.row.next_change, Some(t0 + Duration::from_secs(120)));
+        assert_eq!(agents.wake(t1), None, "the marble alone has no timer when it shows a step");
 
         send(&mut agents, "finish", json!({ "id": "s1" }), t1);
+        assert!(row(&agents, "s1", t1).unwrap().row.next_change.is_none());
         let done = agents.items(t1).remove(0);
         assert!(!done.busy);
         assert_eq!(done.status.tone, Tone::Success);
@@ -1523,6 +1633,66 @@ mod tests {
         assert_eq!(agents.items(calmed)[0].status.tone, Tone::Calm);
         assert_eq!(agents.wake(calmed), Some(KEPT - LIT - Duration::from_secs(1)));
         assert!(agents.items(t1 + KEPT).is_empty());
+    }
+
+    #[test]
+    fn only_seen_follow_ups_age_out_and_an_old_waiting_flag_cannot_resurrect_them() {
+        let now = Instant::now();
+        let mut agents = Agents::<DummyTool>::default();
+        for id in ["seen", "unseen", "legacy"] {
+            send(&mut agents, "finish", json!({"id":id,"said":"Ready?"}), now);
+        }
+        agents.seen("seen", now);
+        let mut saved = agents.save(now);
+        assert!(!saved.to_string().contains("Ready?"));
+        saved["sessions"]["legacy"]["finished"] = Value::Null;
+        let mut restored = Agents::<DummyTool>::default();
+        restored.restore(&saved, now);
+        assert!(row(&restored, "legacy", now).is_none());
+        assert!(row(&restored, "seen", now).unwrap().row.dismissible);
+        let later = now + KEPT;
+        assert!(row(&restored, "seen", later).is_none());
+        assert!(row(&restored, "unseen", later).unwrap().row.dismissible);
+        assert!(!restored.dismiss("seen", later));
+        assert!(restored.save(later)["sessions"]["seen"].is_null());
+    }
+
+    #[test]
+    fn a_new_result_or_request_cannot_inherit_an_earlier_question() {
+        let now = Instant::now();
+        let mut agents = Agents::<DummyTool>::default();
+        let session = agents.session("s");
+        session.finish(now, Some("Publish?"));
+        session.finish(now, Some("All done."));
+        assert_eq!(agents.items(now)[0].status.tone, Tone::Success);
+        let session = agents.session("s");
+        session.finish(now, Some("Check again?"));
+        session.prompt(Prompt::shown("", "Read", "Allow read?"));
+        assert!(!agents.dismiss("s", now));
+        agents.session("s").answered("", "Read");
+        assert!(agents.items(now).is_empty());
+        agents.session("s").finish(now, Some("Continue?"));
+        agents.seen("s", now);
+        agents.session("s").ask_over();
+        assert!(agents.items(now).is_empty(), "a seen question answered in the app cannot return as a done row");
+    }
+
+    #[test]
+    fn a_result_never_masks_a_later_failure_or_survives_a_cancellation() {
+        let now = Instant::now();
+        let mut agents = Agents::<DummyTool>::default();
+        let session = agents.session("s");
+        session.finish(now, Some("Ship?"));
+        session.stop(Some("failed"));
+        assert_eq!(agents.items(now)[0].status.tone, Tone::Alert);
+        assert!(agents.dismiss("s", now));
+        assert!(agents.items(now).is_empty());
+        let session = agents.session("s");
+        session.stop(Some("failed"));
+        session.finish(now, None);
+        assert_eq!(agents.items(now)[0].status.tone, Tone::Success);
+        agents.session("s").stop(None);
+        assert!(agents.items(now).is_empty());
     }
 
     #[test]

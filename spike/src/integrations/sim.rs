@@ -118,6 +118,7 @@ fn item(index: usize, value: &Value) -> Item {
         source: known(&SOURCES, &value["source"]).unwrap_or(""),
         name: value["name"].as_str().unwrap_or("").to_string(),
         activity: value["activity"].as_str().map(str::to_string),
+        row: Default::default(),
         ask: ask(&value["ask"]),
     }
 }

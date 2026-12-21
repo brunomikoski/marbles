@@ -32,6 +32,7 @@ fn row(key: &str, glyph: Part, title: &str, detail: &str, how: String) -> Item {
         source: "",
         name: title.into(),
         activity: Some(how),
+        row: Default::default(),
         ask: None,
     }
 }

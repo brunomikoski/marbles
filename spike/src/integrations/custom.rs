@@ -461,6 +461,7 @@ impl Custom {
             source: "",
             name: entry.name.clone(),
             activity: entry.activity.clone(),
+            row: Default::default(),
             ask: None,
         }
     }

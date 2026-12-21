@@ -1,15 +1,12 @@
 #[path = "../mcp.rs"]
 mod mcp;
-#[allow(dead_code)]
-#[path = "../setup.rs"]
-mod setup;
 
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use marbles::{secure, setup};
 use serde_json::Value;
 use windows::core::{factory, Error, Interface, HSTRING};
 use windows::Graphics::Capture::{Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem};
@@ -33,7 +30,6 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
 const PORT: u16 = 47821;
-const CONNECT: Duration = Duration::from_secs(2);
 const HOLD: Duration = Duration::from_secs(620);
 const MARGIN: i32 = 24;
 const MOST_FRAMES: usize = 100;
@@ -58,9 +54,10 @@ usage:
   marbles-cli card open <island>     open the card of the island named, handing over from the
                                      card that is open
   marbles-cli card next|prev|today   step the open card to its next or previous page, or back to
-                                     the first (the calendar's days, the markets' weeks)
+                                     the first (sessions, calendar days, market weeks)
   marbles-cli press <key> [answer]   open a row, flip a switch on the open card, or answer a
-                                     prompt (answers count from 0)
+                                     prompt (answers count from 0). Use dismiss instead of an
+                                     answer to clear a dismissible row without opening it.
   marbles-cli slide <key> <value>    set a slider on the open card, from 0 to 1: media|volume 0.4
   marbles-cli menu [island]          print the right-click menu of an island, as JSON: the one
                                      named, else the one last pointed at
@@ -126,9 +123,9 @@ fn main() -> ExitCode {
         ["card", "next"] => post("dock/card/turn?step=1", b""),
         ["card", "prev"] => post("dock/card/turn?step=-1", b""),
         ["card", "today"] => post("dock/card/turn?step=0", b""),
-        ["press", key] => post(&format!("dock/press?key={key}"), b""),
-        ["press", key, answer] => post(&format!("dock/press?key={key}&answer={answer}"), b""),
-        ["slide", key, value] => post(&format!("dock/press?key={key}&value={value}"), b""),
+        ["press", key] => post(&format!("dock/press?key={}", secure::escape(key)), b""),
+        ["press", key, answer] => post(&format!("dock/press?key={}&answer={}", secure::escape(key), secure::escape(answer)), b""),
+        ["slide", key, value] => post(&format!("dock/press?key={}&value={value}", secure::escape(key)), b""),
         ["menu"] => post("dock/menu", b""),
         ["menu", "open"] => post("dock/menu/open", b""),
         ["menu", "close"] => post("dock/menu/close", b""),
@@ -147,7 +144,7 @@ fn main() -> ExitCode {
         ["settings", island] => post(&format!("settings/{island}"), b""),
         ["settings", island, body] => load(body).and_then(|body| post(&format!("settings/{island}"), &body)),
         ["move", island, x] => post(&format!("dock/move?island={island}&x={x}"), b""),
-        ["move", island, x, bar] => post(&format!("dock/move?island={island}&x={x}&bar={bar}"), b""),
+        ["move", island, x, bar] => post(&format!("dock/move?island={island}&x={x}&bar={}", secure::escape(bar)), b""),
         ["pointer", action @ ("down" | "move"), x, y] => post(&format!("dock/pointer?do={action}&x={x}&y={y}"), b""),
         ["pointer", "up", x, y] => post(&format!("dock/pointer?do=up&x={x}&y={y}"), b""),
         ["pointer", action @ ("up" | "hold")] => post(&format!("dock/pointer?do={action}"), b""),
@@ -196,25 +193,7 @@ fn setup() -> Result<String, String> {
 }
 
 fn post(path: &str, body: &[u8]) -> Result<String, String> {
-    let port = port();
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut stream =
-        TcpStream::connect_timeout(&address, CONNECT).map_err(|_| format!("Marbles is not running (nothing on 127.0.0.1:{port})"))?;
-    stream.set_read_timeout(Some(HOLD)).map_err(|e| e.to_string())?;
-    let path = path.trim_start_matches('/');
-    let head = format!("POST /{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-    stream.write_all(head.as_bytes()).map_err(|e| e.to_string())?;
-    stream.write_all(body).map_err(|e| e.to_string())?;
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&response);
-    let Some((_, reply)) = text.split_once("\r\n\r\n") else {
-        return Err("the dock sent no reply".into());
-    };
-    if let Some(error) = serde_json::from_str::<Value>(reply).ok().and_then(|v| v["error"].as_str().map(str::to_string)) {
-        return Err(error);
-    }
-    Ok(reply.to_string())
+    marbles::post(port(), path, body, HOLD)
 }
 
 fn stdin() -> Result<Vec<u8>, String> {

@@ -114,7 +114,7 @@ marbles-cli send island/render '@render.json'
 marbles-cli state
 ```
 
-`marbles-cli state` shows what the dock is drawing: `source` is the island on screen, `items` are its rows, and `islands` lists every island on the taskbar.
+`marbles-cli state` shows what the dock is drawing. `source` is the island on screen, `items` are its rows, and `islands` lists every island on the taskbar. For agent sessions, `items` includes every page. Use `sections` for the current page and `card next` or `card prev` to change pages while the card is open.
 
 A pushed activity or own island joins the taskbar by itself. A pushed widget waits until the user ticks it under "Show". When the user asked you for the widget, tick it for them: `marbles-cli pick show:island/<id>`. The pick toggles, as a click on the menu does, so run it only while `marbles-cli state` does not list the island under `islands`; a second run hides it again. It prints the dock's state, like `marbles-cli state`. The tick stays after the dock restarts.
 
@@ -493,11 +493,13 @@ Tell the user which level the tool reached and what it leaves out. Never promise
 
 - `working`: the first after a `done` starts a new turn and its timer, and the ones after keep it going. A `working` from the agent that was asking means the user answered in the tool, so its question leaves the card.
 - `waiting`: the marble turns yellow, "needs you". Without a question, a click opens the tool.
-- `done`: green for 8 s, then "done in 4m 12s" for 30 minutes or until the user has seen it.
-- `failed`: red, with `error`, until the next turn.
+- `done` shows green for 8 s, then "done in 4m 12s" for 30 minutes or until the user has seen it. A final question in `message` shows a yellow "follow-up". Opening the chat or choosing Dismiss clears the question without sending an answer. Once shown on the card, it also clears 30 minutes after the turn ended.
+- `failed` shows red with `error` until the user opens or dismisses it, or the next turn starts.
 - `cancelled`: the user stopped the turn, or the tool dropped it. The row leaves quietly.
 
 ### Answers
+
+Use `waiting` for a decision that blocks work. It takes priority over follow-ups and has no Dismiss button. For a row marked `dismissible` in `marbles-cli state`, `marbles-cli press "<key>" dismiss` clears only that row.
 
 With `hold`, the dock answers your request only once the user clicks, or after 10 minutes. Set the tool's own hook timeout to at least 600 seconds.
 

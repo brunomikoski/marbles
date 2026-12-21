@@ -6,7 +6,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use crate::inbox;
-use crate::integrations::agent::{Agents, Tool, BACKGROUND, CONNECT, CONNECT_CHAT, DISCONNECT, DISCONNECT_CHAT, WAITING};
+use crate::integrations::agent::{Agents, Tool, BACKGROUND, CONNECT, CONNECT_CHAT, DISCONNECT, DISCONNECT_CHAT, FOLLOW_UP};
 use crate::integrations::{antigravity, claude, codex, connected};
 use crate::status::{Action, CheckState, Integration, Item, Part, Section, Tone};
 
@@ -257,7 +257,7 @@ fn a_closing_question_waits_for_you<S: Script>() -> Option<()> {
     run.go(Move::Close)?;
     let item = run.shown();
     assert_eq!(item.status.tone, Tone::Attention, "{}", S::T::TITLE);
-    assert_eq!(texts(&item)[1], WAITING, "{}", S::T::TITLE);
+    assert_eq!(texts(&item)[1], FOLLOW_UP, "{}", S::T::TITLE);
     assert_eq!(item.ask.map(|ask| ask.text).as_deref(), Some("Commit both fixes?"), "{}", S::T::TITLE);
     Some(())
 }
@@ -273,6 +273,25 @@ fn a_closing_question_seen_in_its_app_stops_waiting<S: Script>() -> Option<()> {
     Some(())
 }
 
+fn a_closing_question_can_be_cleared_without_answering<S: Script>() -> Option<()> {
+    let mut run = Run::<S>::new();
+    run.go(Move::Begin)?;
+    run.go(Move::Close)?;
+    run.island.seen(S::KEY, run.now);
+    assert!(run.shown().row.dismissible, "{}: a glance keeps the question", S::T::TITLE);
+    assert!(run.island.dismiss(S::KEY, run.now));
+    assert!(run.item().is_none());
+    assert!(run.restarted().items(run.now).iter().all(|i| i.key != S::KEY));
+    run.go(Move::Begin)?;
+    assert!(!run.island.dismiss(S::KEY, run.now), "a late click cannot hide live work");
+    assert!(run.shown().busy);
+    run.go(Move::Close)?;
+    assert_eq!(run.shown().status.tone, Tone::Attention);
+    assert_ne!(run.island.open(S::KEY, run.now), Action::None);
+    assert!(run.item().is_none(), "{}: opening clears the follow-up", S::T::TITLE);
+    Some(())
+}
+
 fn a_session_leaves_once_its_app_closes<S: Script>() -> Option<()> {
     let mut stand_in =
         Command::new("cmd").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("start a stand-in app");
@@ -280,7 +299,7 @@ fn a_session_leaves_once_its_app_closes<S: Script>() -> Option<()> {
     APP.set(stand_in.id());
     let played = run.go(Move::Begin).and_then(|_| run.go(Move::Close));
     let tracked = run.island.sessions.get(S::KEY).is_some_and(|session| session.pid == stand_in.id());
-    let waiting = run.item().is_some_and(|item| texts(&item).contains(&WAITING.to_string()));
+    let waiting = run.item().is_some_and(|item| texts(&item).contains(&FOLLOW_UP.to_string()));
     let _ = stand_in.kill();
     let _ = stand_in.wait();
     played?;
@@ -452,7 +471,7 @@ fn disconnects_its_chat_app_from_the_gear<S: Script>() -> Option<()> {
 }
 
 fn gaps<S: Script>() -> Vec<&'static str> {
-    let scenarios: [(&str, Scenario); 26] = [
+    let scenarios: [(&str, Scenario); 27] = [
         ("works then finishes", works_then_finishes::<S>),
         ("background work keeps it busy until it ends", background_work_keeps_it_busy_until_it_ends::<S>),
         ("background work never heard from again lets it rest", background_work_never_heard_from_again_lets_it_rest::<S>),
@@ -467,6 +486,7 @@ fn gaps<S: Script>() -> Vec<&'static str> {
         ),
         ("a permission is answered from the island", a_permission_is_answered_from_the_island::<S>),
         ("a closing question waits for you", a_closing_question_waits_for_you::<S>),
+        ("a closing question can be cleared without answering", a_closing_question_can_be_cleared_without_answering::<S>),
         ("a closing question seen in its app stops waiting", a_closing_question_seen_in_its_app_stops_waiting::<S>),
         ("a session leaves once its app closes", a_session_leaves_once_its_app_closes::<S>),
         ("a failure shows red", a_failure_shows_red::<S>),

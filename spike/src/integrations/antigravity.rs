@@ -1738,7 +1738,7 @@ mod tests {
         send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL", "transcriptPath": path.to_string_lossy() })), now);
         let item = only(&agy, now);
         assert_eq!(item.status.tone, Tone::Attention);
-        assert_eq!(texts(&item), ["Smart Dock", "waiting for you"]);
+        assert_eq!(texts(&item), ["Smart Dock", "follow-up"]);
         assert_eq!(item.ask.as_ref().map(|a| a.text.as_str()), Some("Should I push now?"));
 
         let tool_only = [
@@ -1950,7 +1950,7 @@ mod tests {
         send(&mut agy, hook("Stop", json!({ "terminationReason": "NO_TOOL_CALL" })), now);
         let item = only(&agy, now);
         assert_eq!(item.status.tone, Tone::Attention);
-        assert_eq!(texts(&item), ["Smart Dock", "waiting for you"]);
+        assert_eq!(texts(&item), ["Smart Dock", "follow-up"]);
         assert_eq!(item.ask.as_ref().map(|a| a.text.as_str()), Some("Review plan.md"));
 
         send(&mut agy, hook("PreInvocation", json!({})), now + Duration::from_secs(5));

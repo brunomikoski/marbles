@@ -177,6 +177,7 @@ impl Integration for Clocks {
                     source: "",
                     name: city.name.into(),
                     activity: Some(relative(&there, &here)),
+                    row: Default::default(),
                     ask: None,
                 })
             })
@@ -210,6 +211,7 @@ impl Integration for Clocks {
                 source: "",
                 name: "Add a city".into(),
                 activity: Some("Pick cities under the gear at the top right".into()),
+                row: Default::default(),
                 ask: None,
             };
             return vec![Section::Rows(vec![add])];

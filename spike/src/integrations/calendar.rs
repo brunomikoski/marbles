@@ -252,7 +252,16 @@ fn row(key: &str, name: &str, detail: &str, how: Option<String>) -> Item {
     if !detail.is_empty() {
         parts.push(Part::Detail(detail.to_string()));
     }
-    Item { key: key.into(), status: Status::new(Tone::Calm, parts), busy: false, source: "", name: name.into(), activity: how, ask: None }
+    Item {
+        key: key.into(),
+        status: Status::new(Tone::Calm, parts),
+        busy: false,
+        source: "",
+        name: name.into(),
+        activity: how,
+        row: Default::default(),
+        ask: None,
+    }
 }
 
 impl Calendar {
@@ -493,6 +502,7 @@ impl Calendar {
             source: "",
             name: event.name.clone(),
             activity: None,
+            row: Default::default(),
             ask: Some(ask),
         })
     }
@@ -526,6 +536,7 @@ impl Calendar {
             source: "",
             name: event.name.clone(),
             activity: None,
+            row: Default::default(),
             ask: Some(ask),
         })
     }

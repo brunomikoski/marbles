@@ -49,9 +49,9 @@ fn usage(folder: &Path, post: &Post) -> Result<()> {
     note!("claude desktop usage: watching {}", folder.display());
     let file = folder.join(USAGE);
     let mut sent = String::new();
-    send_usage(&file, post, &mut sent);
     let mut buffer = vec![0u32; BUFFER / 4];
     let changes = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME;
+    send_usage(&file, post, &mut sent);
     loop {
         let mut bytes = 0;
         unsafe { ReadDirectoryChangesW(dir, buffer.as_mut_ptr().cast(), BUFFER as u32, false, changes, Some(&mut bytes), None, None)? };
@@ -151,12 +151,18 @@ fn watched(path: &Path) -> bool {
 
 // The app rewrites the file in place, so a read can land mid-write and fail to parse.
 fn read(path: &Path) -> Option<Value> {
-    for _ in 0..TRIES {
-        let session = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        if let Some(session) = session {
+    for attempt in 0..TRIES {
+        if attempt > 0 {
+            std::thread::sleep(RETRY);
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(_) => continue,
+        };
+        if let Ok(session) = serde_json::from_slice::<Value>(&bytes) {
             return Some(session);
         }
-        std::thread::sleep(RETRY);
     }
     None
 }

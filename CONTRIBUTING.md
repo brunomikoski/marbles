@@ -43,6 +43,19 @@ Every change answers to the four pillars in [`PRODUCT.md`](PRODUCT.md). When two
 
 ## Testing
 
+From `spike/`, use these checks on a Windows desktop. The quick checks use simulated conversations in a second dock and leave the running dock alone.
+
+| When | Command | Coverage |
+| --- | --- | --- |
+| Editing agent cards | `pwsh ./check.ps1 -CardsOnly` | Session transitions, expiry, agent parity and file watchers, then the Windows card, CLI, permissions, multiple agents, pages, dismissing and restarting |
+| Checking the app | `pwsh ./check.ps1` | Formatting, Clippy, the default Rust suite and the card checks |
+| Checking the app and website | `pwsh ./check.ps1 -Site` | All quick checks plus type checking and tests in `server/` |
+| Preparing a release | `cargo test --release -- --include-ignored` | All Windows scenarios, including real timing, hardware and signed-in agent CLIs. See the release checklist below. |
+
+To run just the Windows card flows, use `cargo test --test dock -- --ignored agent_card_ --test-threads=1`. Replace `agent_card_` with a more specific filter to repeat one flow. A single test can follow a conversation through several states on one dock. Keep assertions at each transition. Give unrelated features their own tests so a failure has a clear cause.
+
+Use synthetic time for expiry rules in the default suite. Keep the real timer and file notification checks in the desktop suite. The package test checks ageing and pinning during the wait for a seen item to leave. The CLI and app share their setup and encoding tests in the library.
+
 - Unit test pure solvers and layout math, state machines, parsers, validation contracts, security and privacy invariants, and regressions for real bugs. Use `proptest` with bounded strategies where invariants matter more than examples.
 - Do not unit test what the type system proves, trivial wrappers, visual constants (except invariants such as contrast), Win32, DWM and COM layers (cover those in `dock.rs` or with `shot`), or `agent.rs` behaviour `parity.rs` already covers.
 - Never weaken or delete an assertion to make tests pass. If behaviour changed on purpose, say so in the commit and pull request.

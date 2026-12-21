@@ -149,7 +149,7 @@ ${desk}
 <p class="say">Press the Windows key, type PowerShell and press Enter. Paste this line and press Enter: it installs Marbles, and connects Claude Code and the Claude Desktop app if you use them. It's safe to run again, and you can <a href="/install.ps1">read what it runs</a>.</p>
 ${command(line)}
 <ol class="steps">
-<li>When it's done, your first marbles simply appear: the AI tools found on your PC, your calendar, what's playing, Feedback and <b>Make it yours</b>. Add World clock, Weather and Markets in <b>Marbles Settings</b>: click the Marbles icon by the clock, or right-click any marble.</li>
+<li>After setup, the taskbar shows the AI tools found on your PC, your calendar, what's playing and <b>Make it yours</b>. To add World clock, Weather or Markets, right-click any marble and open <b>Marbles Settings</b>.</li>
 <li>To see your meetings, hover the <b>Calendar</b> marble. When no calendar is connected, its card offers to connect Google, and allowing calendar access is all it takes. The gear on that card adds more Google accounts, or you can paste an iCal link instead.</li>
 </ol>
 <p class="say">Rather download it? <a href="/download">Download the installer</a> and run <b>Marbles-win-Setup.exe</b>. If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>: Marbles isn't signed with a certificate yet.</p>
@@ -168,7 +168,8 @@ ${command(prompt)}
 <li><b>Drag</b> a marble along the taskbar to move it, even to another screen. Drop it on another marble to merge the two; a click on either half opens that one, and pressing and holding a merged one for half a second pulls one back out. Pull a marble up off the taskbar and let go to take it off; right-click, Show brings it back.</li>
 <li><b>The gear</b> at the top right of a card holds that marble's settings: the cities, the coins and currencies, which calendars show, and another Google account for its calendars.</li>
 <li><b>Now playing</b> follows any app that plays: Spotify, a YouTube tab, VLC. While Meet, Teams, Zoom or any other app has your microphone on, it shows "On a call" instead.</li>
-<li><b>The speech bubble</b> is Feedback: click it, write what happened or what you'd like Marbles to do, and it opens a new issue on GitHub for you to write and submit.</li>
+<li><b>Dismiss</b> clears a follow-up question, failed session or finished routine from the card. The chat stays in your app. Marbles sends no answer.</li>
+<li><b>Several chats at once?</b> Use the arrows or the mouse wheel to see the next page. The card starts on the first page each time you open it.</li>
 <li><b>Right-click</b> a marble for its Settings, Pause alerts and Marbles Settings, where you add or hide marbles. Right-click the Marbles icon by the clock (it may sit under the ^ arrow) for What's new, How Marbles works (this page), Send feedback (it opens a new issue on GitHub) and Quit.</li>
 <li><b>The Marbles icon</b> next to the clock opens Marbles Settings, with every marble Marbles has.</li>
 </ul>
@@ -182,6 +183,7 @@ ${command(prompt)}
 <li><span class="mb done">${check}<b>my-project</b><span class="lab">done in 4m</span></span><span><b>Green:</b> something you started just finished.</span></li>
 <li><span class="mb">${chart}<b>BTC</b><span class="lab">$96,120 ▲</span></span><span><b>Plain:</b> everything else, in a shade of your taskbar's own colour. Prices never turn green or red: a ▲ or ▼ shows the direction.</span></li>
 </ul>
+<p class="note"><b>Needs you</b> means the agent is waiting for a decision. These requests come first. <b>Follow-up</b> means the agent finished with a question. Hover to see when it asked. Choose <b>Open chat</b> to reply in the app, or <b>Dismiss</b> to move on. Once shown, the question clears 30 minutes after the turn ended. A new turn brings the chat back.</p>
 <p class="note">While Do Not Disturb, Focus or presentation mode is on, colours still show, but nothing pulses or pops up. While a game or another app is fullscreen, or the PC is locked, Marbles hides and rests: it fetches nothing until you're back. Alt-tab out of a game and the marbles come back faded, in economy mode: they wait for the game to close before they update, unless you right-click one and pick Refresh now.</p>
 </div></section>
 
@@ -208,7 +210,7 @@ ${command(suggest)}
 <li><b>The Claude marble stays empty while Claude Code works.</b> Hover it and pick <b>Connect Claude Code</b>. No button? Claude Code came after Marbles started: right-click the Marbles icon by the clock, pick Quit Marbles, and open Marbles again from the Start menu.</li>
 <li><b>The Antigravity marble stays empty while Antigravity works.</b> Hover it and pick <b>Connect Antigravity</b>. Marbles saves a backup of Antigravity's hooks first, and Antigravity keeps asking for permission as before.</li>
 <li><b>Where Marbles keeps its files.</b> The app is in %LOCALAPPDATA%\\Marbles\\current. Your settings, your own marbles and Marbles' log are in %LOCALAPPDATA%\\Marbles\\data; Marbles Settings, Browse has Open packages folder for your marbles.</li>
-<li><b>Anything else.</b> Report it on <a href="https://github.com/brunomikoski/marbles/issues">GitHub issues</a>. Clicking the speech bubble on your taskbar, or right-clicking the Marbles icon by the clock and picking Send feedback, opens a new issue there. Nothing is sent until you submit it.</li>
+<li><b>Anything else.</b> Check <a href="https://github.com/brunomikoski/marbles/issues">GitHub issues</a> for a similar report. To start a new one, right-click the Marbles icon by the clock and pick <b>Send feedback</b>. Nothing is sent until you submit it.</li>
 </ul>
 </div></section>
 

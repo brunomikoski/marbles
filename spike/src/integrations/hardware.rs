@@ -591,6 +591,7 @@ impl Integration for Hardware {
                 source: "",
                 name: "CPU".into(),
                 activity: (snap.cpu_mhz > 0).then(|| format_ghz(snap.cpu_mhz)),
+                row: Default::default(),
                 ask: None,
             },
             Item {
@@ -600,6 +601,7 @@ impl Integration for Hardware {
                 source: "",
                 name: "Memory".into(),
                 activity: Some(format_gb_pair(snap.mem_used, snap.mem_total)),
+                row: Default::default(),
                 ask: None,
             },
         ];
@@ -613,6 +615,7 @@ impl Integration for Hardware {
                     source: "",
                     name: "GPU".into(),
                     activity: snap.gpu_temp_c.map(|c| format_temp(c, self.temp_unit)),
+                    row: Default::default(),
                     ask: None,
                 },
             );
@@ -629,6 +632,7 @@ impl Integration for Hardware {
                 source: "",
                 name: "Reading hardware\u{2026}".into(),
                 activity: None,
+                row: Default::default(),
                 ask: None,
             }])];
         };

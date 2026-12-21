@@ -30,10 +30,14 @@ impl App {
             "quit" => unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))? },
             "press" => {
                 let key = param(query, "key").unwrap_or_default();
-                let answer = param(query, "answer").and_then(|a| a.parse().ok());
+                let answer = param(query, "answer");
                 let value = param(query, "value").and_then(|v| v.parse().ok());
-                let hit = match (answer, value) {
-                    (Some(index), _) => Hit::Answer(key, index),
+                let hit = match (answer.as_deref(), value) {
+                    (Some("dismiss"), _) => Hit::Dismiss(key),
+                    (Some(index), _) => match index.parse() {
+                        Ok(index) => Hit::Answer(key, index),
+                        Err(_) => return Ok(false),
+                    },
                     (None, Some(value)) => Hit::Slide(key, value),
                     (None, None) if self.card.presses(&key) => Hit::Press(key),
                     (None, None) => Hit::Open(key),
@@ -228,8 +232,9 @@ impl App {
             }
             rect(r)
         });
-        let content = self.content(Instant::now());
+        let mut content = self.content(Instant::now());
         let items: Vec<Value> = content.items().iter().map(item).collect();
+        self.session_view(&mut content);
         let sections: Vec<Value> = content.sections.iter().map(section).collect();
         let focus = self.lanes.get(self.focus);
         json!({
@@ -347,10 +352,12 @@ fn item(i: &Item) -> Value {
         "key": i.key,
         "status": status(&i.status.clone().conform()),
         "busy": i.busy,
+        "dismissible": i.row.dismissible,
+        "detail": i.row.detail,
         "source": i.source,
         "name": i.name,
         "activity": i.activity,
-        "ask": i.ask.as_ref().map(|a| json!({ "text": a.text, "code": a.code, "options": a.options, "step": a.step, "confirm": a.confirm, "picked": a.picked })),
+        "ask": i.ask.as_ref().map(|a| json!({ "text": a.text, "code": a.code, "options": a.options, "step": a.step, "confirm": a.confirm, "picked": a.picked, "open": a.open_label })),
     })
 }
 
@@ -519,7 +526,7 @@ fn section(s: &Section) -> Value {
 }
 
 fn param(query: &str, name: &str) -> Option<String> {
-    query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == name).map(|(_, value)| value.to_string())
+    query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == name).map(|(_, value)| crate::secure::unescape(value))
 }
 
 #[cfg(test)]

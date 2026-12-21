@@ -54,6 +54,7 @@ fn row(key: &str, title: &str, how: Option<&str>) -> Item {
         source: "",
         name: title.into(),
         activity: how.map(str::to_string),
+        row: Default::default(),
         ask: None,
     }
 }

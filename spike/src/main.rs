@@ -39,9 +39,7 @@ mod quiet;
 mod rail;
 mod refresh;
 mod rest;
-mod secure;
 mod settings;
-mod setup;
 mod shade;
 mod sheet;
 mod spot;
@@ -63,6 +61,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+use marbles::{secure, setup};
 
 use windows::core::{w, Interface, Result, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -174,6 +174,7 @@ const WATCH_SETTLE_MS: u32 = 150;
 const WATCH_SETTLE_MAX: Duration = Duration::from_millis(2000);
 const WATCH_RETRY_MAX_MS: u32 = 2000;
 const ROOM_TIMER: usize = 35;
+const ROW_TIMER: usize = 36;
 const ROOM_HOLD: Duration = Duration::from_millis(4000);
 // The taskbar rises about 2 ms after the foreground event. Pressed to close the hidden-icons flyout, it takes
 // focus only once the button is let go, so this check catches what the focus event would leave hidden.
@@ -335,6 +336,7 @@ struct App {
     heeded: HashSet<String>,
     noticed: Vec<String>,
     wheel: i32,
+    session_page: usize,
     since: HashMap<String, Instant>,
     alerted: bool,
     counting: bool,
@@ -399,6 +401,17 @@ impl App {
         self.lane_content(self.focus, now, self.alerted)
     }
 
+    fn card_view(&mut self, now: Instant) -> Content {
+        let mut content = self.content(now);
+        self.session_page = self.session_view(&mut content).unwrap_or(0);
+        self.stop(ROW_TIMER);
+        if let Some(at) = content.next_change() {
+            let delay = at.saturating_duration_since(now).as_millis().min(TIMER_MAX_MS) as u32 + WAKE_SLACK_MS;
+            unsafe { SetTimer(Some(self.hwnd), ROW_TIMER, delay, None) };
+        }
+        content
+    }
+
     fn choice(&self, members: &[usize], now: Instant) -> Choice {
         let mut statuses = Vec::new();
         let mut keys = Vec::new();
@@ -414,7 +427,7 @@ impl App {
             }
             let mut items = source.items(now);
             self.heed(source.id(), &mut items);
-            items.sort_by_key(Item::rank);
+            items.sort_by_key(Item::priority);
             let choice = choose(&items, source.idle(now), self.turn);
             rotating |= choice.rotating;
             keys.push(choice.key.map(|key| format!("{}|{key}", source.id())));
@@ -485,7 +498,7 @@ impl App {
                     continue;
                 }
                 self.heed(source.id(), &mut items);
-                items.sort_by_key(Item::rank);
+                items.sort_by_key(Item::priority);
                 let picked = choose(&items, source.idle(now), self.turn);
                 rotating |= picked.rotating;
                 keys.push(picked.key.map(|k| format!("{}|{k}", source.id())));
@@ -535,7 +548,8 @@ impl App {
             self.card.quiet = self.paused || quiet.get_or_insert_with(Quiet::read).quiet();
             let held = self.card.holds();
             let size = self.card.size();
-            self.card.show(self.content(now))?;
+            let content = self.card_view(now);
+            self.card.show(content)?;
             if self.card.size() != size {
                 let landing = self.rails[self.card_rail].stage.open(self.card.size());
                 self.card.open_at(landing)?;
@@ -601,6 +615,7 @@ impl App {
 
     fn summon(&mut self, lane: usize) -> Result<()> {
         self.alerted = true;
+        self.session_page = 0;
         if self.card.open && lane != self.focus {
             return self.hand_over(Handoff { lane, hovered: false });
         }
@@ -855,15 +870,16 @@ impl App {
         if !self.card.open {
             self.hold_tabs()?;
         }
-        let content = self.content(Instant::now());
+        let content = self.card_view(Instant::now());
         let rows = content.items().len();
+        let question = content.asked.is_some();
         self.card.show(content)?;
         let was = self.card.open;
         self.point(self.focus);
         let landing = self.rails[rail].stage.open(self.card.size());
         self.card.open_at(landing)?;
         if !was {
-            note!("card open: {rows} items, question {}", self.card.waiting());
+            note!("card open: {rows} items, question {question}");
         }
         self.sync_rotation();
         self.sync_hardware();
@@ -913,6 +929,8 @@ impl App {
     }
 
     fn rest_pages(&mut self) {
+        self.stop(ROW_TIMER);
+        self.session_page = 0;
         let now = Instant::now();
         for index in self.members(self.focus) {
             self.sources[index].turn(0, now);
@@ -952,15 +970,26 @@ impl App {
         if !self.card.open {
             return Ok(());
         }
-        let members = self.members(self.focus);
-        let &[index] = members.as_slice() else {
-            return Ok(());
-        };
         let now = Instant::now();
-        if self.sources[index].pager(now).is_none() {
-            return Ok(());
+        let mut content = self.content(now);
+        if let Some(page) = self.session_view(&mut content) {
+            let forward = content.pager.is_some_and(|pager| pager.forward);
+            self.session_page = match step {
+                0 => 0,
+                n if n < 0 => page.saturating_sub(1),
+                _ if forward => page + 1,
+                _ => return Ok(()),
+            };
+        } else {
+            let members = self.members(self.focus);
+            let &[index] = members.as_slice() else {
+                return Ok(());
+            };
+            if content.pager.is_none() {
+                return Ok(());
+            }
+            self.sources[index].turn(step, now);
         }
-        self.sources[index].turn(step, now);
         self.alerted = false;
         self.stop(CLOSE_TIMER);
         self.card.slide(step);
@@ -991,7 +1020,7 @@ impl App {
         items
             .iter()
             .filter(|item| !self.heeded.contains(&item.key))
-            .any(|item| item.ask.as_ref().is_some_and(|ask| !ask.options.is_empty()))
+            .any(|item| item.ask.as_ref().is_some_and(|ask| item.row.dismissible || !ask.options.is_empty()))
     }
 
     fn resolve(&mut self, outcome: Outcome) -> Result<()> {
@@ -1229,8 +1258,7 @@ impl App {
             note!("card click {x},{y} while closed");
             return Ok(());
         }
-        self.card.press(None)?;
-        match self.card.hit(x, y) {
+        match self.card.clicked(x, y)? {
             Some(hit) => self.choose(hit),
             None => {
                 note!("card click {x},{y} missed");
@@ -1245,6 +1273,18 @@ impl App {
                 note!("card row {key}");
                 self.close_card()?;
                 self.open(&key)
+            }
+            Hit::Dismiss(key) => {
+                let (source, inner) = self.route(&key);
+                if !self.sources[source].dismiss(inner, Instant::now()) {
+                    return Ok(());
+                }
+                save(&self.sources);
+                self.refresh()?;
+                if self.card.open && self.content(Instant::now()).items().is_empty() {
+                    return self.close_card();
+                }
+                Ok(())
             }
             Hit::Answer(key, index) => {
                 note!("card answer {key} #{index}");
@@ -1295,11 +1335,15 @@ impl App {
     }
 
     fn open(&mut self, key: &str) -> Result<()> {
-        if self.asking.iter().any(|asking| asking == key) {
+        let was_waiting = self.asking.iter().any(|asking| asking == key);
+        if was_waiting {
             self.heeded.insert(key.to_string());
         }
         let (source, key) = self.route(key);
         let action = self.sources[source].open(key, Instant::now());
+        if was_waiting {
+            save(&self.sources);
+        }
         self.take_action(&action);
         self.refresh()
     }
@@ -1328,7 +1372,7 @@ impl App {
                 LAYOUT_DUE.with(|due| due.set(false));
                 self.relayout()
             }
-            WAKE_TIMER | FETCH_TIMER => {
+            WAKE_TIMER | FETCH_TIMER | ROW_TIMER => {
                 self.stop(id);
                 self.refresh()
             }
@@ -1468,7 +1512,7 @@ fn choose(items: &[Item], idle: Status, turn: usize) -> Pick {
     let Some(first) = items.first() else {
         return Pick { status: idle.conform(), key: None, rotating: false };
     };
-    let top: Vec<&Item> = items.iter().take_while(|item| item.rank() == first.rank()).collect();
+    let top: Vec<&Item> = items.iter().take_while(|item| item.priority() == first.priority()).collect();
     let pick = top[turn % top.len()];
     let mut status = pick.status.clone().conform();
     if pick.busy || pick.status.alerts() {
@@ -2329,6 +2373,7 @@ fn run() -> Result<()> {
             heeded: HashSet::new(),
             noticed: Vec::new(),
             wheel: 0,
+            session_page: 0,
             since: HashMap::new(),
             alerted: false,
             counting: false,

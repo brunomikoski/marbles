@@ -47,6 +47,8 @@ const ASK_GAP: f32 = 8.0;
 const ASK_FOOT: f32 = 12.0;
 const ACTIONS_GAP: f32 = 14.0;
 const BUTTON_H: f32 = 30.0;
+const DISMISS: &str = "Dismiss";
+const DISMISS_H: f32 = 26.0;
 const BUTTON_PAD: f32 = 15.0;
 const BUTTON_GAP: f32 = 8.0;
 const HINT_GAP: f32 = 8.0;
@@ -63,7 +65,7 @@ const ACTIVITY_LIMIT: usize = 56;
 const TILE_TEXT_LIMIT: usize = 22;
 const SUB: f32 = 18.0;
 const SUB_GAP: f32 = 1.0;
-const ROWS: usize = 6;
+pub(crate) const ROWS: usize = 6;
 const SECTION_GAP: f32 = 8.0;
 const TILE_COLUMNS: usize = 3;
 const TILE_GAP: f32 = 8.0;
@@ -360,6 +362,7 @@ pub struct Noted {
 #[derive(Clone, PartialEq)]
 pub struct Asked {
     pub key: String,
+    pub follow_up: Option<String>,
     pub head: Vec<Part>,
     pub ask: Ask,
     pub since: Instant,
@@ -391,11 +394,25 @@ impl Content {
         }
         out
     }
+
+    pub fn next_change(&self) -> Option<Instant> {
+        if self.asked.is_some() || self.noted.is_some() {
+            return None;
+        }
+        self.sections
+            .iter()
+            .filter_map(|section| match section {
+                Section::Rows(items) => items.iter().take(ROWS).filter_map(|item| item.row.next_change).min(),
+                _ => None,
+            })
+            .min()
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Hit {
     Open(String),
+    Dismiss(String),
     Answer(String, usize),
     Press(String),
     Slide(String, f32),
@@ -443,13 +460,14 @@ struct Chip {
 
 struct Planned {
     left: draw::Line,
+    dismiss: Option<draw::Line>,
     right: Option<draw::Line>,
     right_pill: bool,
     sub: Option<draw::Line>,
     dot: Option<(Rgba, bool)>,
     badge: Option<draw::Line>,
     key: Option<String>,
-    ask: Option<Ask>,
+    ask: Option<(Ask, bool)>,
     busy: bool,
 }
 
@@ -815,6 +833,7 @@ pub struct Card {
     hot_button: Option<usize>,
     hot_gear: bool,
     pressed: Option<usize>,
+    down: Option<Hit>,
     slide: Option<i32>,
     paged: Option<Vector2>,
     size: Vector2,
@@ -858,6 +877,7 @@ impl Card {
             hot_button: None,
             hot_gear: false,
             pressed: None,
+            down: None,
             slide: None,
             paged: None,
             size: Vector2::new(0.0, 0.0),
@@ -916,6 +936,7 @@ impl Card {
         self.hot_button = None;
         self.hot_gear = false;
         self.pressed = None;
+        self.down = None;
         self.slide = None;
         self.paged = None;
         self.seen.clear();
@@ -956,6 +977,7 @@ impl Card {
         self.hot_button = None;
         self.hot_gear = false;
         self.pressed = None;
+        self.down = None;
         self.slide = None;
         self.painter.trim();
         Ok(())
@@ -997,7 +1019,7 @@ impl Card {
         let size = match (&content.asked, &content.noted) {
             (Some(asked), _) => {
                 let (size, made) = self.question(&sheet, asked, content.floor, &mut spots, &mut buttons)?;
-                chip = Some(made);
+                chip = made;
                 size
             }
             (None, Some(noted)) => self.notice(&sheet, noted, content.floor, &mut spots)?,
@@ -1090,6 +1112,7 @@ impl Card {
         self.hot_button = None;
         self.hot_gear = false;
         self.pressed = None;
+        self.down = None;
         self.glow.StopAnimation(h!("Opacity"))?;
         self.glow.SetOpacity(0.0)?;
         self.size = size;
@@ -1783,7 +1806,7 @@ impl Card {
         floor: f32,
         spots: &mut Vec<Spot>,
         buttons: &mut Vec<Button>,
-    ) -> Result<(Vector2, Chip)> {
+    ) -> Result<(Vector2, Option<Chip>)> {
         let s = self.scale;
         let pad = (QUESTION_PAD.X * s).round();
         let top = (QUESTION_PAD.Y * s).round();
@@ -1804,7 +1827,7 @@ impl Card {
         let list: Vec<draw::Item> =
             parts.iter().map(|part| draw_part(part, true, self.palette.ink, self.palette.ink2, self.palette.track)).collect();
         let head = self.painter.line(&list, line_h)?;
-        let text = waiting(Instant::now().saturating_duration_since(asked.since));
+        let text = asked.follow_up.clone().unwrap_or_else(|| waiting(Instant::now().saturating_duration_since(asked.since)));
         let chip_w = self.painter.measure(&[chip_text(&text, self.palette.amber)])?.ceil() + (CHIP_PAD * s).round() * 2.0;
         let gutter = (GUTTER * s).round();
         let width = (QUESTION_WIDTH * s).round().max(floor).max(pad * 2.0 + head.width + gutter + chip_w).ceil();
@@ -1822,8 +1845,8 @@ impl Card {
             hit: Some(Hit::Open(asked.key.clone())),
         });
         let body = below + (QUESTION_GAP * s).round();
-        let bottom = self.ask(sheet, &asked.ask, &asked.key, (pad, width - pad), body, buttons)?;
-        let chip = Chip { since: asked.since, text, right: width - pad, top, holder };
+        let bottom = self.ask(sheet, &asked.ask, (&asked.key, asked.follow_up.is_some()), (pad, width - pad), body, buttons)?;
+        let chip = asked.follow_up.is_none().then_some(Chip { since: asked.since, text, right: width - pad, top, holder });
         Ok((Vector2::new(width, (bottom + top).ceil()), chip))
     }
 
@@ -2227,7 +2250,8 @@ impl Card {
                 for row in rows {
                     let right =
                         row.right.as_ref().map_or(0.0, |r| r.width + if row.right_pill { chip_pad } else { 0.0 } + (GUTTER * s).round());
-                    width = width.max(pad * 2.0 + row.left.width + right);
+                    let dismiss = row.dismiss.as_ref().map_or(0.0, |l| self.dismiss_width(l) + (BUTTON_GAP * s).round());
+                    width = width.max(pad * 2.0 + row.left.width + right + dismiss);
                     width = width.max(text_left + row.sub.as_ref().map_or(0.0, |l| l.width) + pad);
                     if row.ask.is_some() {
                         width = width.max((ASK_WIDTH * s).round());
@@ -2771,6 +2795,10 @@ impl Card {
         Ok(y)
     }
 
+    fn dismiss_width(&self, line: &draw::Line) -> f32 {
+        line.width + (ROW_CHIP_PAD * self.scale).round() * 2.0
+    }
+
     fn rows(
         &self,
         sheet: &ContainerVisual,
@@ -2795,17 +2823,47 @@ impl Card {
             let height = if row.sub.is_some() { row_h + sub_h } else { row_h };
             let line_y = row_line_y(start, height, line_h, row.sub.as_ref().map(|_| sub_gap));
             self.put(sheet, &row.left, pad, line_y)?;
+            let mut edge = width - pad;
+            if let (Some(line), Some(key)) = (&row.dismiss, &row.key) {
+                let w = self.dismiss_width(line);
+                let h = (DISMISS_H * s).round();
+                let x = edge - w;
+                let y = (line_y + (line_h - h) / 2.0).round();
+                let (visual, brush) = self.plate(
+                    sheet,
+                    Vector2::new(x, y),
+                    Vector2::new(w, h),
+                    h / 2.0,
+                    fill(self.palette.light, false, false),
+                    Some(self.palette.hair),
+                )?;
+                self.put(&visual.cast()?, line, ((w - line.width) / 2.0).round(), ((h - line.height) / 2.0).round())?;
+                buttons.push(Button {
+                    left: x,
+                    top: y,
+                    width: w,
+                    height: h,
+                    hit: Hit::Dismiss(key.clone()),
+                    primary: false,
+                    on: false,
+                    held: false,
+                    brush,
+                    visual,
+                    springing: None,
+                });
+                edge = x - (BUTTON_GAP * s).round();
+            }
             if let Some(right) = &row.right {
                 if row.right_pill {
                     let chip_h = (ROW_CHIP_H * s).round();
                     let chip_pad = (ROW_CHIP_PAD * s).round();
                     let pill_w = right.width + chip_pad * 2.0;
-                    let pill_x = width - pad - pill_w;
+                    let pill_x = edge - pill_w;
                     let pill_y = (line_y + (line_h - chip_h) / 2.0).round();
                     self.plate(sheet, Vector2::new(pill_x, pill_y), Vector2::new(pill_w, chip_h), chip_h / 2.0, self.palette.chip, None)?;
                     self.put(sheet, right, pill_x + chip_pad, pill_y + ((chip_h - right.height) / 2.0).round())?;
                 } else {
-                    self.put(sheet, right, width - pad - right.width, (line_y + (line_h - right.height) / 2.0).round())?;
+                    self.put(sheet, right, edge - right.width, (line_y + (line_h - right.height) / 2.0).round())?;
                 }
             }
             match (row.dot, &row.badge) {
@@ -2816,15 +2874,15 @@ impl Card {
             if let Some(sub) = &row.sub {
                 let sub_y = line_y + line_h + sub_gap;
                 if row.busy {
-                    self.shimmer(sheet, sub, text_left, sub_y, self.palette.ink3, self.palette.ink)?;
+                    self.shimmer(sheet, sub, text_left, sub_y, self.palette.ink2, self.palette.ink)?;
                 } else {
                     self.put(sheet, sub, text_left, sub_y)?;
                 }
             }
             y += height;
-            if let (Some(ask), Some(key)) = (&row.ask, &row.key) {
+            if let (Some((ask, dismissible)), Some(key)) = (&row.ask, &row.key) {
                 let lift = (ASK_LIFT * s).round();
-                y = self.ask(sheet, ask, key, (text_left, width - pad), y - lift, buttons)? + (ASK_FOOT * s).round();
+                y = self.ask(sheet, ask, (key, *dismissible), (text_left, width - pad), y - lift, buttons)? + (ASK_FOOT * s).round();
             }
             spots.push(Spot {
                 left: inset,
@@ -3476,7 +3534,7 @@ impl Card {
         &self,
         sheet: &ContainerVisual,
         ask: &Ask,
-        key: &str,
+        (key, dismissible): (&str, bool),
         (left, right): (f32, f32),
         top: f32,
         buttons: &mut Vec<Button>,
@@ -3508,7 +3566,7 @@ impl Card {
             self.put(sheet, &block, left + inset.X, y + inset.Y)?;
             y += size.Y + gap;
         }
-        if ask.options.is_empty() {
+        if ask.options.is_empty() && !dismissible {
             return Ok(y - gap);
         }
         let line_h = self.painter.line_height();
@@ -3516,15 +3574,21 @@ impl Card {
         let spacing = (BUTTON_GAP * s).round();
         y += ((ACTIONS_GAP - ASK_GAP) * s).round();
         let mut x = right;
-        let mut plates: Vec<(&str, usize, Option<bool>)> = Vec::new();
+        let mut plates = Vec::new();
+        if let Some(label) = ask.open_label {
+            plates.push((label, Hit::Open(key.into()), None));
+        }
         if let Some(confirm) = &ask.confirm {
-            plates.push((confirm, ask.options.len(), None));
+            plates.push((confirm, Hit::Answer(key.into(), ask.options.len()), None));
         }
         for (index, label) in ask.options.iter().enumerate() {
-            plates.push((label, index, ask.confirm.as_ref().map(|_| ask.picked.contains(&index))));
+            plates.push((label, Hit::Answer(key.into(), index), ask.confirm.as_ref().map(|_| ask.picked.contains(&index))));
         }
-        for (place, &(label, index, toggle)) in plates.iter().enumerate() {
-            let primary = place == 0 && toggle.is_none();
+        if dismissible {
+            plates.push((DISMISS, Hit::Dismiss(key.into()), None));
+        }
+        for (place, (label, hit, toggle)) in plates.into_iter().enumerate() {
+            let primary = place == 0 && toggle.is_none() && !matches!(hit, Hit::Dismiss(_));
             let on = toggle == Some(true);
             let (ink, edge) = match primary {
                 true => (self.palette.primary_ink, None),
@@ -3548,32 +3612,27 @@ impl Card {
             let size = Vector2::new(w, height);
             let (visual, brush) = self.plate(sheet, Vector2::new(x, y), size, height / 2.0, fill(self.palette.light, primary, on), edge)?;
             self.put(&visual.cast()?, &line, ((w - line.width) / 2.0).round(), ((height - line.height) / 2.0).round())?;
-            buttons.push(Button {
-                left: x,
-                top: y,
-                width: w,
-                height,
-                hit: Hit::Answer(key.to_string(), index),
-                primary,
-                on,
-                held: ask.held,
-                brush,
-                visual,
-                springing: None,
-            });
+            buttons.push(Button { left: x, top: y, width: w, height, hit, primary, on, held: ask.held, brush, visual, springing: None });
             x -= spacing;
         }
         y += height;
         if let Some(hint) = &ask.hint {
             y += (HINT_GAP * s).round();
-            let block = self.painter.note(hint, self.palette.ink3, room)?;
+            let block = self.painter.note(hint, self.palette.ink2, room)?;
             self.put(sheet, &block, right - block.width, y)?;
             y += block.height;
         }
         Ok(y)
     }
 
+    pub fn clicked(&mut self, x: f32, y: f32) -> Result<Option<Hit>> {
+        let down = self.down.take();
+        self.press(None)?;
+        Ok(down.filter(|hit| self.hit(x, y).as_ref() == Some(hit)))
+    }
+
     pub fn press(&mut self, point: Option<(f32, f32)>) -> Result<()> {
+        self.down = point.and_then(|(x, y)| self.hit(x, y));
         let button = point.and_then(|(x, y)| self.button_at(x, y));
         if button == self.pressed {
             return Ok(());
@@ -3627,6 +3686,7 @@ impl Card {
     }
 
     pub fn close(&mut self) {
+        self.down = None;
         self.open = false;
         self.hot = None;
         self.paged = None;
@@ -3665,6 +3725,7 @@ impl Card {
             }
         }
         let hot = point
+            .filter(|_| button.is_none())
             .and_then(|(x, y)| self.spot_at(x, y))
             .filter(|&i| self.spots[i].hit.as_ref().is_some_and(|hit| !matches!(hit, Hit::Slide(..))))
             .filter(|_| self.held.is_none());
@@ -3713,7 +3774,8 @@ impl Card {
     }
 
     pub fn asks(&self) -> bool {
-        self.buttons.iter().any(|button| matches!(button.hit, Hit::Answer(..)))
+        self.content.as_ref().is_some_and(|content| content.asked.is_some())
+            || self.buttons.iter().any(|button| matches!(button.hit, Hit::Answer(..)))
     }
 
     fn button_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -3742,28 +3804,21 @@ impl Card {
 
     fn plan(&self, sections: &[Section], logos: &[Arc<Icon>], line_h: f32) -> Result<Vec<Block>> {
         let mut blocks = Vec::new();
-        let mut expanded = false;
-        let asks = sections
-            .iter()
-            .map(|section| match section {
-                Section::Rows(items) => items.iter().take(ROWS).filter(|item| item.ask.is_some()).count(),
-                _ => 0,
-            })
-            .sum::<usize>();
+        let prompt = first_prompt(sections);
         for section in sections {
-            blocks.push(self.plan_section(section, logos, line_h, asks, &mut expanded)?);
+            blocks.push(self.plan_section(section, logos, line_h, prompt)?);
         }
         if blocks.is_empty() {
-            blocks.push(Block::Rows(self.plan_rows(&[], logos, line_h, 0, &mut expanded)?));
+            blocks.push(Block::Rows(self.plan_rows(&[], logos, line_h, None)?));
         }
         Ok(blocks)
     }
 
-    fn plan_section(&self, section: &Section, logos: &[Arc<Icon>], line_h: f32, asks: usize, expanded: &mut bool) -> Result<Block> {
+    fn plan_section(&self, section: &Section, logos: &[Arc<Icon>], line_h: f32, prompt: Option<(&str, usize)>) -> Result<Block> {
         Ok(match section {
             Section::Hero(hero) => Block::Hero(Box::new(self.plan_hero(hero)?)),
             Section::Weather(weather) => Block::Weather(Box::new(self.plan_weather(weather, line_h)?)),
-            Section::Rows(items) => Block::Rows(self.plan_rows(items, logos, line_h, asks, expanded)?),
+            Section::Rows(items) => Block::Rows(self.plan_rows(items, logos, line_h, prompt)?),
             Section::Agenda(slots) => self.plan_agenda(slots, line_h)?,
             Section::Phases(phases) => Block::Phases(Box::new(self.plan_phases(phases, line_h)?)),
             Section::Checklist(list) => Block::Checklist(Box::new(self.plan_checklist(list, line_h)?)),
@@ -3931,13 +3986,13 @@ impl Card {
         let caption = (!sample.caption.is_empty())
             .then(|| self.painter.line(&[draw::Item::Small(clip(&sample.caption, ACTIVITY_LIMIT), p.ink3)], small))
             .transpose()?;
-        let mut expanded = false;
+        let prompt = first_prompt(&sample.sections);
         let mut blocks = Vec::new();
         for section in &sample.sections {
             if section.is_empty() || matches!(section, Section::Sample(_)) {
                 continue;
             }
-            blocks.push(self.plan_section(section, logos, line_h, 0, &mut expanded)?);
+            blocks.push(self.plan_section(section, logos, line_h, prompt)?);
         }
         Ok(PlannedSample { heading, badge, title, detail, caption, blocks })
     }
@@ -4332,15 +4387,16 @@ impl Card {
         Ok(PlannedBarList { heading, rows, accent: bars.accent })
     }
 
-    fn plan_rows(&self, items: &[Item], logos: &[Arc<Icon>], line_h: f32, asks: usize, expanded: &mut bool) -> Result<Vec<Planned>> {
+    fn plan_rows(&self, items: &[Item], logos: &[Arc<Icon>], line_h: f32, prompt: Option<(&str, usize)>) -> Result<Vec<Planned>> {
         let s = self.scale;
         let p = self.palette;
         let small = (TILE_SMALL * s).ceil();
-        let quiet = |text: String| draw::Item::Text { text, bold: false, color: p.ink3 };
+        let quiet = |text: String| draw::Item::Text { text, bold: false, color: p.ink2 };
         if items.is_empty() {
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet("Nothing running".into())], line_h)?;
             return Ok(vec![Planned {
                 left,
+                dismiss: None,
                 right: None,
                 right_pill: false,
                 sub: None,
@@ -4353,13 +4409,17 @@ impl Card {
         }
         let mut planned = Vec::new();
         for item in items.iter().take(ROWS) {
-            let status = item.status.clone().conform();
+            let mut status = item.status.clone().conform();
+            if let Some(detail) = &item.row.detail {
+                if let Some(Part::Detail(text)) = status.parts.iter_mut().find(|part| matches!(part, Part::Detail(_))) {
+                    text.clone_from(detail);
+                }
+            }
             let mut ask = None;
             let mut right = None;
             let mut right_pill = false;
-            if item.ask.is_some() && !*expanded {
-                *expanded = true;
-                ask = item.ask.clone();
+            if let Some((_, asks)) = prompt.filter(|(key, _)| *key == item.key) {
+                ask = item.ask.clone().map(|ask| (ask, item.row.dismissible));
                 if asks > 1 {
                     let line = self.painter.line(&[draw::Item::Small(format!("1 of {asks}"), p.ink2)], line_h)?;
                     right = Some(line);
@@ -4371,7 +4431,14 @@ impl Card {
                 && status.parts.iter().any(|part| matches!(part, Part::Title(_)))
                 && status.parts.iter().filter(|part| matches!(part, Part::Detail(_))).count() == 1;
             let mut list = vec![draw::Item::Slot(DOT_SLOT)];
-            if !item.source.is_empty() {
+            if let Some(owner) = item.row.owner.as_deref().filter(|_| logos.len() > 1) {
+                let owner = clip(owner, LABEL_LIMIT);
+                let source = match item.source {
+                    "" | "App" | "Desktop" => owner,
+                    tag => format!("{owner} {tag}"),
+                };
+                list.push(quiet(source));
+            } else if !item.source.is_empty() {
                 list.push(quiet(item.source.into()));
             }
             for part in &status.parts {
@@ -4415,7 +4482,7 @@ impl Card {
             let sub = match (activity, shown_activity) {
                 (Some(text), false) => {
                     let clipped = clip(text, ACTIVITY_LIMIT);
-                    let ink = if busy && !self.quiet { Rgba(1.0, 1.0, 1.0, 1.0) } else { p.ink3 };
+                    let ink = if busy && !self.quiet { Rgba(1.0, 1.0, 1.0, 1.0) } else { p.ink2 };
                     Some(self.painter.line(&[draw::Item::Small(clipped, ink)], small)?)
                 }
                 _ => None,
@@ -4427,6 +4494,11 @@ impl Card {
             };
             planned.push(Planned {
                 left: self.painter.line(&list, line_h)?,
+                dismiss: if item.row.dismissible && ask.is_none() {
+                    Some(self.painter.line(&[draw::Item::SmallBold(DISMISS.into(), p.ink)], small)?)
+                } else {
+                    None
+                },
                 right,
                 right_pill,
                 sub,
@@ -4442,6 +4514,7 @@ impl Card {
             let left = self.painter.line(&[draw::Item::Slot(DOT_SLOT), quiet(more)], line_h)?;
             planned.push(Planned {
                 left,
+                dismiss: None,
                 right: None,
                 right_pill: false,
                 sub: None,
@@ -4933,6 +5006,22 @@ enum DetailFit {
     Clipped,
 }
 
+fn first_prompt(sections: &[Section]) -> Option<(&str, usize)> {
+    let rows = sections.iter().filter_map(|section| match section {
+        Section::Rows(items) => Some(items.iter().take(ROWS)),
+        _ => None,
+    });
+    let mut waiting = 0;
+    let first = rows
+        .flatten()
+        .filter(|item| item.ask.is_some())
+        .inspect(|item| {
+            waiting += usize::from(item.status.tone == Tone::Attention);
+        })
+        .min_by_key(|item| item.priority())?;
+    Some((&first.key, waiting))
+}
+
 fn detail_fit(detail: &str, activity: Option<&str>) -> DetailFit {
     let Some(activity) = activity else {
         return DetailFit::Distinct;
@@ -5216,6 +5305,7 @@ mod tests {
             source: "",
             name: String::new(),
             activity: None,
+            row: Default::default(),
             ask: None,
         };
         let tile = Tile { key: "t".into(), label: "a".into(), value: "b".into(), note: "c".into(), tone: Tone::Calm, clickable: false };
@@ -5247,6 +5337,7 @@ mod tests {
             source: "",
             name: String::new(),
             activity: None,
+            row: Default::default(),
             ask: None,
         };
         let logos = [logo.clone()];

@@ -11,7 +11,7 @@ use crate::island::Island;
 use crate::presence;
 use crate::settings::{self, DOCK};
 use crate::spot::{self, Seat, Spot};
-use crate::status::{Ask, CheckItem, CheckState, Glyph, Item, Part, Section, Tone};
+use crate::status::{Ask, CheckItem, CheckState, Glyph, Item, Pager, Part, Section, Tone};
 use crate::App;
 
 const ROWS_EACH: usize = 3;
@@ -129,8 +129,8 @@ pub fn tidy(section: Section, id: &str, queue: &[String], merged: bool) -> Secti
                 item.key = own(&item.key);
             }
             let place = |item: &Item| queue.iter().position(|key| *key == item.key).unwrap_or(usize::MAX);
-            items.sort_by_key(|item| (item.rank(), place(item)));
-            if merged {
+            items.sort_by_key(|item| (item.priority(), place(item)));
+            if merged && !sessions(&items) {
                 items.truncate(ROWS_EACH);
             }
             Section::Rows(items)
@@ -245,6 +245,67 @@ fn keep_checklist(items: &[CheckItem], limit: usize) -> Vec<CheckItem> {
     ranked.into_iter().map(|(index, _)| items[index].clone()).collect()
 }
 
+fn sessions(items: &[Item]) -> bool {
+    items.iter().any(|item| item.row.owner.is_some())
+}
+
+fn decision_order(sections: &[Section], queue: &[String]) -> (bool, usize) {
+    sections
+        .iter()
+        .filter_map(|section| match section {
+            Section::Rows(items) => Some(items),
+            _ => None,
+        })
+        .flatten()
+        .filter(|item| item.status.tone == Tone::Attention)
+        .filter_map(|item| queue.iter().position(|key| *key == item.key).map(|at| (item.row.dismissible, at)))
+        .min()
+        .unwrap_or((true, usize::MAX))
+}
+
+fn page_sessions(content: &mut Content, requested: usize, merged: bool) -> Option<usize> {
+    if content.asked.is_some() || content.noted.is_some() {
+        return None;
+    }
+    let limit = if merged { ROWS_EACH } else { crate::card::ROWS };
+    let pages = content
+        .sections
+        .iter()
+        .filter_map(|section| match section {
+            Section::Rows(rows) if sessions(rows) => Some(rows.len().div_ceil(limit)),
+            _ => None,
+        })
+        .max()?;
+    if pages <= 1 {
+        return None;
+    }
+    let page = requested.min(pages - 1);
+    let start = page * limit;
+    content.sections.retain_mut(|section| {
+        let Section::Rows(rows) = section else {
+            return true;
+        };
+        if !sessions(rows) {
+            return true;
+        }
+        if start >= rows.len() {
+            return false;
+        }
+        rows.truncate(start + limit);
+        rows.drain(..start);
+        true
+    });
+    content.pager = Some(Pager {
+        title: "Page".into(),
+        detail: format!("{} of {pages}", page + 1),
+        back: page > 0,
+        forward: page + 1 < pages,
+        away: page > 0,
+        tabs: false,
+    });
+    Some(page)
+}
+
 pub fn question<'a>(sections: &'a [Section], alert: bool, heeded: &HashSet<String>) -> Option<(&'a Item, &'a Ask, usize)> {
     let asks: Vec<(&Item, &Ask)> = sections
         .iter()
@@ -257,7 +318,7 @@ pub fn question<'a>(sections: &'a [Section], alert: bool, heeded: &HashSet<Strin
         .filter(|item| !heeded.contains(&item.key))
         .filter_map(|item| item.ask.as_ref().filter(|ask| alert || ask.held).map(|ask| (item, ask)))
         .collect();
-    let &(item, ask) = asks.first()?;
+    let &(item, ask) = asks.iter().min_by_key(|(item, _)| item.priority())?;
     Some((item, ask, asks.len()))
 }
 
@@ -536,28 +597,38 @@ impl App {
         }
     }
 
+    pub(crate) fn session_view(&self, content: &mut Content) -> Option<usize> {
+        page_sessions(content, self.session_page, self.lanes.get(self.focus).is_some_and(|lane| lane.ids.len() > 1))
+    }
+
     pub(crate) fn lane_content(&self, lane: usize, now: Instant, alert: bool) -> Content {
         let members = self.members(lane);
         let Some(&first) = members.first() else {
             return Content::empty();
         };
         let merged = members.len() > 1;
-        let mut sections = Vec::new();
-        for &index in &members {
+        let collect = |&index: &usize| {
             let source = &self.sources[index];
-            for section in source.sections(now) {
-                let section = tidy(section, source.id(), &self.asking, merged);
-                if merged && section.is_empty() {
-                    continue;
-                }
-                sections.push(section);
-            }
-        }
+            source
+                .sections(now)
+                .into_iter()
+                .map(|section| tidy(section, source.id(), &self.asking, merged))
+                .filter(|section| !merged || !section.is_empty())
+                .collect::<Vec<_>>()
+        };
+        let mut sections = if merged {
+            let mut groups: Vec<_> = members.iter().map(collect).collect();
+            groups.sort_by_key(|group| decision_order(group, &self.asking));
+            groups.into_iter().flatten().collect()
+        } else {
+            collect(&first)
+        };
         if let Some(game) = self.game_name().filter(|_| !self.lit(lane)) {
             sections.push(crate::rest::economy_note(game));
         }
         let asked = question(&sections, alert, &self.heeded).map(|(item, ask, of)| Asked {
             key: item.key.clone(),
+            follow_up: item.row.detail.clone().filter(|_| item.row.dismissible),
             head: heading(item),
             ask: ask.clone(),
             since: self.since.get(&item.key).copied().unwrap_or(now),
@@ -712,6 +783,7 @@ mod tests {
             source: "",
             name: String::new(),
             activity: None,
+            row: Default::default(),
             ask: None,
         }
     }
@@ -748,6 +820,15 @@ mod tests {
         assert_eq!((item.key.as_str(), of), ("permission", 1));
         let closing = vec![Section::Rows(vec![asking("closing", false)])];
         assert!(question(&closing, false, &HashSet::new()).is_none(), "an old closing question leaves the session list on hover");
+    }
+
+    #[test]
+    fn a_live_request_precedes_old_follow_ups_even_on_a_merged_marble() {
+        let mut follow_up = asking("codex|old", false);
+        follow_up.row.dismissible = true;
+        let rows = vec![Section::Rows(vec![follow_up]), Section::Rows(vec![asking("claude|live", true)])];
+        let (first, _, count) = question(&rows, true, &HashSet::new()).unwrap();
+        assert_eq!((first.key.as_str(), count), ("claude|live", 2));
     }
 
     #[test]

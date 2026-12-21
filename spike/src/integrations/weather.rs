@@ -353,6 +353,7 @@ impl Integration for Weather {
                     source: "",
                     name: reason.clone(),
                     activity: Some("Check your location under the gear, or your network".into()),
+                    row: Default::default(),
                     ask: None,
                 }];
             }
@@ -364,6 +365,7 @@ impl Integration for Weather {
             source: "",
             name: "Fetching forecast\u{2026}".into(),
             activity: Some(format!("Loading weather for {}", self.short_location())),
+            row: Default::default(),
             ask: None,
         }]
     }

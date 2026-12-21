@@ -36,7 +36,16 @@ impl Integration for Demo {
     fn receive(&mut self, _: &str, _: &[u8], _: Reply, _: Instant) {}
 
     fn items(&self, now: Instant) -> Vec<Item> {
-        vec![Item { key: "demo".into(), status: self.status(now), busy: false, source: "", name: String::new(), activity: None, ask: None }]
+        vec![Item {
+            key: "demo".into(),
+            status: self.status(now),
+            busy: false,
+            source: "",
+            name: String::new(),
+            activity: None,
+            row: Default::default(),
+            ask: None,
+        }]
     }
 
     fn idle(&self, now: Instant) -> Status {

@@ -91,6 +91,7 @@ impl News {
             source: "",
             name: title.into(),
             activity: Some(activity),
+            row: Default::default(),
             ask: None,
         }
     }

@@ -6,11 +6,23 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- Choose Dismiss to clear a follow-up question, failed session or finished routine from the card without opening the chat or sending a reply.
+- Use the arrows or the mouse wheel to reach every chat on a busy agent card, including when several agents share a marble.
 - Marbles' install folder now holds its licence and the licences of the open source code it is built from.
 
 ### Changed
 
+- Agent cards distinguish “needs you” from a “follow-up” after a completed turn. Live requests come first and show a timer. A follow-up shows when the agent asked.
+- Merged cards name the agent on each row. Working sessions show their elapsed time and current step on separate lines.
 - Marbles now gets its updates from its own GitHub page, github.com/brunomikoski/marbles, where every release is listed beside the code.
+
+### Fixed
+
+- Opening a chat from its marble clears its follow-up question. Once shown, a follow-up also leaves 30 minutes after the turn finished. Permissions still wait for your decision.
+- Codex Desktop chats open in the app again, and syncing old chats no longer makes them look newly finished.
+- The Claude marble picks up usage even when Desktop creates its first usage file as Marbles starts.
+- A click cannot land on a different button if the card changes while you press it.
+- `marbles-cli` accepts full monitor IDs and session keys with spaces or special characters.
 
 ## [0.1.0-dev.12] - 2026-12-18
 

@@ -471,7 +471,7 @@ fn boxed(claude: &mut Claude, answer: &Value) {
     let Some(session) = claude.sessions.get_mut(id) else {
         return;
     };
-    if session.working() {
+    if session.finished.is_none() {
         return;
     }
     wrap(session, answer);
@@ -841,7 +841,7 @@ mod tests {
 
     use super::*;
     use crate::inbox;
-    use crate::integrations::agent::{KEPT, ROUTINE_ICON, WAITING};
+    use crate::integrations::agent::{FOLLOW_UP, KEPT, ROUTINE_ICON};
     use crate::status::{Glyph, Integration, Item, Part, Section, Tone};
 
     const DESKTOP: &str = "entry=claude-desktop&host=local_test&attended=1&pid=";
@@ -1372,7 +1372,7 @@ mod tests {
         event(&mut claude, hook("Stop", json!({ "last_assistant_message": "Both fixes work.\n\n**Commit both fixes to `main`?**\n" })));
         let item = only(&claude);
         assert_eq!(item.status.tone, Tone::Attention);
-        assert_eq!(texts(&item), ["match-defense", WAITING]);
+        assert_eq!(texts(&item), ["match-defense", FOLLOW_UP]);
         assert_eq!(item.ask.as_ref().map(|a| a.text.as_str()), Some("Commit both fixes to `main`?"));
         assert!(item.ask.unwrap().options.is_empty(), "there is nothing to press: you answer in the session");
         let later = claude.items(Instant::now() + KEPT + Duration::from_secs(60));
@@ -1390,7 +1390,7 @@ mod tests {
         assert!(only(&claude).busy, "still working until the turn ends");
         event(&mut claude, hook("Stop", json!({ "last_assistant_message": "I haven't pushed yet." })));
         let item = only(&claude);
-        assert_eq!(texts(&item), ["match-defense", WAITING]);
+        assert_eq!(texts(&item), ["match-defense", FOLLOW_UP]);
         assert_eq!(item.ask.unwrap().text, "Push both commits");
     }
 
@@ -1440,6 +1440,15 @@ mod tests {
         let item = only(&claude);
         assert_eq!(item.status.tone, Tone::Attention);
         assert!(item.ask.is_some(), "a look while it worked did not see the question");
+    }
+
+    #[test]
+    fn a_late_answer_box_cannot_bring_back_a_dismissed_question() {
+        let mut claude = Claude::default();
+        event(&mut claude, hook("Stop", json!({ "last_assistant_message": "Ship?" })));
+        assert!(claude.dismiss("s1", Instant::now()));
+        send(&mut claude, "box", json!({ "session_id": "s1", "ask": "Ship?", "actions": [{ "label": "Ship" }] }));
+        assert!(claude.items(Instant::now()).is_empty());
     }
 
     #[test]
@@ -1503,7 +1512,7 @@ mod tests {
         let stop = json!({ "last_assistant_message": "Ship it?", "transcript_path": path.to_string_lossy() });
         send(&mut claude, &live, hook("Stop", stop));
         let item = only(&restarted(&claude));
-        assert_eq!(texts(&item), ["match-defense", WAITING]);
+        assert_eq!(texts(&item), ["match-defense", FOLLOW_UP]);
         assert!(item.ask.is_none(), "the question's text is never written to disk");
         let waiting = |claude: &Claude| claude.items(Instant::now()).iter().any(|item| item.status.tone == Tone::Attention);
 
