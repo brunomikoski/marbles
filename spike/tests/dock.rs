@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{WaitForInputIdle, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetWindowPos,
@@ -109,9 +110,27 @@ fn app_data() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_BIN_EXE_Marbles")).with_file_name(format!("marbles.{PORT}.appdata"))
 }
 
+fn widget_feeds() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let days = (0..18).map(|day| (now - day * 86_400, day));
+    let coins: Vec<_> = days.clone().map(|(at, day)| json!([at * 1000, 67000 - day * 37])).collect();
+    let pairs: Vec<_> = days.map(|(at, day)| json!({"timestamp": at, "bid": 5.85 + day as f64 * 0.01})).collect();
+    json!({
+        "https://api.coingecko.com/api/v3/simple/price?": {"bitcoin":{"usd":67000,"usd_24h_change":0.61}, "ethereum":{"usd":2100}},
+        "https://api.coingecko.com/api/v3/coins/": {"prices":coins},
+        "https://economia.awesomeapi.com.br/json/last/": {"EURBRL":{"bid":"5.85","pctChange":"-0.21"}},
+        "https://economia.awesomeapi.com.br/json/daily/": pairs,
+        "https://get.geojs.io/": {"city":"Lisbon","latitude":38.72,"longitude":-9.13},
+        "https://geocoding-api.open-meteo.com/": {"results":[{"name":"Goiânia","latitude":-16.68,"longitude":-49.25}]},
+        "https://api.open-meteo.com/": {"current":{"temperature_2m":18,"weather_code":3,"is_day":1}}
+    })
+    .to_string()
+}
+
 fn island_command(real_codex: bool) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_Marbles"));
     command.env("SMART_DOCK_PORT", PORT.as_str()).env("APPDATA", app_data()).env("LOCALAPPDATA", app_data());
+    command.env("SMART_DOCK_TEST_FEEDS", widget_feeds());
     if !real_codex {
         let home = app_data().join("codex");
         std::fs::create_dir_all(home.join("sessions")).expect("make the stand-in Codex sessions folder");
@@ -169,10 +188,6 @@ impl Dock {
         self
     }
 
-    fn updated(from: &str) -> Self {
-        Self::launch(Launch { from: Some(from), ..Launch::default() })
-    }
-
     fn laid_out(dock: Value) -> Self {
         Self::launch(Launch { layout: Some(dock), ..Launch::default() })
     }
@@ -187,10 +202,6 @@ impl Dock {
 
     fn with_claude(dock: Value, claude: &std::path::Path) -> Self {
         Self::launch(Launch { layout: Some(dock), claude: Some(claude), ..Launch::default() })
-    }
-
-    fn crashed(dock: Value) -> Self {
-        Self::launch(Launch { layout: Some(dock), crashed: true, ..Launch::default() })
     }
 
     fn launch(launch: Launch<'_>) -> Self {
@@ -240,6 +251,27 @@ impl Dock {
 
     fn run(&self, args: &[&str]) -> Run {
         dock(PORT.as_str(), args, None)
+    }
+
+    #[track_caller]
+    fn assert_shot(&self) {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("dock.png");
+        let shot = self.run(&["shot", &file.to_string_lossy()]);
+        assert_eq!(shot.code, 0, "{}", shot.err);
+        let mut header = [0u8; 24];
+        File::open(file).unwrap().read_exact(&mut header).unwrap();
+        assert_eq!(&header[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&header[12..16], b"IHDR");
+        assert_ne!(&header[16..20], &[0; 4], "zero width");
+        assert_ne!(&header[20..24], &[0; 4], "zero height");
+    }
+
+    #[track_caller]
+    fn ui(&self, args: &[&str]) -> Value {
+        let run = self.run(args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.err);
+        serde_json::from_str(&run.out).unwrap()
     }
 
     #[track_caller]
@@ -343,8 +375,13 @@ fn update_from_the_build_folder_says_not_installed() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn an_update_shows_what_s_new_once() {
-    let dock = Dock::updated("0.0.1");
+fn widget_ui_startup_shows_news_once_keeps_the_guide_and_discards_a_local_crash() {
+    let dock = Dock::launch(Launch {
+        from: Some("0.0.1"),
+        layout: Some(json!({ "lanes": [["clocks"], ["welcome"]], "auto_detect": false })),
+        crashed: true,
+        ..Launch::default()
+    });
     let state = dock.wait_for("the What's new marble", |s| shown(s, "news"));
     let mut title = format!("Updated to {}", env!("CARGO_PKG_VERSION"));
     if title.chars().count() > 18 {
@@ -355,7 +392,10 @@ fn an_update_shows_what_s_new_once() {
     assert_eq!(open["source"], "news");
     assert!(open["sections"][0]["notes"].as_array().is_some_and(|notes| !notes.is_empty()), "{open}");
     dock.run(&["card", "close"]);
-    thread::sleep(Duration::from_secs(3));
+    let closed = Instant::now();
+    check_welcome(&dock);
+    check_crash(&dock);
+    thread::sleep(Duration::from_secs(3).saturating_sub(closed.elapsed()));
     assert!(shown(&dock.state(), "news"), "seen, it stays a while in case the user looks again");
     let again = dock.again();
     assert!(!shown(&again.state(), "news"), "What's new shows once");
@@ -389,16 +429,13 @@ fn a_saved_layout_naming_removed_marbles_loads_the_rest() {
     assert_eq!(state["lanes"], json!([["clocks"]]), "the names of removed marbles are dropped: {state}");
 }
 
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn after_a_crash_the_crash_marble_offers_github_and_the_log_and_uploads_nothing() {
-    let dock = Dock::crashed(json!({ "lanes": [["clocks"]], "auto_detect": false }));
+fn check_crash(dock: &Dock) {
     let state = dock.wait_for("the crash marble", |s| shown(s, "report"));
     assert_eq!(texts_of(&state, "report"), ["Marbles crashed", "report it?"]);
     let open: Value = serde_json::from_str(&dock.run(&["card", "open", "report"]).out).unwrap();
     assert_eq!(open["sections"][0]["rows"], json!(["report|github", "report|log", "report|dismiss"]), "{open}");
     assert_eq!(open["items"][0]["status"]["texts"], json!(["Report on GitHub"]), "{open}");
-    assert_eq!(open["items"][1]["status"]["texts"], json!(["Show the log"]), "{open}");
+    assert_eq!(open["items"][1]["status"]["texts"], json!(["Open log folder"]), "{open}");
     dock.run(&["press", "report|dismiss"]);
     dock.run(&["card", "close"]);
     dock.wait_for("the crash marble gone", |s| !shown(s, "report"));
@@ -417,17 +454,14 @@ fn starting_marbles_again_shows_the_running_dock_instead_of_a_second_copy() {
     assert_eq!(state["source"], "clocks");
 }
 
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_make_it_yours_marble_offers_a_prompt_for_the_user_s_own_ai() {
-    let dock = Dock::laid_out(json!({ "lanes": [["welcome"]] }));
+fn check_welcome(dock: &Dock) {
     let state = dock.wait_for("the Make it yours marble", |s| shown(s, "welcome"));
     assert_eq!(texts_of(&state, "welcome"), ["Make it yours"]);
     let open: Value = serde_json::from_str(&dock.run(&["card", "open", "welcome"]).out).unwrap();
     assert_eq!(open["source"], "welcome");
     assert_eq!(open["sections"][0]["rows"], json!(["welcome|copy", "welcome|guide"]), "{open}");
     assert_eq!(open["items"][0]["status"]["texts"], json!(["Copy a prompt", "for your AI"]), "{open}");
-    assert_eq!(open["items"][1]["status"]["texts"], json!(["More ideas", "in the guide"]), "{open}");
+    assert_eq!(open["items"][1]["status"]["texts"], json!(["Open the guide", "Examples"]), "{open}");
     dock.run(&["card", "close"]);
     assert!(shown(&dock.state(), "welcome"), "seen, it stays a while in case the user looks again");
 }
@@ -464,10 +498,7 @@ fn agent_card_tracks_the_title_step_background_work_and_completion() {
     let row = &opened["items"][0];
     assert_eq!(row["busy"], true, "{opened}");
     assert_eq!(row["activity"], "Wait for the release build", "the row names the work: {opened}");
-    let file = dir.path().join("background.png");
-    let shot = dock.run(&["shot", &file.to_string_lossy()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
-    assert_eq!(&std::fs::read(&file).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+    dock.assert_shot();
     dock.run(&["card", "close"]);
 
     let notice = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>";
@@ -516,11 +547,7 @@ fn agent_card_answers_a_single_question_then_confirms_multiple_selections() {
     let picked: Value = serde_json::from_str(&dock.run(&["press", "e2e", "2"]).out).unwrap();
     assert_eq!(picked["items"][0]["ask"]["picked"], json!([0, 2]), "each press toggles one platform");
     assert_eq!(picked["card"]["open"], true, "toggling keeps the card up");
-    let file = std::env::temp_dir().join(format!("smart-dock-e2e-multi-select-{}.png", std::process::id()));
-    let shot = dock.run(&["shot", &file.to_string_lossy()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
-    assert_eq!(&std::fs::read(&file).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
-    let _ = std::fs::remove_file(&file);
+    dock.assert_shot();
     let sent: Value = serde_json::from_str(&dock.run(&["press", "e2e", "3"]).out).unwrap();
     assert!(sent["card"]["result"].is_string(), "the card confirms the answers: {sent}");
     let reply: Value = serde_json::from_str(&held.join().unwrap()).unwrap();
@@ -800,10 +827,7 @@ fn agent_card_switches_from_saved_desktop_usage_to_live_meters_under_the_session
     assert_eq!(state["sections"][1]["meters"][1]["value"], "84%");
     let opened: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
     assert_eq!(opened["card"]["open"], true);
-    let file = std::env::temp_dir().join(format!("smart-dock-e2e-usage-{}.png", std::process::id()));
-    let shot = dock.run(&["shot", &file.to_string_lossy()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
-    let _ = std::fs::remove_file(&file);
+    dock.assert_shot();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
 }
 
@@ -814,7 +838,7 @@ fn labels(state: &Value, at: usize) -> Vec<String> {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn widgets_show_tiles_alone_and_stacked_in_one_merged_card() {
+fn widget_ui_shows_tiles_and_opens_the_correct_settings_from_merged_empty_states() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     dock.run(&["settings", "clocks", r#"{"cities":["lisbon","tokyo"]}"#]);
@@ -826,11 +850,17 @@ fn widgets_show_tiles_alone_and_stacked_in_one_merged_card() {
     dock.run(&["card", "open", "markets"]);
     let handed = dock.wait_for("the markets card", |s| s["source"] == "markets" && s["card"]["open"] == true);
     assert_eq!(handed["sections"][0]["hero"]["key"], "markets|btc");
+    check_weekly_prices(&dock);
     dock.run(&["pick", "merge:clocks:markets"]);
     dock.wait_for("the merged island", |s| s["lanes"].as_array().is_some_and(|l| l.contains(&json!(["clocks", "markets"]))));
     let merged: Value = serde_json::from_str(&dock.run(&["card", "open", "clocks"]).out).unwrap();
     assert_eq!(labels(&merged, 0), ["Lisbon", "Tokyo"]);
     assert_eq!(merged["sections"][1]["hero"]["key"], "markets|btc");
+    let market_page = dock.ui(&["card", "down"]);
+    assert_eq!(market_page["sections"][0]["hero"]["key"], "markets|btc");
+    assert_eq!(market_page["card"]["page"], handed["card"]["page"]);
+    assert_ne!(dock.ui(&["card", "prev"])["card"]["page"], market_page["card"]["page"]);
+    assert_eq!(labels(&dock.ui(&["card", "first"]), 0), labels(&merged, 0));
     let gear: Value = serde_json::from_str(&dock.run(&["gear", "open", "clocks"]).out).unwrap();
     assert_eq!(gear["settings"]["open"], true);
     assert_eq!(gear["settings"]["mode"], "island");
@@ -841,18 +871,44 @@ fn widgets_show_tiles_alone_and_stacked_in_one_merged_card() {
     assert_eq!(app["settings"]["mode"], "app");
     assert_eq!(app["settings"]["target"], "integrations");
     dock.run(&["settings", "close"]);
+    dock.ui(&["settings", "clocks", r#"{"cities":[]}"#]);
+    dock.ui(&["settings", "markets", r#"{"watch":[]}"#]);
+    for (island, row, field) in [("clocks", "add", "cities"), ("markets", "watch", "watch")] {
+        let card = dock.ui(&["card", "open", "clocks"]);
+        let key = format!("{island}|{row}");
+        assert!(card["sections"].as_array().unwrap().iter().any(|s| s["rows"][0] == key), "{key}");
+        let sheet = dock.ui(&["press", &key]);
+        assert_eq!(sheet["settings"]["target"], island);
+        assert_eq!(sheet["settings"]["picker"], field);
+        dock.ui(&["settings", "close"]);
+    }
+    dock.ui(&["card", "close"]);
+    dock.ui(&["pick", "show:calendar"]);
+    let calendar = dock.ui(&["card", "open", "calendar"]);
+    assert!(calendar["sections"][0]["rows"].as_array().unwrap().contains(&json!("calendar|help")));
+    let links = dock.ui(&["press", "calendar|help"]);
+    assert_eq!(links["settings"]["picker"], "links");
+    assert_eq!(links["settings"]["target"], "calendar");
+    dock.ui(&["settings", "close"]);
+    dock.ui(&["card", "close"]);
+    dock.ui(&["settings", "hardware", r#"{"metrics":[]}"#]);
+    dock.ui(&["pick", "show:hardware"]);
+    dock.wait_for("a first hardware sample", |s| texts_of(s, "hardware").first().is_some_and(|t| t == "Pick metrics"));
+    let empty = dock.ui(&["card", "open", "hardware"]);
+    assert_eq!(empty["sections"][0]["rows"][0], "hardware|metrics");
+    assert_eq!(dock.ui(&["press", "hardware|metrics"])["settings"]["picker"], "metrics");
+    dock.ui(&["settings", "close"]);
+    dock.ui(&["settings", "hardware", r#"{"metrics":["cpu"]}"#]);
+    let history = dock.ui(&["card", "next"]);
+    assert!(history["sections"][0]["hero"].is_object());
+    assert_ne!(history["card"]["page"]["title"], empty["card"]["page"]["title"]);
 }
 
 fn days_charted(state: &Value, at: usize) -> usize {
     state["sections"][at]["hero"]["series"].as_array().map_or(0, Vec::len)
 }
 
-#[test]
-#[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_markets_card_charts_each_price_by_day_and_steps_back_a_week_at_a_time() {
-    let dock = Dock::start();
-    dock.run(&["pick", "show:markets"]);
-    dock.run(&["card", "open", "markets"]);
+fn check_weekly_prices(dock: &Dock) {
     let week = dock.wait_for("the last 7 days charted", |s| {
         s["card"]["page"]["title"] == "Last 7 days" && days_charted(s, 0) == 7 && days_charted(s, 1) == 7
     });
@@ -876,7 +932,7 @@ fn scroll_of(state: &Value) -> f64 {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_settings_scrollbar_drags_and_pages_with_the_pointer() {
+fn widget_ui_settings_drags_pages_searches_and_keeps_context_on_back() {
     let dock = Dock::legacy();
     let opened: Value = serde_json::from_str(&dock.run(&["settings", "open", "browse"]).out).unwrap();
     let scroll = opened["settings"]["scroll"].clone();
@@ -916,8 +972,48 @@ fn the_settings_scrollbar_drags_and_pages_with_the_pointer() {
     let rect = numbers(&opened["settings"]["rect"]);
     let general = (rect[0] + (rect[2] - rect[0]) * 5 / 6, rect[1] + (thumb[1] - rect[1]) * 2 / 3);
     pointer(&dock, "down", Some(general));
+    let missed = pointer(&dock, "up", Some((rect[0] + (rect[2] - rect[0]) / 6, general.1)));
+    assert_eq!(missed["settings"]["target"], "integrations", "a release over another tab cancels the press");
+    pointer(&dock, "down", Some(general));
     let tab = pointer(&dock, "up", Some(general));
     assert_eq!(tab["settings"]["target"], "general", "a press on a tab still opens it: {tab}");
+    assert_ne!(dock.run(&["settings", "search", "clock"]).code, 0, "general has no search field");
+    let key = |name: &str| dock.ui(&["settings", "key", name])["settings"].clone();
+    assert_eq!(key("down")["focus"], "pause");
+    let pause = dock.state()["paused"].clone();
+    key("enter");
+    assert_ne!(dock.state()["paused"], pause);
+    key("enter");
+    assert_eq!(dock.state()["paused"], pause);
+    dock.ui(&["settings", "open", "browse"]);
+    dock.ui(&["settings", "search", "zzzzzz"]);
+    assert_eq!(key("enter")["target"], "integrations");
+    assert_eq!(key("esc")["search"], "");
+    dock.ui(&["settings", "search", "clock"]);
+    assert_eq!(key("down")["focus"], "settings:clocks");
+    assert_eq!(key("right")["focus"], "show:clocks");
+    assert_eq!(key("left")["focus"], "settings:clocks");
+    assert_eq!(key("enter")["target"], "clocks");
+    assert_eq!(key("down")["focus"], "picker:cities");
+    assert_eq!(key("enter")["picker"], "cities");
+    dock.ui(&["settings", "search", "sao paulo"]);
+    key("enter");
+    let clocks = dock.ui(&["settings", "clocks"]);
+    assert!(clocks["values"]["cities"].as_array().unwrap().contains(&json!("sao-paulo")));
+    assert_eq!(key("esc")["search"], "");
+    assert!(key("esc")["picker"].is_null());
+    let catalog = key("esc");
+    assert_eq!(catalog["target"], "integrations");
+    assert_eq!(catalog["search"], "clock");
+    assert_eq!(key("esc")["open"], true);
+    assert_eq!(key("esc")["open"], false);
+    let custom = json!({"kind":"widget", "title":"Build queue", "parts":[["glyph","star"],["title","Running"]]});
+    assert_eq!(dock.send("island/build", custom).code, 0);
+    dock.ui(&["settings", "open", "browse"]);
+    dock.ui(&["settings", "search", "build queue"]);
+    assert_eq!(key("down")["focus"], "show:island/build");
+    key("enter");
+    dock.wait_for("a custom result with no settings switches on", |s| shown(s, "island/build"));
 }
 
 fn nothing_linked(text: &str) -> bool {
@@ -1034,12 +1130,7 @@ fn the_card_opens_closes_and_shoots() {
     dock.send(DESKTOP, hook("UserPromptSubmit", json!({})));
     let opened: Value = serde_json::from_str(&dock.run(&["card", "open"]).out).unwrap();
     assert_eq!(opened["card"]["open"], true);
-    let file = std::env::temp_dir().join(format!("smart-dock-e2e-{}.png", std::process::id()));
-    let shot = dock.run(&["shot", &file.to_string_lossy()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
-    let bytes = std::fs::read(&file).unwrap();
-    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
-    let _ = std::fs::remove_file(&file);
+    dock.assert_shot();
     let closed: Value = serde_json::from_str(&dock.run(&["card", "close"]).out).unwrap();
     assert_eq!(closed["card"]["open"], false);
 }
@@ -1066,11 +1157,7 @@ fn a_pushed_render_shows_beside_claude_then_succeeds_then_leaves() {
     let run = dock.send("island/render", render("success", 1.0, "done"));
     assert_eq!(run.code, 0, "{}", run.err);
     dock.wait_for("the finished render", |s| island(s, "island/render")["status"]["tone"] == "Success");
-    let file = std::env::temp_dir().join(format!("smart-dock-e2e-render-{}.png", std::process::id()));
-    let shot = dock.run(&["shot", &file.to_string_lossy()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
-    assert_eq!(&std::fs::read(&file).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
-    let _ = std::fs::remove_file(&file);
+    dock.assert_shot();
     let run = dock.send("island/render/clear", json!({}));
     assert_eq!(run.code, 0, "{}", run.err);
     let state = dock.wait_for("the render to leave", |s| s["lanes"] == json!([["claude"]]));
@@ -1258,7 +1345,7 @@ fn texts_of(state: &Value, id: &str) -> Vec<String> {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_world_clock_shows_the_cities_picked_from_the_cli() {
+fn widget_ui_cities_and_prices_page_without_changing_the_week() {
     let dock = Dock::legacy();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     let run = dock.run(&["settings", "clocks", r#"{"cities":["lisbon","tokyo"]}"#]);
@@ -1289,6 +1376,50 @@ fn the_world_clock_shows_the_cities_picked_from_the_cli() {
     dock.run(&["pick", "set:clocks:cities:lisbon"]);
     let state = dock.wait_for("Lisbon to leave", |s| texts_of(s, "clocks").first().is_some_and(|t| t == "Tokyo"));
     assert_eq!(texts_of(&state, "clocks").len(), 2);
+    let cities = ["honolulu", "anchorage", "denver", "chicago", "toronto", "lima", "rio", "lisbon", "berlin", "rome", "tokyo"];
+    dock.ui(&["settings", "clocks", &json!({"cities":cities}).to_string()]);
+    let first = dock.ui(&["card", "open", "clocks"]);
+    assert_eq!(first["card"]["list"]["back"], false);
+    let last = dock.ui(&["card", "next"]);
+    let names: Vec<_> = labels(&first, 0).into_iter().chain(labels(&last, 0)).collect();
+    assert_eq!(
+        names,
+        ["Honolulu", "Anchorage", "Denver", "Chicago", "Toronto", "Lima", "Rio de Janeiro", "Lisbon", "Berlin", "Rome", "Tokyo"]
+    );
+    assert_eq!(last["card"]["list"]["forward"], false);
+    assert_eq!(labels(&dock.ui(&["card", "first"]), 0), labels(&first, 0));
+    dock.ui(&["card", "close"]);
+    let prices = ["btc", "eth", "eur-brl", "usd-brl", "gbp-brl", "usd-jpy"];
+    dock.ui(&["settings", "markets", &json!({"watch":prices}).to_string()]);
+    dock.ui(&["pick", "show:markets"]);
+    let week = dock.ui(&["card", "open", "markets"]);
+    let rest = dock.ui(&["card", "down"]);
+    assert_eq!(rest["card"]["page"], week["card"]["page"]);
+    let assets =
+        |s: &Value| s["sections"].as_array().unwrap().iter().map(|o| o["hero"]["key"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(assets(&week).into_iter().chain(assets(&rest)).collect::<Vec<_>>(), prices.map(|id| format!("markets|{id}")));
+    let older = dock.ui(&["card", "prev"]);
+    assert_ne!(older["card"]["page"], rest["card"]["page"]);
+    assert_eq!(assets(&older), assets(&rest));
+    assert_eq!(assets(&dock.ui(&["card", "up"])), assets(&week));
+    dock.ui(&["card", "close"]);
+    dock.ui(&["pick", "merge:clocks:markets"]);
+    let merged = dock.ui(&["card", "open", "clocks"]);
+    assert_eq!(labels(&merged, 0), labels(&first, 0));
+    assert_eq!(merged["sections"].as_array().unwrap().len(), 1);
+    assert_eq!(labels(&dock.ui(&["card", "down"]), 0), labels(&last, 0));
+    assert_eq!(assets(&dock.ui(&["card", "down"])), assets(&week));
+    let end = dock.ui(&["card", "down"]);
+    assert_eq!(assets(&end), assets(&rest));
+    assert_eq!(end["card"]["list"]["forward"], false);
+    assert_eq!(end["card"]["page"], week["card"]["page"]);
+    let past = dock.ui(&["card", "prev"]);
+    assert_eq!(past["card"]["page"], older["card"]["page"]);
+    assert_eq!(assets(&past), assets(&rest));
+    let settings = dock.ui(&["gear", "open", "clocks"]);
+    assert_eq!(settings["settings"]["target"], "markets", "the gear follows the member on screen");
+    dock.ui(&["settings", "close"]);
+    assert_eq!(labels(&dock.ui(&["card", "first"]), 0), labels(&first, 0));
 }
 
 #[test]
@@ -1302,10 +1433,7 @@ fn islands_sit_side_by_side_merge_with_a_divider_and_split_apart() {
     dock.run(&["pick", "show:calendar"]);
     let state = dock.wait_for("three islands", |s| texts_of(s, "calendar").last().is_some_and(|t| nothing_linked(t)));
     assert_eq!(state["lanes"], json!([["claude"], ["clocks"], ["calendar"]]));
-    let file = std::env::temp_dir().join(format!("smart-dock-e2e-row-{}.png", std::process::id()));
-    let shot = dock.run(&["shot", &file.to_string_lossy()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
-    let _ = std::fs::remove_file(&file);
+    dock.assert_shot();
     let run = dock.run(&["pick", "merge:clocks:calendar"]);
     assert_eq!(run.code, 0, "{}", run.err);
     let state = dock.wait_for("the merged island", |s| texts_of(s, "clocks").last().is_some_and(|t| nothing_linked(t)));
@@ -1370,10 +1498,12 @@ fn agenda(state: &Value) -> &Value {
     sections.iter().find(|section| !section["agenda"].is_null()).map_or(&Value::Null, |section| &section["agenda"])
 }
 
+const MEETING_LENGTH: u64 = 1800;
+
 fn serve_calendar(events: &[(&str, u64, &str)]) -> String {
     let mut text = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Work\r\n");
     for (name, start, extra) in events {
-        let (from, to) = (stamp(*start), stamp(*start + 1800));
+        let (from, to) = (stamp(*start), stamp(*start + MEETING_LENGTH));
         text.push_str(&format!("BEGIN:VEVENT\r\nUID:{name}\r\nSUMMARY:{name}\r\nDTSTART:{from}\r\nDTEND:{to}\r\n{extra}END:VEVENT\r\n"));
     }
     text.push_str("END:VCALENDAR\r\n");
@@ -1483,12 +1613,20 @@ fn display_changes_that_keep_coming_never_hold_back_the_layout() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn the_calendar_rises_before_a_meeting_and_steps_through_the_days() {
+fn widget_ui_calendar_rises_before_a_meeting_and_pages_through_days_and_events() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let local = unsafe { GetLocalTime() };
+    let elapsed = u64::from(local.wHour) * 3600 + u64::from(local.wMinute) * 60 + u64::from(local.wSecond);
+    let midnight = now + 86_400 - elapsed;
+    let tomorrow = midnight + 12 * 3600;
+    let start = now + 100;
     let meet = "X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij\r\nATTENDEE:mailto:a@x.example\r\nATTENDEE:mailto:b@x.example\r\n";
-    let link = serve_calendar(&[("Standup", now + 100, meet), ("Planning", now + 86_400, "LOCATION:Room 4\r\n")]);
+    let busy_day = ["Budget", "Design", "Intro", "Lunch", "Planning", "Review", "Standup"];
+    let mut events = vec![("Standup", start, meet), ("Planning", tomorrow, "LOCATION:Room 4\r\n")];
+    events.extend(busy_day.map(|name| (name, tomorrow + 86_400, "")));
+    let link = serve_calendar(&events);
     let run = dock.run(&["settings", "calendar", &json!({ "links": [link] }).to_string()]);
     assert_eq!(run.code, 0, "{}", run.err);
     dock.run(&["pick", "show:calendar"]);
@@ -1497,26 +1635,62 @@ fn the_calendar_rises_before_a_meeting_and_steps_through_the_days() {
     assert_eq!(state["card"]["notice"]["chip"], "in 2 min");
     assert_eq!(state["card"]["notice"]["text"], "Google Meet \u{b7} 2 people");
     assert_eq!(state["card"]["notice"]["join"], true, "an online meeting's heads-up says it joins");
-    let file = std::env::temp_dir().join(format!("smart-dock-e2e-heads-up-{}.png", std::process::id()));
-    let shot = dock.run(&["shot", file.to_str().unwrap()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
+    dock.assert_shot();
     assert_eq!(island(&state, "calendar")["status"]["tone"], "Attention", "five minutes out, a meeting tints the island");
     assert_eq!(texts_of(&state, "calendar"), ["Standup", "in 2m"]);
     let next: Value = serde_json::from_str(&dock.run(&["card", "next"]).out).unwrap();
     assert!(next["card"]["notice"].is_null(), "stepping to a day leaves the heads-up");
     assert_eq!(next["card"]["page"]["title"], "Tomorrow");
-    assert_eq!(agenda(&next)[0]["name"], "Planning");
-    assert_eq!(agenda(&next)[0]["note"], "Room 4");
+    let overnight = start + MEETING_LENGTH > midnight;
+    let slots = agenda(&next).as_array().unwrap();
+    assert_eq!(slots.len(), 1 + usize::from(overnight));
+    if overnight {
+        assert_eq!(slots[0]["name"], "Standup");
+        assert_eq!(slots[0]["clickable"], true);
+        assert_eq!(slots[0]["hot"], false);
+    }
+    let planning = slots.last().unwrap();
+    assert_eq!(planning["name"], "Planning");
+    assert_eq!(planning["note"], "Room 4");
+    assert_eq!(planning["clickable"], false);
+    let full = dock.ui(&["card", "next"]);
+    assert_eq!(full["card"]["list"]["forward"], true);
+    let rest = dock.ui(&["card", "down"]);
+    assert_eq!(rest["card"]["list"]["forward"], false);
+    assert_eq!(rest["card"]["page"], full["card"]["page"]);
+    let mut names: Vec<_> =
+        [&full, &rest].into_iter().flat_map(|s| agenda(s).as_array().unwrap()).map(|e| e["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, busy_day);
+    assert_eq!(agenda(&dock.ui(&["card", "prev"])), agenda(&next));
     let today: Value = serde_json::from_str(&dock.run(&["card", "today"]).out).unwrap();
     assert_eq!(today["card"]["page"]["title"], "Today");
-    let first = &agenda(&today)[0];
-    assert_eq!((first["name"].as_str(), first["hot"].as_bool()), (Some("Standup"), Some(true)));
+    if start < midnight {
+        let first = &agenda(&today)[0];
+        assert_eq!((first["name"].as_str(), first["hot"].as_bool()), (Some("Standup"), Some(true)));
+        assert_eq!(first["clickable"], true);
+    } else {
+        assert!(agenda(&today).is_null(), "a reminder for tomorrow does not add a row today");
+    }
     let before: Value = serde_json::from_str(&dock.run(&["card", "prev"]).out).unwrap();
     assert_eq!(before["card"]["page"]["title"], "Yesterday");
     assert!(agenda(&before).is_null(), "a day with nothing says so in one row");
     dock.run(&["card", "close"]);
     let again: Value = serde_json::from_str(&dock.run(&["card", "open", "calendar"]).out).unwrap();
     assert_eq!(again["card"]["page"]["title"], "Today", "a closed card comes back on today");
+    dock.ui(&["card", "close"]);
+    dock.ui(&["pick", "show:clocks"]);
+    dock.ui(&["pick", "merge:calendar:clocks"]);
+    dock.ui(&["card", "open", "calendar"]);
+    let member = dock.ui(&["card", "down"]);
+    assert_eq!(member["card"]["page"], again["card"]["page"]);
+    assert_eq!(agenda(&dock.ui(&["card", "next"])), agenda(&next));
+    let busy = dock.ui(&["card", "next"]);
+    assert_eq!(agenda(&busy), agenda(&full));
+    assert_eq!(agenda(&dock.ui(&["card", "down"])), agenda(&rest));
+    assert_eq!(agenda(&dock.ui(&["card", "prev"])), agenda(&next));
+    dock.ui(&["card", "close"]);
+    dock.ui(&["pick", "split:calendar"]);
     let gear: Value = serde_json::from_str(&dock.run(&["gear", "calendar"]).out).unwrap();
     assert!(entry(&gear, "drop:calendar:links:0").is_some());
     let run = dock.run(&["pick", "drop:calendar:links:0"]);
@@ -1563,9 +1737,7 @@ fn a_yellow_meeting_without_a_link_is_dismissed_from_its_card() {
     assert_eq!(opened["card"]["open"], true);
     assert_eq!(opened["items"][0]["ask"]["options"], json!(["Dismiss"]));
     let key = format!("calendar|meet-{start}");
-    let file = std::env::temp_dir().join(format!("smart-dock-e2e-dismiss-{}.png", std::process::id()));
-    let shot = dock.run(&["shot", file.to_str().unwrap()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
+    dock.assert_shot();
     dock.run(&["press", &key, "0"]);
     let calm = dock.wait_for("the calm island", |s| island(s, "calendar")["status"]["tone"] == "Calm");
     assert!(calm["items"].as_array().unwrap().iter().all(|item| item["ask"].is_null()), "dismissed, the prompt is gone");
@@ -1674,10 +1846,7 @@ fn an_own_island_s_alert_tile_carries_its_tone_and_a_widget_s_is_refused() {
     let tiles = card["sections"][0]["tiles"].as_array().cloned().unwrap_or_default();
     let tones: Vec<&str> = tiles.iter().filter_map(|tile| tile["tone"].as_str()).collect();
     assert_eq!(tones, ["Calm", "Alert", "Calm"], "{card}");
-    let file = std::env::temp_dir().join(format!("smart-dock-e2e-tile-tone-{}.png", std::process::id()));
-    let shot = dock.run(&["shot", &file.to_string_lossy()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
-    let _ = std::fs::remove_file(&file);
+    dock.assert_shot();
     dock.run(&["card", "close"]);
     let price = json!({
         "kind": "widget", "title": "Price", "parts": [["glyph", "chart"], ["title", "R$ 312"]],
@@ -2120,19 +2289,19 @@ fn check_fresh_for_and_rewrite(dock: &Dock, folder: &std::path::Path) {
     }
     let fresh = dock.wait_for("the package's marble", |s| texts_of(s, "island/aging").contains(&"All 3 up".to_string()));
     assert_eq!(island(&fresh, "island/aging")["status"]["old"], false, "{fresh}");
-    assert_eq!(dock.run(&["shot", &beside("fresh.png").to_string_lossy()]).code, 0);
+    dock.assert_shot();
 
     let old = dock.within("the marble to go old", Duration::from_secs(15), |s| island(s, "island/aging")["status"]["old"] == true);
     assert_eq!(island(&old, "island/aging")["status"]["tone"], "Calm", "an old widget stays calm");
     assert_eq!(texts_of(&old, "island/aging"), ["shop", "All 3 up"], "an old marble keeps its value");
     thread::sleep(Duration::from_millis(500));
-    assert_eq!(dock.run(&["shot", &beside("old.png").to_string_lossy()]).code, 0);
+    dock.assert_shot();
     let open: Value = serde_json::from_str(&dock.run(&["card", "open", "island/aging"]).out).unwrap();
     let notes: Vec<Value> =
         open["sections"].as_array().into_iter().flatten().filter_map(|s| s["notes"].as_array()).flatten().cloned().collect();
     assert!(notes.iter().any(|note| note["text"].as_str().is_some_and(|text| text.starts_with("Not updated since "))), "{open}");
     thread::sleep(Duration::from_millis(800));
-    assert_eq!(dock.run(&["shot", &beside("old-card.png").to_string_lossy()]).code, 0);
+    dock.assert_shot();
     dock.run(&["card", "close"]);
 
     std::fs::write(&file, uptime.to_string()).unwrap();
@@ -2163,9 +2332,7 @@ fn the_glass_menu_walks_by_keyboard_and_picks() {
     assert_eq!(menu["panels"][0]["hot"], "Pause alerts");
     let menu = menu_after(&dock, "right");
     assert_eq!(menu["panels"].as_array().unwrap().len(), 1, "a row with no submenu opens none");
-    let file = std::env::temp_dir().join("smart-dock-e2e-menu.png");
-    let shot = dock.run(&["shot", &file.to_string_lossy()]);
-    assert_eq!(shot.code, 0, "{}", shot.err);
+    dock.assert_shot();
     let menu = menu_after(&dock, "enter");
     assert_eq!(menu["open"], false);
     assert_eq!(dock.state()["paused"], true, "Enter picks the row under the keyboard");
@@ -3166,7 +3333,7 @@ fn the_others_make_room_while_an_island_is_dragged_among_them() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn now_playing_checks_buttons_and_the_player_through_playback_pause_and_a_call() {
+fn widget_ui_now_playing_checks_buttons_playback_pause_and_a_call() {
     let dock = Dock::start();
     dock.send(DESKTOP, hook("SessionEnd", json!({})));
     let run = dock.run(&["pick", "show:media"]);
@@ -3214,6 +3381,16 @@ fn now_playing_checks_buttons_and_the_player_through_playback_pause_and_a_call()
     let player = &opened["sections"][0]["player"];
     assert_eq!((player["call"].clone(), player["title"].clone()), (json!(true), json!("On a call")));
     assert_eq!(player["toggle"], false, "a call card has no play button");
+    let silent = dock.wait_for("no track and only speaker controls", |s| {
+        dock.event("media/now", json!({"volume":0.5,"muted":true}));
+        let player = &s["sections"][0]["player"];
+        player["call"] == false && player["volume"] == 0.5 && player["muted"] == true
+    });
+    let player = &silent["sections"][0]["player"];
+    assert_eq!(player["art"], false);
+    assert_eq!(player["toggle"], false);
+    assert_eq!(player["back"], false);
+    assert_eq!(player["forward"], false);
 }
 
 fn check_player_buttons(dock: &Dock, state: &Value) {
@@ -3417,7 +3594,7 @@ fn an_updating_package_marble_spins_while_its_refresh_script_runs() {
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn weather_marble_shows_preview_expands_card_and_configures_settings() {
+fn widget_ui_weather_preview_switches_units_and_sets_a_custom_location() {
     let dock = Dock::legacy_laid_out(json!({ "lanes": [], "auto_detect": false }));
     dock.run(&["pick", "show:weather"]);
     dock.wait_for("the weather marble on the taskbar", |s| shown(s, "weather"));
@@ -3432,6 +3609,7 @@ fn weather_marble_shows_preview_expands_card_and_configures_settings() {
     let open = dock.wait_for("the expanded weather card", |s| s["card"]["open"] == true && !s["sections"][0]["weather"].is_null());
     let weather = &open["sections"][0]["weather"];
     assert_eq!(weather["temp"], "23°", "{open}");
+    assert_eq!(weather["unit"], "C");
     assert_eq!(weather["metrics"], 4, "{open}");
     assert_eq!(weather["hourly"], 6, "{open}");
     assert_eq!(weather["daily"], 5, "{open}");
@@ -3444,12 +3622,22 @@ fn weather_marble_shows_preview_expands_card_and_configures_settings() {
     let imperial =
         dock.wait_for("imperial units on the marble", |s| island(s, "weather")["status"]["texts"] == json!(["73°", "Partly cloudy"]));
     assert_eq!(imperial["sections"][0]["weather"]["temp"], "73°", "{imperial}");
+    assert_eq!(imperial["sections"][0]["weather"]["unit"], "F");
+    dock.ui(&["settings", "open", "weather"]);
+    assert_eq!(dock.ui(&["settings", "key", "down"])["settings"]["focus"], "picker:city");
+    let moved = pointer(&dock, "move", Some((0, 0)));
+    assert_eq!(moved["settings"]["focus"], "picker:city", "a mouse move cannot redirect Enter");
+    assert_eq!(dock.ui(&["settings", "key", "enter"])["settings"]["picker"], "city");
+    dock.ui(&["settings", "search", "Goiânia"]);
+    assert!(dock.ui(&["settings", "key", "enter"])["settings"]["picker"].is_null());
+    assert_eq!(dock.ui(&["settings", "weather"])["values"]["custom_location"], "Goiânia");
+    dock.ui(&["settings", "close"]);
     dock.run(&["card", "close"]);
 }
 
 #[test]
 #[ignore = "starts a dock on this desktop; run with --include-ignored"]
-fn custom_pages_strip_meters_and_line_hero_render_and_turn() {
+fn widget_ui_custom_pages_strip_meters_and_line_hero_render_and_turn() {
     let dock = Dock::laid_out(json!({ "lanes": [], "auto_detect": false }));
     let body = json!({
         "kind": "widget",
@@ -3519,8 +3707,25 @@ fn custom_pages_strip_meters_and_line_hero_render_and_turn() {
 
     assert_eq!(dock.run(&["card", "today"]).code, 0);
     dock.wait_for("return to page 1", |s| s["card"]["page"]["title"] == "Overview");
+    let compact = json!({
+        "kind": "widget", "title": "API usage",
+        "parts": [["usage", 0.42], ["title", "Budget"], ["divider"], ["title", "2,500"], ["detail", "requests"]]
+    });
+    assert_eq!(dock.send("island/api", compact).out.trim(), "ok");
+    let updated = dock.wait_for("the status alone replaces the pages", |s| s["sections"][0]["notes"][1]["text"].is_string());
+    assert!(updated["card"]["page"].is_null());
+    assert!(updated["sections"][0]["notes"][0]["text"].as_str().unwrap().contains("42%"));
+    assert!(updated["sections"][0]["notes"][1]["text"].as_str().unwrap().contains("2,500"));
+    let passive = json!({
+        "kind": "widget", "title": "API usage", "show_for": "seen", "parts": [["usage", 0.42], ["title", "Budget"]],
+        "notes": [{ "key": "usage", "text": "42% used this month" }]
+    });
+    assert_eq!(dock.send("island/api", passive).out.trim(), "ok");
+    dock.wait_for("an update with no links", |s| s["sections"][0]["notes"][0]["text"] == "42% used this month");
     dock.run(&["card", "close"]);
     dock.wait_for("card closed", |s| s["card"]["open"] == false);
+    let saved: Value = serde_json::from_slice(&std::fs::read(state_file()).unwrap()).unwrap();
+    assert!(saved["island/api"]["read"].is_u64(), "a note shown without a link also counts as read");
 }
 
 #[test]

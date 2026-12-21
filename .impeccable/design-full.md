@@ -4,7 +4,7 @@ description: Flat marbles in the taskbar's own colour, in the empty gap of the s
 colors:
   ink: "rgba(255,255,255,0.95)"
   ink-secondary: "rgba(235,235,245,0.74)"
-  ink-tertiary: "rgba(235,235,245,0.46)"
+  ink-tertiary: "rgba(235,235,245,0.64)"
   fill-quiet: "rgba(0,0,0,0.35)"
   fill-raised: "rgba(255,255,255,0.15)"
   ring-track: "rgba(255,255,255,0.20)"
@@ -18,7 +18,8 @@ colors:
   tint-done: "#30D158"
   tint-block: "#D12A36"
   ink-on-light: "rgba(15,20,28,0.92)"
-  ink-on-light-secondary: "rgba(15,20,28,0.62)"
+  ink-on-light-secondary: "rgba(15,20,28,0.70)"
+  ink-on-light-tertiary: "rgba(15,20,28,0.62)"
   ink-on-red-secondary: "rgba(255,255,255,0.88)"
   waiting-amber: "#FFD45C"
   limit-red: "#FF6961"
@@ -172,7 +173,7 @@ The stage in the mock's captures (the beach wallpaper, the blue taskbar fill `#1
 - Flat marbles: one solid colour derived from the taskbar's, a faint top sheen and a 1 px top light line. The risen card is the same colour, slightly translucent.
 - State colour: a marble turns solid yellow (Attention), green (Success, 8 s) or red (Alert); its taskbar colour otherwise.
 - One shape per island: capsule, neck and head are one smooth-union field, traced into one path.
-- Colour carries state only; everything else is ink at 95%, 74% or 46%.
+- Colour carries state only; everything else is ink at 95%, 74% or 64%.
 - Springs for every size change, fades for every content swap, all on one tempo.
 
 ## Colors
@@ -197,7 +198,7 @@ Flat marbles in the taskbar's own colour, with four state colours, each with one
 ### Neutral
 - **Ink** (ink): primary text and values.
 - **Secondary Ink** (ink-secondary): labels, relative times, muted card text.
-- **Tertiary Ink** (ink-tertiary): quiet text such as a row's source, "Nothing running", a prompt's hint and a pager arrow with nowhere to go. The idle row dot is white at 34% (`GREY` in `card.rs`).
+- **Tertiary Ink** (ink-tertiary): quiet text such as a row's source, "Nothing running", and a prompt's hint. Disabled arrows use a lower opacity. The idle row dot is white at 34% (`GREY` in `card.rs`).
 - **Quiet Fill** (fill-quiet): the command block, with a 1 px edge of 9% white.
 - **Raised Fill** (fill-raised): meter track, marble dividers (1 x 14 px), the denied cross's disc. Raised fill is three quarters of the ring track, so on a state colour a divider takes that state's ring track at the same 75% (`DIVIDER_WEIGHT`).
 - **Ring Track** (ring-track): the unfilled arc of the usage ring.
@@ -206,7 +207,7 @@ Flat marbles in the taskbar's own colour, with four state colours, each with one
 - **Ghost** (platter-ghost, hover platter-ghost-hover): secondary buttons.
 - **Solid White** (solid-white, hover solid-white-hover): the primary button, with `on-solid` dark ink. On light cards it is `#111827` (hover `#222C3E`) with white ink.
 - **Well:** tiles and album art sit on 5% white with an 8% edge (`well`, `well_edge` in `card.rs`).
-- **Light Ink** (ink-on-light, ink-on-light-secondary): text on light marbles and light cards (`LIGHT_INK`, `LIGHT_INK2`).
+- **Light Ink** uses 92%, 70% and 62% opacity for primary, secondary and tertiary text on light surfaces. A pale neutral glyph takes the dark ink on those surfaces.
 - **Marble** (marble, marble-light): the marble's colour on a plain dark taskbar and on a light one. Any other taskbar colour gives its own (see Elevation & Depth). The component tokens above use the dark one.
 
 ### Named Rules
@@ -292,15 +293,17 @@ Shapes of one island are joined by a polynomial smooth minimum with k = 13 px (`
 - **Decision queue:** with several prompts waiting, only the first opens its prompt and buttons, with "1 of 3" in 12 px secondary ink at the right of its row. The others stay plain rows with the amber dot. After an answer the card springs to the next prompt's size in place; it does not sink and rise again.
 
 ### Card sections
-- **Tiles:** up to three per line, splitting the card width less 6 px insets, with 6 px between them (`TILE_GAP`) and 9 px inner padding (`TILE_PAD`), on a well with a 12 px radius (`TILE_RADIUS`). Each tile is a 12 px label in secondary ink, a value in Display 22 px at 600 on a 30 px line, and a 12 px note in secondary ink (offset, day change). Tabular figures, so a ticking clock never shifts.
-- **Meters:** one 26 px line per limit: 12 px label in secondary ink, a 5 px track in raised fill (fully rounded) at least 96 px long, the value in 13 px at 600, then the note in 12 px secondary ink ("resets 14:15"). The fill is 92% white below 80% and limit red at 80% or more, like the usage ring. 10 px between the parts.
-- **Player:** 320 px wide at least. A 64 px art square with a 10 px radius at the left, 14 px before the title (13 px at 600) and the artist (13 px, secondary ink), centred on the art. 16 px below, a 4 px progress track across the card, its fill clipped from the right and run on by the compositor in a straight line while playing; the time played and the length sit under it in 12 px secondary ink. Then a row of round buttons 24 px apart: 38 px ghost discs for back and forward (17 px glyphs), a 48 px solid white disc for play or pause (21 px glyph in dark ink). A control the source lacks is drawn at 32% opacity. At the foot a 32 px row: a 16 px speaker in secondary ink with a 28 px hover pad, the 4 px volume track, a 12 px white knob with a hairline edge, and the level in 12 px secondary ink. Muted dims the fill and knob to 32% and reads "Muted".
+- **Tiles:** up to three per line, splitting the card width less 6 px insets, with 8 px between them (`TILE_GAP`) and 11 px inner padding (`TILE_PAD`), on a well with a 12 px radius (`TILE_RADIUS`). Each tile is a 12 px label in secondary ink, a value in Display 22 px at 600 on a 30 px line, and a 12 px note in secondary ink (offset, day change). Tabular figures, so a ticking clock never shifts.
+- **Meters:** one 28 px line per limit: 12 px label in secondary ink, a 5 px track in raised fill (fully rounded) at least 96 px long, the value in 13 px at 600, then the note in 12 px secondary ink ("resets 14:15"). The fill is 92% white below 80% and limit red at 80% or more, like the usage ring. 10 px between the parts.
+- **Player:** 320 px wide at least. A 64 px art square with a 10 px radius at the left, 14 px before the title (13 px at 600) and the artist (13 px, secondary ink), centred on the art. 16 px below, a 4 px progress track across the card, its fill clipped from the right and run on by the compositor in a straight line while playing; the time played and the length sit under it in 12 px secondary ink. Then a row of round buttons 24 px apart: 38 px ghost discs for back and forward (17 px glyphs), a 48 px solid white disc for play or pause (21 px glyph in dark ink). A control the source lacks is drawn at 32% opacity. If the whole row is unavailable, leave it out. At the foot a 32 px row: a 16 px speaker in secondary ink with a 28 px hover pad, the 4 px volume track, a 12 px white knob with a hairline edge, and the level in 12 px secondary ink. Muted dims the fill and knob to 32% and reads "Muted".
 - **Hairline:** a 1 px rule in hairline between two sections.
-- **Merged card:** one header naming every member ("World clock · Markets"), then each member's sections in member order, rows capped at three per member (`ROWS_EACH` in `group.rs`).
+- **Merged card:** one header naming every member ("World clock · Markets"), then each member's sections in member order, rows capped at three per member (`ROWS_EACH` in `group.rs`). A group too tall to stack shows one member per page with the member name and page count. Long lists get arrows and a count. On a day or week view the list controls sit below the results.
 
 ### Gear and the settings panel
 - **Gear:** a 16 px outline gear (body ring 4.6, hub 1.9, eight teeth, 1.4 px stroke, round caps) in secondary ink, centred in a 28 px square at the header's right end. Hover fades in a 28 px disc of 10% white behind it in 120 ms, the same pad as a menu row.
-- **Panel:** the right-click menu's panel recipe, anchored at the gear on the card's top edge instead of the pointer, so it rises from the gear and stays clear of the card. Submenus, keys, refusals and the close are the menu's. The card stays risen under it and does not start its close timer while the panel is open; when the panel closes, the card's normal linger starts again.
+- **Panel.** The app sheet is 448 px wide. The smaller gear sheet is 364 px wide. The card stays open underneath. The header holds the title, close button and search field when available. A refusal appears between that header and the scrolling content.
+- **Choosing.** Use 48 px rows in the catalog. Keep the disclosure and the switch separate. A two-column picker shows selected values with a tick and offers removable chips above the grid. A search hides those chips and filters across groups.
+- **Feedback.** A solid track with a reversed thumb means on. The lighter track leaves the thumb on the left when off. A high-contrast outline follows keyboard focus independently of the pointer highlight. Preserve the previous query and scroll position on Back.
 
 ### Right-click menu
 - **Holds:** what belongs to the dock (`menu.rs`). A marble's menu: Settings (the island's gear panel, when it has one), Split apart, Pause alerts, Marbles Settings. The tray icon's menu: Marbles Settings, Pause alerts, What's new, Send feedback, How Marbles works, Sign out, Quit. Moving, merging and hiding are drags. An island's own settings live behind its gear.

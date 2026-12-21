@@ -18,12 +18,12 @@ use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
 use crate::clock::epoch;
 use crate::draw::{self, Painter, Rgba, Symbol};
-use crate::glass::{argb, color, ms, Motion, Shared};
+use crate::glass::{argb, color, ms, Motion, Shared, SwitchColors};
 use crate::icon::Icon;
-use crate::island::{draw_part, DARK, INK, INK2, LIGHT_INK, LIGHT_INK2, LIGHT_TRACK, LIMIT_RED, TRACK};
+use crate::island::{draw_part, DARK, INK, INK2, INK3, LIGHT_INK, LIGHT_INK2, LIGHT_INK3, LIGHT_TRACK, LIMIT_RED, TRACK};
 use crate::status::{
-    Ask, BarList, Callout, CalloutState, Cell, Check, CheckState, Checklist, Glyph, Hero, Item, Meter, Note, Outcome, Pager, Part, Phases,
-    Player, Sample, Section, SeriesStyle, Sky, Slot, Strip, Tile, Timeline, Tone, WeatherCard, AGENDA_WINDOW,
+    progress_label, Ask, BarList, Callout, CalloutState, Cell, Check, CheckState, Checklist, Glyph, Hero, Item, Meter, Note, Outcome,
+    Pager, Part, Phases, Player, RowKind, Sample, Section, SeriesStyle, Sky, Slot, Strip, Tile, Timeline, Tone, WeatherCard, AGENDA_WINDOW,
 };
 use crate::tally::{self, Digits, Odometer, Run};
 use crate::weather_art;
@@ -233,8 +233,6 @@ const FORECAST_ROW_H: f32 = 26.0;
 const WEATHER_DOT_RING_DARK: Color = Color { A: 245, R: 34, G: 38, B: 46 };
 const WEATHER_DOT_RING_LIGHT: Color = Color { A: 245, R: 250, G: 250, B: 252 };
 
-const INK3: Rgba = Rgba(0.922, 0.922, 0.961, 0.46);
-const LIGHT_INK3: Rgba = Rgba(0.059, 0.078, 0.110, 0.40);
 const AMBER: Rgba = Rgba(1.0, 0.831, 0.361, 1.0);
 const LIGHT_AMBER: Rgba = Rgba(0.604, 0.357, 0.0, 1.0);
 const GREEN: Rgba = Rgba(0.188, 0.820, 0.345, 1.0);
@@ -266,10 +264,7 @@ struct Palette {
     sample_bg: Color,
     sample_edge: Color,
     sample_badge_bg: Color,
-    switch_off: Color,
-    switch_on: Color,
-    thumb_off: Color,
-    thumb_on: Color,
+    switches: SwitchColors,
     light: bool,
 }
 
@@ -298,10 +293,7 @@ impl Palette {
                 sample_bg: argb(145, 255, 255, 255),
                 sample_edge: argb(30, 15, 23, 42),
                 sample_badge_bg: argb(16, 15, 23, 42),
-                switch_off: argb(30, 15, 23, 42),
-                switch_on: argb(190, 17, 24, 39),
-                thumb_off: argb(220, 255, 255, 255),
-                thumb_on: argb(252, 255, 255, 255),
+                switches: SwitchColors::new(light),
                 light: true,
             };
         }
@@ -327,10 +319,7 @@ impl Palette {
             sample_bg: argb(72, 0, 0, 0),
             sample_edge: argb(38, 255, 255, 255),
             sample_badge_bg: argb(26, 255, 255, 255),
-            switch_off: argb(30, 255, 255, 255),
-            switch_on: argb(104, 255, 255, 255),
-            thumb_off: argb(175, 255, 255, 255),
-            thumb_on: argb(250, 255, 255, 255),
+            switches: SwitchColors::new(light),
             light: false,
         }
     }
@@ -342,9 +331,14 @@ pub struct Content {
     pub logos: Vec<Arc<Icon>>,
     pub tail: Vec<Part>,
     pub sections: Vec<Section>,
+    pub members: Vec<(usize, std::ops::Range<usize>)>,
+    pub seen_on_open: Vec<(usize, String)>,
+    pub overview_end: Option<usize>,
+    pub page_owner: Option<usize>,
     pub gear: bool,
     pub asked: Option<Asked>,
     pub pager: Option<Pager>,
+    pub list: Option<Pager>,
     pub noted: Option<Noted>,
     pub floor: f32,
     pub steady: bool,
@@ -376,9 +370,14 @@ impl Content {
             logos: Vec::new(),
             tail: Vec::new(),
             sections: Vec::new(),
+            members: Vec::new(),
+            seen_on_open: Vec::new(),
+            overview_end: None,
+            page_owner: None,
             gear: false,
             asked: None,
             pager: None,
+            list: None,
             noted: None,
             floor: 0.0,
             steady: false,
@@ -418,6 +417,7 @@ pub enum Hit {
     Slide(String, f32),
     Gear,
     Turn(i32),
+    List(i32),
 }
 
 struct Spot {
@@ -670,12 +670,13 @@ struct Counter {
 
 struct PlannedNote {
     line: draw::Line,
+    disclosure: bool,
     heading: bool,
     key: Option<String>,
 }
 
 struct PlannedSpotlight {
-    key: String,
+    key: Option<String>,
     eyebrow: draw::Line,
     range: Option<draw::Line>,
     chip: Option<draw::Line>,
@@ -691,7 +692,7 @@ struct PlannedSlot {
     name: draw::Line,
     note: Option<draw::Line>,
     hot: bool,
-    key: String,
+    key: Option<String>,
 }
 
 struct Unroll {
@@ -712,7 +713,7 @@ struct PlannedAgenda {
 
 struct PlannedAllDay {
     line: draw::Line,
-    key: String,
+    key: Option<String>,
 }
 
 struct PlannedLane {
@@ -758,6 +759,7 @@ struct Held {
 }
 
 struct Nav {
+    list: bool,
     back: draw::Line,
     forward: draw::Line,
     label: draw::Line,
@@ -1203,10 +1205,11 @@ impl Card {
             false => None,
         };
         let blocks = self.plan(&content.sections, &content.logos, line_h)?;
-        let nav = match &content.pager {
-            Some(pager) => Some(self.plan_nav(pager, line_h)?),
-            None => None,
-        };
+        let mut nav = content.pager.as_ref().map(|p| self.plan_nav(p, line_h, false)).transpose()?;
+        let mut list = content.list.as_ref().map(|p| self.plan_nav(p, line_h, true)).transpose()?;
+        if (content.page_owner.is_some() || content.overview_end.is_some()) && list.is_some() {
+            std::mem::swap(&mut nav, &mut list);
+        }
 
         let pad = (PAD * s).round();
         let gutter = (GUTTER * s).round();
@@ -1219,7 +1222,10 @@ impl Card {
         for block in &blocks {
             width = width.max(self.natural(block));
         }
-        if let Some(nav) = &nav {
+        if list.is_some() && blocks.iter().any(|block| matches!(block, Block::Tiles(_))) {
+            width = width.max(400.0 * s);
+        }
+        for nav in nav.iter().chain(&list) {
             width = width.max(nav.label.width + ((NAV_BOX + NAV_REACH + INSET) * s).round() * 2.0);
         }
         let width = width.ceil();
@@ -1247,7 +1253,7 @@ impl Card {
         let body = self.comp.CreateContainerVisual()?;
         sheet.Children()?.InsertAtTop(&body)?;
         let mut y = head_h + (SPACE * s).round();
-        if let Some(nav) = nav {
+        if let Some(nav) = nav.or_else(|| list.take()) {
             y = self.nav(sheet, &body, nav, y, width, state.spots)?;
         }
         for (at, block) in blocks.into_iter().enumerate() {
@@ -1257,6 +1263,14 @@ impl Card {
                 y += gap * 2.0 + hair;
             }
             y = self.render_block(&body, block, y, width, state)?;
+        }
+        if let Some(nav) = list {
+            y += (SECTION_GAP * s).round();
+            if let Some(held) = self.paged {
+                y = y.max(held.Y - (FOOT * s).round() - (ROW * s).round() - hair);
+            }
+            self.rule(&body, pad, y, width - pad * 2.0)?;
+            y = self.nav(sheet, &body, nav, y + hair, width, state.spots)?;
         }
         if let Some(from) = slide {
             let target: CompositionObject = body.cast()?;
@@ -1392,17 +1406,18 @@ impl Card {
         Ok(y)
     }
 
-    fn plan_nav(&self, pager: &Pager, line_h: f32) -> Result<Nav> {
+    fn plan_nav(&self, pager: &Pager, line_h: f32, list: bool) -> Result<Nav> {
         let p = self.palette;
         let ink = |on: bool| match on {
             true => p.ink2,
-            false => p.ink3,
+            false => p.idle_dot,
         };
         let mut label = vec![draw::Item::Text { text: pager.title.clone(), bold: true, color: p.ink }];
         if !pager.detail.is_empty() {
             label.push(draw::Item::Text { text: pager.detail.clone(), bold: false, color: p.ink2 });
         }
         Ok(Nav {
+            list,
             back: self.painter.line(&[draw::Item::Earlier(ink(pager.back))], line_h)?,
             forward: self.painter.line(&[draw::Item::Chevron(ink(pager.forward))], line_h)?,
             label: self.painter.line(&label, line_h)?,
@@ -1419,10 +1434,11 @@ impl Card {
         let line_h = self.painter.line_height();
         let line_y = (top + (row_h - line_h) / 2.0).round();
         let box_top = (top + (row_h - size) / 2.0).round();
+        let turn = if nav.list { Hit::List } else { Hit::Turn };
         let arrows = [(&nav.back, inset, nav.pager.back, -1), (&nav.forward, width - inset - size, nav.pager.forward, 1)];
         for (line, left, on, step) in arrows {
             self.put(sheet, line, left + ((size - line.width) / 2.0).round(), line_y)?;
-            spots.push(Spot { left, top: box_top, width: size, height: size, radius: size / 2.0, hit: on.then_some(Hit::Turn(step)) });
+            spots.push(Spot { left, top: box_top, width: size, height: size, radius: size / 2.0, hit: on.then_some(turn(step)) });
         }
         let left = ((width - nav.label.width) / 2.0).round();
         self.put(body, &nav.label, left, line_y)?;
@@ -1432,7 +1448,7 @@ impl Card {
             width: nav.label.width + reach * 2.0,
             height: size,
             radius: size / 2.0,
-            hit: nav.pager.away.then_some(Hit::Turn(0)),
+            hit: nav.pager.away.then_some(turn(0)),
         });
         Ok(top + row_h)
     }
@@ -1495,7 +1511,7 @@ impl Card {
                 width: width - inset * 2.0,
                 height: row_h,
                 radius: (ROW_RADIUS * s).round(),
-                hit: Some(Hit::Open(slot.key)),
+                hit: slot.key.map(Hit::Open),
             });
             y += row_h;
         }
@@ -1588,7 +1604,7 @@ impl Card {
             width: well_w,
             height: well_h,
             radius: (TILE_RADIUS * s).round(),
-            hit: Some(Hit::Open(spot.key)),
+            hit: spot.key.map(Hit::Open),
         });
         Ok(top + well_h)
     }
@@ -1605,25 +1621,30 @@ impl Card {
         let more = |count: usize| self.painter.line(&[draw::Item::Text { text: format!("+{count}"), bold: false, color: p.ink2 }], line_h);
         let widths: Vec<f32> = days.iter().map(|day| day.line.width + chip_pad * 2.0).collect();
         let room = width - pad * 2.0;
-        let shown = fitting(&widths, gap, room, more(days.len())?.width + chip_pad * 2.0);
+        let shown = if days.len() <= ROWS { days.len() } else { fitting(&widths, gap, room, more(days.len())?.width + chip_pad * 2.0) };
         let hidden = days.len() - shown;
-        let chip_top = (top + (row_h - chip_h) / 2.0).round();
+        let mut y = top;
         let mut x = pad;
-        let chip = |line: &draw::Line, x: f32, w: f32| -> Result<()> {
+        let chip = |line: &draw::Line, x: f32, y: f32, w: f32| -> Result<()> {
+            let chip_top = (y + (row_h - chip_h) / 2.0).round();
             self.plate(body, Vector2::new(x, chip_top), Vector2::new(w, chip_h), chip_h / 2.0, p.well, Some(p.well_edge))?;
             self.put(body, line, x + chip_pad, chip_top + ((chip_h - line.height) / 2.0).round())
         };
         for (day, w) in days.into_iter().zip(widths).take(shown) {
             let w = w.min(room);
-            chip(&day.line, x, w)?;
-            spots.push(Spot { left: x, top: chip_top, width: w, height: chip_h, radius: chip_h / 2.0, hit: Some(Hit::Open(day.key)) });
+            if x > pad && x + w > width - pad {
+                x = pad;
+                y += row_h;
+            }
+            chip(&day.line, x, y, w)?;
+            spots.push(Spot { left: x, top: y, width: w, height: row_h, radius: chip_h / 2.0, hit: day.key.map(Hit::Open) });
             x += w + gap;
         }
         if hidden > 0 {
             let line = more(hidden)?;
-            chip(&line, x, line.width + chip_pad * 2.0)?;
+            chip(&line, x, y, line.width + chip_pad * 2.0)?;
         }
-        Ok(top + row_h)
+        Ok(y + row_h)
     }
 
     fn lane(&self, body: &ContainerVisual, lane: &PlannedLane, top: f32, width: f32) -> Result<f32> {
@@ -1737,8 +1758,14 @@ impl Card {
                 continue;
             }
             let (text_y, height) = note_band(y, note.line.height, pad_y);
-            self.put(body, dot, pad, text_y)?;
-            self.put(body, &note.line, pad + indent, text_y)?;
+            if note.disclosure {
+                let arrow = self.painter.line(&[draw::Item::Chevron(self.palette.ink2)], self.painter.line_height())?;
+                self.put(body, &note.line, pad, text_y)?;
+                self.put(body, &arrow, width - pad - arrow.width, (y + (height - arrow.height) / 2.0).round())?;
+            } else {
+                self.put(body, dot, pad, text_y)?;
+                self.put(body, &note.line, pad + indent, text_y)?;
+            }
             if let Some(key) = note.key {
                 spots.push(Spot { left: inset, top: y, width: width - inset * 2.0, height, radius: row_radius, hit: Some(Hit::Open(key)) });
             }
@@ -2210,6 +2237,14 @@ impl Card {
         self.held.is_some()
     }
 
+    pub fn page_owner(&self) -> Option<usize> {
+        self.content.as_ref()?.page_owner
+    }
+
+    pub fn has_list(&self) -> bool {
+        self.content.as_ref().is_some_and(|c| c.list.is_some())
+    }
+
     pub fn wheel_key(&self) -> Option<String> {
         let content = self.content.as_ref()?;
         if content.asked.is_some() || content.noted.is_some() {
@@ -2496,7 +2531,7 @@ impl Card {
             y += (TIME_H * s).ceil();
         }
 
-        if player.call {
+        if player.call || !(player.back || player.toggle || player.forward) {
             return self.volume_row(sheet, &planned, y, width, spots, volume_knob);
         }
         y += (KEYS_GAP * s).round();
@@ -3034,8 +3069,8 @@ impl Card {
     fn switch(&self, sheet: &ContainerVisual, switch: &PlannedSwitch, at: Vector2, size: Vector2) -> Result<()> {
         let p = self.palette;
         let (track, edge) = match switch.on {
-            true => (p.switch_on, None),
-            false => (p.switch_off, Some(p.well_edge)),
+            true => (p.switches.on, None),
+            false => (p.switches.off, Some(p.well_edge)),
         };
         self.plate(sheet, at, size, size.Y / 2.0, track, edge)?;
         let thumb = (THUMB * self.scale).round();
@@ -3045,8 +3080,8 @@ impl Card {
             false => at.X + inset,
         };
         let tone = match switch.on {
-            true => p.thumb_on,
-            false => p.thumb_off,
+            true => p.switches.thumb_on,
+            false => p.switches.thumb_off,
         };
         let (knob, _) =
             self.plate(sheet, Vector2::new(left(switch.on), at.Y + inset), Vector2::new(thumb, thumb), thumb / 2.0, tone, None)?;
@@ -4000,7 +4035,13 @@ impl Card {
     fn plan_weather(&self, weather: &WeatherCard, line_h: f32) -> Result<PlannedWeather> {
         let s = self.scale;
         let p = self.palette;
-        let temp = self.plan_figure(format!("{}|temp", weather.key), clip(&weather.temp, 10), Face::HeroBig, p.ink, (42.0 * s).round())?;
+        let temp = self.plan_figure(
+            format!("{}|temp", weather.key),
+            format!("{}{}", clip(&weather.temp, 10), weather.unit),
+            Face::HeroBig,
+            p.ink,
+            (42.0 * s).round(),
+        )?;
         let condition = self.painter.layout_text(draw::Style::Bold, &clip(&weather.condition, 24))?;
         let feels_text = match (weather.feels_like.is_empty(), weather.range.is_empty()) {
             (false, false) => format!("{} \u{b7} {}", weather.feels_like, weather.range),
@@ -4024,8 +4065,8 @@ impl Card {
         }
         let mut hourly = Vec::with_capacity(weather.hourly.len().min(6));
         let mut hourly_temps = Vec::with_capacity(weather.hourly.len().min(6));
-        for (i, pt) in weather.hourly.iter().take(6).enumerate() {
-            let style = if i == 0 { draw::Style::SmallBold } else { draw::Style::Micro };
+        for pt in weather.hourly.iter().take(6) {
+            let style = if pt.label == "Now" { draw::Style::SmallBold } else { draw::Style::Micro };
             let label = self.painter.layout_text(style, &clip(&pt.label, 8))?;
             let temp_line = self.painter.layout_text(draw::Style::SmallBold, &clip(&pt.temp, 8))?;
             let rain = pt
@@ -4036,7 +4077,7 @@ impl Card {
             hourly.push(PlannedHour { label, sky: pt.sky, temp: temp_line, rain });
             hourly_temps.push(pt.temp_c);
         }
-        let daily_heading = self.painter.layout_text(draw::Style::SmallBold, "5-day forecast")?;
+        let daily_heading = self.painter.layout_text(draw::Style::SmallBold, &format!("{}-day forecast", weather.daily.len().min(5)))?;
         let mut daily = Vec::with_capacity(weather.daily.len().min(5));
         for day in weather.daily.iter().take(5) {
             let style = if day.today { draw::Style::SmallBold } else { draw::Style::Small };
@@ -4195,6 +4236,9 @@ impl Card {
             self.rule(body, pad, y + gap, inner_w)?;
             y += gap * 2.0 + hair;
             texts.push((weather.daily_heading, pad, y - top, small, p.ink2));
+            let key = self.painter.layout_text(draw::Style::Micro, "Rain %   ·   Low  /  High")?;
+            let x = width - pad - key.width.ceil();
+            texts.push((key, x, y - top, micro_h, p.ink2));
             y += small + (6.0 * s).round();
 
             let forecast_top = y;
@@ -4415,6 +4459,9 @@ impl Card {
                     text.clone_from(detail);
                 }
             }
+            if !item.name.is_empty() && !status.parts.iter().any(|part| matches!(part, Part::Title(_))) {
+                status.parts.insert(0, Part::Title(item.name.clone()));
+            }
             let mut ask = None;
             let mut right = None;
             let mut right_pill = false;
@@ -4430,7 +4477,15 @@ impl Card {
             let promote_detail = right.is_none()
                 && status.parts.iter().any(|part| matches!(part, Part::Title(_)))
                 && status.parts.iter().filter(|part| matches!(part, Part::Detail(_))).count() == 1;
-            let mut list = vec![draw::Item::Slot(DOT_SLOT)];
+            let leading = if item.row.kind == RowKind::Action {
+                match status.parts.first() {
+                    Some(Part::Glyph(glyph, ink)) => crate::island::draw_glyph(glyph, crate::island::glyph_ink(*ink, p.ink)),
+                    _ => draw::Item::Chevron(p.ink2),
+                }
+            } else {
+                draw::Item::Slot(DOT_SLOT)
+            };
+            let mut list = vec![leading];
             if let Some(owner) = item.row.owner.as_deref().filter(|_| logos.len() > 1) {
                 let owner = clip(owner, LABEL_LIMIT);
                 let source = match item.source {
@@ -4478,6 +4533,14 @@ impl Card {
                     _ => {}
                 }
             }
+            if let Some(percent) = progress_label(&status.parts, &item.name) {
+                let value = draw::Item::SmallBold(percent, p.ink);
+                if right.is_none() {
+                    right = Some(self.painter.line(&[value], small)?);
+                } else {
+                    list.push(value);
+                }
+            }
             let busy = item.busy && item.status.tone == Tone::Calm && ask.is_none();
             let sub = match (activity, shown_activity) {
                 (Some(text), false) => {
@@ -4502,9 +4565,9 @@ impl Card {
                 right,
                 right_pill,
                 sub,
-                dot: Some(dot),
+                dot: (item.row.kind != RowKind::Action).then_some(dot),
                 badge,
-                key: Some(item.key.clone()),
+                key: (item.row.kind != RowKind::ReadOnly).then(|| item.key.clone()),
                 ask,
                 busy,
             });
@@ -4538,7 +4601,7 @@ impl Card {
         for slot in slots.iter().filter(|slot| slot.all_day) {
             days.push(PlannedAllDay {
                 line: self.painter.line(&[draw::Item::SmallBold(clip(&slot.name, LABEL_LIMIT), p.ink2)], (DAY_CHIP_H * s).round())?,
-                key: slot.key.clone(),
+                key: slot.clickable.then(|| slot.key.clone()),
             });
         }
         let timed: Vec<&Slot> = slots.iter().filter(|slot| !slot.all_day).collect();
@@ -4574,7 +4637,7 @@ impl Card {
                 first.joinable.then(|| self.painter.line(&[draw::Item::SmallBold("Join \u{2197}".into(), p.ink2)], small)).transpose()?;
             (
                 Some(PlannedSpotlight {
-                    key: first.key.clone(),
+                    key: first.clickable.then(|| first.key.clone()),
                     eyebrow,
                     range,
                     chip,
@@ -4601,7 +4664,7 @@ impl Card {
                 name: text(clip(&slot.name, NAME_LIMIT), true, p.ink)?,
                 note,
                 hot: slot.hot,
-                key: slot.key.clone(),
+                key: slot.clickable.then(|| slot.key.clone()),
             });
         }
         let later = (spotlight.is_some() && !planned.is_empty())
@@ -4642,13 +4705,15 @@ impl Card {
         let p = self.palette;
         let room = ((NOTES_WIDTH - PAD * 2.0 - BULLET) * self.scale).round();
         let mut planned = Vec::new();
-        for note in notes {
+        for (index, note) in notes.iter().enumerate() {
+            let disclosure = !note.key.is_empty() && notes.get(index + 1).is_none_or(|next| next.key != note.key);
             let line = match note.heading {
                 true => self.painter.line(&[draw::Item::SmallBold(note.text.clone(), p.ink2)], line_h)?,
+                false if disclosure => self.painter.block(&note.text, true, p.ink, room - (8.0 * self.scale).round())?,
                 false => self.painter.block(&note.text, false, p.ink, room)?,
             };
             let key = Some(note.key.clone()).filter(|key| !key.is_empty());
-            planned.push(PlannedNote { line, heading: note.heading, key });
+            planned.push(PlannedNote { line, heading: note.heading, key, disclosure });
         }
         let dot = self.painter.block("\u{2022}", false, p.ink3, (BULLET * self.scale).round())?;
         Ok(Block::Notes(planned, dot))
@@ -4715,12 +4780,15 @@ impl Card {
         let percent = |level: f32| format!("{}%", (level * 100.0).round() as u32);
         let (level_line, level_room) = match player.volume {
             Some(volume) => {
-                let room = self.painter.measure(&[draw::Item::Small(percent(1.0), p.ink3)])?;
+                let room = self
+                    .painter
+                    .measure(&[draw::Item::Small("Muted".into(), p.ink2)])?
+                    .max(self.painter.measure(&[draw::Item::Small(percent(1.0), p.ink2)])?);
                 let shown = match player.muted {
                     true => "Muted".to_string(),
                     false => percent(volume),
                 };
-                let line = small(shown, p.ink3)?;
+                let line = small(shown, if player.muted { p.ink } else { p.ink2 })?;
                 let room = room.max(line.width);
                 (Some(line), room)
             }
@@ -5107,6 +5175,12 @@ fn record_seen(spots: &[Spot], content: Option<&Content>, seen: &mut Vec<String>
     let Some(content) = content else {
         return;
     };
+    if content.asked.is_some() || content.noted.is_some() {
+        return;
+    }
+    for (_, key) in &content.seen_on_open {
+        push(key);
+    }
     for section in &content.sections {
         collect_section_keys(section, &mut push);
     }
@@ -5114,6 +5188,16 @@ fn record_seen(spots: &[Spot], content: Option<&Content>, seen: &mut Vec<String>
 
 fn collect_section_keys(section: &Section, push: &mut impl FnMut(&str)) {
     match section {
+        Section::Rows(items) => {
+            for item in items.iter().take(ROWS).filter(|item| item.row.kind == RowKind::ReadOnly) {
+                push(&item.key);
+            }
+        }
+        Section::Agenda(slots) => {
+            for slot in slots.iter().take(ROWS).filter(|slot| !slot.clickable) {
+                push(&slot.key);
+            }
+        }
         Section::Hero(hero) => push(&hero.key),
         Section::Weather(weather) => push(&weather.key),
         Section::Phases(phases) => push(&phases.key),
@@ -5310,16 +5394,8 @@ mod tests {
         };
         let tile = Tile { key: "t".into(), label: "a".into(), value: "b".into(), note: "c".into(), tone: Tone::Calm, clickable: false };
         let content = Content {
-            head: Vec::new(),
-            logos: Vec::new(),
-            tail: Vec::new(),
             sections: vec![Section::Rows(vec![item("a")]), Section::Tiles(vec![tile]), Section::Rows(vec![item("b")])],
-            gear: false,
-            asked: None,
-            pager: None,
-            noted: None,
-            floor: 0.0,
-            steady: false,
+            ..Content::empty()
         };
         let keys: Vec<String> = content.items().into_iter().map(|i| i.key).collect();
         assert_eq!(keys, ["a", "b"]);
@@ -5382,6 +5458,10 @@ mod tests {
             DetailFit::Clipped
         );
         assert_eq!(detail_fit("working", None), DetailFit::Distinct);
+        let parts = [Part::Progress(0.08), Part::Title("8%".into())];
+        assert_eq!(progress_label(&parts, ""), None);
+        assert_eq!(progress_label(&parts, "Export 18%").as_deref(), Some("8%"));
+        assert_eq!(progress_label(&[Part::Usage(0.76), Part::Detail("76% used".into())], ""), None);
     }
 
     #[test]
@@ -5402,10 +5482,7 @@ mod tests {
 
     #[test]
     fn seen_tracks_non_clickable_hero_and_bars() {
-        let content = Content {
-            head: Vec::new(),
-            logos: Vec::new(),
-            tail: Vec::new(),
+        let mut content = Content {
             sections: vec![
                 Section::Hero(Box::new(Hero {
                     key: "sales|hero".into(),
@@ -5492,16 +5569,19 @@ mod tests {
                 }]),
                 Section::Notes(vec![Note { key: String::new(), text: "Static".into(), heading: false }]),
             ],
-            gear: false,
-            asked: None,
-            pager: None,
-            noted: None,
-            floor: 0.0,
-            steady: false,
+            ..Content::empty()
         };
         let mut seen = Vec::new();
         record_seen(&[], Some(&content), &mut seen);
         assert_eq!(seen, ["sales|hero", "sales|phases", "sales|c1", "sales|callout", "sales|mat", "sales|strip", "sales|t1", "sales|m1"]);
+        content.seen_on_open.push((2, "digest|".into()));
+        content.noted = Some(Noted { key: "event".into(), head: vec![], chip: String::new(), text: "Meeting".into(), join: false });
+        seen.clear();
+        record_seen(&[], Some(&content), &mut seen);
+        assert!(seen.is_empty(), "a heads-up covers the list");
+        content.noted = None;
+        record_seen(&[], Some(&content), &mut seen);
+        assert!(seen.iter().any(|key| key == "digest|"));
     }
 
     #[test]
@@ -5589,18 +5669,7 @@ mod tests {
         }));
         assert!(!populated.is_empty());
 
-        let content = Content {
-            head: Vec::new(),
-            logos: Vec::new(),
-            tail: Vec::new(),
-            sections: vec![populated],
-            gear: false,
-            asked: None,
-            pager: None,
-            noted: None,
-            floor: 0.0,
-            steady: false,
-        };
+        let content = Content { sections: vec![populated], ..Content::empty() };
         let mut seen = Vec::new();
         record_seen(&[], Some(&content), &mut seen);
         assert_eq!(seen, ["news|sample-hero"]);

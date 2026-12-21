@@ -155,7 +155,7 @@ impl Integration for Clocks {
     }
 
     fn summary(&self) -> &str {
-        "The time in the cities you pick"
+        "Local time and time differences around the world"
     }
 
     fn receive(&mut self, _: &str, _: &[u8], reply: Reply, _: Instant) {
@@ -204,16 +204,7 @@ impl Integration for Clocks {
             })
             .collect();
         if tiles.is_empty() {
-            let add = Item {
-                key: "add".into(),
-                status: Status::new(Tone::Calm, vec![Part::Title("Add a city".into())]),
-                busy: false,
-                source: "",
-                name: "Add a city".into(),
-                activity: Some("Pick cities under the gear at the top right".into()),
-                row: Default::default(),
-                ask: None,
-            };
+            let add = Item::row("add", "Add a city", "Choose cities", Some("Compare times with your local clock.".into()));
             return vec![Section::Rows(vec![add])];
         }
         vec![Section::Tiles(tiles)]
@@ -242,7 +233,10 @@ impl Integration for Clocks {
         all.chunks(ON_ISLAND).map(|chunk| self.page_status(chunk, at)).collect()
     }
 
-    fn open(&mut self, _: &str, _: Instant) -> Action {
+    fn open(&mut self, key: &str, _: Instant) -> Action {
+        if key == "add" {
+            return Action::Picker("cities");
+        }
         Action::Open("ms-clock:".into())
     }
 
@@ -256,7 +250,7 @@ impl Integration for Clocks {
 
     fn fields(&self) -> Vec<Field> {
         vec![Field::new("cities", "Cities", Kind::Pick { choices: choices(), many: true })
-            .with_description("The marble shows two at a time")]
+            .with_description("The taskbar cycles through two cities at a time.")]
     }
 
     fn settings(&self) -> Value {

@@ -39,23 +39,10 @@ impl Report {
             return Vec::new();
         }
         vec![
-            row(GITHUB, "Report on GitHub", Some("Fills in your Marbles and Windows versions.")),
-            row(LOG, "Show the log", Some("The log and crash snapshot, to attach if you like.")),
-            row(DISMISS, "Dismiss", None),
+            Item::row(GITHUB, "Report on GitHub", "", Some("Review a draft with your app and Windows versions.".into())),
+            Item::row(LOG, "Open log folder", "", Some("Logs stay on this PC unless you attach them.".into())),
+            Item::row(DISMISS, "Dismiss", "", Some("Discard this crash snapshot.".into())),
         ]
-    }
-}
-
-fn row(key: &str, title: &str, how: Option<&str>) -> Item {
-    Item {
-        key: key.into(),
-        status: Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Icon(FACE.clone()), INK), Part::Title(title.into())]),
-        busy: false,
-        source: "",
-        name: title.into(),
-        activity: how.map(str::to_string),
-        row: Default::default(),
-        ask: None,
     }
 }
 

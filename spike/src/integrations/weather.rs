@@ -143,13 +143,11 @@ struct Snapshot {
     sky: Sky,
     condition: String,
     temp_c: f32,
-    feels_c: f32,
-    high_c: f32,
-    low_c: f32,
-    wind_kmh: f32,
+    feels_c: Option<f32>,
+    wind_kmh: Option<f32>,
     wind_dir: String,
-    humidity: u8,
-    precip_mm: f32,
+    humidity: Option<u8>,
+    precip_mm: Option<f32>,
     uv: Option<f32>,
     hourly: Vec<RawHour>,
     daily: Vec<RawDay>,
@@ -249,20 +247,17 @@ impl Weather {
     }
 
     fn card_from(&self, snap: &Snapshot) -> WeatherCard {
-        let week_min_c = snap.daily.iter().map(|d| d.low_c).fold(snap.low_c, f32::min);
-        let week_max_c = snap.daily.iter().map(|d| d.high_c).fold(snap.high_c, f32::max);
-        let uv_val = snap.uv.map_or("--".to_string(), |u| format!("{}", u.round() as i32));
-        let uv_note = snap.uv.map_or("Index".to_string(), uv_label);
-        let precip_note = if snap.precip_mm > 0.1 { "Active".to_string() } else { "Dry".to_string() };
+        let week_min_c = snap.daily.iter().map(|d| d.low_c).fold(snap.temp_c, f32::min);
+        let week_max_c = snap.daily.iter().map(|d| d.high_c).fold(snap.temp_c, f32::max);
+        let metric = |label: &str, data: Option<(String, String)>| {
+            let (value, note) = data.unwrap_or_else(|| ("—".into(), "No data".into()));
+            WeatherMetric { label: label.into(), value, note }
+        };
         let metrics = vec![
-            WeatherMetric {
-                label: "Wind".into(),
-                value: self.format_wind(snap.wind_kmh),
-                note: if snap.wind_dir.is_empty() { "Steady".into() } else { snap.wind_dir.clone() },
-            },
-            WeatherMetric { label: "Humidity".into(), value: format!("{}%", snap.humidity), note: humidity_note(snap.humidity) },
-            WeatherMetric { label: "Rain".into(), value: self.format_precip(snap.precip_mm), note: precip_note },
-            WeatherMetric { label: "UV".into(), value: uv_val, note: uv_note },
+            metric("Wind", snap.wind_kmh.map(|v| (self.format_wind(v), snap.wind_dir.clone()))),
+            metric("Humidity", snap.humidity.map(|v| (format!("{v}%"), humidity_note(v)))),
+            metric("Precip.", snap.precip_mm.map(|v| (self.format_precip(v), if v > 0.0 { "Now" } else { "Dry" }.into()))),
+            metric("UV index", snap.uv.map(|v| (format!("{}", v.round() as i32), uv_label(v)))),
         ];
         let hourly = snap
             .hourly
@@ -294,12 +289,20 @@ impl Weather {
         WeatherCard {
             key: "forecast".into(),
             sky: snap.sky,
-            animate: true,
+            animate: self.failed.is_none(),
             location: snap.location.clone(),
             condition: snap.condition.clone(),
             temp: self.format_temp(snap.temp_c),
-            feels_like: format!("Feels {}", self.format_temp(snap.feels_c)),
-            range: format!("H:{} L:{}", self.format_temp(snap.high_c), self.format_temp(snap.low_c)),
+            unit: match self.units {
+                Units::Metric => 'C',
+                Units::Imperial => 'F',
+            },
+            feels_like: snap.feels_c.map_or_else(String::new, |v| format!("Feels {}", self.format_temp(v))),
+            range: snap
+                .daily
+                .first()
+                .filter(|d| d.today)
+                .map_or_else(String::new, |d| format!("↑ {}  ↓ {}", self.format_temp(d.high_c), self.format_temp(d.low_c))),
             current_c: snap.temp_c,
             week_min_c,
             week_max_c,
@@ -321,7 +324,7 @@ impl Integration for Weather {
     }
 
     fn summary(&self) -> &str {
-        "Live conditions, hourly curve, and 5-day forecast"
+        "Current conditions, hourly and 5-day forecasts"
     }
 
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, _: Instant) {
@@ -346,28 +349,15 @@ impl Integration for Weather {
     fn items(&self, _: Instant) -> Vec<Item> {
         if let Some(reason) = &self.failed {
             if self.snapshot.is_none() {
-                return vec![Item {
-                    key: "offline".into(),
-                    status: Status::new(Tone::Calm, vec![Part::Title(reason.clone())]),
-                    busy: false,
-                    source: "",
-                    name: reason.clone(),
-                    activity: Some("Check your location under the gear, or your network".into()),
-                    row: Default::default(),
-                    ask: None,
-                }];
+                let how = if self.coordinates().is_none() {
+                    "Choose a city or enter coordinates."
+                } else {
+                    "Check your connection. Marbles will try again."
+                };
+                return vec![Item::row("offline", reason, "Set location", Some(how.into()))];
             }
         }
-        vec![Item {
-            key: "loading".into(),
-            status: Status::new(Tone::Calm, vec![Part::Title("Fetching forecast\u{2026}".into())]),
-            busy: false,
-            source: "",
-            name: "Fetching forecast\u{2026}".into(),
-            activity: Some(format!("Loading weather for {}", self.short_location())),
-            row: Default::default(),
-            ask: None,
-        }]
+        vec![Item::row("loading", "Fetching forecast…", "Set location", Some(format!("Looking up {}", self.short_location())))]
     }
 
     fn sections(&self, now: Instant) -> Vec<Section> {
@@ -381,18 +371,24 @@ impl Integration for Weather {
         let Some(snap) = &self.snapshot else {
             return Vec::new();
         };
-        let detail =
-            if snap.updated_at.is_empty() { snap.location.clone() } else { format!("{} \u{b7} {}", snap.location, snap.updated_at) };
+        let mut detail = snap.location.clone();
+        if self.preview {
+            detail.push_str(" · Preview");
+        }
+        if self.failed.is_some() {
+            detail.push_str(" · Last known");
+        }
+        if !snap.updated_at.is_empty() {
+            detail.push_str(" · ");
+            detail.push_str(&snap.updated_at);
+        }
         vec![Part::Detail(detail)]
     }
 
     fn idle(&self, _: Instant) -> Status {
         let Some(snap) = &self.snapshot else {
-            if self.failed.is_some() {
-                return Status::new(
-                    Tone::Calm,
-                    vec![Part::Glyph(Glyph::Weather(Sky::Cloudy, false), INK), Part::Detail("Weather offline".into())],
-                );
+            if let Some(reason) = &self.failed {
+                return Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Weather(Sky::Cloudy, false), INK), Part::Detail(reason.clone())]);
             }
             return Status::new(
                 Tone::Calm,
@@ -401,10 +397,16 @@ impl Integration for Weather {
         };
         let glyph = Part::Glyph(Glyph::Weather(snap.sky, true), INK);
         let temp = self.format_temp(snap.temp_c);
+        if self.failed.is_some() {
+            return Status::new(Tone::Calm, vec![glyph, Part::Title(temp), Part::Detail("Last known".into())]).aged();
+        }
         Status::new(Tone::Calm, vec![glyph, Part::Title(temp), Part::Detail(snap.condition.clone())])
     }
 
-    fn open(&mut self, _: &str, _: Instant) -> Action {
+    fn open(&mut self, key: &str, _: Instant) -> Action {
+        if matches!(key, "offline" | "loading") {
+            return Action::Picker("city");
+        }
         if let Some((_, lat, lon)) = self.coordinates() {
             return Action::Open(format!("https://www.windy.com/?{lat:.3},{lon:.3},10"));
         }
@@ -425,7 +427,7 @@ impl Integration for Weather {
     fn fields(&self) -> Vec<Field> {
         vec![
             Field::new("city", "Location", Kind::Pick { choices: city_choices(), many: false })
-                .with_description("Automatic follows your location, or pick any city"),
+                .with_description("Automatic uses your IP address. You can also enter a city or latitude, longitude."),
             Field::new("units", "Units", Kind::Pick { choices: unit_choices(), many: false }),
         ]
     }
@@ -491,6 +493,9 @@ impl Integration for Weather {
     }
 
     fn fetched(&mut self, url: &str, body: Option<&str>, _: Instant) {
+        if !self.fetches().iter().any(|f| f.url == url) {
+            return;
+        }
         let Some(body) = body else {
             self.failed = Some("Weather offline".into());
             return;
@@ -566,11 +571,15 @@ fn open_meteo_url(lat: f64, lon: f64) -> String {
     )
 }
 
+fn valid_coords(lat: f64, lon: f64) -> bool {
+    (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
+}
+
 pub fn parse_coords(text: &str) -> Option<(f64, f64)> {
     let (a, b) = text.trim().split_once(',')?;
     let lat: f64 = a.trim().parse().ok()?;
     let lon: f64 = b.trim().parse().ok()?;
-    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+    if !valid_coords(lat, lon) {
         return None;
     }
     Some((lat, lon))
@@ -587,6 +596,9 @@ fn num(value: &Value) -> Option<f64> {
 fn parse_geojs(value: &Value, query: &str) -> Option<ResolvedPlace> {
     let lat = num(&value["latitude"])?;
     let lon = num(&value["longitude"])?;
+    if !valid_coords(lat, lon) {
+        return None;
+    }
     let city = value["city"].as_str().map(str::trim).filter(|s| !s.is_empty());
     let region = value["region"].as_str().map(str::trim).filter(|s| !s.is_empty());
     let name = city.or(region).unwrap_or("Local").to_string();
@@ -597,6 +609,9 @@ fn parse_geocode(value: &Value, query: &str) -> Option<ResolvedPlace> {
     let first = value["results"].as_array()?.first()?;
     let lat = num(&first["latitude"])?;
     let lon = num(&first["longitude"])?;
+    if !valid_coords(lat, lon) {
+        return None;
+    }
     let name = first["name"].as_str().map(str::trim).filter(|s| !s.is_empty())?.to_string();
     Some(ResolvedPlace { query: query.to_string(), name, lat, lon })
 }
@@ -678,14 +693,15 @@ fn iso_hour_label(iso: &str) -> String {
 fn parse_open_meteo(value: &Value, location: &str) -> Option<Snapshot> {
     let cur = value.get("current")?.as_object()?;
     let temp_c = cur.get("temperature_2m")?.as_f64()? as f32;
-    let feels_c = cur.get("apparent_temperature").and_then(Value::as_f64).unwrap_or(temp_c as f64) as f32;
-    let humidity = cur.get("relative_humidity_2m").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 100.0).round() as u8;
-    let precip_mm = cur.get("precipitation").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-    let wind_kmh = cur.get("wind_speed_10m").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+    let measurement = |key: &str| cur.get(key).and_then(Value::as_f64).map(|v| v as f32).filter(|v| v.is_finite());
+    let feels_c = measurement("apparent_temperature");
+    let humidity = measurement("relative_humidity_2m").filter(|v| (0.0..=100.0).contains(v)).map(|v| v.round() as u8);
+    let precip_mm = measurement("precipitation").filter(|v| *v >= 0.0);
+    let wind_kmh = measurement("wind_speed_10m").filter(|v| *v >= 0.0);
     let wind_dir = cur.get("wind_direction_10m").and_then(Value::as_f64).map(compass).unwrap_or_default();
     let is_day = cur.get("is_day").and_then(Value::as_i64).unwrap_or(1) != 0;
-    let code = cur.get("weather_code").and_then(Value::as_i64).unwrap_or(0);
-    let (sky, condition) = sky_from_wmo(code, is_day, wind_kmh);
+    let code = cur.get("weather_code").and_then(Value::as_i64)?;
+    let (sky, condition) = sky_from_wmo(code, is_day, wind_kmh.unwrap_or_default());
     let cur_time = cur.get("time").and_then(Value::as_str).unwrap_or("");
     let updated_at = iso_hhmm(cur_time).to_string();
 
@@ -699,10 +715,8 @@ fn parse_open_meteo(value: &Value, location: &str) -> Option<Snapshot> {
 
     let mut start_idx = 0usize;
     if let (Some(times), false) = (h_times, cur_time.is_empty()) {
-        let cur_hour = &cur_time[..cur_time.len().min(13)];
-        if let Some(pos) = times.iter().position(|t| t.as_str().is_some_and(|s| s.starts_with(cur_hour) || s >= cur_time)) {
-            start_idx = pos;
-        }
+        let cur_hour = cur_time.get(..13).unwrap_or(cur_time);
+        start_idx = times.iter().position(|t| t.as_str().is_some_and(|s| s.starts_with(cur_hour) || s >= cur_time)).unwrap_or(times.len());
     }
     let uv = h_uvs.and_then(|list| list.get(start_idx)).and_then(Value::as_f64).map(|u| u.max(0.0) as f32);
 
@@ -713,16 +727,16 @@ fn parse_open_meteo(value: &Value, location: &str) -> Option<Snapshot> {
             let Some(t_c) = temps.get(idx).and_then(Value::as_f64) else {
                 break;
             };
-            let label = if offset == 0 {
-                "Now".to_string()
-            } else {
-                times.get(idx).and_then(Value::as_str).map(iso_hour_label).unwrap_or_default()
+            let Some(time) = times.get(idx).and_then(Value::as_str) else {
+                break;
             };
+            let now = offset == 0 && (cur_time.is_empty() || time.starts_with(cur_time.get(..13).unwrap_or(cur_time)));
+            let label = if now { "Now".to_string() } else { iso_hour_label(time) };
             let h_code = h_codes.and_then(|l| l.get(idx)).and_then(Value::as_i64).unwrap_or(code);
             let h_day = h_days.and_then(|l| l.get(idx)).and_then(Value::as_i64).unwrap_or(1) != 0;
             let (h_sky, _) = sky_from_wmo(h_code, h_day, 0.0);
             let rain_pct = h_probs.and_then(|l| l.get(idx)).and_then(Value::as_f64).map(|p| p.clamp(0.0, 100.0).round() as u8);
-            hourly.push(RawHour { label, sky: h_sky, temp_c: t_c as f32, rain_pct });
+            hourly.push(RawHour { label, sky: if now { sky } else { h_sky }, temp_c: if now { temp_c } else { t_c as f32 }, rain_pct });
         }
     }
 
@@ -748,7 +762,6 @@ fn parse_open_meteo(value: &Value, location: &str) -> Option<Snapshot> {
         }
     }
 
-    let (high_c, low_c) = daily.first().map_or((temp_c, temp_c), |d| (d.high_c, d.low_c));
     let lat = value["latitude"].as_f64().unwrap_or(0.0);
     let lon = value["longitude"].as_f64().unwrap_or(0.0);
     Some(Snapshot {
@@ -759,8 +772,6 @@ fn parse_open_meteo(value: &Value, location: &str) -> Option<Snapshot> {
         condition: condition.to_string(),
         temp_c,
         feels_c,
-        high_c,
-        low_c,
         wind_kmh,
         wind_dir,
         humidity,
@@ -824,13 +835,11 @@ fn preview_snapshot(body: &Value) -> Snapshot {
         sky,
         condition,
         temp_c,
-        feels_c: temp_c + 1.0,
-        high_c: temp_c + 3.0,
-        low_c: temp_c - 5.0,
-        wind_kmh,
+        feels_c: Some(temp_c + 1.0),
+        wind_kmh: Some(wind_kmh),
         wind_dir: "NE".into(),
-        humidity,
-        precip_mm,
+        humidity: Some(humidity),
+        precip_mm: Some(precip_mm),
         uv,
         hourly,
         daily,
@@ -895,6 +904,22 @@ mod tests {
         assert_eq!(card.daily.len(), 5);
         assert_eq!(card.daily[0].label, "Today");
         assert_eq!(card.daily[1].label, "Mon");
+        assert_eq!(card.unit, 'C');
+        assert_eq!(card.hourly[0].temp, card.temp);
+        let at = Instant::now();
+        w.fetched(&url, None, at);
+        assert!(w.idle(at).is_old(0));
+        assert!(matches!(&w.sections(at)[0],Section::Weather(stale) if stale.temp==card.temp && !stale.animate));
+        let mut partial = body.clone();
+        partial["current"]["relative_humidity_2m"] = Value::Null;
+        partial["current"]["precipitation"] = Value::Null;
+        partial["current"]["wind_speed_10m"] = Value::Null;
+        partial["hourly"]["temperature_2m"][1] = json!(19.0);
+        w.fetched(&url, Some(&partial.to_string()), at);
+        assert!(!w.idle(at).is_old(0));
+        let Section::Weather(new) = &w.sections(at)[0] else { panic!() };
+        assert!(new.metrics[..3].iter().all(|m| m.value == "—"));
+        assert_eq!(new.hourly[0].temp, new.temp);
 
         w.set("units", &json!("imperial")).unwrap();
         let status = w.idle(Instant::now()).conform();
@@ -911,6 +936,12 @@ mod tests {
         w.set("custom_location", &json!("Reykjavik")).unwrap();
         let geo_url = w.fetches()[0].url.clone();
         assert!(geo_url.starts_with(GEOCODE_URL));
+        let at = Instant::now();
+        w.fetched(GEOJS_URL, Some(r#"{"city":"Other","latitude":"-20","longitude":"-40"}"#), at);
+        assert_eq!(w.fetches()[0].url, geo_url);
+        w.fetched(&geo_url, Some(r#"{"results":[{"latitude":111,"longitude":40,"name":"Invalid"}]}"#), at);
+        assert_eq!(w.fetches()[0].url, geo_url);
+        assert_eq!(w.open(&w.items(at)[0].key, at), Action::Picker("city"));
         w.fetched(&geo_url, Some(r#"{"results":[{"name":"Reykjavik","latitude":64.1355,"longitude":-21.8954}]}"#), Instant::now());
         assert!(w.fetches()[0].url.starts_with(OPEN_METEO_URL));
 
@@ -932,6 +963,8 @@ mod tests {
         };
         assert_eq!(card.sky, Sky::Storm);
         assert_eq!(card.location, "Miami");
+        w.fetched(GEOJS_URL, None, Instant::now());
+        assert!(!w.idle(Instant::now()).is_old(0));
     }
 
     #[test]

@@ -308,6 +308,25 @@ impl App {
                 }
                 Ok(Some(Answer::State))
             }
+            "settings/search" => {
+                let text = crate::secure::unescape(query.strip_prefix("q=").unwrap_or_default());
+                let Some(action) = self.sheet.search(&text) else {
+                    return Ok(Some(Answer::Now(json!({ "error": "open the list of marbles or a searchable picker first" }).to_string())));
+                };
+                self.handle_sheet(action)?;
+                Ok(Some(Answer::State))
+            }
+            "settings/key" => {
+                if !self.sheet.is_open() {
+                    return Ok(Some(Answer::Now(json!({ "error": "open the settings first" }).to_string())));
+                }
+                let Some(key) = query.strip_prefix("name=").and_then(Key::named) else {
+                    return Ok(Some(Answer::Now(json!({ "error": "use up, down, left, right, enter, esc, home or end" }).to_string())));
+                };
+                let action = self.sheet.navigate(key)?;
+                self.handle_sheet(action)?;
+                Ok(Some(Answer::State))
+            }
             "settings/close" => {
                 self.sheet.close(true);
                 Ok(Some(Answer::State))
@@ -378,13 +397,23 @@ impl App {
         }
         let at = self.gear_anchor().or_else(|| self.island_top()).unwrap_or_else(cursor);
         let region = self.anchor(at)?;
-        let view = View::Island { members, active: 0, from_app: None };
+        let active = self
+            .card
+            .page_owner()
+            .and_then(|index| self.sources.get(index))
+            .and_then(|source| members.iter().position(|id| id == source.id()))
+            .unwrap_or(0);
+        let view = View::Island { members, active, from_app: None };
         let data = self.sheet_data(&view);
         note!("settings popup open: island");
-        self.sheet.open(view, &data, at, region)
+        self.sheet.open(view, &data, at, region, None)
     }
 
     pub(crate) fn open_island_settings(&mut self, id: &str) -> Result<()> {
+        self.open_island_settings_at(id, None)
+    }
+
+    pub(crate) fn open_island_settings_at(&mut self, id: &str, picker: Option<&str>) -> Result<()> {
         self.popup.close(false);
         if let Some(lane) = self.lane_of(id) {
             self.point(lane);
@@ -397,7 +426,7 @@ impl App {
         let view = View::Island { members: vec![id.to_string()], active: 0, from_app: None };
         let data = self.sheet_data(&view);
         note!("settings popup open: {id}");
-        self.sheet.open(view, &data, at, region)
+        self.sheet.open(view, &data, at, region, picker)
     }
 
     pub(crate) fn open_app_settings(&mut self, tab: Tab, at: POINT) -> Result<()> {
@@ -407,7 +436,7 @@ impl App {
         let view = View::App { tab };
         let data = self.sheet_data(&view);
         note!("settings popup open: app/{}", tab.name());
-        self.sheet.open(view, &data, at, region)
+        self.sheet.open(view, &data, at, region, None)
     }
 
     pub(crate) fn sheet_data(&self, view: &View) -> SheetData {
@@ -500,12 +529,17 @@ impl App {
         self.handle_sheet(action)
     }
 
-    pub(crate) fn sheet_key(&mut self, code: usize) -> Result<()> {
-        let action = self.sheet.key_down(code);
+    pub(crate) fn sheet_key(&mut self, code: usize, shift: bool) -> Result<()> {
+        let action = self.sheet.key_down(code, shift)?;
         self.handle_sheet(action)
     }
 
     pub(crate) fn sheet_char(&mut self, ch: char) -> Result<()> {
+        if ch == '\u{16}' && self.sheet.can_search() {
+            if let Some(action) = clipboard(self.hwnd).and_then(|text| self.sheet.search(&text)) {
+                return self.handle_sheet(action);
+            }
+        }
         let action = self.sheet.char_input(ch);
         self.handle_sheet(action)
     }
@@ -590,6 +624,7 @@ impl App {
     }
 
     fn whats_new(&mut self) -> Result<()> {
+        self.close_card()?;
         if self.index(News::ID).is_none() {
             let news = crate::news(&self.sources, &self.detected);
             self.sources.push(Box::new(news));

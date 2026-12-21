@@ -15,7 +15,7 @@ const LINGER: Duration = Duration::from_secs(30);
 const NOTHING: &str = "Nothing playing";
 const HINT: &str = "Play music or a video in any app";
 const BLIND: &str = "Can't see what's playing";
-const BLIND_HINT: &str = "Restart Windows to fix it";
+const BLIND_HINT: &str = "Windows media controls are unavailable";
 const CALL: &str = "On a call";
 const MIC_ON: &str = "Your microphone is on";
 const APPS: [(&str, &str); 25] = [
@@ -124,6 +124,7 @@ impl Media {
         let app = text(body, "app");
         if app.is_empty() {
             self.now = None;
+            self.art = None;
             return;
         }
         let timeline = match (body["position"].as_u64(), body["length"].as_u64()) {
@@ -139,7 +140,11 @@ impl Media {
         };
         let flag = |key: &str| body[key].as_bool().unwrap_or(false);
         let (app, title, artist, playing) = (app_name(&app), text(body, "title"), text(body, "artist"), flag("playing"));
-        let before = self.now.as_ref().filter(|now| now.app == app && now.title == title && now.artist == artist);
+        let album = text(body, "album");
+        let before = self.now.as_ref().filter(|now| now.app == app && now.title == title && now.artist == artist && now.album == album);
+        if before.is_none() {
+            self.art = None;
+        }
         let paused = match (playing, before) {
             (true, _) => None,
             (false, Some(before)) if before.playing => Some(at),
@@ -153,7 +158,7 @@ impl Media {
             app,
             title,
             artist,
-            album: text(body, "album"),
+            album,
             playing,
             back: flag("back"),
             toggle: flag("toggle"),
@@ -264,7 +269,7 @@ impl Integration for Media {
     }
 
     fn summary(&self) -> &str {
-        "Whatever is playing, from any app, with play, skip and volume"
+        "Playback, speaker volume and active calls"
     }
 
     fn receive(&mut self, path: &str, body: &[u8], reply: Reply, now: Instant) {
@@ -324,9 +329,10 @@ impl Integration for Media {
                 true => now.app.clone(),
                 false => now.title.clone(),
             };
-            player.artist = match now.artist.is_empty() {
-                true => now.app.clone(),
-                false => now.artist.clone(),
+            player.artist = match (now.artist.is_empty(), now.playing) {
+                (true, true) => "Playing".into(),
+                (true, false) => "Paused".into(),
+                (false, _) => now.artist.clone(),
             };
             player.art = self.art.clone();
             player.playing = now.playing;
@@ -364,6 +370,7 @@ impl Integration for Media {
         };
         let detail = match (now.playing, now.artist.is_empty()) {
             (false, _) => "Paused".to_string(),
+            (true, true) if now.title.is_empty() => "Playing".into(),
             (true, true) => now.app.clone(),
             (true, false) => now.artist.clone(),
         };
@@ -376,6 +383,8 @@ impl Integration for Media {
             return vec![Part::Detail(call.clone())];
         }
         match &self.now {
+            Some(now) if now.title.is_empty() => Vec::new(),
+            Some(now) if !now.playing && !now.artist.is_empty() => vec![Part::Detail(format!("{} · Paused", now.app))],
             Some(now) => vec![Part::Detail(now.app.clone())],
             None => Vec::new(),
         }
@@ -406,8 +415,8 @@ impl Integration for Media {
     }
 
     fn fields(&self) -> Vec<Field> {
-        vec![Field::new("buttons", "Buttons on the marble", Kind::Toggle)
-            .with_description("Back, play or pause and next on the taskbar, for music, not for a video in a browser")]
+        vec![Field::new("buttons", "Music controls on the taskbar", Kind::Toggle)
+            .with_description("Play, pause and skip tracks. Browser videos keep their controls in the card.")]
     }
 
     fn settings(&self) -> Value {
@@ -593,6 +602,8 @@ mod tests {
         post(&mut media, "now", json!({ "app": "MSEdge", "playing": true }), at);
         assert_eq!(media.idle(at).parts[1], Part::Title("Edge".into()));
         assert_eq!(player(&media, at).title, "Edge");
+        assert_ne!(player(&media, at).artist, "Edge");
+        assert_ne!(media.idle(at).parts[2], Part::Detail("Edge".into()));
     }
 
     #[test]
@@ -633,6 +644,16 @@ mod tests {
         media.receive("art", &[1, 2, 3], reply, at);
         assert_eq!(answer.recv().unwrap(), "ok");
         assert_eq!(player(&media, at).art.as_deref(), Some(&[1u8, 2, 3][..]));
+        let mut update = song();
+        update["playing"] = json!(false);
+        post(&mut media, "now", update.clone(), at);
+        assert!(player(&media, at).art.is_some());
+        update["title"] = json!("Other track");
+        post(&mut media, "now", update, at);
+        assert!(player(&media, at).art.is_none());
+        let (reply, _) = inbox::reply();
+        media.receive("art", &[4, 5], reply, at);
+        assert_eq!(player(&media, at).art.as_deref(), Some(&[4u8, 5][..]));
         let (reply, _) = inbox::reply();
         media.receive("art", &[], reply, at);
         assert!(player(&media, at).art.is_none());

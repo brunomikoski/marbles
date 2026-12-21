@@ -23,6 +23,10 @@ impl App {
                     self.summon(self.focus)?;
                 }
             }
+            "card/list" => {
+                let step = param(query, "step").and_then(|step| step.parse().ok()).unwrap_or(0);
+                self.turn_list(step)?;
+            }
             "card/turn" => {
                 let step = param(query, "step").and_then(|step| step.parse().ok()).unwrap_or(0);
                 self.turn_card(step)?;
@@ -234,6 +238,7 @@ impl App {
         });
         let mut content = self.content(Instant::now());
         let items: Vec<Value> = content.items().iter().map(item).collect();
+        self.list_view(&mut content);
         self.session_view(&mut content);
         let sections: Vec<Value> = content.sections.iter().map(section).collect();
         let focus = self.lanes.get(self.focus);
@@ -262,7 +267,8 @@ impl App {
                 "rect": card,
                 "question": content.asked.as_ref().map(|asked| asked.key.clone()),
                 "result": self.outcome.as_ref().map(|outcome| outcome.title.clone()),
-                "page": content.pager.as_ref().map(|pager| json!({ "title": pager.title, "detail": pager.detail, "back": pager.back, "forward": pager.forward })),
+                "list": content.list.as_ref().map(|pager| json!({"title":pager.title,"detail":pager.detail,"back":pager.back,"forward":pager.forward})),
+                "page": content.pager.as_ref().or(content.list.as_ref()).map(|pager| json!({ "title": pager.title, "detail": pager.detail, "back": pager.back, "forward": pager.forward })),
                 "notice": content.noted.as_ref().map(|noted| json!({ "key": noted.key, "chip": noted.chip, "text": noted.text, "join": noted.join })),
                 "painted": self.card.painted().map(|(key, text)| (key.to_string(), json!(text))).collect::<serde_json::Map<_, _>>(),
             },
@@ -352,6 +358,7 @@ fn item(i: &Item) -> Value {
         "key": i.key,
         "status": status(&i.status.clone().conform()),
         "busy": i.busy,
+        "clickable": i.row.kind != crate::status::RowKind::ReadOnly,
         "dismissible": i.row.dismissible,
         "detail": i.row.detail,
         "source": i.source,
@@ -384,6 +391,7 @@ fn section(s: &Section) -> Value {
                 "location": w.location,
                 "condition": w.condition,
                 "temp": w.temp,
+                "unit": w.unit,
                 "feels_like": w.feels_like,
                 "range": w.range,
                 "metrics": w.metrics.len(),
@@ -396,7 +404,7 @@ fn section(s: &Section) -> Value {
             "agenda": slots
                 .iter()
                 .map(|s| {
-                    let mut obj = json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot, "all_day": s.all_day, "span": s.span });
+                    let mut obj = json!({ "key": s.key, "when": s.when, "name": s.name, "note": s.note, "hot": s.hot, "all_day": s.all_day, "clickable": s.clickable, "span": s.span });
                     if let Some(map) = obj.as_object_mut() {
                         if !s.range.is_empty() {
                             map.insert("range".into(), json!(s.range));

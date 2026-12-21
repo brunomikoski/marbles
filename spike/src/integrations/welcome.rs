@@ -32,7 +32,7 @@ fn row(key: &str, glyph: Part, title: &str, detail: &str, how: String) -> Item {
         source: "",
         name: title.into(),
         activity: Some(how),
-        row: Default::default(),
+        row: crate::status::Row { kind: crate::status::RowKind::Action, ..Default::default() },
         ask: None,
     }
 }
@@ -84,8 +84,13 @@ impl Integration for Welcome {
             }
             false => row(COPY, Part::Glyph(Glyph::Spark, INK), "Copy a prompt", "for your AI", format!("Paste it into {}.", self.tools)),
         };
-        let guide =
-            row(GUIDE, Part::Glyph(Glyph::Star, INK), "More ideas", "in the guide", "A price, a countdown, your shop's sales.".into());
+        let guide = row(
+            GUIDE,
+            Part::Glyph(Glyph::Star, INK),
+            "Open the guide",
+            "Examples",
+            "Track a price, a countdown or your shop’s sales.".into(),
+        );
         vec![copy, guide]
     }
 
@@ -99,13 +104,14 @@ impl Integration for Welcome {
 
     fn open(&mut self, key: &str, _: Instant) -> Action {
         match key {
-            COPY => {
-                self.copied = true;
-                Action::Copy(self.prompt.clone(), Box::new(Action::None))
-            }
+            COPY => Action::Copy(self.prompt.clone(), Box::new(Action::None)),
             GUIDE => Action::Open(format!("{}/guide#claude", crate::SITE)),
             _ => Action::None,
         }
+    }
+
+    fn copy_result(&mut self, copied: bool) {
+        self.copied = copied;
     }
 
     fn seen(&mut self, _: &str, now: Instant) {
@@ -144,6 +150,9 @@ mod tests {
         assert!(text.contains(&format!("\"{CLI}\" guide")), "{text}");
         assert!(text.contains("build only the ones I pick"), "{text}");
         assert_eq!(*then, Action::None);
+        welcome.copy_result(false);
+        assert!(!welcome.copied);
+        welcome.copy_result(true);
         let rows = welcome.items(Instant::now());
         assert_eq!(rows[0].status.clone().conform().summary(), "Calm [Copied \u{b7} now paste it]");
     }

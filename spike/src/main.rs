@@ -75,7 +75,9 @@ use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_SHIFT,
+};
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ShellExecuteW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, APPBARDATA, NIM_ADD,
 };
@@ -337,6 +339,7 @@ struct App {
     noticed: Vec<String>,
     wheel: i32,
     session_page: usize,
+    list_page: usize,
     since: HashMap<String, Instant>,
     alerted: bool,
     counting: bool,
@@ -403,6 +406,7 @@ impl App {
 
     fn card_view(&mut self, now: Instant) -> Content {
         let mut content = self.content(now);
+        self.list_page = self.list_view(&mut content);
         self.session_page = self.session_view(&mut content).unwrap_or(0);
         self.stop(ROW_TIMER);
         if let Some(at) = content.next_change() {
@@ -616,6 +620,7 @@ impl App {
     fn summon(&mut self, lane: usize) -> Result<()> {
         self.alerted = true;
         self.session_page = 0;
+        self.list_page = 0;
         if self.card.open && lane != self.focus {
             return self.hand_over(Handoff { lane, hovered: false });
         }
@@ -931,6 +936,7 @@ impl App {
     fn rest_pages(&mut self) {
         self.stop(ROW_TIMER);
         self.session_page = 0;
+        self.list_page = 0;
         let now = Instant::now();
         for index in self.members(self.focus) {
             self.sources[index].turn(0, now);
@@ -951,7 +957,8 @@ impl App {
         }
         self.sources[index].turn(0, now);
         loop {
-            let content = self.content(now);
+            let mut content = self.content(now);
+            self.list_view(&mut content);
             if content.asked.is_some() || content.noted.is_some() {
                 break;
             }
@@ -966,12 +973,41 @@ impl App {
         Ok(())
     }
 
+    pub(crate) fn turn_list(&mut self, step: i32) -> Result<()> {
+        if !self.card.open {
+            return Ok(());
+        }
+        if !self.card.has_list() && !self.card.noticing() {
+            return Ok(());
+        }
+        let mut content = self.lane_content(self.focus, Instant::now(), false);
+        let page = self.list_view(&mut content);
+        let Some(list) = content.list else {
+            return Ok(());
+        };
+        self.list_page = match step {
+            0 if page != 0 => 0,
+            n if n < 0 && list.back => page - 1,
+            n if n > 0 && list.forward => page + 1,
+            _ => return Ok(()),
+        };
+        self.session_page = 0;
+        if self.list_page == 0 && content.overview_end.is_some() {
+            self.rest_pages();
+        }
+        self.alerted = false;
+        self.stop(CLOSE_TIMER);
+        self.card.slide(step.signum());
+        self.refresh()
+    }
+
     pub(crate) fn turn_card(&mut self, step: i32) -> Result<()> {
         if !self.card.open {
             return Ok(());
         }
         let now = Instant::now();
         let mut content = self.content(now);
+        self.list_view(&mut content);
         if let Some(page) = self.session_view(&mut content) {
             let forward = content.pager.is_some_and(|pager| pager.forward);
             self.session_page = match step {
@@ -981,14 +1017,26 @@ impl App {
                 _ => return Ok(()),
             };
         } else {
-            let members = self.members(self.focus);
-            let &[index] = members.as_slice() else {
-                return Ok(());
-            };
             if content.pager.is_none() {
-                return Ok(());
+                return self.turn_list(step);
             }
+            let index = match content.page_owner {
+                Some(index) => index,
+                None => {
+                    let members = self.members(self.focus);
+                    let &[index] = members.as_slice() else {
+                        return Ok(());
+                    };
+                    index
+                }
+            };
             self.sources[index].turn(step, now);
+            if self.sources[index].id() != "markets" {
+                self.list_page = match content.page_owner {
+                    Some(_) => group::member_start(&self.content(now), index),
+                    None => 0,
+                };
+            }
         }
         self.alerted = false;
         self.stop(CLOSE_TIMER);
@@ -1003,6 +1051,9 @@ impl App {
             return Ok(());
         }
         self.wheel -= steps * WHEEL_NOTCH;
+        if self.card.has_list() {
+            return self.turn_list(-steps);
+        }
         if let Some(key) = self.card.wheel_key() {
             return self.control_card(&key, Some(steps as f32));
         }
@@ -1271,7 +1322,6 @@ impl App {
         match hit {
             Hit::Open(key) => {
                 note!("card row {key}");
-                self.close_card()?;
                 self.open(&key)
             }
             Hit::Dismiss(key) => {
@@ -1310,6 +1360,7 @@ impl App {
             Hit::Slide(key, value) => self.control_card(&key, Some(value)),
             Hit::Gear => self.open_gear(),
             Hit::Turn(step) => self.turn_card(step),
+            Hit::List(step) => self.turn_list(step),
         }
     }
 
@@ -1344,6 +1395,24 @@ impl App {
         if was_waiting {
             save(&self.sources);
         }
+        if let Action::Picker(field) = action {
+            let id = self.sources[source].id().to_string();
+            return self.open_island_settings_at(&id, Some(field));
+        }
+        if let Action::Copy(text, then) = &action {
+            if matches!(**then, Action::None) {
+                let copied = menu::copy(self.hwnd, text);
+                self.sources[source].copy_result(copied);
+                let outcome = if copied {
+                    Outcome::new(true, "Prompt copied", "Paste it into your AI app.")
+                } else {
+                    Outcome::new(false, "Couldn’t copy", "The clipboard is busy. Try again.")
+                };
+                self.resolve(outcome)?;
+                return self.refresh();
+            }
+        }
+        self.close_card()?;
         self.take_action(&action);
         self.refresh()
     }
@@ -1559,7 +1628,7 @@ fn logged(ids: &[String], status: &Status) -> String {
 
 fn perform(hwnd: HWND, action: &Action) {
     match action {
-        Action::None | Action::Connect | Action::Disconnect(_) => {}
+        Action::None | Action::Picker(_) | Action::Connect | Action::Disconnect(_) => {}
         Action::Open(url) => {
             note!("open {}", fetch::host(url));
             unsafe {
@@ -2096,7 +2165,8 @@ unsafe extern "system" fn sheet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             return LRESULT(0);
         }
         WM_KEYDOWN => {
-            with_app(|app| app.sheet_key(wparam.0));
+            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            with_app(|app| app.sheet_key(wparam.0, shift));
             return LRESULT(0);
         }
         WM_CHAR => {
@@ -2374,6 +2444,7 @@ fn run() -> Result<()> {
             noticed: Vec::new(),
             wheel: 0,
             session_page: 0,
+            list_page: 0,
             since: HashMap::new(),
             alerted: false,
             counting: false,

@@ -22,6 +22,9 @@ use crate::{App, FETCH_TIMER};
 pub const ONLINE_MSG: u32 = WM_APP + 9;
 const FLOOR: Duration = Duration::from_secs(60);
 const CEILING: Duration = Duration::from_secs(30 * 60);
+const MAX_IN_FLIGHT: usize = 8;
+const PER_HOST: usize = 2;
+const BATCH_GAP: Duration = Duration::from_secs(2);
 const BODY_LIMIT: usize = 32 << 20;
 const CHUNK: usize = 64 << 10;
 const TIMEOUT_MS: i32 = 15_000;
@@ -40,6 +43,7 @@ pub struct Fetch {
 pub struct Got {
     pub url: String,
     pub body: Option<String>,
+    limited: bool,
 }
 
 struct Plan {
@@ -53,6 +57,7 @@ struct Plan {
 #[derive(Default)]
 pub struct Schedule {
     plans: HashMap<String, Plan>,
+    resume: HashMap<String, Instant>,
 }
 
 impl Schedule {
@@ -68,15 +73,42 @@ impl Schedule {
             plan.wanted = true;
         }
         self.plans.retain(|_, plan| plan.wanted || plan.flying || now.saturating_duration_since(plan.next) <= CEILING);
+        self.resume.retain(|_, until| *until > now);
+        let mut active = self.plans.values().filter(|plan| plan.flying).count();
         let mut due = Vec::new();
-        for (url, plan) in &mut self.plans {
-            if !plan.wanted || plan.flying || plan.next > now {
+        for fetch in wanted {
+            if active >= MAX_IN_FLIGHT {
+                break;
+            }
+            let url = &fetch.url;
+            let plan = &self.plans[url];
+            if plan.flying || plan.next > now {
                 continue;
             }
-            plan.flying = true;
+            let server = host(url);
+            if self.resume.contains_key(server) {
+                continue;
+            }
+            let busy = self.busy(server);
+            if busy >= PER_HOST {
+                continue;
+            }
+            if busy + 1 == PER_HOST {
+                self.resume.insert(server.to_owned(), now + BATCH_GAP);
+            }
+            self.plans.get_mut(url).unwrap().flying = true;
+            active += 1;
             due.push(url.clone());
         }
         due
+    }
+
+    fn busy(&self, server: &str) -> usize {
+        self.plans.iter().filter(|(url, plan)| plan.flying && host(url) == server).count()
+    }
+
+    fn rate_limited(&mut self, url: &str, now: Instant) {
+        self.resume.insert(host(url).to_string(), now + FLOOR);
     }
 
     pub fn landed(&mut self, url: &str, ok: bool, now: Instant) {
@@ -95,7 +127,22 @@ impl Schedule {
     }
 
     pub fn wait(&self, now: Instant) -> Option<Duration> {
-        self.plans.values().filter(|plan| plan.wanted && !plan.flying).map(|plan| plan.next.saturating_duration_since(now)).min()
+        let active: Vec<_> = self.plans.iter().filter(|(_, plan)| plan.flying).map(|(url, _)| host(url)).collect();
+        if active.len() >= MAX_IN_FLIGHT {
+            return None;
+        }
+        self.plans
+            .iter()
+            .filter(|(_, plan)| plan.wanted && !plan.flying)
+            .filter_map(|(url, plan)| {
+                let server = host(url);
+                if active.iter().filter(|&&other| other == server).count() >= PER_HOST {
+                    return None;
+                }
+                let next = self.resume.get(server).copied().unwrap_or(now).max(plan.next);
+                Some(next.saturating_duration_since(now))
+            })
+            .min()
     }
 
     pub fn flying(&self, fetches: &[Fetch]) -> bool {
@@ -185,8 +232,8 @@ impl Fetcher {
         let window = self.window;
         let message = self.message;
         std::thread::spawn(move || {
-            let body = get(&url);
-            if sender.send(Got { url, body }).is_ok() {
+            let got = get(url);
+            if sender.send(got).is_ok() {
                 unsafe {
                     let _ = PostMessageW(Some(HWND(window as _)), message, WPARAM(0), LPARAM(0));
                 }
@@ -236,6 +283,9 @@ impl App {
         let now = Instant::now();
         for got in self.fetcher.arrived() {
             self.fetcher.schedule.landed(&got.url, got.body.is_some(), now);
+            if got.limited {
+                self.fetcher.schedule.rate_limited(&got.url, now);
+            }
             for source in &mut self.sources {
                 let before = source.fetches();
                 if before.iter().any(|fetch| fetch.url == got.url) {
@@ -294,19 +344,32 @@ pub fn google(url: &str) -> bool {
     host(url) == GOOGLE_API
 }
 
-fn get(url: &str) -> Option<String> {
-    let started = Instant::now();
-    let result = authorized(url);
-    match &result {
-        Ok(body) => note!("fetched {} ({} KB, {} ms)", host(url), body.len() / 1024, started.elapsed().as_millis()),
-        Err(reason) => note!("fetch {} failed: {reason}", host(url)),
+fn test_feed(url: &str) -> Option<Result<(u32, String), String>> {
+    std::env::var_os("SMART_DOCK_PORT")?;
+    if url.starts_with("http://127.0.0.1:") {
+        return None;
     }
-    result.ok()
+    let data = std::env::var("SMART_DOCK_TEST_FEEDS").ok()?;
+    let feeds = serde_json::from_str::<serde_json::Value>(&data).unwrap_or_default();
+    let matched = feeds.as_object().and_then(|map| map.iter().find(|(prefix, _)| url.starts_with(prefix.as_str())));
+    Some(matched.map(|(_, body)| (200, body.to_string())).ok_or_else(|| "no local test data".into()))
 }
 
-fn authorized(url: &str) -> Result<String, String> {
+fn get(url: String) -> Got {
+    let started = Instant::now();
+    let response = test_feed(&url).unwrap_or_else(|| authorized(&url));
+    let limited = matches!(response, Ok((429, _)));
+    let result = response.and_then(ok);
+    match &result {
+        Ok(body) => note!("fetched {} ({} KB, {} ms)", host(&url), body.len() / 1024, started.elapsed().as_millis()),
+        Err(reason) => note!("fetch {} failed: {reason}", host(&url)),
+    }
+    Got { url, body: result.ok(), limited }
+}
+
+fn authorized(url: &str) -> Result<(u32, String), String> {
     if !google(url) {
-        return ok(call("GET", url, &[], b"")?);
+        return call("GET", url, &[], b"");
     }
     let (url, account) = url.split_once('#').ok_or("no Google account named")?;
     let token = crate::google::bearer(account).ok_or("this Google account is not connected")?;
@@ -315,7 +378,7 @@ fn authorized(url: &str) -> Result<String, String> {
     if reply.0 == 401 {
         crate::google::expire(account);
     }
-    ok(reply)
+    Ok(reply)
 }
 
 fn ok((code, body): (u32, String)) -> Result<String, String> {
@@ -429,6 +492,32 @@ mod tests {
         schedule.due(&[fetch("https://a", 5)], now);
         schedule.landed("https://a", true, now);
         assert_eq!(schedule.wait(now), Some(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn prices_go_first_and_busy_providers_never_block_other_hosts_or_spin_the_timer() {
+        let now = Instant::now();
+        let mut schedule = Schedule::default();
+        let wanted =
+            [fetch("https://a/prices", 60), fetch("https://a/1", 3600), fetch("https://a/2", 3600), fetch("https://b/events", 300)];
+        assert_eq!(schedule.due(&wanted, now), ["https://a/prices", "https://a/1", "https://b/events"]);
+        assert_eq!(schedule.wait(now), None);
+        schedule.landed("https://a/1", true, now);
+        assert_eq!(schedule.wait(now), Some(BATCH_GAP));
+        assert!(schedule.due(&wanted, now).is_empty());
+        schedule.landed("https://a/prices", false, now);
+        schedule.rate_limited("https://a/prices", now);
+        assert!(schedule.due(&wanted, now + BATCH_GAP).is_empty());
+        assert_eq!(schedule.wait(now), Some(FLOOR));
+        assert_eq!(schedule.due(&wanted, now + FLOOR), ["https://a/2"]);
+
+        let many: Vec<_> = (0..=MAX_IN_FLIGHT).map(|n| fetch(&format!("https://{n}/"), 60)).collect();
+        let mut schedule = Schedule::default();
+        let first = schedule.due(&many, now);
+        assert_eq!(first.len(), MAX_IN_FLIGHT);
+        assert_eq!(schedule.wait(now), None);
+        schedule.landed(&first[0], true, now);
+        assert_eq!(schedule.due(&many, now), [many.last().unwrap().url.clone()]);
     }
 
     #[test]

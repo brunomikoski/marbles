@@ -38,8 +38,10 @@ pub(crate) const ARC_TURN_MS: u32 = 1100;
 
 pub const INK: Rgba = Rgba(1.0, 1.0, 1.0, 0.95);
 pub const INK2: Rgba = Rgba(0.922, 0.922, 0.961, 0.74);
+pub const INK3: Rgba = Rgba(0.922, 0.922, 0.961, 0.64);
 pub const LIGHT_INK: Rgba = Rgba(0.059, 0.078, 0.110, 0.92);
-pub const LIGHT_INK2: Rgba = Rgba(0.059, 0.078, 0.110, 0.62);
+pub const LIGHT_INK2: Rgba = Rgba(0.059, 0.078, 0.110, 0.70);
+pub const LIGHT_INK3: Rgba = Rgba(0.059, 0.078, 0.110, 0.62);
 pub const LIGHT_TRACK: Rgba = Rgba(0.059, 0.078, 0.110, 0.15);
 const RED_INK2: Rgba = Rgba(1.0, 1.0, 1.0, 0.88);
 pub const DARK: Rgba = Rgba(0.094, 0.063, 0.016, 0.92);
@@ -838,10 +840,15 @@ pub fn draw_glyph(glyph: &Glyph, color: Rgba) -> Item {
 }
 
 pub fn glyph_ink(accent: Rgba, ink: Rgba) -> Rgba {
-    if accent.0.min(accent.1).min(accent.2) < PALE {
-        return accent;
+    let low = accent.0.min(accent.1).min(accent.2);
+    if low >= PALE {
+        return ink;
     }
-    ink
+    let high = accent.0.max(accent.1).max(accent.2);
+    if ink == LIGHT_INK && high - low < 0.08 && low > 0.5 {
+        return ink;
+    }
+    accent
 }
 
 pub fn draw_part(part: &Part, calm: bool, ink: Rgba, ink2: Rgba, track: Rgba) -> Item {
@@ -909,6 +916,9 @@ mod tests {
         assert!(matches!(light[0], Item::Clock(color) if color == LIGHT_INK));
         assert!(matches!(dark[0], Item::Clock(color) if color == INK));
         assert!(matches!(light[1], Item::Mark(color) if color == orange));
+        let grey = Rgba(0.75, 0.75, 0.75, 1.0);
+        assert_eq!(glyph_ink(grey, LIGHT_INK), LIGHT_INK);
+        assert_eq!(glyph_ink(grey, INK), grey);
     }
 
     #[test]

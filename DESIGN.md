@@ -4,7 +4,7 @@ description: Flat marbles in the taskbar's own colour, in the empty gap of the s
 colors:
   ink: "rgba(255,255,255,0.95)"
   ink-secondary: "rgba(235,235,245,0.74)"
-  ink-tertiary: "rgba(235,235,245,0.46)"
+  ink-tertiary: "rgba(235,235,245,0.64)"
   fill-quiet: "rgba(0,0,0,0.35)"
   fill-raised: "rgba(255,255,255,0.15)"
   ring-track: "rgba(255,255,255,0.20)"
@@ -18,7 +18,8 @@ colors:
   tint-done: "#30D158"
   tint-block: "#D12A36"
   ink-on-light: "rgba(15,20,28,0.92)"
-  ink-on-light-secondary: "rgba(15,20,28,0.62)"
+  ink-on-light-secondary: "rgba(15,20,28,0.70)"
+  ink-on-light-tertiary: "rgba(15,20,28,0.62)"
   ink-on-red-secondary: "rgba(255,255,255,0.88)"
   waiting-amber: "#FFD45C"
   limit-red: "#FF6961"

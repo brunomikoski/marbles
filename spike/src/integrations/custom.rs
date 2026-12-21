@@ -11,7 +11,8 @@ use crate::inbox::Reply;
 use crate::settings::{Choice, Field, Kind as FieldKind};
 use crate::status::{
     Action, BarList, BarRow, Callout, CalloutState, Cell, CheckItem, CheckState, Checklist, Glyph, Hero, Integration, Item, Meter, Note,
-    Notice, Pager, Part, PhaseBadge, Phases, Section, SeriesStyle, Slot, Status, Strip, Tile, Tone, LINGER, MAX_SEGMENTS, TEXT_LIMIT,
+    Notice, Pager, Part, PhaseBadge, Phases, Row, RowKind, Section, SeriesStyle, Slot, Status, Strip, Tile, Tone, LINGER, MAX_SEGMENTS,
+    TEXT_LIMIT,
 };
 use crate::zone;
 
@@ -461,7 +462,11 @@ impl Custom {
             source: "",
             name: entry.name.clone(),
             activity: entry.activity.clone(),
-            row: Default::default(),
+            row: if entry.action == Action::None && entry.ended.is_none() {
+                Row { kind: RowKind::ReadOnly, ..Row::default() }
+            } else {
+                Row::default()
+            },
             ask: None,
         }
     }
@@ -546,6 +551,15 @@ impl Integration for Custom {
         shown.push(Section::Tiles(body.tiles.iter().map(|(tile, _)| tile.clone()).collect()));
         shown.push(Section::Meters(body.meters.clone()));
         let mut notes: Vec<Note> = body.notes.iter().map(|(note, _)| note.clone()).collect();
+        if notes.is_empty() && shown.iter().all(Section::is_empty) {
+            if let Some(status) = &self.resting {
+                notes = status_notes(status);
+                if notes.is_empty() {
+                    let text = if self.summary.is_empty() { "No details yet".into() } else { self.summary.clone() };
+                    notes.push(Note { key: String::new(), text, heading: false });
+                }
+            }
+        }
         notes.extend(self.written.iter().filter(|_| self.old(now)).map(stale));
         notes.extend(self.hint.iter().map(|text| Note { key: String::new(), text: text.clone(), heading: false }));
         shown.push(Section::Notes(notes));
@@ -732,6 +746,24 @@ fn next(entry: &Entry, now: Instant) -> Option<Duration> {
         return Some(lit - now);
     }
     (at + KEEP).checked_duration_since(now).filter(|wait| !wait.is_zero())
+}
+
+fn status_notes(status: &Status) -> Vec<Note> {
+    status
+        .parts
+        .split(|part| *part == Part::Divider)
+        .filter_map(|parts| {
+            let values: Vec<_> = parts
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Title(t) | Part::Detail(t) => Some(t.clone()),
+                    Part::Usage(_) | Part::Progress(_) => crate::status::progress_label(parts, ""),
+                    _ => None,
+                })
+                .collect();
+            (!values.is_empty()).then(|| Note { key: String::new(), text: values.join(" · "), heading: false })
+        })
+        .collect()
 }
 
 fn stale(written: &Written) -> Note {
@@ -1302,7 +1334,8 @@ fn slot(index: usize, value: &Value) -> Result<(Slot, Action), String> {
         return Err(format!("{place}: an all_day line takes no start or end"));
     }
     let action = action(map, &place)?;
-    Ok((Slot { key, when, name, note, hot, all_day, span, ..Slot::default() }, action))
+    let clickable = action != Action::None;
+    Ok((Slot { key, when, name, note, hot, all_day, span, clickable, ..Slot::default() }, action))
 }
 
 fn span(map: &Map<String, Value>, place: &str) -> Result<Option<(i64, i64)>, String> {
@@ -2012,6 +2045,10 @@ mod tests {
         assert!(island.items(now).is_empty());
         assert!(!island.gone(now));
         assert_eq!(island.idle(now).parts[1], Part::Title("R$ 4.210".into()));
+        let sections = island.sections(now);
+        let [Section::Notes(lines)] = &sections[..] else { panic!("a widget without a card should show its value") };
+        assert_eq!(lines[0].text, "R$ 4.210");
+        assert!(lines[0].key.is_empty());
     }
 
     #[test]
@@ -2411,11 +2448,13 @@ mod tests {
                 name: "Standup".into(),
                 note: "in 2m".into(),
                 hot: true,
+                clickable: true,
                 ..Slot::default()
             }
         );
         assert_eq!(slots[1].note, "Room 4");
         assert!(!slots[1].hot);
+        assert!(!slots[1].clickable);
         let notice = island.notice(now).unwrap();
         assert_eq!((notice.chip.as_str(), notice.text.as_str()), ("in 2 min", "Meet · 4 people"));
         assert_eq!(island.idle(now).tone, Tone::Calm);

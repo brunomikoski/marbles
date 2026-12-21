@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -306,6 +307,147 @@ fn page_sessions(content: &mut Content, requested: usize, merged: bool) -> Optio
     Some(page)
 }
 
+const TILE_LIMIT: usize = 9;
+const PRICE_LIMIT: usize = 5;
+const GROUP_ROWS: usize = 12;
+
+fn room_for(section: &Section) -> usize {
+    match section {
+        Section::Weather(_) => 11,
+        Section::Player(_) => 6,
+        Section::Hero(_) => 2,
+        Section::Tiles(tiles) => tiles.len().div_ceil(3) * 2,
+        Section::Agenda(slots) => slots.len(),
+        Section::Rows(items) => items.len().min(ROWS_EACH),
+        Section::Checklist(list) => list.items.len(),
+        Section::Bars(bars) => bars.rows.len(),
+        Section::Meters(meters) => meters.len(),
+        Section::Switches(switches) => switches.len(),
+        Section::Notes(notes) => notes.len(),
+        Section::Sample(sample) => sample.sections.iter().map(room_for).sum::<usize>() + 2,
+        Section::Phases(_) | Section::Callout(_) | Section::Strip(_) => 3,
+    }
+}
+
+fn needs_detail(section: &Section) -> bool {
+    match section {
+        Section::Rows(items) => !sessions(items) && items.len() > ROWS_EACH,
+        Section::Agenda(slots) => slots.iter().filter(|slot| !slot.all_day).count() > ROWS_EACH,
+        Section::Checklist(list) => list.items.len() > ROWS_EACH,
+        Section::Bars(bars) => bars.rows.len() > ROWS_EACH,
+        _ => false,
+    }
+}
+
+fn list_size(sections: &[Section]) -> (&'static str, usize) {
+    let mut largest = ("Page", 1);
+    let mut charts: usize = 0;
+    for section in sections {
+        let (label, pages) = match section {
+            Section::Tiles(tiles) => ("Cities", tiles.len().div_ceil(TILE_LIMIT)),
+            Section::Agenda(slots) => ("Events", slots.len().div_ceil(crate::card::ROWS)),
+            Section::Rows(items) if !sessions(items) => ("Items", items.len().div_ceil(crate::card::ROWS)),
+            Section::Hero(_) => {
+                charts += 1;
+                ("Prices", charts.div_ceil(PRICE_LIMIT))
+            }
+            _ => continue,
+        };
+        if pages > largest.1 {
+            largest = (label, pages);
+        }
+    }
+    largest
+}
+
+fn page_range(total: usize, page: usize, pages: usize) -> Range<usize> {
+    let base = total / pages;
+    let extra = total % pages;
+    let start = page * base + page.min(extra);
+    start..start + base + usize::from(page < extra)
+}
+
+fn slice_page<T>(items: &mut Vec<T>, page: usize, pages: usize) {
+    let range = page_range(items.len(), page, pages);
+    items.truncate(range.end);
+    items.drain(..range.start);
+}
+
+fn keep_page(sections: &mut Vec<Section>, page: usize, pages: usize) {
+    if pages == 1 {
+        return;
+    }
+    let charts = sections.iter().filter(|s| matches!(s, Section::Hero(_))).count();
+    let range = page_range(charts, page, pages);
+    let mut chart = 0;
+    sections.retain_mut(|section| {
+        match section {
+            Section::Hero(_) if charts > PRICE_LIMIT => {
+                let keep = range.contains(&chart);
+                chart += 1;
+                return keep;
+            }
+            Section::Tiles(tiles) if tiles.len() > TILE_LIMIT => slice_page(tiles, page, pages),
+            Section::Agenda(slots) if slots.len() > crate::card::ROWS => slice_page(slots, page, pages),
+            Section::Rows(items) if items.len() > crate::card::ROWS && !sessions(items) => slice_page(items, page, pages),
+            _ => return true,
+        }
+        !section.is_empty()
+    });
+}
+
+fn list_pager(title: String, page: usize, pages: usize) -> Pager {
+    Pager { title, detail: format!("{} of {pages}", page + 1), back: page > 0, forward: page + 1 < pages, away: page > 0, tabs: false }
+}
+
+pub(crate) fn member_start(content: &Content, source: usize) -> usize {
+    let mut pages = usize::from(content.overview_end.is_some());
+    for (index, span) in &content.members {
+        if *index == source {
+            return pages;
+        }
+        pages += list_size(&content.sections[span.clone()]).1;
+    }
+    0
+}
+
+fn page_list(content: &mut Content, requested: usize, header: impl Fn(usize, &[Section]) -> (String, Vec<Part>)) -> usize {
+    if content.asked.is_some() || content.noted.is_some() {
+        return 0;
+    }
+    let members = std::mem::take(&mut content.members);
+    let Some((_, last)) = members.last() else {
+        return 0;
+    };
+    let overview = content.overview_end.is_some();
+    let mut pages = usize::from(overview);
+    let mut selected = None;
+    for (index, span) in &members {
+        let (label, count) = list_size(&content.sections[span.clone()]);
+        if requested >= pages {
+            selected = Some((*index, span.clone(), label, requested - pages, count));
+        }
+        pages += count;
+    }
+    let Some((index, span, label, offset, count)) = selected else {
+        content.list = Some(list_pager("Overview".into(), 0, pages));
+        return 0;
+    };
+    let page = requested.min(pages - 1);
+    content.seen_on_open.retain(|(source, _)| *source == index);
+    content.sections.drain(span.end..content.overview_end.unwrap_or(last.end));
+    content.sections.drain(..span.start);
+    keep_page(&mut content.sections, offset.min(count - 1), count);
+    let (name, tail) = header(index, &content.sections);
+    content.tail = tail;
+    let grouped = members.len() > 1 || overview || content.page_owner.is_some();
+    if grouped {
+        content.page_owner = Some(index);
+    }
+    content.list = Some(list_pager(if grouped { name } else { label.into() }, page, pages));
+    page
+}
+
 pub fn question<'a>(sections: &'a [Section], alert: bool, heeded: &HashSet<String>) -> Option<(&'a Item, &'a Ask, usize)> {
     let asks: Vec<(&Item, &Ask)> = sections
         .iter()
@@ -597,6 +739,18 @@ impl App {
         }
     }
 
+    pub(crate) fn list_view(&self, content: &mut Content) -> usize {
+        let now = Instant::now();
+        let page = page_list(content, self.list_page, |index, sections| {
+            let source = &self.sources[index];
+            (source.title().to_owned(), source.list_header(now, sections))
+        });
+        if let Some(index) = content.page_owner {
+            content.pager = self.sources[index].pager(now);
+        }
+        page
+    }
+
     pub(crate) fn session_view(&self, content: &mut Content) -> Option<usize> {
         page_sessions(content, self.session_page, self.lanes.get(self.focus).is_some_and(|lane| lane.ids.len() > 1))
     }
@@ -606,27 +760,68 @@ impl App {
         let Some(&first) = members.first() else {
             return Content::empty();
         };
-        let merged = members.len() > 1;
-        let collect = |&index: &usize| {
+        let mut content = Content::empty();
+        let mut prepare = |index: usize, group: Vec<Section>, compact: bool| {
             let source = &self.sources[index];
-            source
-                .sections(now)
-                .into_iter()
-                .map(|section| tidy(section, source.id(), &self.asking, merged))
-                .filter(|section| !merged || !section.is_empty())
-                .collect::<Vec<_>>()
+            let group: Vec<_> = group.into_iter().map(|section| tidy(section, source.id(), &self.asking, compact)).collect();
+            if source.rests()
+                && matches!(&group[..], [Section::Notes(notes)] if !notes.is_empty() && notes.iter().all(|n| n.key.is_empty()))
+            {
+                content.seen_on_open.push((index, format!("{}|", source.id())));
+            }
+            group
         };
-        let mut sections = if merged {
-            let mut groups: Vec<_> = members.iter().map(collect).collect();
-            groups.sort_by_key(|group| decision_order(group, &self.asking));
-            groups.into_iter().flatten().collect()
+        if members.len() == 1 {
+            let source = &self.sources[first];
+            content.head = self.glyph(first, now);
+            content.head.push(Part::Title(source.title().to_string()));
+            content.tail = source.header(now);
+            content.sections = prepare(first, source.sections(now), false);
+            if list_size(&content.sections).1 > 1 {
+                content.members.push((first, 0..content.sections.len()));
+            }
+            content.pager = source.pager(now);
         } else {
-            collect(&first)
-        };
-        if let Some(game) = self.game_name().filter(|_| !self.lit(lane)) {
-            sections.push(crate::rest::economy_note(game));
+            let titles: Vec<_> = members.iter().map(|&index| self.sources[index].title()).collect();
+            content.head.push(Part::Title(titles.join(" · ")));
+            let groups: Vec<_> = members
+                .iter()
+                .filter_map(|&index| {
+                    let mut group = self.sources[index].sections(now);
+                    group.retain(|section| !section.is_empty());
+                    (!group.is_empty()).then_some((index, group))
+                })
+                .collect();
+            let split = (groups.len() > 1 && groups.iter().flat_map(|(_, g)| g).map(room_for).sum::<usize>() > GROUP_ROWS)
+                || groups.iter().any(|(_, group)| list_size(group).1 > 1);
+            let overview = groups.len() > 1 && !split;
+            if let [(index, _)] = groups.as_slice() {
+                content.page_owner = Some(*index);
+                content.tail = self.sources[*index].header(now);
+            }
+            let mut groups: Vec<_> = groups
+                .into_iter()
+                .map(|(index, group)| {
+                    let detail = split || (overview && (group.iter().any(needs_detail) || self.sources[index].pager(now).is_some()));
+                    (index, prepare(index, group, overview && self.list_page == 0), detail)
+                })
+                .collect();
+            groups.sort_by_key(|(_, group, _)| decision_order(group, &self.asking));
+            for (index, group, detail) in groups {
+                let start = content.sections.len();
+                content.sections.extend(group);
+                if detail {
+                    content.members.push((index, start..content.sections.len()));
+                }
+            }
+            if overview && !content.members.is_empty() {
+                content.overview_end = Some(content.sections.len());
+            }
         }
-        let asked = question(&sections, alert, &self.heeded).map(|(item, ask, of)| Asked {
+        if let Some(game) = self.game_name().filter(|_| !self.lit(lane)) {
+            content.sections.push(crate::rest::economy_note(game));
+        }
+        content.asked = question(&content.sections, alert, &self.heeded).map(|(item, ask, of)| Asked {
             key: item.key.clone(),
             follow_up: item.row.detail.clone().filter(|_| item.row.dismissible),
             head: heading(item),
@@ -634,44 +829,14 @@ impl App {
             since: self.since.get(&item.key).copied().unwrap_or(now),
             of,
         });
-        let gear = !self.gear_for(lane).is_empty();
-        let floor = self.lanes.get(lane).and_then(|lane| lane.seat).map_or(0.0, |seat| seat.length);
-        let mut noted = None;
         if alert {
-            noted = members.iter().find_map(|&index| self.noted(index, now));
+            content.noted = members.iter().find_map(|&index| self.noted(index, now));
         }
-        let steady = members.iter().any(|&index| self.sources[index].steady());
-        if merged {
-            let titles: Vec<&str> = members.iter().map(|&index| self.sources[index].title()).collect();
-            let head = vec![Part::Title(titles.join(" \u{00b7} "))];
-            return Content {
-                head,
-                logos: self.logos(&members, now),
-                tail: Vec::new(),
-                sections,
-                gear,
-                asked,
-                pager: None,
-                noted,
-                floor,
-                steady,
-            };
-        }
-        let source = &self.sources[first];
-        let mut head = self.glyph(first, now);
-        head.push(Part::Title(source.title().to_string()));
-        Content {
-            head,
-            logos: self.logos(&members, now),
-            tail: source.header(now),
-            sections,
-            gear,
-            asked,
-            pager: source.pager(now),
-            noted,
-            floor,
-            steady,
-        }
+        content.logos = self.logos(&members, now);
+        content.gear = !self.gear_for(lane).is_empty();
+        content.floor = self.lanes.get(lane).and_then(|lane| lane.seat).map_or(0.0, |seat| seat.length);
+        content.steady = members.iter().any(|&index| self.sources[index].steady());
+        content
     }
 
     fn logos(&self, members: &[usize], now: Instant) -> Vec<Arc<Icon>> {
@@ -858,6 +1023,54 @@ mod tests {
         item.name = "Fix the hover".into();
         assert_eq!(heading(&item)[1], Part::Title("Fix the hover".into()));
         assert!(matches!(heading(&item)[0], Part::Glyph(..)));
+    }
+
+    #[test]
+    fn list_pages_show_every_row_and_event_once_and_keep_other_members_unseen() {
+        let header = |index: usize, _: &[Section]| (index.to_string(), vec![]);
+        for total in 1..=32 {
+            let keys: Vec<_> = (0..total).map(|n| n.to_string()).collect();
+            let items = Section::Rows(keys.iter().map(|key| row(key, Tone::Calm)).collect());
+            let agenda = Section::Agenda(keys.iter().map(|key| crate::status::Slot { key: key.clone(), ..Default::default() }).collect());
+            let notes = Section::Notes(vec![crate::status::Note { key: String::new(), heading: false, text: "Digest".into() }]);
+            let full = Content {
+                sections: vec![items, agenda, notes],
+                members: vec![(0, 0..1), (1, 1..2), (2, 2..3)],
+                seen_on_open: vec![(2, "digest|".into())],
+                ..Content::empty()
+            };
+            let pages = keys.len().div_ceil(crate::card::ROWS);
+            let mut rows = Vec::new();
+            let mut slots = Vec::new();
+            let mut previous = usize::MAX;
+            for page in 0..pages * 2 {
+                let mut card = full.clone();
+                assert_eq!(page_list(&mut card, page, header), page);
+                assert!(card.list.as_ref().unwrap().forward);
+                assert!(card.seen_on_open.is_empty());
+                let len = match &card.sections[..] {
+                    [Section::Rows(items)] if page < pages => {
+                        rows.extend(items.iter().map(|item| item.key.clone()));
+                        items.len()
+                    }
+                    [Section::Agenda(events)] if page >= pages => {
+                        slots.extend(events.iter().map(|slot| slot.key.clone()));
+                        events.len()
+                    }
+                    _ => panic!("a page belongs to one member"),
+                };
+                assert!((1..=crate::card::ROWS).contains(&len));
+                assert!(page == pages || len <= previous, "the largest page comes first");
+                previous = len;
+            }
+            assert_eq!(rows, keys);
+            assert_eq!(slots, keys);
+            let mut last = full.clone();
+            assert_eq!(page_list(&mut last, usize::MAX, header), pages * 2);
+            assert!(!last.list.unwrap().forward);
+            assert_eq!(last.seen_on_open, full.seen_on_open);
+            assert!(matches!(&last.sections[..], [Section::Notes(_)]));
+        }
     }
 
     #[test]

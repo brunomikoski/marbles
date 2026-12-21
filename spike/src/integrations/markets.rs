@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -69,7 +69,7 @@ const MONEY: [(&str, &str); 3] = [("usd", "US dollars"), ("eur", "Euros"), ("brl
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Quote {
     value: f64,
-    change: f64,
+    change: Option<f64>,
     currency: &'static str,
 }
 
@@ -79,12 +79,21 @@ pub struct Markets {
     quotes: HashMap<&'static str, Quote>,
     history: HashMap<&'static str, Vec<(i64, f64)>>,
     back: i64,
-    failed: bool,
+    stale: HashSet<&'static str>,
+    missing_history: HashSet<&'static str>,
 }
 
 impl Markets {
     pub fn new() -> Self {
-        Self { watch: DEFAULT.to_vec(), money: "usd", quotes: HashMap::new(), history: HashMap::new(), back: 0, failed: false }
+        Self {
+            watch: DEFAULT.to_vec(),
+            money: "usd",
+            quotes: HashMap::new(),
+            history: HashMap::new(),
+            back: 0,
+            stale: HashSet::new(),
+            missing_history: HashSet::new(),
+        }
     }
 
     fn history_url(&self, asset: &Asset) -> String {
@@ -124,18 +133,30 @@ impl Markets {
         }
         let days = closes.get(1..).unwrap_or_default();
         let shown = days.last().copied().flatten();
+        let stale = self.back == 0 && self.stale.contains(asset.id);
+        let missing_history = self.missing_history.contains(asset.id);
         let value = match shown {
             Some(value) => money(value, self.symbol(asset)),
-            None => "\u{2026}".to_string(),
+            None if stale || (self.back > 0 && (missing_history || self.history.contains_key(asset.id))) => "—".into(),
+            None => "…".into(),
         };
-        let change = match (closes.first().copied().flatten(), shown) {
-            (Some(base), Some(last)) if base != 0.0 => Some((last - base) / base * 100.0),
-            _ => quote.map(|quote| quote.change),
-        };
-        let badge = match change {
-            Some(change) => movement(change),
-            None if self.failed => "offline".to_string(),
-            None => String::new(),
+        let badge = match (closes.first().copied().flatten(), shown) {
+            (_, None) if stale => "Price unavailable".into(),
+            (_, None) if self.back > 0 && (missing_history || self.history.contains_key(asset.id)) => "No history".into(),
+            (_, _) if stale => "Last known".into(),
+            (_, _) if missing_history && self.history.contains_key(asset.id) => "Chart out of date".into(),
+            (Some(base), Some(last)) if base > 0.0 => movement((last - base) / base * 100.0),
+            _ => match quote.and_then(|q| q.change) {
+                Some(change) => {
+                    let period = match asset.source {
+                        Source::Coin(_) => "24h",
+                        Source::Pair(..) => "Day",
+                    };
+                    format!("{period} {}", movement(change))
+                }
+                None if missing_history => "No history".into(),
+                None => String::new(),
+            },
         };
         Hero {
             key: asset.id.into(),
@@ -181,33 +202,21 @@ impl Markets {
         Some(format!("{PAIRS_URL}{}", pairs.join(",")))
     }
 
-    fn read_coins(&mut self, body: &Value) {
-        let money = self.money;
-        for asset in &ASSETS {
-            let Source::Coin(id) = asset.source else {
-                continue;
-            };
-            let entry = &body[id];
-            let Some(value) = entry[money].as_f64() else {
-                continue;
-            };
-            let change = entry[format!("{money}_24h_change")].as_f64().unwrap_or(0.0);
-            self.quotes.insert(asset.id, Quote { value, change, currency: currency(money) });
+    fn read_quote(&self, asset: &Asset, body: &Value) -> Option<Quote> {
+        let (value, change) = match asset.source {
+            Source::Coin(id) => {
+                let entry = &body[id];
+                (entry[self.money].as_f64()?, entry[format!("{}_24h_change", self.money)].as_f64())
+            }
+            Source::Pair(from, to) => {
+                let entry = &body[format!("{from}{to}")];
+                (number(&entry["bid"])?, number(&entry["pctChange"]))
+            }
+        };
+        if value <= 0.0 {
+            return None;
         }
-    }
-
-    fn read_pairs(&mut self, body: &Value) {
-        for asset in &ASSETS {
-            let Source::Pair(from, to) = asset.source else {
-                continue;
-            };
-            let entry = &body[format!("{from}{to}")];
-            let Some(value) = number(&entry["bid"]) else {
-                continue;
-            };
-            let change = number(&entry["pctChange"]).unwrap_or(0.0);
-            self.quotes.insert(asset.id, Quote { value, change, currency: currency(&to.to_ascii_lowercase()) });
-        }
+        Some(Quote { value, change, currency: self.symbol(asset) })
     }
 
     fn price(&self, asset: &Asset) -> Option<String> {
@@ -217,21 +226,27 @@ impl Markets {
 
     fn page_status(&self, assets: &[&'static Asset]) -> Status {
         let mut parts = vec![Part::Glyph(Glyph::Chart, INK)];
+        let mut old = Vec::new();
         for asset in assets {
             if parts.len() > 1 {
                 parts.push(Part::Divider);
             }
             parts.push(Part::Detail(asset.short.into()));
             let price = match (self.price(asset), self.quotes.get(asset.id)) {
-                (Some(price), Some(quote)) => format!("{price} {}", arrow(quote.change)).trim_end().to_string(),
+                (Some(price), _) if self.stale.contains(asset.id) => price,
+                (Some(price), Some(quote)) => format!("{price} {}", quote.change.map_or("", arrow)).trim_end().to_string(),
+                _ if self.stale.contains(asset.id) => "offline".into(),
                 _ => "\u{2026}".to_string(),
             };
             parts.push(Part::Title(price));
+            old.push(self.stale.contains(asset.id));
         }
         if parts.len() == 1 {
             parts.push(Part::Title("Pick what to watch".into()));
         }
-        Status::new(Tone::Calm, parts)
+        let mut status = Status::new(Tone::Calm, parts);
+        status.old = old;
+        status
     }
 }
 
@@ -245,6 +260,10 @@ fn history(source: Source, body: &str) -> Option<Vec<(i64, f64)>> {
             value.as_array()?.iter().filter_map(|day| Some((number(&day["timestamp"])? as i64, number(&day["bid"])?))).collect()
         }
     };
+    points.retain(|(at, price)| *at > 0 && *price > 0.0 && price.is_finite());
+    if points.is_empty() {
+        return None;
+    }
     points.sort_by_key(|(at, _)| *at);
     Some(points)
 }
@@ -291,7 +310,7 @@ fn span(first: i64, last: i64, today: i64) -> String {
 fn number(value: &Value) -> Option<f64> {
     match value {
         Value::Number(n) => n.as_f64(),
-        Value::String(text) => text.parse().ok(),
+        Value::String(text) => text.parse::<f64>().ok().filter(|n| n.is_finite()),
         _ => None,
     }
 }
@@ -385,22 +404,24 @@ impl Integration for Markets {
     }
 
     fn items(&self, _: Instant) -> Vec<Item> {
+        if self.watch.is_empty() {
+            return vec![Item::row("watch", "Choose what to watch", "Edit list", Some("Add a coin or currency pair.".into()))];
+        }
         self.watched()
             .map(|asset| {
                 let detail = match self.quotes.get(asset.id) {
-                    Some(quote) => format!("{} {}", money(quote.value, quote.currency), movement(quote.change)),
+                    Some(quote) => {
+                        let change = if self.stale.contains(asset.id) {
+                            "last known".into()
+                        } else {
+                            quote.change.map_or_else(String::new, movement)
+                        };
+                        format!("{} {change}", money(quote.value, quote.currency)).trim_end().to_string()
+                    }
+                    None if self.stale.contains(asset.id) => "offline".into(),
                     None => "loading".to_string(),
                 };
-                Item {
-                    key: asset.id.into(),
-                    status: Status::new(Tone::Calm, vec![Part::Title(asset.name.into()), Part::Detail(detail)]),
-                    busy: false,
-                    source: "",
-                    name: asset.name.into(),
-                    activity: None,
-                    row: Default::default(),
-                    ask: None,
-                }
+                Item::row(asset.id, asset.name, &detail, None)
             })
             .collect()
     }
@@ -436,7 +457,7 @@ impl Integration for Markets {
     }
 
     fn idle(&self, _: Instant) -> Status {
-        if self.failed && self.quotes.is_empty() {
+        if !self.watch.is_empty() && self.stale.len() == self.watch.len() && self.quotes.is_empty() {
             return Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Chart, INK), Part::Detail("prices offline".into())]);
         }
         let first: Vec<&'static Asset> = self.watched().take(ON_ISLAND).collect();
@@ -444,7 +465,7 @@ impl Integration for Markets {
     }
 
     fn pages(&self, now: Instant) -> Vec<Status> {
-        if self.failed && self.quotes.is_empty() {
+        if !self.watch.is_empty() && self.stale.len() == self.watch.len() && self.quotes.is_empty() {
             return vec![self.idle(now)];
         }
         let all: Vec<&'static Asset> = self.watched().collect();
@@ -456,12 +477,28 @@ impl Integration for Markets {
 
     fn header(&self, _: Instant) -> Vec<Part> {
         if self.watched().any(|asset| matches!(asset.source, Source::Coin(_))) {
-            return vec![Part::Detail(self.money.to_ascii_uppercase())];
+            return vec![Part::Detail(format!("Crypto in {}", self.money.to_ascii_uppercase()))];
         }
         Vec::new()
     }
 
+    fn list_header(&self, now: Instant, sections: &[Section]) -> Vec<Part> {
+        let coin = sections.iter().any(|s| {
+            let Section::Hero(hero) = s else { return false };
+            let id = hero.key.rsplit('|').next().unwrap_or_default();
+            ASSETS.iter().any(|a| a.id == id && matches!(a.source, Source::Coin(_)))
+        });
+        if coin {
+            self.header(now)
+        } else {
+            Vec::new()
+        }
+    }
+
     fn open(&mut self, key: &str, _: Instant) -> Action {
+        if key == "watch" {
+            return Action::Picker("watch");
+        }
         let Some(asset) = ASSETS.iter().find(|asset| asset.id == key) else {
             return Action::None;
         };
@@ -481,7 +518,7 @@ impl Integration for Markets {
 
     fn fields(&self) -> Vec<Field> {
         let mut out = vec![Field::new("watch", "Coins & currencies", Kind::Pick { choices: choices(), many: true })
-            .with_description("The marble shows two at a time")];
+            .with_description("The taskbar cycles through two prices at a time.")];
         if !self.watched().any(|asset| matches!(asset.source, Source::Coin(_))) {
             return out;
         }
@@ -496,13 +533,22 @@ impl Integration for Markets {
 
     fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
         match key {
-            "watch" => self.watch = settings::many(&ids(), value)?,
+            "watch" => {
+                self.watch = settings::many(&ids(), value)?;
+                self.quotes.retain(|id, _| self.watch.contains(id));
+                self.history.retain(|id, _| self.watch.contains(id));
+                self.stale.retain(|id| self.watch.contains(id));
+                self.missing_history.retain(|id| self.watch.contains(id));
+                self.back = 0;
+            }
             "money" => {
                 let money = settings::one(&MONEY.map(|(value, _)| value), value)?;
                 if money != self.money {
                     let pair = |id: &&str| ASSETS.iter().any(|a| a.id == *id && matches!(a.source, Source::Pair(..)));
                     self.quotes.retain(|id, _| pair(id));
                     self.history.retain(|id, _| pair(id));
+                    self.stale.retain(pair);
+                    self.missing_history.retain(pair);
                 }
                 self.money = money;
             }
@@ -522,23 +568,26 @@ impl Integration for Markets {
         if let Some(asset) = found {
             if let Some(points) = body.and_then(|body| history(asset.source, body)) {
                 self.history.insert(asset.id, points);
+                self.missing_history.remove(asset.id);
+            } else {
+                self.missing_history.insert(asset.id);
             }
             return;
         }
-        let Some(body) = body else {
-            self.failed = true;
-            return;
-        };
-        let Ok(value) = serde_json::from_str::<Value>(body) else {
-            self.failed = true;
-            return;
-        };
-        self.failed = false;
-        if url.starts_with(COINS_URL) {
-            self.read_coins(&value);
+        let coins = self.coins_url().as_deref() == Some(url);
+        if !coins && self.pairs_url().as_deref() != Some(url) {
             return;
         }
-        self.read_pairs(&value);
+        let data = body.and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+        let watched: Vec<_> = self.watched().filter(|a| matches!(a.source, Source::Coin(_)) == coins).collect();
+        for asset in watched {
+            if let Some(quote) = data.as_ref().and_then(|value| self.read_quote(asset, value)) {
+                self.quotes.insert(asset.id, quote);
+                self.stale.remove(asset.id);
+            } else {
+                self.stale.insert(asset.id);
+            }
+        }
     }
 }
 
@@ -614,12 +663,17 @@ mod tests {
         let past = markets.hero(&ASSETS[0], &ends);
         assert_eq!((past.value.as_str(), past.badge.as_str()), ("$120.00", "\u{25b2} 20.0%"));
         assert_eq!(past.series.len(), 2);
-        let coins = format!("{COINS_URL}?ids=bitcoin");
+        let coins = markets.coins_url().unwrap();
         markets.fetched(&coins, Some(r#"{"bitcoin":{"usd":90.0,"usd_24h_change":-1.0}}"#), Instant::now());
         let live = markets.hero(&ASSETS[0], &ends);
         assert_eq!((live.value.as_str(), live.badge.as_str()), ("$90.00", "\u{25bc} 10.0%"));
         markets.turn(-1, Instant::now());
         assert_eq!(markets.hero(&ASSETS[0], &ends).value, "$120.00");
+        markets.fetched(&url, Some(r#"{"prices":[]}"#), Instant::now());
+        let retained = markets.hero(&ASSETS[0], &ends);
+        assert_eq!(retained.value, past.value);
+        assert_eq!(retained.series, past.series);
+        assert_ne!(retained.badge, past.badge);
     }
 
     #[test]
@@ -646,14 +700,39 @@ mod tests {
     }
 
     #[test]
-    fn replies_fill_the_quotes() {
+    fn price_sources_age_and_recover_independently_and_ignore_old_currencies() {
         let mut markets = Markets::new();
-        let coins = format!("{COINS_URL}?ids=bitcoin");
+        let coins = markets.coins_url().unwrap();
         markets.fetched(&coins, Some(r#"{"bitcoin":{"usd":96120.7,"usd_24h_change":-1.23}}"#), Instant::now());
-        markets.fetched(PAIRS_URL, Some(r#"{"EURBRL":{"bid":"6.1234","pctChange":"0.25"}}"#), Instant::now());
+        markets.fetched(&markets.pairs_url().unwrap(), Some(r#"{"EURBRL":{"bid":"6.1234","pctChange":"0.25"}}"#), Instant::now());
         let status = markets.idle(Instant::now()).conform();
         let texts: Vec<&Part> = status.parts.iter().filter(|p| matches!(p, Part::Title(_))).collect();
         assert_eq!(texts, [&Part::Title("$96,121 \u{25bc}".into()), &Part::Title("R$ 6,12 \u{25b2}".into())]);
+        let at = Instant::now();
+        let ends = [100, 200, 300];
+        let pairs = markets.pairs_url().unwrap();
+        let btc = &ASSETS[0];
+        assert!(markets.hero(btc, &ends).badge.starts_with("24h"));
+        markets.fetched(&coins, None, at);
+        markets.fetched(&pairs, Some(r#"{"EURBRL":{"bid":"6.2"}}"#), at);
+        let mixed = markets.idle(at).conform();
+        assert!(mixed.is_old(0));
+        assert!(!mixed.is_old(1));
+        assert_eq!(markets.hero(btc, &ends).value, "$96,121");
+        assert_eq!(markets.hero(btc, &ends).badge, "Last known");
+        markets.fetched(&pairs, Some(r#"{"EURBRL":{"bid":"NaN"}}"#), at);
+        assert!(markets.idle(at).is_old(1));
+        markets.fetched(&coins, Some(r#"{"bitcoin":{"usd":101.0}}"#), at);
+        assert!(!markets.idle(at).is_old(0));
+        assert!(markets.idle(at).is_old(1));
+        assert!(markets.hero(btc, &ends).badge.is_empty(), "no reported change is different from a flat price");
+        markets.set("money", &json!("eur")).unwrap();
+        markets.fetched(&coins, Some(r#"{"bitcoin":{"usd":102.0,"eur":93.0}}"#), at);
+        assert!(markets.price(btc).is_none());
+        assert!(markets.idle(at).is_old(1));
+        markets.set("watch", &json!([])).unwrap();
+        assert!(markets.fetches().is_empty());
+        assert_eq!(markets.open(&markets.items(at)[0].key, at), Action::Picker("watch"));
     }
 
     #[test]
@@ -668,9 +747,13 @@ mod tests {
         let mut markets = Markets::new();
         let with_btc: Vec<String> = markets.fields().into_iter().map(|f| f.key).collect();
         assert_eq!(with_btc, ["watch", "money"]);
-        assert_eq!(markets.header(Instant::now()), [Part::Detail("USD".into())]);
+        assert_eq!(markets.header(Instant::now()), [Part::Detail("Crypto in USD".into())]);
         markets.set("money", &json!("brl")).unwrap();
-        assert_eq!(markets.header(Instant::now()), [Part::Detail("BRL".into())]);
+        assert_eq!(markets.header(Instant::now()), [Part::Detail("Crypto in BRL".into())]);
+        let now = Instant::now();
+        let mixed = markets.sections(now);
+        assert_eq!(markets.list_header(now, &mixed[..1]), markets.header(now));
+        assert!(markets.list_header(now, &mixed[1..]).is_empty());
         markets.set("watch", &json!(["eur-brl", "usd-brl"])).unwrap();
         let forex_only: Vec<String> = markets.fields().into_iter().map(|f| f.key).collect();
         assert_eq!(forex_only, ["watch"]);

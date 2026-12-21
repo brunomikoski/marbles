@@ -94,6 +94,22 @@ pub enum Part {
     Divider,
 }
 
+pub fn progress_label(parts: &[Part], name: &str) -> Option<String> {
+    let value = parts.iter().find_map(|part| match part {
+        Part::Progress(n) | Part::Usage(n) => Some(format!("{:.0}%", n * 100.0)),
+        _ => None,
+    })?;
+    let stated = parts.iter().any(|part| {
+        let text = match part {
+            Part::Title(_) if !name.is_empty() => name,
+            Part::Title(text) | Part::Detail(text) => text,
+            _ => return false,
+        };
+        text.split(|ch: char| !ch.is_ascii_digit() && ch != '%').any(|word| word == value)
+    });
+    (!stated).then_some(value)
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Action {
     None,
@@ -101,6 +117,7 @@ pub enum Action {
     Focus(u32),
     Select(u32, String),
     Copy(String, Box<Action>),
+    Picker(&'static str),
     Connect,
     Disconnect(String),
 }
@@ -238,6 +255,7 @@ pub struct Slot {
     pub live: bool,
     pub featured: bool,
     pub joinable: bool,
+    pub clickable: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -398,6 +416,7 @@ pub struct WeatherCard {
     pub location: String,
     pub condition: String,
     pub temp: String,
+    pub unit: char,
     pub feels_like: String,
     pub range: String,
     pub current_c: f32,
@@ -460,8 +479,17 @@ impl Section {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum RowKind {
+    #[default]
+    Status,
+    Action,
+    ReadOnly,
+}
+
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Row {
+    pub kind: RowKind,
     pub owner: Option<String>,
     pub detail: Option<String>,
     pub next_change: Option<Instant>,
@@ -481,6 +509,23 @@ pub struct Item {
 }
 
 impl Item {
+    pub fn row(key: &str, name: &str, detail: &str, how: Option<String>) -> Self {
+        let mut parts = vec![Part::Title(name.to_string())];
+        if !detail.is_empty() {
+            parts.push(Part::Detail(detail.to_string()));
+        }
+        Item {
+            key: key.into(),
+            status: Status::new(Tone::Calm, parts),
+            busy: false,
+            source: "",
+            name: name.into(),
+            activity: how,
+            row: Row { kind: RowKind::Action, ..Row::default() },
+            ask: None,
+        }
+    }
+
     pub fn rank(&self) -> u8 {
         self.status.tone.rank(self.busy)
     }
@@ -649,6 +694,9 @@ pub trait Integration {
     fn header(&self, _: Instant) -> Vec<Part> {
         Vec::new()
     }
+    fn list_header(&self, now: Instant, _: &[Section]) -> Vec<Part> {
+        self.header(now)
+    }
     fn pager(&self, _: Instant) -> Option<Pager> {
         None
     }
@@ -657,6 +705,7 @@ pub trait Integration {
         None
     }
     fn open(&mut self, key: &str, now: Instant) -> Action;
+    fn copy_result(&mut self, _: bool) {}
     fn seen(&mut self, _: &str, _: Instant) {}
     fn dismiss(&mut self, _: &str, _: Instant) -> bool {
         false

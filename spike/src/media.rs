@@ -461,18 +461,17 @@ impl Watcher {
             now["blind"] = json!(true);
         }
         let moved = self.posted.as_ref().is_none_or(|before| song(before) != song(&now));
+        if self.posted.as_ref().is_none_or(|before| !same(before, &now)) {
+            post.send("media", "now", aged(&now, wall_ms()).to_string().into_bytes());
+            self.posted = Some(now);
+        }
         if track || moved {
             let art = self.shown.as_ref().and_then(art).unwrap_or_default();
-            if self.art.as_ref() != Some(&art) {
+            if moved || self.art.as_ref() != Some(&art) {
                 post.send("media", "art", art.clone());
                 self.art = Some(art);
             }
         }
-        if self.posted.as_ref().is_some_and(|before| same(before, &now)) {
-            return;
-        }
-        post.send("media", "now", aged(&now, wall_ms()).to_string().into_bytes());
-        self.posted = Some(now);
     }
 
     fn obey(&mut self, order: Order) {
@@ -557,8 +556,8 @@ fn latest(marks: &[Mark]) -> Option<usize> {
     (0..marks.len()).max_by_key(|&index| marks[index])
 }
 
-fn song(value: &Value) -> [&Value; 3] {
-    [&value["app"], &value["title"], &value["artist"]]
+fn song(value: &Value) -> [&Value; 4] {
+    [&value["app"], &value["title"], &value["artist"], &value["album"]]
 }
 
 fn source(session: &Session) -> String {

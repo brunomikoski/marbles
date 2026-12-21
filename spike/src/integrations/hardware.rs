@@ -160,13 +160,12 @@ impl Hardware {
             push_capped(&mut self.gpu_history, gpu);
         }
         push_capped(&mut self.mem_history, snap.mem_pct);
-        push_capped(&mut self.net_history, (snap.net_down_bps.saturating_add(snap.net_up_bps)) as f32);
+        push_capped(&mut self.net_history, snap.net_down_bps as f32);
         self.current = Some(snap);
     }
 
     fn resolved_metrics(&self, snap: &Snapshot) -> Vec<MetricEntry> {
         let mut out = Vec::new();
-        let single = self.metrics.len() == 1;
         for &id in &self.metrics {
             match id {
                 "cpu" => out.push(MetricEntry {
@@ -174,11 +173,11 @@ impl Hardware {
                     value: format_pct(snap.cpu_pct),
                     usage: Some((snap.cpu_pct / 100.0).clamp(0.0, 1.0)),
                 }),
-                "gpu" => match snap.gpu_pct {
-                    Some(pct) => out.push(MetricEntry { label: "GPU", value: format_pct(pct), usage: Some((pct / 100.0).clamp(0.0, 1.0)) }),
-                    None if single => out.push(MetricEntry { label: "GPU", value: "\u{2014}".into(), usage: None }),
-                    None => {}
-                },
+                "gpu" => {
+                    if let Some(pct) = snap.gpu_pct {
+                        out.push(MetricEntry { label: "GPU", value: format_pct(pct), usage: Some((pct / 100.0).clamp(0.0, 1.0)) });
+                    }
+                }
                 "memory" => out.push(MetricEntry {
                     label: "RAM",
                     value: format_pct(snap.mem_pct),
@@ -188,15 +187,13 @@ impl Hardware {
                     if snap.vram_total > 0 {
                         let frac = (snap.vram_used as f64 / snap.vram_total as f64).clamp(0.0, 1.0) as f32;
                         out.push(MetricEntry { label: "VRAM", value: format_pct(frac * 100.0), usage: Some(frac) });
-                    } else if single {
-                        out.push(MetricEntry { label: "VRAM", value: "\u{2014}".into(), usage: None });
                     }
                 }
-                "temp" => match snap.gpu_temp_c {
-                    Some(c) => out.push(MetricEntry { label: "GPU", value: format_temp(c, self.temp_unit), usage: None }),
-                    None if single => out.push(MetricEntry { label: "GPU", value: "\u{2014}".into(), usage: None }),
-                    None => {}
-                },
+                "temp" => {
+                    if let Some(c) = snap.gpu_temp_c {
+                        out.push(MetricEntry { label: "GPU", value: format_temp(c, self.temp_unit), usage: None });
+                    }
+                }
                 "net" => {
                     let peak = snap.net_down_bps.max(snap.net_up_bps);
                     let arrow = if snap.net_up_bps > snap.net_down_bps { "\u{2191}" } else { "\u{2193}" };
@@ -206,19 +203,17 @@ impl Hardware {
                     if let Some(disk) = snap.disks.first().filter(|d| d.total > 0) {
                         let frac = (disk.used as f64 / disk.total as f64).clamp(0.0, 1.0) as f32;
                         out.push(MetricEntry { label: "Disk", value: format_pct(frac * 100.0), usage: Some(frac) });
-                    } else if single {
-                        out.push(MetricEntry { label: "Disk", value: "\u{2014}".into(), usage: None });
                     }
                 }
-                "battery" => match &snap.battery {
-                    Some(bat) => out.push(MetricEntry {
-                        label: "Bat",
-                        value: format!("{:02}%", bat.percent),
-                        usage: Some(bat.percent as f32 / 100.0),
-                    }),
-                    None if single => out.push(MetricEntry { label: "Bat", value: "\u{2014}".into(), usage: None }),
-                    None => {}
-                },
+                "battery" => {
+                    if let Some(bat) = &snap.battery {
+                        out.push(MetricEntry {
+                            label: "Bat",
+                            value: format!("{:02}%", bat.percent),
+                            usage: Some(bat.percent as f32 / 100.0),
+                        });
+                    }
+                }
                 _ => {}
             }
         }
@@ -227,7 +222,8 @@ impl Hardware {
 
     fn page_status(&self, entries: &[MetricEntry]) -> Status {
         if entries.is_empty() {
-            return Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Cpu, INK), Part::Title("Pick metrics".into())]);
+            let title = if self.metrics.is_empty() { "Pick metrics" } else { "No readings" };
+            return Status::new(Tone::Calm, vec![Part::Glyph(Glyph::Cpu, INK), Part::Title(title.into())]);
         }
         if entries.len() == 1 {
             let entry = &entries[0];
@@ -344,7 +340,7 @@ impl Hardware {
         let mut sections = Vec::new();
         let cpu_note = match snap.cpu_name.is_empty() {
             true => "CPU".into(),
-            false => snap.cpu_name.clone(),
+            false => format!("CPU · {}", snap.cpu_name),
         };
         let cpu_badge = match snap.cpu_mhz > 0 {
             true => format_ghz(snap.cpu_mhz),
@@ -364,7 +360,7 @@ impl Hardware {
         if let Some(gpu_pct) = snap.gpu_pct {
             let note = match snap.gpu_name.is_empty() {
                 true => "GPU".into(),
-                false => snap.gpu_name.clone(),
+                false => format!("GPU · {}", snap.gpu_name.trim_start_matches("GeForce ")),
             };
             let badge = match snap.gpu_temp_c {
                 Some(temp) => format_temp(temp, self.temp_unit),
@@ -389,7 +385,7 @@ impl Hardware {
         sections.push(Section::Hero(Box::new(Hero {
             key: "hist-mem".into(),
             value: format_pct(snap.mem_pct),
-            note: format_gb_pair(snap.mem_used, snap.mem_total),
+            note: format!("RAM · {}", format_gb_pair(snap.mem_used, snap.mem_total)),
             badge: mem_badge,
             series: self.mem_history.iter().copied().collect(),
             style: SeriesStyle::Line,
@@ -400,7 +396,7 @@ impl Hardware {
         sections.push(Section::Hero(Box::new(Hero {
             key: "hist-net".into(),
             value: format!("\u{2193} {}", format_rate(snap.net_down_bps)),
-            note: "Network".into(),
+            note: "Network · download".into(),
             badge: format!("\u{2191} {}", format_rate(snap.net_up_bps)),
             series: self.net_history.iter().copied().collect(),
             style: SeriesStyle::Line,
@@ -625,21 +621,26 @@ impl Integration for Hardware {
 
     fn sections(&self, _: Instant) -> Vec<Section> {
         let Some(snap) = &self.current else {
-            return vec![Section::Rows(vec![Item {
-                key: "reading".into(),
-                status: Status::new(Tone::Calm, vec![Part::Title("Reading hardware\u{2026}".into())]),
-                busy: false,
-                source: "",
-                name: "Reading hardware\u{2026}".into(),
-                activity: None,
-                row: Default::default(),
-                ask: None,
-            }])];
+            return vec![Section::Rows(vec![Item::row("reading", "Reading hardware…", "Task Manager", None)])];
         };
-        match self.page {
-            0 => self.overview_sections(snap),
-            _ => self.history_sections(snap),
+        if self.page != 0 {
+            return self.history_sections(snap);
         }
+        let mut sections = self.overview_sections(snap);
+        if self.metrics.is_empty() {
+            sections.insert(0, Section::Rows(vec![Item::row("metrics", "Choose taskbar metrics", "Select", None)]));
+        } else if self.resolved_metrics(snap).is_empty() {
+            sections.insert(
+                0,
+                Section::Rows(vec![Item::row(
+                    "metrics",
+                    "Readings unavailable",
+                    "Change metrics",
+                    Some("No data for the selected sensors.".into()),
+                )]),
+            );
+        }
+        sections
     }
 
     fn idle(&self, _: Instant) -> Status {
@@ -673,7 +674,17 @@ impl Integration for Hardware {
         self.current.as_ref()?;
         Some(match self.page {
             0 => Pager { title: "Overview".into(), detail: String::new(), back: false, forward: true, away: false, tabs: true },
-            _ => Pager { title: "History".into(), detail: String::new(), back: true, forward: false, away: true, tabs: true },
+            _ => Pager {
+                title: "History".into(),
+                detail: match self.cpu_history.len() {
+                    1 => "1 sample".into(),
+                    n => format!("{n} samples"),
+                },
+                back: true,
+                forward: false,
+                away: true,
+                tabs: true,
+            },
         })
     }
 
@@ -686,6 +697,9 @@ impl Integration for Hardware {
     }
 
     fn open(&mut self, key: &str, _: Instant) -> Action {
+        if key == "metrics" {
+            return Action::Picker("metrics");
+        }
         if key == "battery" {
             return Action::Open("ms-settings:powersleep".into());
         }
@@ -753,13 +767,13 @@ impl Integration for Hardware {
 
     fn fields(&self) -> Vec<Field> {
         vec![
-            Field::new("metrics", "Show on marble", Kind::Pick { choices: metric_choices(), many: true })
-                .with_description("Shown on the taskbar, up to three at a time"),
-            Field::new("interval", "Update every", Kind::Pick { choices: interval_choices(), many: false })
-                .with_description("Updates every second while the card is open"),
+            Field::new("metrics", "Taskbar metrics", Kind::Pick { choices: metric_choices(), many: true })
+                .with_description("Shows up to three readings at a time. Some sensors depend on your hardware."),
+            Field::new("interval", "Taskbar refresh interval", Kind::Pick { choices: interval_choices(), many: false })
+                .with_description("The open card refreshes every second."),
             Field::new("temp_unit", "Temperature", Kind::Pick { choices: temp_choices(), many: false }),
             Field::new("games", "Keep updating in games", Kind::Toggle)
-                .with_description("Keeps measuring behind a fullscreen game, for another screen or the History page"),
+                .with_description("Collect readings for History even in fullscreen games."),
         ]
     }
 
@@ -1036,6 +1050,15 @@ mod tests {
         assert_eq!(hw.pager(at).unwrap().title, "History");
         let history = hw.sections(at);
         assert!(matches!(&history[0], Section::Hero(h) if h.style == SeriesStyle::Line && h.series.len() == 2));
+        assert_eq!(history.len(), 3);
+        assert_eq!(hw.net_history.back().copied(), Some(snap.net_down_bps as f32));
+        assert!(hw.pager(at).unwrap().detail.contains('2'));
+        hw.turn(0, at);
+        hw.set("metrics", &json!(["gpu", "battery"])).unwrap();
+        let Section::Rows(rows) = &hw.sections(at)[0] else { panic!("missing sensor help") };
+        assert_eq!(hw.open(&rows[0].key, at), Action::Picker("metrics"));
+        hw.set("metrics", &json!(["cpu", "gpu"])).unwrap();
+        assert!(matches!(&hw.sections(at)[0], Section::Tiles(_)));
         hw.turn(0, at);
         assert_eq!(hw.pager(at).unwrap().title, "Overview");
     }

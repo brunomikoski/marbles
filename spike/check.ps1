@@ -1,18 +1,27 @@
+[CmdletBinding()]
 param(
     [switch]$CardsOnly,
+    [switch]$WidgetsOnly,
     [switch]$Site
 )
 
 $ErrorActionPreference = 'Stop'
 $total = [Diagnostics.Stopwatch]::StartNew()
 
-function Invoke-MarblesCheck([string]$Name, [string]$Tool, [string[]]$Arguments) {
+function Invoke-MarblesCheck([string]$Name, [string]$Tool, [string[]]$Arguments, [string[]]$Required = @()) {
     $elapsed = [Diagnostics.Stopwatch]::StartNew()
     Write-Host "Checking $Name..." -NoNewline
     $output = & $Tool @Arguments 2>&1
     $code = $LASTEXITCODE
     if ($code -ne 0) {
         Write-Host ' failed'
+        if ($Tool -eq 'cargo' -and $Arguments[0] -eq 'test' -and $VerbosePreference -eq 'SilentlyContinue') {
+            $start = [array]::IndexOf(@($output), 'failures:')
+            if ($start -gt 0) {
+                Write-Host 'Use -Verbose for the full test log.'
+                $output = $output[$start..($output.Count - 1)]
+            }
+        }
         $output | ForEach-Object { Write-Host $_ }
         throw "$Name failed with exit code $code"
     }
@@ -26,6 +35,11 @@ function Invoke-MarblesCheck([string]$Name, [string]$Tool, [string[]]$Arguments)
         }
         if ($passed -eq 0) {
             throw "No tests ran for $Name. Check the test filter."
+        }
+        foreach ($prefix in $Required) {
+            if (-not ($output -match "^test $([regex]::Escape($prefix)).* \.\.\. ok$")) {
+                throw "No tests ran for $prefix in $Name. Check the test filter."
+            }
         }
         $detail = " ($passed tests)"
     }
@@ -41,19 +55,38 @@ function Invoke-MarblesCheck([string]$Name, [string]$Tool, [string[]]$Arguments)
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    if ($CardsOnly) {
-        Invoke-MarblesCheck 'agent state and card logic' cargo @(
-            'test', '--locked', '--quiet', '--bin', 'Marbles', '--',
-            'integrations::agent::', 'integrations::parity::', 'integrations::claude::',
-            'integrations::codex::', 'integrations::antigravity::', 'integrations::connected::',
-            'codex_watch::', 'desktop::tests::', 'group::tests::', 'card::tests::'
+    $desktop = @()
+    if (-not $WidgetsOnly -or $CardsOnly) { $desktop += 'agent_card_' }
+    if (-not $CardsOnly -or $WidgetsOnly) { $desktop += 'widget_ui_' }
+    if ($CardsOnly -or $WidgetsOnly) {
+        $unit = @(
+            'card::tests::', 'group::tests::', 'shade::tests::', 'island::tests::', 'status::tests::',
+            'control::tests::', 'draw::tests::', 'popup::tests::', 'tally::tests::'
         )
+        if ($CardsOnly) {
+            $unit += @(
+                'integrations::agent::', 'integrations::parity::', 'integrations::claude::',
+                'integrations::codex::', 'integrations::antigravity::', 'integrations::connected::',
+                'codex_watch::', 'desktop::tests::'
+            )
+        }
+        if ($WidgetsOnly) {
+            $unit += @(
+                'integrations::clocks::', 'integrations::calendar::', 'integrations::markets::',
+                'integrations::weather::', 'integrations::hardware::', 'media::tests::',
+                'integrations::news::', 'integrations::report::', 'integrations::welcome::',
+                'integrations::custom::', 'sheet::tests::', 'menu::tests::', 'settings::tests::',
+                'catalog::tests::', 'weather_art::tests::', 'hardware::tests::', 'refresh::tests::',
+                'zone::tests::', 'paste::tests::', 'toggles::tests::', 'login::tests::', 'fetch::tests::'
+            )
+        }
+        Invoke-MarblesCheck 'selected Rust tests' cargo (@('test', '--locked', '--quiet', '--bin', 'Marbles', '--') + $unit)
     } else {
         Invoke-MarblesCheck 'Rust formatting' cargo @('fmt', '--check')
         Invoke-MarblesCheck 'Clippy' cargo @('clippy', '--locked', '--all-targets', '--', '-D', 'warnings')
         Invoke-MarblesCheck 'Rust tests' cargo @('test', '--locked', '--quiet')
     }
-    Invoke-MarblesCheck 'agent cards on this desktop' cargo @('test', '--locked', '--test', 'dock', '--', '--ignored', 'agent_card_', '--test-threads=1')
+    Invoke-MarblesCheck 'Windows UI' cargo (@('test', '--locked', '--test', 'dock', '--', '--ignored', '--test-threads=1') + $desktop) -Required $desktop
     if ($Site) {
         Set-Location -LiteralPath (Join-Path $PSScriptRoot '../server')
         Invoke-MarblesCheck 'site types' npm @('run', 'check')

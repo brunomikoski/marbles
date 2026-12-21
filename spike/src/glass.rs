@@ -202,6 +202,33 @@ pub fn ms(value: u32) -> TimeSpan {
     TimeSpan { Duration: value as i64 * 10_000 }
 }
 
+#[derive(Clone, Copy)]
+pub struct SwitchColors {
+    pub off: Color,
+    pub on: Color,
+    pub thumb_off: Color,
+    pub thumb_on: Color,
+}
+
+impl SwitchColors {
+    pub fn new(light: bool) -> Self {
+        if light {
+            return Self {
+                off: argb(30, 15, 23, 42),
+                on: argb(225, 17, 24, 39),
+                thumb_off: argb(165, 17, 24, 39),
+                thumb_on: argb(252, 255, 255, 255),
+            };
+        }
+        Self {
+            off: argb(30, 255, 255, 255),
+            on: argb(236, 255, 255, 255),
+            thumb_off: argb(175, 255, 255, 255),
+            thumb_on: argb(245, 24, 35, 53),
+        }
+    }
+}
+
 pub fn argb(a: u8, r: u8, g: u8, b: u8) -> Color {
     Color { A: a, R: r, G: g, B: b }
 }

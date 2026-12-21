@@ -43,16 +43,18 @@ Every change answers to the four pillars in [`PRODUCT.md`](PRODUCT.md). When two
 
 ## Testing
 
-From `spike/`, use these checks on a Windows desktop. The quick checks use simulated conversations in a second dock and leave the running dock alone.
+From `spike/`, use these checks on a Windows desktop. The quick checks launch a separate test dock on a different port. They use simulated conversations, a local calendar feed and sample prices and weather. The test dock reads those responses from `SMART_DOCK_TEST_FEEDS` when `SMART_DOCK_PORT` is set. Add `-Verbose` for full logs on test failures. They can open cards and settings on your desktop. Screenshot checks verify a PNG with nonzero dimensions in a temporary folder that the test removes.
 
 | When | Command | Coverage |
 | --- | --- | --- |
 | Editing agent cards | `pwsh ./check.ps1 -CardsOnly` | Session transitions, expiry, agent parity and file watchers, then the Windows card, CLI, permissions, multiple agents, pages, dismissing and restarting |
-| Checking the app | `pwsh ./check.ps1` | Formatting, Clippy, the default Rust suite and the card checks |
+| Editing widgets or Settings | `pwsh ./check.ps1 -WidgetsOnly` | Widget data and layout, search, keyboard and pointer navigation, city and price lists, calendar days, hardware, media, weather, custom cards and startup screens |
+| Checking both sets of cards | `pwsh ./check.ps1 -CardsOnly -WidgetsOnly` | Both focused sets in one Rust run and one Windows run |
+| Checking the app | `pwsh ./check.ps1` | Formatting, Clippy, the default Rust suite and both sets of Windows checks |
 | Checking the app and website | `pwsh ./check.ps1 -Site` | All quick checks plus type checking and tests in `server/` |
 | Preparing a release | `cargo test --release -- --include-ignored` | All Windows scenarios, including real timing, hardware and signed-in agent CLIs. See the release checklist below. |
 
-To run just the Windows card flows, use `cargo test --test dock -- --ignored agent_card_ --test-threads=1`. Replace `agent_card_` with a more specific filter to repeat one flow. A single test can follow a conversation through several states on one dock. Keep assertions at each transition. Give unrelated features their own tests so a failure has a clear cause.
+To run just the Windows card flows, use `cargo test --test dock -- --ignored agent_card_ --test-threads=1`. Use `widget_ui_` for widgets or a more specific filter to repeat one flow. Reuse a test dock across related states, such as opening a city picker, searching, selecting and going back. Run checks that need the same real timer while it counts down. Keep assertions at each transition. Give unrelated features their own tests so a failure has a clear cause.
 
 Use synthetic time for expiry rules in the default suite. Keep the real timer and file notification checks in the desktop suite. The package test checks ageing and pinning during the wait for a seen item to leave. The CLI and app share their setup and encoding tests in the library.
 

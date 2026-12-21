@@ -35,8 +35,7 @@ const GOOGLE_WEB: &str = "https://calendar.google.com/calendar/r";
 const CONNECT: &str = "connect";
 const ADD: &str = "add-google";
 const LINKED: &str = "linked";
-const NO_GOOGLE: &str =
-    "This copy of Marbles was built without Google Calendar. Copy your calendar's iCal link, then pick Paste link under the gear";
+const NO_GOOGLE: &str = "This build runs without Google Calendar. Add an iCal link here.";
 const REMOVE: &str = "remove-";
 const PICK: &str = "google-";
 const LIST: &str = "https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&fields=items(id,summary,summaryOverride,primary,selected)";
@@ -247,23 +246,6 @@ fn date(day: i64) -> String {
     format!("{} {date} {}", DAYS[weekday(day) as usize], MONTHS[month as usize - 1])
 }
 
-fn row(key: &str, name: &str, detail: &str, how: Option<String>) -> Item {
-    let mut parts = vec![Part::Title(name.to_string())];
-    if !detail.is_empty() {
-        parts.push(Part::Detail(detail.to_string()));
-    }
-    Item {
-        key: key.into(),
-        status: Status::new(Tone::Calm, parts),
-        busy: false,
-        source: "",
-        name: name.into(),
-        activity: how,
-        row: Default::default(),
-        ask: None,
-    }
-}
-
 impl Calendar {
     pub fn new() -> Self {
         Self {
@@ -342,7 +324,6 @@ impl Calendar {
         *self.cached_fetches.borrow_mut() = None;
         let books: usize = self.google.iter().map(|google| google.books.len()).sum();
         note!("calendar: {} Google accounts, {books} calendars shown", self.google.len());
-        self.feeds.extend(Vec::new());
         *self.cached_fetches.borrow_mut() = None;
         self.rebuild(now);
     }
@@ -440,7 +421,6 @@ impl Calendar {
             return;
         }
         self.shown = day;
-        self.feeds.extend(Vec::new());
         *self.cached_fetches.borrow_mut() = None;
         self.rebuild(now);
     }
@@ -645,6 +625,7 @@ impl Calendar {
 
     fn slots(&self, now: i64) -> Vec<Slot> {
         let can_feature = self.shown.is_none() && self.prompt(now).is_none();
+        let can_open = self.web() != Action::None;
         let mut featured_used = false;
         let mut out = Vec::new();
         for (at, event) in self.listed(now).iter().enumerate() {
@@ -666,7 +647,10 @@ impl Calendar {
                 featured_used = true;
             }
             out.push(Slot {
-                key: format!("ev-{at}"),
+                key: match self.shown {
+                    Some(day) => format!("ev-{at}@{day}"),
+                    None => format!("ev-{at}"),
+                },
                 when,
                 name: event.name.clone(),
                 note,
@@ -678,40 +662,50 @@ impl Calendar {
                 live,
                 featured,
                 joinable,
+                clickable: can_open || event.link.is_some(),
             });
         }
         out
     }
 
     fn rows(&self, now: i64) -> Vec<Item> {
-        let ical =
-            || row("help", "Add your calendar", "click for help", Some("Copy its iCal link, then pick Paste link under the gear".into()));
+        let ical = || Item::row("help", "Add a calendar", "via iCal", Some("Use a private link from Outlook, iCloud or Google.".into()));
         if self.offer() {
-            let how = "Tick both calendar boxes; Marbles only reads them.";
-            return vec![row(CONNECT, "Connect calendar", "with Google", Some(how.into())), ical()];
+            let how = "Allow both read-only calendar permissions.";
+            return vec![Item::row(CONNECT, "Connect calendar", "with Google", Some(how.into())), ical()];
         }
         if self.empty() && !self.connectable {
-            return vec![row("help", "Add your calendar", "click for help", Some(NO_GOOGLE.into()))];
+            return vec![Item::row("help", "Add your calendar", "iCal link", Some(NO_GOOGLE.into()))];
         }
         if self.empty() {
             return vec![ical()];
         }
+        let info = |label: &str, detail: &str, how| {
+            let mut item = Item::row("web", label, detail, how);
+            if self.web() == Action::None {
+                item.row.kind = crate::status::RowKind::ReadOnly;
+            }
+            item
+        };
         if !self.ready() {
             let only = match self.problem() {
-                Some(Problem::Offline) => row("web", "Calendar offline", "trying again", None),
+                Some(Problem::Offline) => info("Calendar offline", "trying again", None),
                 Some(Problem::NotCalendar) => {
                     let how = "Copy the secret address in iCal format, then paste again";
-                    row("help", "Not an iCal link", "click for help", Some(how.into()))
+                    Item::row("help", "Invalid calendar link", "Edit links", Some(how.into()))
                 }
-                None => row("web", "Loading your calendar", "", None),
+                None => info("Loading your calendar", "", None),
             };
             return vec![only];
         }
+        if self.problem().is_some() {
+            return vec![info("No events to show", "", Some("Some calendars could not refresh.".into()))];
+        }
         if self.shown.is_some() {
-            return vec![row("web", "Nothing on this day", "", None)];
+            return vec![info("Nothing on this day", "", None)];
         }
         let next = self.next(now).map(|event| format!("Next: {}, {}", event.name, self.when(event, now)));
-        vec![row("web", "Nothing left today", "", next)]
+        vec![info("Nothing left today", "", next)]
     }
 
     fn status(&self, now: i64) -> Status {
@@ -731,6 +725,9 @@ impl Calendar {
             return Status::new(Tone::Calm, vec![glyph, Part::Detail(text.into())]);
         }
         let Some(event) = self.joining(now).or_else(|| self.next(now)) else {
+            if self.problem().is_some() {
+                return Status::new(Tone::Calm, vec![glyph, Part::Detail("sync incomplete".into())]);
+            }
             return Status::new(Tone::Calm, vec![glyph, Part::Detail("nothing coming up".into())]);
         };
         let (name, when) = (Part::Title(event.name.clone()), self.when(event, now));
@@ -788,6 +785,9 @@ impl Calendar {
         if !self.ready() {
             return Vec::new();
         }
+        if self.problem().is_some() {
+            return vec![Part::Detail("May be out of date".into())];
+        }
         match self.listed(now).len() {
             0 => Vec::new(),
             1 => vec![Part::Detail("1 event".into())],
@@ -800,8 +800,15 @@ impl Calendar {
             let start: i64 = start.parse().ok()?;
             return self.near.iter().find(|event| event.start == start && !event.all_day);
         }
-        let at: usize = key.strip_prefix("ev-")?.parse().ok()?;
-        self.listed(now).get(at).copied()
+        let target = key.strip_prefix("ev-")?;
+        let (at, day) = match target.split_once('@') {
+            Some((at, day)) => (at, Some(day.parse::<i64>().ok()?)),
+            None => (target, None),
+        };
+        if day != self.shown {
+            return None;
+        }
+        self.listed(now).get(at.parse::<usize>().ok()?).copied()
     }
 
     fn web(&self) -> Action {
@@ -867,7 +874,11 @@ impl Integration for Calendar {
     }
 
     fn idle(&self, _: Instant) -> Status {
-        self.status(epoch() as i64)
+        let status = self.status(epoch() as i64);
+        if self.ready() && self.problem().is_some() {
+            return status.aged();
+        }
+        status
     }
 
     fn header(&self, _: Instant) -> Vec<Part> {
@@ -892,7 +903,7 @@ impl Integration for Calendar {
 
     fn open(&mut self, key: &str, _: Instant) -> Action {
         if key == "help" {
-            return Action::Open(HELP.into());
+            return Action::Picker("links");
         }
         if key == CONNECT {
             return Action::Connect;
@@ -1947,6 +1958,8 @@ mod tests {
         assert_eq!(calendar.status(now).conform().summary(), "Calm [Connect calendar]");
         let keys: Vec<String> = calendar.rows(now).into_iter().map(|row| row.key).collect();
         assert_eq!(keys, [CONNECT, "help"]);
+        assert_eq!(calendar.open("help", Instant::now()), Action::Picker("links"));
+        assert_eq!(calendar.command("help", Instant::now()), Action::Open(HELP.into()));
         assert_eq!(calendar.open(CONNECT, Instant::now()), Action::Connect);
         assert!(calendar.fetches().is_empty());
         let keyless = Calendar::new().google(Vec::new(), false);
@@ -2153,7 +2166,7 @@ mod tests {
             meeting_at(now + 30 * MINUTE, "Standup", "LOCATION:Room 4\r\n"),
             meeting_at(now + 3 * HOUR, "Review", "LOCATION:https://zoom.us/j/123\r\n"),
             meeting_at(now + DAY, "Tomorrow call", ""),
-            meeting_at(now - DAY, "Yesterday call", ""),
+            meeting_at(now - DAY, "Yesterday call", "LOCATION:https://zoom.us/j/9955\r\n"),
         ]
         .concat();
         let mut calendar = calendar(now, &events);
@@ -2170,6 +2183,9 @@ mod tests {
         calendar.flip(-2, now);
         assert_eq!(calendar.pages(now).unwrap().title, "Yesterday");
         assert_eq!(names(&calendar)[0].0, "Yesterday call");
+        let key = calendar.slots(now)[0].key.clone();
+        let target = calendar.follow(&key, now);
+        assert_eq!(target, Action::Open("https://zoom.us/j/9955".into()));
         calendar.flip(-60, now);
         let far = calendar.pages(now).unwrap();
         assert!(!far.back, "the pager stops 30 days back");
@@ -2177,6 +2193,33 @@ mod tests {
         calendar.flip(0, now);
         assert_eq!(calendar.pages(now).unwrap().title, "Today");
         assert_eq!(names(&calendar).len(), 2);
+        assert!(calendar.target(&key, now).is_none());
+        assert_eq!(calendar.target("ev-0", now).unwrap().name, "Standup");
+    }
+
+    #[test]
+    fn a_reminder_can_cross_midnight_but_only_overlapping_meetings_appear_on_both_days() {
+        let midnight = bounds(today(noon()).unwrap()).unwrap().1;
+        let now = midnight - 2 * MINUTE;
+        let meet = "X-GOOGLE-CONFERENCE:https://meet.google.com/abc\r\n";
+        let events = [
+            meeting_at(midnight - 30 * MINUTE, "Finishes", ""),
+            meeting_at(midnight - MINUTE, "Overnight", meet),
+            meeting_at(midnight, "Tomorrow", meet),
+        ]
+        .concat();
+        let mut calendar = calendar(now, &events);
+        let today = calendar.slots(now);
+        assert_eq!(today.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Finishes", "Overnight"]);
+        assert!(today[1].hot && today[1].clickable);
+        calendar.flip(1, now);
+        let next = calendar.slots(now);
+        assert_eq!(next.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Overnight", "Tomorrow"]);
+        assert!(next.iter().all(|s| s.clickable && !s.hot));
+        calendar.flip(0, midnight);
+        let current = calendar.slots(midnight);
+        assert_eq!(current.len(), 2);
+        assert!(current.iter().all(|s| s.hot && s.live));
     }
 
     #[test]
@@ -2264,6 +2307,12 @@ mod tests {
         calendar.take("https://outlook.example/b.ics", Some(&personal), now);
         let names: Vec<String> = calendar.slots(now).into_iter().map(|slot| slot.name).collect();
         assert_eq!(names, ["Work sync", "Dentist"]);
+        calendar.take("https://outlook.example/b.ics", None, now);
+        assert!(calendar.idle(Instant::now()).is_old(0));
+        assert_eq!(calendar.slots(now).len(), 2);
+        assert_ne!(calendar.tail(now), [Part::Detail("2 events".into())]);
+        calendar.take("https://outlook.example/b.ics", Some(&personal), now);
+        assert!(!calendar.idle(Instant::now()).is_old(0));
         let links_field = calendar.fields().into_iter().find(|field| field.key == "links").unwrap();
         let Kind::Links { names, .. } = &links_field.kind else {
             panic!("the links field lists the calendars");

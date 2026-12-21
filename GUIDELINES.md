@@ -56,8 +56,8 @@ One integration can watch many things together: Claude sessions in four projects
 The card rises above the island on hover, on a click on an island that shows no item and has no app window to bring forward, or by itself for an Attention item or a heads-up, never in quiet. The dock lays it out; your body says what goes in it:
 
 - **Hero:** your `hero`: one large metric (`value`), an optional quiet `note`, an optional right-side `badge` (`+21.6%`), and an optional `series` mini chart (2 to 16 non-negative numbers, scaled automatically by the dock) with optional `style`: `"bars"` (default, latest bar in `accent`) or `"line"` (smooth curve with gradient fill and latest point dot). Clicking opens `open` when given.
-- **Rows:** your `items`, most urgent first. Each row is a state dot, the name in bold, its status, and a quiet second line from `activity`. A click runs the row's `open` or `focus` and closes the card.
-- **Agenda:** your `agenda` lines. `all_day` lines come first, as one row of quiet chips. When a line with `start` and `end` falls in the next 3 hours, a strip of those hours follows, with a block for each such line, the first in full ink. Then the other lines in time order, in three columns: the time in quiet ink, the name, and a quiet note on the right that turns bold while the line is `hot`. A click on a chip or a line runs its `open` and closes the card.
+- **Rows:** your `items`, most urgent first. Each row is a state dot, the name in bold, its status, and a quiet second line from `activity`. The card includes the progress or usage percentage if the text leaves it out. A click runs `open` or `focus` and closes the card. A running row without an action stays still.
+- **Agenda:** your `agenda` lines. `all_day` lines appear as quiet chips and wrap when they need another row. When a line with `start` and `end` falls in the next 3 hours, a strip of those hours follows, with a block for each such line, the first in full ink. Then the other lines in time order, in three columns: the time in quiet ink, the name, and a quiet note on the right that turns bold while the line is `hot`. A chip or line with an `open` link opens it on click. Other agenda entries are read-only.
 - **Phases:** your `phases`: multi-stage progress for deep research, pipelines, or builds (`label`, `steps` from 2 to 8, `current`, optional `progress` `0` to `1`, optional `detail`, `eta`, overlapping `badges` chips, and `action` pill with `open`).
 - **Checklist:** your `checklist`: up to 8 task rows (`key`, `label`, `state`: `"pending"`, `"active"`, `"done"`, or `"failed"`, optional `tag` and `open`) with optional `heading` and `detail`.
 - **Callout:** your `callout`: a recessed accent-bordered summary or artifact block (`eyebrow`, `title`, `text`, optional `badge`, `state`: `"calm"`, `"working"`, `"done"`, or `"alert"`, and `open`).
@@ -66,10 +66,10 @@ The card rises above the island on hover, on a click on an island that shows no 
 - **Tiles:** your `tiles`, up to three to a line (four arrange as a balanced 2×2 grid), each a small label, a large value and a small note. For values the user glances at more than acts on.
 - **Meters:** your `meters`: 1 to 6 quota or budget rows (`label`, `used` from `0` to `1`, optional `pending`, `value`, and optional `note`). The bar turns red from 80%.
 - **Notes:** your `notes`: up to 8 compact bullet lines (`text`, optional `heading`, optional `open` link) for headlines, digests or highlights.
-- **Pages:** your `pages`: 2 to 12 named views (`title`, optional `detail`, plus the card sections above) navigated with arrows or the mouse wheel, resetting to the first page on close. The card takes the size of the largest page, so the arrows stay put; keep pages close in size, or a short one shows empty space. Use `pages` instead of top-level card sections; a merged island shows page 1.
+- **Pages:** your `pages`: 2 to 12 named views (`title`, optional `detail`, plus the card sections above) navigated with arrows or the mouse wheel, resetting to the first page on close. The card takes the size of the largest page, so the arrows stay put; keep pages close in size, or a short one shows empty space. Use `pages` instead of top-level card sections. A merged overview starts on page 1. The member’s own arrows are available on its detail view.
 - **Heads-up:** your `notice`: a small calm card with your glyph, the name, a chip and one quiet line. It rises once for each `key`.
 
-Hero comes first, then rows or agenda, then phases, then checklist, then callout, then bars, then strip, then tiles, then meters, then notes. A section with nothing in it is left out, so a card never shows an empty box. A merged island's card stacks each member's sections under one header, at most three rows, agenda lines, checklist items or bar rows per member.
+Hero comes first, then rows or agenda, then phases, then checklist, then callout, then bars, then strip, then tiles, then meters, then notes. A section with nothing in it is left out, so a card never shows an empty box. A widget or an `own` island with only a status shows its values on the card. A merged overview shows up to three rows, timed agenda lines, checklist items or bar rows per member. The arrows lead to the full lists and any member with its own pages. Large groups open directly on the first member.
 
 ## Islands follow their app
 
@@ -416,7 +416,7 @@ The dock refuses a post that breaks one of these and says which:
 ### What the dock does for you
 
 - Clips text: 18 characters on the island, 32 for a card row's name or an agenda line's name, 22 for an agenda line's note and for each line of a tile, 56 for a row's second line or a heads-up's line. Send the full text.
-- Shows six agenda lines and a "+3 more" line under them, all-day lines as chips above them and the next 3 hours as a strip, and holds a heads-up for 7 s or while the pointer is on it.
+- Shows six agenda lines per page, counting all-day chips, and the next 3 hours as a strip. Lists of items also get six rows per page. Arrows and the mouse wheel take the user through long lists. The dock holds a heads-up for 7 s or while the pointer is on it.
 - Fits your icon to the glyph box and colours it with your accent or the tone's ink.
 - Merges posts that come faster than once a second; the island shows the latest.
 - Watches `fresh_for` and `show_for` for you: it wakes once, when the value goes old or the island's time is up, and draws nothing while the dock is hidden. Your job only has to keep writing.

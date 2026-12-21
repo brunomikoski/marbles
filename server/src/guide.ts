@@ -149,8 +149,8 @@ ${desk}
 <p class="say">Press the Windows key, type PowerShell and press Enter. Paste this line and press Enter: it installs Marbles, and connects Claude Code and the Claude Desktop app if you use them. It's safe to run again, and you can <a href="/install.ps1">read what it runs</a>.</p>
 ${command(line)}
 <ol class="steps">
-<li>After setup, the taskbar shows the AI tools found on your PC, your calendar, what's playing and <b>Make it yours</b>. To add World clock, Weather or Markets, right-click any marble and open <b>Marbles Settings</b>.</li>
-<li>To see your meetings, hover the <b>Calendar</b> marble. When no calendar is connected, its card offers to connect Google, and allowing calendar access is all it takes. The gear on that card adds more Google accounts, or you can paste an iCal link instead.</li>
+<li>After setup, the taskbar shows the AI tools found on your PC, your calendar, what's playing and <b>Make it yours</b>. To add World clock, Weather, Markets or Hardware, right-click any marble and open <b>Marbles Settings</b>. Search for the marble by name and turn on its switch. Select its name to change what it shows.</li>
+<li>To see your meetings, hover the <b>Calendar</b> marble. The installer’s version offers to connect Google. Allow both calendar permissions, or choose <b>Add a calendar</b> to paste an iCal link. The gear lets you add another account or choose which calendars appear.</li>
 </ol>
 <p class="say">Rather download it? <a href="/download">Download the installer</a> and run <b>Marbles-win-Setup.exe</b>. If Windows says "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>: Marbles isn't signed with a certificate yet.</p>
 <h3>Use Claude Code?</h3>
@@ -165,8 +165,13 @@ ${command(prompt)}
 <ul class="facts">
 <li><b>Hover</b> a marble and its card rises with more: every city, the day's meetings, your Claude and Codex chats, a player for what's playing.</li>
 <li><b>Click</b> to open what it shows: the meeting's link, the Claude session, the price page. With nothing to show, a click on Claude, OpenAI's Codex or Google's Antigravity brings that app to the front.</li>
-<li><b>Drag</b> a marble along the taskbar to move it, even to another screen. Drop it on another marble to merge the two; a click on either half opens that one, and pressing and holding a merged one for half a second pulls one back out. Pull a marble up off the taskbar and let go to take it off; right-click, Show brings it back.</li>
-<li><b>The gear</b> at the top right of a card holds that marble's settings: the cities, the coins and currencies, which calendars show, and another Google account for its calendars.</li>
+<li><b>Drag</b> a marble along the taskbar to move it, even to another screen. Drop it on another marble to merge the two; a click on either half opens that one, and pressing and holding a merged one for half a second pulls one back out. Pull a marble up off the taskbar and let go to take it off. Turn it back on in Marbles Settings.</li>
+<li><b>The gear</b> opens settings for the marble on the card. Changes apply as you make them. On an empty card, choose a city, price, calendar link or sensor to go straight to its list.</li>
+<li><b>Search</b> in Marbles Settings or in a long list. Typing “sao paulo” finds São Paulo. Use Tab or the arrows to move and Enter to choose. Esc clears a search, goes back one level or closes Settings.</li>
+<li><b>Long lists</b> have a page count. Use the wheel or the arrows by the count to see the rest. The arrows next to a date change the day or week. Click the date to return to today or the latest week.</li>
+<li><b>Groups</b> can open on an overview or on the first marble. Use the arrows next to the page count to see more. A second pair of arrows controls the current marble, such as switching Hardware to History.</li>
+<li><b>Weather</b> lets you type a place or paste coordinates in Location. Check the unit beside the temperature. “Last known” means the latest request failed and the card still has an earlier reading.</li>
+<li><b>Hardware</b> lets you choose what appears on the taskbar. On the card, move from Overview to History to see recent CPU, GPU, memory and download readings.</li>
 <li><b>Now playing</b> follows any app that plays: Spotify, a YouTube tab, VLC. While Meet, Teams, Zoom or any other app has your microphone on, it shows "On a call" instead.</li>
 <li><b>Dismiss</b> clears a follow-up question, failed session or finished routine from the card. The chat stays in your app. Marbles sends no answer.</li>
 <li><b>Several chats at once?</b> Use the arrows or the mouse wheel to see the next page. The card starts on the first page each time you open it.</li>

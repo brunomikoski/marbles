@@ -91,7 +91,7 @@ impl News {
             source: "",
             name: title.into(),
             activity: Some(activity),
-            row: Default::default(),
+            row: crate::status::Row { kind: crate::status::RowKind::Action, ..Default::default() },
             ask: None,
         }
     }
@@ -342,11 +342,14 @@ impl Integration for News {
 
     fn open(&mut self, key: &str, now: Instant) -> Action {
         if key == UPGRADE {
-            self.copied = true;
             self.leaves = Some(now + LINGER);
             return Action::Copy(self.upgrade_prompt(), Box::new(Action::None));
         }
         Action::Open(changelog(&self.version))
+    }
+
+    fn copy_result(&mut self, copied: bool) {
+        self.copied = copied;
     }
 
     fn seen(&mut self, _: &str, now: Instant) {
@@ -536,6 +539,9 @@ mod tests {
         assert!(prompt.contains("Visitors (island/visitors)"), "{prompt}");
         assert!(prompt.contains(&pkg.display().to_string()), "{prompt}");
 
+        news.copy_result(false);
+        assert!(!news.copied);
+        news.copy_result(true);
         let Section::Rows(after) = &news.sections(now)[2] else {
             panic!("expected copied row");
         };

@@ -6,18 +6,35 @@ Every change a user would notice goes here, newest first. The format follows [Ke
 
 ### Added
 
+- Search for marbles in Settings. Type part of a name or a task, use the arrow keys or Tab to move, and press Enter to choose. Esc clears the search or takes you back.
+- Open the city, market, calendar link or hardware selector directly from a card that needs setting up.
+- Use the wheel or arrows to browse long lists of cities, prices, events and custom items. Calendar days and market weeks have separate arrows.
 - Choose Dismiss to clear a follow-up question, failed session or finished routine from the card without opening the chat or sending a reply.
 - Use the arrows or the mouse wheel to reach every chat on a busy agent card, including when several agents share a marble.
 - Marbles' install folder now holds its licence and the licences of the open source code it is built from.
 
 ### Changed
 
+- Settings shows more of your selected names, groups related options and keeps your place when you go back. Text, switches and keyboard focus are easier to see on light and dark taskbars.
+- Small groups keep an overview. Use the arrows to see full lists, change calendar days, compare market weeks or open hardware history without splitting the group. The gear opens settings for the member on screen.
+- Weather shows the temperature unit and labels the rain chances and daily lows and highs. Hardware names the sensors in History and shows how many samples the charts cover.
+- Now playing labels a paused track and hides the playback row when the app offers no controls.
+- Custom cards show taskbar values and progress percentages. Rows and events without actions no longer respond as links.
+- The welcome and crash cards explain what you can copy, what stays on your PC and what opens on GitHub.
 - Agent cards distinguish “needs you” from a “follow-up” after a completed turn. Live requests come first and show a timer. A follow-up shows when the agent asked.
 - Merged cards name the agent on each row. Working sessions show their elapsed time and current step on separate lines.
 - Marbles now gets its updates from its own GitHub page, github.com/brunomikoski/marbles, where every release is listed beside the code.
 
 ### Fixed
 
+- Opening a text-only update now counts as reading it. Content hidden behind a question or a meeting reminder stays unread.
+- Marbles spaces out requests to the same service and pauses that service for a minute if it reports too many requests.
+- Weather, Markets and Calendar flag old or missing readings. Switching cities or assets no longer lets a late reply replace the new selection.
+- Opening a calendar event or custom link uses the page you clicked. All-day events wrap so you can reach each chip.
+- Now playing clears the previous cover when a track changes and can show the new track while its artwork loads.
+- Long lists in Settings open on whole rows. Dragging the scrollbar also works when the available height is very small.
+- A mouse move no longer redirects Enter in Settings. Pressing one control and releasing on another cancels the click.
+- Make it yours and What's new confirm a copy only when the clipboard accepted it. What's new opens at its own size.
 - Opening a chat from its marble clears its follow-up question. Once shown, a follow-up also leaves 30 minutes after the turn finished. Permissions still wait for your decision.
 - Codex Desktop chats open in the app again, and syncing old chats no longer makes them look newly finished.
 - The Claude marble picks up usage even when Desktop creates its first usage file as Marbles starts.

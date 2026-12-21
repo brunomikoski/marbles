@@ -53,6 +53,7 @@ usage:
   marbles-cli card open|close        open or close the card
   marbles-cli card open <island>     open the card of the island named, handing over from the
                                      card that is open
+  marbles-cli card down|up|first     page through long lists without changing the day or week
   marbles-cli card next|prev|today   step the open card to its next or previous page, or back to
                                      the first (sessions, calendar days, market weeks)
   marbles-cli press <key> [answer]   open a row, flip a switch on the open card, or answer a
@@ -69,6 +70,9 @@ usage:
   marbles-cli gear open [island]     open the card and its settings popup
   marbles-cli settings open [target] open the settings popup (app, integrations, general,
                                      or an island id)
+  marbles-cli settings search <text> filter the list of marbles or the open picker
+  marbles-cli settings key <key>     move or choose in settings with up, down, left, right,
+                                     enter, esc, home or end
   marbles-cli settings close         close the settings popup
   marbles-cli detect                 scan this PC for known apps and set up their marbles
   marbles-cli pick <id>              run a menu entry by its id, such as set:clocks:cities:tokyo
@@ -120,6 +124,9 @@ fn main() -> ExitCode {
         ["card", "open"] => post("dock/card/open", b""),
         ["card", "open", island] => post(&format!("dock/card/open?island={island}"), b""),
         ["card", "close"] => post("dock/card/close", b""),
+        ["card", "down"] => post("dock/card/list?step=1", b""),
+        ["card", "up"] => post("dock/card/list?step=-1", b""),
+        ["card", "first"] => post("dock/card/list?step=0", b""),
         ["card", "next"] => post("dock/card/turn?step=1", b""),
         ["card", "prev"] => post("dock/card/turn?step=-1", b""),
         ["card", "today"] => post("dock/card/turn?step=0", b""),
@@ -137,6 +144,8 @@ fn main() -> ExitCode {
         ["gear", "open"] => post("dock/gear/open", b""),
         ["gear", "open", island] => post(&format!("dock/gear/open?island={island}"), b""),
         ["gear", island] => post(&format!("dock/gear?island={island}"), b""),
+        ["settings", "search", query] => post(&format!("dock/settings/search?q={}", secure::escape(query)), b""),
+        ["settings", "key", key] => post(&format!("dock/settings/key?name={}", secure::escape(key)), b""),
         ["settings", "open"] => post("dock/settings/open", b""),
         ["settings", "open", target] => post(&format!("dock/settings/open?target={target}"), b""),
         ["settings", "close"] => post("dock/settings/close", b""),

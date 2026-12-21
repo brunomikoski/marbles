@@ -143,6 +143,22 @@ mod tests {
 
     #[test]
     fn text_reads_on_every_marble() {
+        use crate::island::{INK2, INK3, LIGHT_INK2, LIGHT_INK3};
+        let check = |paper: Rgba, ink: Rgba| {
+            let blend = |bg: f32, fg: f32| bg + (fg - bg) * ink.3;
+            let letter = Rgba(blend(paper.0, ink.0), blend(paper.1, ink.1), blend(paper.2, ink.2), 1.0);
+            assert!(contrast(letter, paper) >= 4.5, "{ink:?} on {paper:?}: {}", contrast(letter, paper));
+        };
+        check(hex(0xdadada), crate::weather_art::sky_accent(crate::status::Sky::Rain, true));
+        check(hex(0x3e3e3e), crate::weather_art::sky_accent(crate::status::Sky::Rain, false));
+        for ink in [INK2, INK3] {
+            check(hex(0x3e3e3e), ink);
+            check(hex(0x142e54), ink);
+        }
+        for ink in [LIGHT_INK2, LIGHT_INK3] {
+            check(hex(0xe1e1e1), ink);
+            check(hex(0xfafafa), ink);
+        }
         for rgb in ACCENT_BARS.into_iter().chain([0x202020, 0x101010]) {
             let marble = marble(hex(rgb));
             assert!(contrast(WHITE, marble) >= 7.0, "white on the marble for {rgb:06x}: {}", contrast(WHITE, marble));
